@@ -1,0 +1,4 @@
+# Small helper environment only. Keep the GPU stacks in their own virtualenvs.
+# Hugging Face documents hf download in the current CLI; pin the stable Hub release
+# referenced by its current stable documentation instead of coupling it to vLLM.
+huggingface_hub==2.4.0

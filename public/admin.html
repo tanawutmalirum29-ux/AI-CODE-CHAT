@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10151d"><title>Studio · ศูนย์ควบคุม</title>
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<section id="loginScreen" class="login-screen">
+  <form id="loginForm" class="login-card">
+    <div class="brand-icon">S</div><p class="eyebrow">STUDIO / CONTROL CENTER</p>
+    <h1>เข้าสู่ระบบแอดมิน</h1><p class="muted">พื้นที่จัดการเซิร์ฟเวอร์ โมเดล และสิทธิ์ผู้ใช้งาน</p>
+    <label>ชื่อแอดมิน<input id="username" autocomplete="username" required></label>
+    <label>รหัสผ่าน<input id="password" type="password" autocomplete="current-password" required></label>
+    <button id="loginSubmit" class="primary">เข้าสู่ศูนย์ควบคุม</button>
+    <p id="loginError" class="error" role="alert"></p><a href="/">กลับหน้า Studio</a>
+  </form>
+</section>
+<div id="dashboard" class="shell" hidden>
+  <button id="adminNavScrim" class="nav-scrim" type="button" aria-label="ปิดเมนู"></button>
+  <aside id="adminNav">
+    <a class="brand" href="/admin"><span class="brand-icon">S</span><span>Studio <small>CONTROL CENTER</small></span></a>
+    <p class="nav-label">พื้นที่สร้างงาน</p>
+    <a class="nav-link studio-link" href="/admin/studio">▧ &nbsp; สร้างภาพ / วิดีโอ</a>
+    <p class="nav-label">ควบคุมระบบ</p>
+    <nav>
+      <button data-page="overview" class="nav-link active">◉ &nbsp; ภาพรวมเซิร์ฟเวอร์</button>
+      <button data-page="public" class="nav-link">◎ &nbsp; การเข้าถึงสาธารณะ</button>
+      <button data-page="providers" class="nav-link">▤ &nbsp; โมเดลและการเชื่อมต่อ</button>
+      <button data-page="invites" class="nav-link">⌘ &nbsp; รหัสเชิญและสิทธิ์</button>
+    </nav>
+    <div class="sidebar-bottom"><p class="nav-label">เครื่องมือเพิ่มเติม</p>
+      <a class="nav-link secondary-link" href="/admin/coding">⌨ &nbsp; แชตโค้ด / เครื่องมือเดิม</a>
+      <a class="nav-link secondary-link" href="/" target="_blank" rel="noopener">↗ &nbsp; ดูหน้าเว็บไซต์</a>
+      <button class="nav-link secondary-link" id="logout">ออกจากระบบ</button>
+      <small id="versionLabel" class="muted"></small>
+    </div>
+  </aside>
+  <main>
+    <header><button id="adminNavToggle" class="nav-toggle" type="button" aria-label="เปิดเมนูศูนย์ควบคุม" aria-controls="adminNav" aria-expanded="false">☰</button><div><p class="eyebrow">ADMIN WORKSPACE</p><h1 id="pageTitle">ภาพรวมเซิร์ฟเวอร์</h1></div>
+      <div class="actions"><span class="admin-badge" id="adminName">แอดมิน</span><button id="refresh">↻ รีเฟรช</button></div>
+    </header>
+    <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+    <section data-section="overview">
+      <div class="hero"><div><p class="eyebrow">CREATE FIRST. MANAGE WITH CLARITY.</p><h2>ภาพและวิดีโอคือพื้นที่หลักของคุณ</h2><p>จัดการผู้ใช้และการเชื่อมต่อแยกจากพื้นที่สร้างงาน สถานะด้านล่างอ่านจากเซิร์ฟเวอร์จริง</p></div><a class="primary button" href="/admin/studio">เปิด Studio →</a></div>
+      <div class="metrics">
+        <article class="card"><span class="muted">การเข้าถึงสาธารณะ</span><strong id="overviewEnabled">—</strong><small>อ่านจากค่าที่บันทึกจริง</small></article>
+        <article class="card"><span class="muted">โหมดที่ตั้งค่าพร้อม</span><strong id="overviewModes">—</strong><small>ไม่ใช่ผลทดสอบ GPU</small></article>
+        <article class="card"><span class="muted">เซิร์ฟเวอร์ทำงานมาแล้ว</span><strong id="uptime">—</strong><small>นับจากการเริ่ม process</small></article>
+        <article class="card"><span class="muted">ที่เก็บข้อมูล</span><strong id="storage">—</strong><small id="storageNote">—</small></article>
+      </div>
+      <div class="split"><article class="card"><h2>ตรวจความพร้อมของหน้าสาธารณะ</h2><div id="checklist" class="status-list"></div><button data-goto="public">ตั้งค่าโมเดลสาธารณะ →</button></article>
+      <article class="card"><h2>ขอบเขตการควบคุม</h2><p class="muted">หน้านี้เปลี่ยนการตั้งค่าเว็บที่บันทึกบนเซิร์ฟเวอร์ และเรียกตรวจรายการโมเดลผ่าน API ได้จริง</p><p class="muted">ไม่ได้มีสิทธิ์เปิด–ปิด Pod, รีสตาร์ต AWS หรือจัดการ GPU โดยอัตโนมัติ จึงไม่แสดงปุ่มควบคุมที่ยังไม่มี API รองรับ</p><p class="muted">ผู้ใช้ทั่วไปต้องได้รับสิทธิ์แต่ละโหมดและเครดิตผ่านรหัสเชิญก่อนใช้งาน</p></article></div>
+    </section>
+    <section data-section="public" hidden>
+      <article class="card activation"><div><h2>หน้าสาธารณะเปิด แต่ทุกโหมดต้องมีสิทธิ์</h2><p class="muted">ผู้ใช้ทั่วไปต้องมีรหัสเชิญที่ให้สิทธิ์ภาพ วิดีโอ หรือสลับหน้าเป็นรายโหมดก่อนส่งงาน ใช้ Provider และคีย์ฝั่งเซิร์ฟเวอร์ชุดเดียวกับแอดมิน</p></div>
+        <strong class="admin-badge">เปิดตลอด</strong>
+      </article>
+      <div class="split">
+        <article class="card"><h2>โมเดลสำหรับผู้ใช้ทั่วไป</h2><p class="muted">ใช้ Provider/คีย์ที่แอดมินตั้งไว้ เลือกโมเดลจริงสำหรับแต่ละโหมด; เว้นว่างไว้เฉพาะโหมดที่ยังไม่มีบริการ</p><div id="modeSettings"></div>
+          <button id="saveConfig" class="primary">บันทึกโมเดลและการตั้งค่า</button><p id="savedState" class="muted" role="status"></p>
+        </article>
+        <div><article class="card"><h2>เส้นทางสร้างภาพ</h2>
+          <p class="muted">ผู้ไม่มีสิทธิ์ NSFW ต้องผ่านตัวตรวจภาพ/วิดีโอทั้งก่อนเก็บไฟล์อ้างอิงและก่อนส่งผลลัพธ์ หากตัวตรวจไม่พร้อม ระบบจะปฏิเสธและไม่หักเครดิต</p>
+          <p class="muted">เลือก Provider ที่มี endpoint POST /v1/moderation และทดสอบให้ผ่านก่อนเปิดสิทธิ์ให้ผู้ใช้</p>
+          <label>Provider สำหรับทดสอบ (ไม่บังคับ)<select id="scannerProvider"></select></label>
+          <button id="verifyScanner">ทดสอบตัวตรวจ</button><p id="scannerResult" class="muted" role="status">ต้องพร้อมสำหรับผู้ใช้ที่ไม่มีสิทธิ์ NSFW</p></article>
+          <article class="card"><h2>ค่าพื้นฐาน</h2><dl><dt>สิทธิ์โหมด</dt><dd>ต้องกำหนดในรหัสเชิญ</dd><dt>เครดิตฟรี</dt><dd>ไม่มี (ได้จากรหัสเชิญเท่านั้น)</dd><dt>ภาพ / สลับหน้า</dt><dd>5 ต่อภาพ</dd><dt>วิดีโอ</dt><dd>5 ต่อ 5 วินาที</dd><dt>เก็บไฟล์สาธารณะ</dt><dd>15 นาที</dd></dl><p class="muted">การตั้งโมเดลอย่างเดียวไม่ทำให้ผู้ใช้ทั่วไปมีสิทธิ์</p></article>
+        </div>
+      </div>
+    </section>
+    <section data-section="providers" hidden>
+      <article class="card"><div class="card-heading"><div><h2>การเชื่อมต่อที่บันทึกไว้</h2><p class="muted">ดึงรายการโมเดลจริงผ่าน API เดิม โดยไม่แสดงคีย์</p></div><a class="button" href="/admin/coding">ตั้งค่าเชิงลึก</a></div><div id="providerList" class="provider-list"></div></article>
+    </section>
+    <section data-section="invites" hidden>
+      <div class="split"><article class="card"><h2>สร้างรหัสเชิญ</h2><form id="inviteForm">
+        <label>ชื่อรหัส<input id="inviteLabel" maxlength="80" placeholder="เช่น ผู้ทดสอบรอบแรก" required></label>
+        <div class="form-grid"><label>เครดิตต่อวัน<input id="inviteBonus" type="number" min="0" max="300" value="15"></label><label>อายุสิทธิ์ (ชั่วโมง)<input id="inviteDuration" type="number" min="1" max="8760" value="24"></label><label>รับรหัสได้ภายใน (ชั่วโมง)<input id="inviteRedeemHours" type="number" min="1" max="8760" value="168"></label><label>จำนวนครั้งที่ใช้รหัสได้<input id="inviteMaxUses" type="number" min="1" placeholder="ไม่จำกัด"></label></div>
+        <p class="muted">สิทธิ์ทุกข้อเริ่มปิด ต้องเลือกเฉพาะสิ่งที่อนุญาต สิทธิ์ NSFW ใช้ได้เฉพาะภาพ/วิดีโอ ไม่รวมสลับหน้า</p>
+        <label class="check"><input id="inviteImage" type="checkbox">อนุญาตสร้างภาพ</label>
+        <label class="check"><input id="inviteVideo" type="checkbox">อนุญาตสร้างวิดีโอ</label>
+        <label class="check"><input id="inviteSwap" type="checkbox">อนุญาตสลับหน้า</label>
+        <label class="check"><input id="inviteNsfw" type="checkbox">อนุญาตเนื้อหา NSFW ในภาพ/วิดีโอ</label>
+        <button class="primary" id="inviteCreate">สร้างรหัส</button></form>
+        <div id="createdCode" class="created-code" hidden><p>รหัสนี้แสดงครั้งเดียว คัดลอกเก็บไว้</p><code id="codeText"></code><button id="copyCode">คัดลอกรหัส</button></div>
+      </article><article class="card"><h2>รหัสและสิทธิ์ที่ออกแล้ว</h2><p class="muted">ปิดหรือลบรหัสจะเพิกถอนสิทธิ์ที่เคยให้ด้วย</p><div id="inviteList" class="invite-list"></div></article></div>
+    </section>
+  </main>
+</div>
+<script src="/ui-kit.js"></script>
+<script type="module" src="/admin.js"></script>
+</body></html>

@@ -1,0 +1,26 @@
+{
+  "_comment": "ตัวอย่างแบบ fail-closed: ไม่มี image checkpoint ที่เปิดใช้งานเป็นค่าเริ่มต้น ให้เพิ่มเฉพาะ checkpoint ที่ผ่านการตรวจความปลอดภัยและสิทธิ์การใช้งานแยกต่างหาก ตรวจชื่อไฟล์กับ ComfyUI /object_info/CheckpointLoaderSimple ก่อนใช้งาน ห้ามใส่ path; id คือชื่อโมเดลที่ API เห็น",
+  "default_model": null,
+  "default_video_model": null,
+  "models": [
+    {
+      "id": "sdxl-placeholder-disabled",
+      "display_name": "SDXL checkpoint (not configured)",
+      "family": "sdxl",
+      "checkpoint": "REPLACE_WITH_REVIEWED_CHECKPOINT_FILENAME.safetensors",
+      "defaults": {
+        "steps": 30,
+        "cfg_scale": 6.0,
+        "sampler": "dpmpp_2m",
+        "scheduler": "karras"
+      },
+      "clip_skip": 1,
+      "prompt_prefix": "",
+      "prompt_suffix": "",
+      "negative_prefix": "",
+      "negative_suffix": "",
+      "enabled": false
+    }
+  ],
+  "video_models": []
+}

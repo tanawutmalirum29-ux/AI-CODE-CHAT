@@ -1,7 +1,17 @@
 node_modules/
 .amplify-hosting/
+coverage/
 .env
 .env.*
 !.env.example
-*.log
-.DS_Store
+/data/
+
+__pycache__/
+*.pyc
+# RunPod runtime-only files (keep secrets, pids and logs out of Git)
+/runpod/.env
+/runpod/logs/
+/runpod/pids/
+
+# Per-Pod image model selections and runtime config (may contain local paths)
+runpod/bridge/config/models.json
