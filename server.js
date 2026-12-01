@@ -2474,6 +2474,11 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
       break;
     }
 
+    // Validate the whole batch against the catalog advertised for this run before dispatch.
+    if (r.toolCalls.some(call => !tools?.some(tool => tool.name === call.name))) {
+      throw new Error('Provider requested a tool that is unavailable in this run');
+    }
+
     conv.push({ role: 'assistant', text: r.text, reasoningContent: r.reasoningContent || '', toolCalls: r.toolCalls });
     const results = [];
     for (const tc of r.toolCalls) {

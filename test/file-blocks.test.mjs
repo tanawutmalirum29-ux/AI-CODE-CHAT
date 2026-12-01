@@ -13,7 +13,7 @@ process.env.SESSION_SECRET ||= 'test-secret-test-secret-test-secret-123';
 process.env.DATA_KEY ||= 'test-data-key-test-data-key-test-data-key-123';
 
 const fb = await import('../file-blocks.mjs');
-const { parseFileBlocks, blocksToWriteFiles, hasFileBlocks, chooseAgentStyle, getToolProfile, setToolProfile, clearToolProfiles, isSafeRelPath } = fb;
+const { parseFileBlocks, blocksToWriteFiles, hasFileBlocks, chooseAgentStyle, isSafeRelPath } = fb;
 
 test('parseFileBlocks: FILE / EDIT / DELETE และตัด code fence รอบเนื้อหา', () => {
   const text = [
@@ -75,23 +75,25 @@ test('chooseAgentStyle: auto ใช้ tools เว้นแต่โปรไ�
 });
 
 // ---------- e2e: runAgent + provider จำลอง (OpenAI SSE) ----------
-let runAgent = null;
-try { ({ runAgent } = await import('../server.js')); }
-catch (e) { if (e?.code !== 'ERR_MODULE_NOT_FOUND') throw e; /* ยังไม่ได้ npm install: ข้าม e2e */ }
-const e2e = { skip: runAgent ? false : 'ต้อง npm install (express/pg) ก่อนจึงรัน e2e ได้' };
+const { runAgent } = await import('../server.js');
 const { workspace } = await import('../local-workspace.js');
 
-// provider จำลองตัวเดียวตลอดไฟล์ (base URL คงที่ เพราะโปรไฟล์โมเดลผูกกับ base+model)
+// Each run supplies the SSE replies the mock provider should send.
 const state = { replies: [], seen: [] };
 const fakeSrv = http.createServer((req, res) => {
   let body = '';
   req.on('data', d => body += d);
   req.on('end', () => {
     state.seen.push(JSON.parse(body));
-    const text = state.replies[Math.min(state.seen.length - 1, state.replies.length - 1)];
+    const reply = state.replies[state.seen.length - 1];
+    if (reply === undefined) {
+      res.writeHead(400).end('unexpected extra provider request');
+      return;
+    }
+    const delta = typeof reply === 'string' ? { content: reply } : { tool_calls: [reply] };
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
 });
@@ -99,89 +101,95 @@ await new Promise(resolve => fakeSrv.listen(0, '127.0.0.1', resolve));
 const FAKE_BASE = `http://127.0.0.1:${fakeSrv.address().port}`;
 test.after(() => fakeSrv.close());
 
-async function run({ login, model, replies, userText = 'แก้บั๊กให้หน่อย', seed = {} }) {
+async function run({ login, model, replies, userText = 'แก้บั๊กให้หน่อย', seed = {}, mode = 'local' }) {
   const entries = Object.entries(seed).map(([p, content]) => ({ path: p, content }));
   if (entries.length) workspace.write(login, entries);
   state.replies = replies; state.seen = [];
   const events = [];
   const p = { type: 'openai', base: FAKE_BASE, model, key: 'k', maxTokens: 4000 };
   await runAgent({
-    p, system: 'sys', messages: [{ role: 'user', text: userText }], mode: 'local',
+    p, system: 'sys', messages: [{ role: 'user', text: userText }], mode,
     ctx: { login, workspaceLogin: login, projectId: null, preloadComplete: true, initialManifest: workspace.manifest(login) },
     signal: new AbortController().signal, send: o => events.push(o), creditRate: null
   });
   const done = events.find(e => e.done);
   const text = events.map(e => e.t || '').join('');
-  return { seen: state.seen, events, done, text, p };
+  return { seen: state.seen, done, text };
 }
 const readWs = (login, p) => String(workspace.read(login, p)).replace(/^\[[^\n]*\]\n?/, '');
 
-test('e2e blocks: โมเดลส่งบล็อก → เขียนไฟล์ครบด้วย Model API Request เดียว ไม่มี tool call', e2e, async () => {
-  clearToolProfiles();
-  process.env.AGENT_STYLE = 'blocks';
-  try {
-    const login = 'guest_blocks-1';
-    const reply = 'แผน\n<<<FILE: src/a.js>>>\nexport const a = 1;\n<<<END>>>\n<<<EDIT: src/b.js>>>\n<<<<<<< SEARCH\nconst v = 1;\n=======\nconst v = 2;\n>>>>>>> REPLACE\n<<<END>>>';
-    const r = await run({ login, model: 'm-blocks', replies: [reply], seed: { 'src/b.js': 'const v = 1;\nexport default v;\n' } });
-    assert.equal(r.done.requests.attempted, 1);
-    assert.equal(r.done.wrote, true);
-    assert.equal(r.seen.length, 1);
-    assert.equal(r.seen[0].tools, undefined, 'โหมดบล็อกต้องไม่ส่ง tools');
-    assert.match(readWs(login, 'src/a.js'), /export const a = 1;/);
-    assert.match(readWs(login, 'src/b.js'), /const v = 2;/);
-    assert.match(r.text, /แอปเขียนไฟล์จากบล็อกแล้ว/);
-  } finally { delete process.env.AGENT_STYLE; }
-});
+function writeCall(files) {
+  return {
+    id: 'write', index: 0, type: 'function',
+    function: { name: 'local_write_files', arguments: JSON.stringify({ files, done: true }) }
+  };
+}
 
-test('e2e blocks: syntax ผิดในไฟล์ → ขอแก้เฉพาะจุด 1 รอบ แล้วจบ (รวม 2 request)', e2e, async () => {
-  clearToolProfiles();
-  process.env.AGENT_STYLE = 'blocks';
-  try {
-    const login = 'guest_blocks-2';
-    const bad = '<<<FILE: src/x.js>>>\nexport const x = ;\n<<<END>>>';
-    const good = '<<<FILE: src/x.js>>>\nexport const x = 1;\n<<<END>>>';
-    const r = await run({ login, model: 'm-blocks2', replies: [bad, good] });
-    assert.equal(r.done.requests.attempted, 2);
-    assert.match(readWs(login, 'src/x.js'), /export const x = 1;/);
-    const repairMsg = r.seen[1].messages.at(-1).content;
-    assert.match(String(repairMsg), /ผลตรวจอัตโนมัติจากแอป/);
-  } finally { delete process.env.AGENT_STYLE; }
-});
-
-test('e2e auto: โมเดลไม่เรียก tool → สลับโหมดบล็อกและทำต่อใน Run เดิม (2 request) ไม่ต้องสั่งซ้ำ', e2e, async () => {
-  clearToolProfiles();
-  const login = 'guest-auto-1';
-  const lazy = 'แผนการดำเนินงาน: 1... เริ่มดำเนินการแก้ไขไฟล์ทั้งหมดครับ';
-  const blocks = '<<<FILE: out.txt>>>\nhello\n<<<END>>>';
-  const r1 = await run({ login, model: 'm-lazy', replies: [lazy, blocks] });
-  assert.equal(r1.done.requests.attempted, 2, 'รอบแรกไม่เรียก tool + รอบสลับโหมดบล็อก');
-  assert.ok(Array.isArray(r1.seen[0].tools), 'request แรกยังส่ง tools ตามปกติ');
-  assert.equal(r1.seen[1].tools, undefined, 'request ที่สองต้องไม่ส่ง tools');
-  assert.equal(getToolProfile(r1.p), 'blocks', 'ต้องจำว่าโมเดลนี้ไม่เรียก tool');
-  assert.equal(r1.done.wrote, true);
-  assert.match(readWs(login, 'out.txt'), /hello/);
-  assert.match(r1.text, /สลับเป็นโหมดบล็อกไฟล์/);
-
-  // รอบถัดไปของโมเดลเดิมใช้โหมดบล็อกตั้งแต่ request แรก
-  const r2 = await run({ login, model: 'm-lazy', replies: ['<<<FILE: out2.txt>>>\nhi\n<<<END>>>'] });
-  assert.equal(r2.seen[0].tools, undefined);
-  assert.equal(r2.done.requests.attempted, 1);
-});
-
-test('e2e auto: สลับโหมดบล็อกแล้วโมเดลยังไม่ส่งบล็อก → หยุดพร้อมคำเตือน ไม่วนส่ง request ซ้ำ', e2e, async () => {
-  clearToolProfiles();
-  const lazy = 'แผนการดำเนินงาน: 1... เริ่มดำเนินการแก้ไขไฟล์ทั้งหมดครับ';
-  const r = await run({ login: 'guest-auto-3', model: 'm-lazy2', replies: [lazy, lazy] });
-  assert.equal(r.done.requests.attempted, 2);
-  assert.match(r.text, /ไม่ได้ส่งบล็อกไฟล์/);
-});
-
-test('e2e auto: โมเดลที่ตอบเป็นบล็อกเองทั้งที่ได้ tools → ยอมรับและเขียนไฟล์ ไม่เสีย request เพิ่ม', e2e, async () => {
-  clearToolProfiles();
-  const login = 'guest-auto-2';
-  const r = await run({ login, model: 'm-fallback', replies: ['<<<FILE: z.txt>>>\nzed\n<<<END>>>'] });
+test('a write tool call creates and edits files in one provider request', async () => {
+  const login = 'guest-tools-write';
+  const r = await run({
+    login, model: 'writer', seed: { 'b.txt': 'before' },
+    replies: [writeCall([
+      { path: 'a.txt', content: 'created' },
+      { path: 'b.txt', edits: [{ old_str: 'before', new_str: 'after' }] }
+    ])]
+  });
+  assert.ok(r.seen[0].tools.some(tool => tool.function.name === 'local_write_files'));
   assert.equal(r.done.requests.attempted, 1);
-  assert.match(readWs(login, 'z.txt'), /zed/);
+  assert.equal(r.done.autoFinished, true);
+  assert.equal(r.done.wrote, true);
+  assert.match(readWs(login, 'a.txt'), /created/);
+  assert.match(readWs(login, 'b.txt'), /after/);
+});
+
+test('a syntax error is returned to the model and its corrected tool call succeeds', async () => {
+  const login = 'guest-tools-repair';
+  const path = 'x.js';
+  const r = await run({ login, model: 'writer', replies: [
+    writeCall([{ path, content: 'export const x = ;' }]),
+    writeCall([{ path, content: 'export const x = 1;' }])
+  ] });
+  assert.equal(r.done.requests.attempted, 2);
+  const feedback = r.seen[1].messages.at(-1);
+  assert.equal(feedback.role, 'tool');
+  assert.match(feedback.content, /✗ x\.js/);
+  assert.equal(r.done.autoFinished, true);
+  assert.match(readWs(login, path), /export const x = 1;/);
+});
+
+test('a text answer completes without another request or a workspace change', async () => {
+  const r = await run({ login: 'guest-text', model: 'writer', replies: ['Here is the plan.'] });
+  assert.equal(r.done.requests.attempted, 1);
+  assert.equal(r.done.wrote, false);
+  assert.equal(r.done.projectChanges.total, 0);
+  assert.match(r.text, /Here is the plan/);
+});
+
+test('legacy file blocks in chat text stay literal even with AGENT_STYLE=blocks', async (t) => {
+  const previous = process.env.AGENT_STYLE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENT_STYLE;
+    else process.env.AGENT_STYLE = previous;
+  });
+  process.env.AGENT_STYLE = 'blocks';
+  const login = 'guest-literal-block';
+  const reply = '<<<FILE: note.txt>>>\nreplacement\n<<<END>>>';
+  const r = await run({ login, model: 'writer', replies: [reply], seed: { 'note.txt': 'original' } });
+  assert.ok(r.seen[0].tools.some(tool => tool.function.name === 'local_write_files'));
+  assert.equal(r.text, reply);
+  assert.equal(r.done.requests.attempted, 1);
+  assert.equal(r.done.wrote, false);
+  assert.match(readWs(login, 'note.txt'), /original/);
+});
+
+test('chat-only mode omits tools and rejects unexpected provider tool calls', async () => {
+  const args = { login: 'guest-chat', model: 'writer', mode: 'off' };
+  const chat = await run({ ...args, replies: ['Hello'] });
+  assert.equal(chat.seen[0].tools, undefined);
+  assert.equal(chat.done.wrote, false);
+  const treeCall = { id: 'tree', index: 0, type: 'function', function: { name: 'local_tree', arguments: '{}' } };
+  await assert.rejects(run({ ...args, replies: [treeCall] }), /tool that is unavailable/);
+  assert.equal(state.seen.length, 1);
 });
 
 test('workspace.check: จับ syntax error ของไฟล์ ESM (.js ที่ใช้ export) แม้ package.json ไม่ตั้ง type=module', () => {
