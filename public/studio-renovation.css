@@ -283,3 +283,6 @@
 /* Vault controls remain inside settings, not in the image canvas. */
 .vault-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;color:#bcd1ec}.vault-tools[hidden]{display:none!important}
 .vault-dialog{position:fixed;inset:0;margin:auto;z-index:1000;width:min(92vw,560px);max-height:80dvh;overflow:auto;box-sizing:border-box;padding:16px;border:1px solid #405571;border-radius:16px;background:#101b2b;color:#edf3ff}.vault-dialog::backdrop{background:#000a}.vault-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.vault-dialog p{font-size:13px;overflow-wrap:anywhere}.vault-list{display:flex;flex-direction:column;gap:6px}.vault-item{background:#1d2a3d;color:#edf3ff;border:1px solid #405571;text-align:left;min-height:44px;overflow-wrap:anywhere}.vault-dialog button{max-width:100%;white-space:normal}.vault-dialog [hidden]{display:none!important}
+
+.vault-item{display:flex;align-items:center;gap:12px;overflow-wrap:anywhere}
+.vault-item img{flex:none;object-fit:contain;border-radius:6px}

@@ -12,13 +12,29 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          path: studio
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: tanawutmalirum29-ux/image-save
+          # Reviewed Worker revision for reproducible integration tests.
+          ref: 2b76f718e6fd9d275434c333d1baf194996f18ef
+          path: image-save
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: studio/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm test
+        env:
+          IMAGE_VAULT_WORKER_FILE: ${{ github.workspace }}/image-save/src/index.js
       - run: npm run build
