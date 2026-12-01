@@ -1,0 +1,120 @@
+# Image/Video Bridge (FastAPI → ComfyUI)
+
+แปลง OpenAI-compatible Images และ Videos API ที่ Studio เรียก ให้เป็นงานของ ComfyUI บน Pod เดียวกัน ใช้ GPU slot เดียวและ unload โมเดลเดิมอัตโนมัติเมื่อเปลี่ยนโหมด
+**สถานะ:** ทดสอบกับ ComfyUI จำลอง (Mock) เท่านั้น — ยังไม่เคยรันกับ ComfyUI/GPU จริง, RunPod Proxy หรือ AWS deployment. Wan weights ต้องติดตั้งแยกจาก ZIP
+
+## รัน
+```bash
+cd runpod/bridge
+pip install -r requirements.txt
+cp config/models.example.json config/models.json   # แล้วแก้ "checkpoint" ให้ตรงชื่อไฟล์จริง
+export IMAGE_API_KEY="<สุ่มยาว ≥16 ตัวอักษร>"      # ห้ามใส่ลงไฟล์/โค้ด
+python main.py                                      # ฟัง 0.0.0.0:8001 (ปรับด้วย HOST/PORT)
+```
+ตัวตรวจสื่อใช้ Python 3.11 ขึ้นไป (`opennsfw-onnx`, `imageio-ffmpeg`); ตรวจเวอร์ชันด้วย `python --version` ก่อนติดตั้ง
+ComfyUI ต้องฟังที่ `127.0.0.1:8188` เท่านั้น (Bridge ปฏิเสธ `COMFYUI_URL` ที่ไม่ใช่ loopback)
+
+### อัปเดต Bridge บน Network Volume เดิม
+
+หลังนำโฟลเดอร์ `runpod/` รุ่นใหม่ไปไว้ในตำแหน่งเดิมใต้ `/workspace` แล้ว ให้รันจากโฟลเดอร์โปรเจกต์:
+
+```bash
+bash runpod/update-bridge.sh
+```
+
+สคริปต์นี้ติดตั้ง dependency ของ Bridge และหยุด/เริ่มเฉพาะ Bridge; ComfyUI กับไฟล์โมเดลไม่ถูกลบหรือรีสตาร์ต. `start.sh` ใช้ Bridge เดียวสำหรับภาพ/วิดีโอ ไม่มีการสลับ service เอง
+
+## Endpoint
+| Method | Path | Auth | หมายเหตุ |
+|---|---|---|---|
+| GET | `/health` | ไม่ต้อง | `{"status":"ok","comfyui":true/false}` ใช้เป็น health check |
+| GET | `/v1/models` | Bearer | เฉพาะโมเดลใน config ที่ไฟล์มีจริงใน ComfyUI และตระกูลที่รองรับ |
+| POST | `/v1/images/generations` | Bearer | JSON: `model, prompt, n, size, negative_prompt?, steps?, cfg_scale?, seed?` |
+| POST | `/v1/images/edits` | Bearer | multipart: `image` หรือ `image[]` (ใช้ภาพแรก), `mask?`, `prompt, model, n, size, strength?` + ฟิลด์เดียวกับข้างบน |
+| POST | `/v1/videos` | Bearer | multipart: `model, prompt, seconds?, size?, seed?, negative_prompt?, input_reference?`; คืน job ID ทันที |
+| GET | `/v1/videos/{id}` | Bearer | สถานะ `queued`, `processing`, `completed` หรือ `failed` |
+| GET | `/v1/videos/{id}/content` | Bearer | ดาวน์โหลดผล MP4/WebM ที่เสร็จแล้ว; job/output หมดอายุใน 15 นาที |
+| POST | `/v1/moderation` | Bearer | ภาพ: `{"media_type":"image/png","image":"<base64>"}`; วิดีโอ: `{"media_type":"video/mp4","video":"<base64>"}`. คืนผลตรวจเท่านั้นและไม่เก็บไฟล์ |
+
+ภาพตอบ `{"created":…, "data":[{"b64_json":"<PNG>"}]}`; วิดีโอตอบ `{"id":"…","status":"queued"}` ให้ client poll จนเสร็จ. ข้อผิดพลาดตอบ `{"error":{"message","type","code"}}`
+
+รหัสที่พบบ่อย: 401 `invalid_api_key` · 400 `model_not_found` / `model_family_not_supported` / `invalid_parameter` / `invalid_image` / `empty_mask` · 413 `file_too_large` / `request_too_large` · 429 `queue_full` (มี `Retry-After`) · 503 `model_unavailable` · 502 `comfyui_*` · 504 `timeout`
+(โมเดลไม่รู้จักตอบ **400 ไม่ใช่ 404** เพราะ Studio จะ fallback ไป chat/completions เมื่อเจอ 404/405)
+
+ตัวตรวจสื่อสาธารณะใช้ `opennsfw-onnx` (โค้ด Apache-2.0; น้ำหนัก Yahoo Open-NSFW ใช้สัญญาอนุญาตแบบ BSD) และเริ่มโหลดครั้งแรกเมื่อมีคำขอตรวจภาพ วิดีโอใช้ `imageio-ffmpeg` สุ่มตรวจประมาณ 1 เฟรมต่อวินาที ไม่เกิน 60 วินาที; ภาพจำกัด 20 MiB และวิดีโอ 40 MiB. หากถอดรหัสหรือตรวจไม่สำเร็จ ระบบจะปิดกั้นผลลัพธ์และไม่คิดเครดิต. ค่า `PUBLIC_NSFW_THRESHOLD` เริ่มที่ `0.30` (ยิ่งต่ำยิ่งกรองเข้มและอาจบล็อกภาพปลอดภัยมากขึ้น) ตัวจำแนกนี้เป็นเพียงตัวกรองเบื้องต้น ไม่รับประกันว่าจะตรวจภาพวาด/อนิเมะ ภาพที่ดัดแปลง หรือเนื้อหาทุกแบบได้ และไม่ใช้แทนกฎบล็อกคำขออันตรายในแอป
+
+## ชนิดงาน (เลือกอัตโนมัติ)
+- ไม่มี `image` → txt2img · มี `image` → img2img (`strength` = denoise 0.05–1, ค่าเริ่มต้น 0.7) · มี `image`+`mask` → inpaint (ค่าเริ่มต้น 0.7)
+- `/videos` → job async ของ Wan 2.2 TI2V-5B สูงสุด 5 วินาที; รับ text-to-video หรือภาพอ้างอิง 1 ภาพและคืนไฟล์ MP4/WebM ผ่าน polling
+- งานภาพและวิดีโอเข้าคิว GPU slot เดียว; เมื่อ model ID เปลี่ยน Bridge เรียก ComfyUI `/free` ก่อนส่ง workflow ใหม่. Pod และ ComfyUI process ไม่ถูกหยุด/เปิดใหม่
+- ภาพตั้งต้นถูก re-encode เป็น PNG RGB (ตัด metadata, พื้นโปร่งใส→ขาว) และจัดวางแบบ contain เติมขอบให้ตรง `size` โดยไม่ครอปกึ่งกลาง; ไม่ระบุ `size` ตอนแก้ภาพ = คำนวณจากสัดส่วนภาพเดิม ≈1MP
+- ในโหมด inpaint Bridge ส่งภาพเต็มเป็นบริบท แล้วคอมโพสิตผล ComfyUI กลับลงบนภาพตั้งต้นเฉพาะ mask; พิกเซลนอก mask ใช้ภาพเดิม (ยกเว้นขอบ feather จาก `IMAGE_MASK_BLUR`)
+- **มาสก์:** ถ้ามีพิกเซลโปร่งใส (มาตรฐาน OpenAI) → โปร่งใส = ส่วนที่แก้; ถ้าทึบทั้งภาพ → ขาว = ส่วนที่แก้, ดำ = คงเดิม; มาสก์ว่าง → 400; mask ใช้ transform contain/pad เดียวกับภาพ และ feather ขอบ (`IMAGE_MASK_BLUR`) ก่อน composite
+- `n>1` สร้างทีละภาพต่อเนื่อง (seed, seed+1, …) ภายในคิวเดียวกัน
+- โมเดลตระกูล `flux` → 400 (ยังไม่รองรับ) · Qwen ตรวจ ComfyUI node/input schema ก่อนสร้าง workflow; ถ้า node ขาดจะตอบ 503 โดยไม่สลับไปโมเดลอื่น · `upscale`/`face_detail`/`hires` ที่เป็นจริง → 400 `not_implemented`
+
+## ขีดจำกัดและ ENV
+| ENV | ค่าเริ่มต้น | ความหมาย |
+|---|---|---|
+| `IMAGE_API_KEY` | (บังคับ ≥16 ตัว) | Bearer ที่ Studio ใช้ — ไม่ตั้ง = ไม่ยอมเริ่ม |
+| `COMFYUI_URL` | `http://127.0.0.1:8188` | ต้องเป็น loopback |
+| `IMAGE_MODELS_CONFIG` | `config/models.json` | ไฟล์ config โมเดล |
+| `HOST` / `PORT` | `0.0.0.0` / `8001` | ที่ฟังของ Bridge |
+| `IMAGE_MAX_UPLOAD_BYTES` | 12582912 | ต่อไฟล์ (ตรง STUDIO_LIMITS) |
+| `IMAGE_MAX_IMAGES` | 4 | ภาพต่อคำขอ / จำนวนไฟล์ที่แนบได้ (สูงสุด 4) |
+| `IMAGE_MAX_SIDE` / `IMAGE_MAX_PIXELS` | 1536 / 1572864 | ด้านยาวสูงสุด / พิกเซลรวม (ขนาดต้องหารด้วย 8) |
+| `IMAGE_MAX_STEPS` | 80 | ตรงกับ Studio |
+| `IMAGE_CONCURRENCY` | 1 | งาน GPU พร้อมกัน (ต้องเป็น 1 เพื่อแชร์ image/video model อย่างปลอดภัย) |
+| `IMAGE_QUEUE_MAX` | 4 | จำนวนที่รอคิวได้ (เกิน → 429) |
+| `IMAGE_REQUEST_TIMEOUT` | 280 | วินาทีทั้งคำขอรวมรอคิว (< 300 ของ Studio) |
+| `IMAGE_COMFY_TIMEOUT` | 240 | วินาทีรอ ComfyUI ต่อภาพ; video jobs เป็น async และรอได้ถึง 30 นาที |
+| `IMAGE_MASK_BLUR` | 4 | รัศมีเบลอขอบมาสก์ (พิกเซล) |
+
+## config/models.json
+```json
+{ "default_model": "<id>", "models": [ {
+  "id": "ชื่อที่ Studio เห็น", "display_name": "…", "family": "sdxl | pony | qwen | flux",
+  "checkpoint": "ชื่อไฟล์ตามที่ ComfyUI รายงาน (ห้ามมี .. หรือ path เต็ม)",
+  "defaults": { "steps": 30, "cfg_scale": 6.0, "sampler": "dpmpp_2m", "scheduler": "karras" },
+  "clip_skip": 1, "prompt_prefix": "", "prompt_suffix": "", "negative_prefix": "", "negative_suffix": "", "enabled": true } ] }
+```
+ผู้ใช้ส่งได้แค่ `id`; ชื่อไฟล์ต้องมีอยู่จริงใน `GET /object_info/CheckpointLoaderSimple` ด้วย (ไม่มี = ไม่แสดง/503)
+
+Wan 2.2 อยู่ใน `video_models` แยกจาก image checkpoints:
+```json
+{
+  "default_video_model": "wan-2.2-ti2v-5b",
+  "video_models": [{
+    "id": "wan-2.2-ti2v-5b",
+    "diffusion_model": "wan2.2_ti2v_5B_fp16.safetensors",
+    "text_encoder": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "vae": "wan2.2_vae.safetensors",
+    "fps": 24, "max_seconds": 5, "enabled": true
+  }]
+}
+```
+โมเดลจะแสดงต่อ Studio เมื่อ ComfyUI เห็นไฟล์ทั้งสามและ nodes ที่ต้องใช้. ดาวน์โหลด weights ลง Network Volume ด้วย `bash runpod/install-wan-video-model.sh` (ใช้พื้นที่ว่างอย่างน้อย 18 GiB); `start.sh` ไม่ดาวน์โหลด weights เอง.
+โปรไฟล์ `qwen-rapid-aio-nsfw-v23` (`config/models.qwen-rapid-aio-nsfw-v23.json`) ใช้ไฟล์ `v23/Qwen-Rapid-AIO-NSFW-v23.safetensors`, family `qwen`, ค่าเริ่มต้น 4 steps / CFG 1 / `euler_ancestral` + `beta` ตามคำแนะนำ model card รุ่น v23. ต้องติดตั้ง checkpoint ไว้ใน ComfyUI และมี `TextEncodeQwenImageEditPlus`; Bridge ตรวจ schema จริงก่อนใช้ และไม่ดาวน์โหลดหรือติดตั้งโมเดล/Custom Node ให้
+
+RunPod config มี Qwen v23 สำหรับภาพและ Wan 2.2 TI2V-5B สำหรับวิดีโอ; `image_quickstart.sh` ยังคงตรวจ Qwen checkpoint และตั้งค่าเดิม ส่วน script วิดีโอแยกดาวน์โหลด weights จาก Comfy-Org. `/v1/models` แสดงโมเดลตามไฟล์ที่ ComfyUI ตรวจพบจริง.
+
+## Image framing และ Inpaint mask
+
+Bridge ใช้ `ImageOps.contain` กับภาพต้นฉบับและ Mask ในขนาด/ตำแหน่งเดียวกัน แล้วเติมขอบแทนการตัดกลางภาพอัตโนมัติ เมื่อสร้างผลลัพธ์เสร็จจะย้อนตัด padding ด้วย geometry เดิม, resize กลับสู่ขนาดภาพต้นฉบับ และ composite เฉพาะพื้นที่ Mask; พิกเซลนอก Mask ใช้จากภาพต้นฉบับ (ขอบ feather เป็นข้อยกเว้นโดยตั้งใจ) Mask สีขาวหรือโปร่งใสหมายถึงแก้ไข ส่วนสีดำหรือทึบหมายถึงคงเดิม หากอัตราส่วน Mask ต่างจากภาพเกิน 1% จะตอบ `mask_aspect_mismatch` แทนการยืดจนตำแหน่งคลาด. SDXL ใช้ latent inpaint ตาม workflow เดิม; Qwen รับภาพเต็มเป็น reference ผ่าน text encoder แล้ว Bridge คอมโพสิตผลกลับเฉพาะ mask, โดยไม่ส่ง denoise ของ SDXL เข้า Qwen.
+
+การปรับ crop/pad ที่ผู้ใช้เลือกทำในหน้า Studio ก่อนส่งเข้า Bridge โดยภาพและ Mask ใช้พิกัด transform เดียวกัน; ภาพ frame ที่สร้างขึ้นส่งเป็น PNG แบบ lossless เพื่อไม่ให้การ re-encode ทำให้พิกเซลนอก Mask เปลี่ยน
+
+## Workflow (workflows/*.json — node id ตายตัว)
+SDXL/Pony คง workflow เดิม: `CheckpointLoaderSimple` · `CLIPSetLastLayer` · `CLIPTextEncode` · `KSampler` · `VAEEncode`/`LoadImageMask`/`SetLatentNoiseMask` สำหรับ inpaint. Qwen ใช้ `CheckpointLoaderSimple` · `EmptySD3LatentImage` · `TextEncodeQwenImageEditPlus` · `ConditioningZeroOut` · `KSampler` · `VAEDecode` · `PreviewImage`; ภาพอ้างอิงเข้า image input ของ Qwen node และไม่ใช้ SDXL inpaint nodes.
+
+## ยังไม่ได้ทำ (แผน)
+- **Upscale / Face detail:** ยังไม่มี — ต้องเลือก node ที่ตรวจแล้ว (เช่น ImageUpscaleWithModel + ไฟล์โมเดล upscale, FaceDetailer ของ custom node) แล้วเพิ่ม workflow ชนิดใหม่ + ฟิลด์ใน Studio; ตอนนี้ Bridge ปฏิเสธฟิลด์เหล่านี้แทนการแกล้งทำ
+- FLUX, LoRA, ControlNet, refiner, streaming video output
+- ไฟล์ `input/bridge_init_<slot>.png` / `bridge_mask_<slot>.png` ใน ComfyUI ถูกเขียนทับต่อ slot (ไม่สะสม) แต่ยังค้างอยู่หลังงานเสร็จ
+
+## ทดสอบ
+```bash
+cd runpod/bridge
+python -m unittest discover -s test -p "test_*.py"      # ไม่ต้องมี pytest/fastapi (test_api.py จะถูกข้าม)
+pip install -r requirements-dev.txt && pytest .          # รวมทดสอบ HTTP ด้วย TestClient
+```

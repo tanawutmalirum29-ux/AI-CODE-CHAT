@@ -1,0 +1,378 @@
+"""Image API Bridge — ให้ Studio ของ AI-CODE-CHAT คุยกับ ComfyUI ผ่านรูปแบบ OpenAI Images API
+
+  GET  /health                (ไม่ต้องใช้ Key)
+  GET  /v1/models
+  POST /v1/images/generations (JSON)
+  POST /v1/images/edits       (multipart: image / image[], mask?, prompt, ...)
+
+รัน:  python main.py   (อ่านค่าจาก ENV — ดู settings.py)
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import logging
+import math
+import os
+import tempfile
+import time
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from PIL import Image
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import Request as StarletteRequest
+
+from auth import verify_bearer
+from comfy_client import ComfyClient
+from errors import BridgeError
+from models_config import load_models
+from params import parse_request
+from service import ImageService
+from settings import Settings
+from diagnostics import DiagnosticsState, collect_bridge_diagnostics
+from video_models import load_video_models
+from video_service import VideoService
+
+log = logging.getLogger("bridge")
+JSON_BODY_LIMIT = 256 * 1024
+MAX_MODERATION_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_MODERATION_VIDEO_BYTES = 40 * 1024 * 1024
+MODERATION_BODY_LIMIT = 56 * 1024 * 1024
+MAX_MODERATION_VIDEO_SECONDS = 60
+
+
+def _score_video(video_bytes: bytes, detector: Any, threshold: float) -> tuple[float, int, float]:
+    import imageio_ffmpeg
+
+    temp_path = ""
+    reader = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="bridge-moderation-", suffix=".video", delete=False) as temp:
+            temp.write(video_bytes)
+            temp_path = temp.name
+        reader = imageio_ffmpeg.read_frames(temp_path, pix_fmt="rgb24")
+        metadata = next(reader)
+        width, height = metadata.get("size", (0, 0))
+        fps = float(metadata.get("fps") or 0)
+        duration = float(metadata.get("duration") or 0)
+        if not width or not height or width * height > 50_000_000 or fps <= 0:
+            raise BridgeError(400, "invalid_moderation_video", "วิดีโอสำหรับตรวจความปลอดภัยไม่ถูกต้อง")
+        if duration <= 0 or duration > MAX_MODERATION_VIDEO_SECONDS:
+            raise BridgeError(413, "moderation_video_too_long", "วิดีโอยาวเกิน 60 วินาที")
+        frame_step = max(1, round(fps))
+        maximum = 0.0
+        sampled = 0
+        for index, frame in enumerate(reader):
+            if index % frame_step:
+                continue
+            if len(frame) != width * height * 3:
+                raise BridgeError(503, "moderation_unavailable", "อ่านเฟรมวิดีโอไม่สำเร็จ")
+            image = Image.frombytes("RGB", (width, height), frame)
+            result = detector.classify(image)
+            score = float(getattr(result, "nsfw", result))
+            if not math.isfinite(score) or score < 0 or score > 1:
+                raise BridgeError(503, "moderation_unavailable", "ผลตรวจภาพไม่ถูกต้อง")
+            maximum = max(maximum, score)
+            sampled += 1
+            if score >= threshold or sampled >= MAX_MODERATION_VIDEO_SECONDS + 1:
+                break
+        if not sampled:
+            raise BridgeError(503, "moderation_unavailable", "ไม่พบเฟรมสำหรับตรวจวิดีโอ")
+        return maximum, sampled, duration
+    except BridgeError:
+        raise
+    except Exception:
+        raise BridgeError(503, "moderation_unavailable", "ตรวจวิดีโอไม่สำเร็จ")
+    finally:
+        if reader is not None:
+            try:
+                reader.close()
+            except Exception:
+                pass
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
+def _err(e: BridgeError) -> JSONResponse:
+    return JSONResponse(e.to_body(), status_code=e.status, headers=e.headers)
+
+
+async def read_capped(request: Request, cap: int) -> bytes:
+    """อ่านเนื้อหาคำขอแบบจำกัดขนาด (ทั้งจาก Content-Length และจากข้อมูลที่ไหลเข้ามาจริง)"""
+    cl = request.headers.get("content-length")
+    if cl:
+        try:
+            if int(cl) > cap:
+                raise BridgeError(413, "request_too_large", "คำขอมีขนาดใหญ่เกินกำหนด")
+        except ValueError:
+            raise BridgeError(400, "bad_request", "Content-Length ไม่ถูกต้อง")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > cap:
+            raise BridgeError(413, "request_too_large", "คำขอมีขนาดใหญ่เกินกำหนด")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = None, classifier: Any | None = None) -> FastAPI:
+    s = settings or Settings.from_env()
+    default_model, models = load_models(s.models_config)
+    comfy = comfy or ComfyClient(s.comfy_url, call_timeout=s.comfy_call_timeout, poll_interval=s.poll_interval)
+    svc = ImageService(s, comfy, default_model, models)
+    video_models = load_video_models(s.models_config)
+    video_svc = VideoService(s, comfy, svc, video_models)
+
+    app = FastAPI(title="AI-CODE-CHAT Image Bridge", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.service = svc
+    app.state.video_service = video_svc
+    app.state.settings = s
+    app.state.nsfw_classifier = classifier
+    diagnostic_secrets = tuple(value for key, value in __import__("os").environ.items()
+                                if value and any(tag in key.upper() for tag in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL")))
+    app.state.diagnostics = DiagnosticsState(secrets=(*diagnostic_secrets, s.api_key))
+
+    @app.middleware("http")
+    async def collect_request_timing(request: Request, call_next):
+        started = time.monotonic()
+        response = await call_next(request)
+        path = request.url.path
+        if path in {"/v1/images/generations", "/v1/images/edits"}:
+            kind = "edits" if path.endswith("/edits") else "image"
+            app.state.diagnostics.timing(kind, (time.monotonic() - started) * 1000, response.status_code)
+        return response
+
+    @app.exception_handler(BridgeError)
+    async def _bridge_error(request: Request, e: BridgeError):
+        app.state.diagnostics.error(e.code, request.url.path.rsplit("/", 1)[-1],
+                                    getattr(e, "diagnostic_message", "") or e.message, secret=s.api_key)
+        return _err(e)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(_: Request, e: StarletteHTTPException):
+        return _err(BridgeError(e.status_code, "http_error", "ไม่พบ endpoint หรือไม่รองรับเมธอดนี้"))
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, e: Exception):
+        app.state.diagnostics.error("internal_error", "server", type(e).__name__, secret=s.api_key)
+        log.error("unhandled Bridge exception type=%s (details omitted)", type(e).__name__)
+        return _err(BridgeError(500, "internal_error", "เกิดข้อผิดพลาดภายใน Bridge"))
+
+    def authed(request: Request) -> None:
+        verify_bearer(request.headers.get("authorization"), s.api_key)
+
+    @app.get("/health")
+    async def health():
+        return {"status": "ok", "comfyui": await comfy.ping()}
+
+    @app.get("/v1/models")
+    async def list_models(request: Request):
+        authed(request)
+        return {"object": "list", "data": [*(await svc.list_models()), *(await video_svc.available_models())]}
+
+    @app.get("/v1/diagnostics")
+    async def diagnostics(request: Request):
+        authed(request)
+        try:
+            result = await collect_bridge_diagnostics(s, comfy, svc, app.state.diagnostics)
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except Exception as exc:  # diagnostics is best-effort and must never crash the Bridge
+            app.state.diagnostics.error("diagnostics_partial", "diagnostics", type(exc).__name__, secret=s.api_key)
+            return JSONResponse({"status": "partial", "errorCode": type(exc).__name__}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/moderation")
+    async def moderate_media(request: Request):
+        """ตรวจสื่อที่ส่งมาโดยไม่บันทึกไฟล์หรือ log เนื้อหา"""
+        authed(request)
+        raw = await read_capped(request, MODERATION_BODY_LIMIT)
+        try:
+            body = json.loads(raw or b"null")
+        except ValueError:
+            raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON")
+        media_type = str(body.get("media_type") or "image/png") if isinstance(body, dict) else ""
+        is_video = media_type.startswith("video/")
+        encoded = body.get("video" if is_video else "image") if isinstance(body, dict) else None
+        max_bytes = MAX_MODERATION_VIDEO_BYTES if is_video else MAX_MODERATION_IMAGE_BYTES
+        media_label = "วิดีโอ" if is_video else "ภาพ"
+        if not isinstance(encoded, str) or not encoded or len(encoded) > (max_bytes * 4 // 3) + 16:
+            raise BridgeError(413, "moderation_media_too_large", f"{media_label}สำหรับตรวจความปลอดภัยว่างหรือใหญ่เกินกำหนด")
+        try:
+            media_bytes = base64.b64decode(encoded, validate=True)
+            if not media_bytes or len(media_bytes) > max_bytes:
+                raise ValueError("media size")
+            if not is_video:
+                with Image.open(io.BytesIO(media_bytes)) as image:
+                    if image.width * image.height > 50_000_000:
+                        raise ValueError("image dimensions")
+                    image.verify()
+            elif not (media_bytes[4:8] == b"ftyp" or media_bytes.startswith(b"\x1aE\xdf\xa3")):
+                raise ValueError("video signature")
+        except Exception:
+            raise BridgeError(400, "invalid_moderation_media", f"ไฟล์{media_label}สำหรับตรวจความปลอดภัยไม่ถูกต้อง")
+        detector = app.state.nsfw_classifier
+        if detector is None:
+            try:
+                from opennsfw_onnx import NSFWClassifier
+                detector = NSFWClassifier(intra_op_num_threads=2)
+                app.state.nsfw_classifier = detector
+            except Exception:
+                raise BridgeError(503, "moderation_unavailable", "ตัวตรวจภาพยังไม่พร้อมใช้งาน")
+        try:
+            threshold = float(os.environ.get("PUBLIC_NSFW_THRESHOLD", "0.30"))
+        except ValueError:
+            threshold = 0.30
+        threshold = max(0.05, min(0.95, threshold))
+        if is_video:
+            score, sampled, duration = await run_in_threadpool(_score_video, media_bytes, detector, threshold)
+        else:
+            try:
+                result = await run_in_threadpool(detector.classify, media_bytes)
+                score = float(getattr(result, "nsfw", result))
+            except Exception:
+                raise BridgeError(503, "moderation_unavailable", "ตรวจภาพไม่สำเร็จ")
+            if not math.isfinite(score) or score < 0 or score > 1:
+                raise BridgeError(503, "moderation_unavailable", "ผลตรวจภาพไม่ถูกต้อง")
+            sampled, duration = 1, 0
+        is_nsfw = score >= threshold
+        return JSONResponse(
+            {"safe": not is_nsfw, "is_nsfw": is_nsfw, "nsfw_probability": round(score, 5), "threshold": threshold,
+             "frames_sampled": sampled, "duration_seconds": round(duration, 3) if is_video else None},
+            headers={"Cache-Control": "no-store"}
+        )
+
+    def respond(images: list[bytes]) -> dict[str, Any]:
+        return {"created": int(time.time()), "data": [{"b64_json": base64.b64encode(b).decode()} for b in images]}
+
+    @app.post("/v1/images/generations")
+    async def generations(request: Request):
+        authed(request)   # ตรวจ Key ก่อนอ่านเนื้อหาคำขอ
+        raw = await read_capped(request, JSON_BODY_LIMIT)
+        try:
+            body = json.loads(raw or b"null")
+        except ValueError:
+            raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON")
+        if not isinstance(body, dict):
+            raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON object")
+        req = parse_request(body, s)
+        return respond(await svc.generate(req))
+
+    @app.post("/v1/videos")
+    async def submit_video(request: Request):
+        authed(request)
+        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            raise BridgeError(415, "unsupported_media_type", "งานวิดีโอต้องส่งเป็น multipart/form-data")
+        cap = s.max_upload_bytes + 1024 * 1024
+        data = await read_capped(request, cap)
+
+        async def replay():
+            return {"type": "http.request", "body": data, "more_body": False}
+
+        form = await StarletteRequest(request.scope, replay).form(max_files=1, max_fields=20)
+        try:
+            fields: dict[str, str] = {}
+            unexpected_upload = False
+            for key in form.keys():
+                value = form.get(key)
+                if isinstance(value, str):
+                    fields[key] = value
+                elif key != "input_reference" and hasattr(value, "read"):
+                    unexpected_upload = True
+            if unexpected_upload:
+                raise BridgeError(400, "invalid_parameter", "รองรับไฟล์อ้างอิงเฉพาะช่อง input_reference")
+            reference = form.get("input_reference")
+            reference_bytes = None
+            if reference is not None and hasattr(reference, "read"):
+                reference_bytes = await reference.read(s.max_upload_bytes + 1)
+                if len(reference_bytes) > s.max_upload_bytes:
+                    raise BridgeError(413, "file_too_large", "ภาพอ้างอิงใหญ่เกินกำหนด")
+                if not reference_bytes:
+                    raise BridgeError(400, "invalid_image", "ภาพอ้างอิงว่างเปล่า")
+            result = await video_svc.submit(fields, reference_bytes)
+        finally:
+            await form.close()
+        return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/videos/{job_id}")
+    async def video_status(job_id: str, request: Request):
+        authed(request)
+        result = video_svc.status(job_id)
+        if result is None:
+            raise BridgeError(404, "video_job_not_found", "ไม่พบงานวิดีโอนี้หรือหมดอายุแล้ว")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/videos/{job_id}/content")
+    async def video_content(job_id: str, request: Request):
+        authed(request)
+        result = video_svc.result(job_id)
+        if result is None:
+            status = video_svc.status(job_id)
+            if status is None:
+                raise BridgeError(404, "video_job_not_found", "ไม่พบงานวิดีโอนี้หรือหมดอายุแล้ว")
+            raise BridgeError(409, "video_not_ready", "วิดีโอยังไม่พร้อมดาวน์โหลด")
+        return FileResponse(
+            result["path"], media_type=result["mime"], filename=f"{job_id}.{result['mime'].split('/')[-1]}",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/v1/images/edits")
+    async def edits(request: Request):
+        authed(request)
+        ctype = request.headers.get("content-type", "")
+        if not ctype.lower().startswith("multipart/form-data"):
+            raise BridgeError(415, "unsupported_media_type", "ต้องส่งเป็น multipart/form-data")
+        cap = s.max_upload_bytes * (s.max_images + 1) + 1024 * 1024
+        data = await read_capped(request, cap)
+
+        async def replay():
+            return {"type": "http.request", "body": data, "more_body": False}
+
+        form = await StarletteRequest(request.scope, replay).form(max_files=s.max_images + 2, max_fields=40)
+        try:
+            fields: dict[str, Any] = {}
+            for k in form.keys():
+                v = form.get(k)
+                if isinstance(v, str):
+                    fields[k] = v
+
+            async def read_file(f, what: str) -> bytes:
+                b = await f.read()
+                if len(b) > s.max_upload_bytes:
+                    raise BridgeError(413, "file_too_large", f"ไฟล์ {what} ใหญ่เกิน {s.max_upload_bytes // (1024 * 1024)} MB")
+                return b
+
+            files = [f for k in ("image", "image[]") for f in form.getlist(k) if hasattr(f, "read")]
+            if not files:
+                raise BridgeError(400, "missing_image", "ต้องแนบไฟล์ image")
+            if len(files) > s.max_images:
+                raise BridgeError(400, "too_many_images", f"แนบภาพอ้างอิงได้ไม่เกิน {s.max_images} ภาพ")
+            req = parse_request(fields, s)
+            # Bridge ใช้ภาพแรกเป็นภาพตั้งต้น (SDXL img2img/inpaint รับภาพเดียว)
+            req.images = [await read_file(files[0], "image")]
+            m = form.get("mask")
+            if m is not None and hasattr(m, "read"):
+                req.mask = await read_file(m, "mask")
+        finally:
+            await form.close()
+        return respond(await svc.generate(req))
+
+    return app
+
+
+def main() -> None:
+    import uvicorn
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    s = Settings.from_env()
+    app = create_app(s)
+    uvicorn.run(app, host=s.host, port=s.port, log_level="info", timeout_keep_alive=30)
+
+
+if __name__ == "__main__":
+    main()

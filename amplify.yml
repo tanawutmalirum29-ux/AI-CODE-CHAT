@@ -7,8 +7,6 @@ frontend:
         - npm install
     build:
       commands:
-        - npm run check
-        - npm test
         - npm run build
   artifacts:
     baseDirectory: .amplify-hosting

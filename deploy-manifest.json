@@ -1,18 +1,34 @@
 {
   "version": 1,
-  "framework": { "name": "express", "version": "5.1.0" },
+  "framework": {
+    "name": "express",
+    "version": "4.19.2"
+  },
   "routes": [
     {
       "path": "/*.*",
-      "target": { "kind": "Static", "cacheControl": "public, max-age=60" },
-      "fallback": { "kind": "Compute", "src": "default" }
+      "target": {
+        "kind": "Static",
+        "cacheControl": "public, max-age=2"
+      },
+      "fallback": {
+        "kind": "Compute",
+        "src": "default"
+      }
     },
     {
       "path": "/*",
-      "target": { "kind": "Compute", "src": "default" }
+      "target": {
+        "kind": "Compute",
+        "src": "default"
+      }
     }
   ],
   "computeResources": [
-    { "name": "default", "runtime": "nodejs22.x", "entrypoint": "server.js" }
+    {
+      "name": "default",
+      "runtime": "nodejs22.x",
+      "entrypoint": "server.js"
+    }
   ]
 }

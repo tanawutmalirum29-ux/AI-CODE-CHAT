@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10131b">
+  <title>Studio · แชตภาพ วิดีโอ และสลับหน้า</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0d111a;--panel:#151c29;--panel2:#1b2434;--line:#283449;--text:#eef2fa;--muted:#9ba8bd;--blue:#8fb2ff;--violet:#b9a1ff;--green:#71d6af;--red:#ff929f;--amber:#f2c979}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -240px,#263958 0,transparent 700px),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+    button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:1px solid #3a4a64;background:#222e42;border-radius:12px;padding:10px 14px;font-weight:700;transition:.15s ease}button:hover:not(:disabled){filter:brightness(1.12);transform:translateY(-1px)}button:disabled{opacity:.42;cursor:not-allowed}
+    input,textarea,select{width:100%;border:1px solid var(--line);background:#0f1520;border-radius:11px;padding:12px 13px;outline:none}input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 3px #8fb2ff1d}
+    a{color:#b9ceff;text-decoration:none}a:hover{text-decoration:underline}.app{width:min(1240px,100%);margin:auto;padding:18px 22px 46px}
+    .top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 2px 18px;border-bottom:1px solid #ffffff12}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;background:linear-gradient(140deg,#8fb2ff,#c0a7ff);color:#101521;font-weight:950;box-shadow:0 10px 30px #7898ed33}
+    h1{font-size:19px;line-height:1.2;margin:0}.subtitle{margin-top:3px;color:var(--muted);font-size:12px}.credit-pill{display:flex;align-items:center;gap:9px;border:1px solid #34435a;background:#172131;border-radius:999px;padding:8px 13px;font-weight:750;font-size:13px;white-space:nowrap}.credit-dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 13px #71d6af66}
+    .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(310px,.95fr);gap:18px;margin-top:18px;align-items:start}.left{min-width:0}.panel{background:linear-gradient(160deg,#192231f2,#131a26f5);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 18px 52px #0002}.panel+.panel{margin-top:16px}
+    .mode-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:6px;background:#0e1520;border:1px solid #263247;border-radius:15px;margin-bottom:18px}.mode-tab{display:flex;align-items:center;justify-content:center;gap:8px;min-height:47px;padding:9px 8px;border:1px solid transparent;background:transparent;color:#aab6ca;border-radius:11px;font-size:14px}.mode-tab.active{color:#f2f5fc;background:linear-gradient(135deg,#293a56,#28334a);border-color:#465b7a;box-shadow:0 5px 18px #0002}.mode-tab .ico{font-size:18px}
+    .mode-tag{font-size:11px;color:var(--muted);background:#111a27;border:1px solid #29364b;padding:4px 8px;border-radius:999px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:2px 0 12px}.section-head h2{font-size:16px;margin:0}.section-head small{color:var(--muted);font-size:12px}
+    .field-label{display:block;font-size:12px;color:#bac5d7;margin:0 0 6px;font-weight:700}.prompt{resize:vertical;min-height:150px;line-height:1.6}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:13px}.field{min-width:0}.helper{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}
+    .cost-note{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;margin-top:14px;border-radius:12px;background:#111a27;border:1px solid #29364b;color:#c2cede;font-size:12px}.cost-note strong{color:#f5d997;font-size:13px;white-space:nowrap}
+    .nsfw{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;margin-top:12px;border:1px solid #4d3d64;background:#231b30;border-radius:12px;color:#e7d4ff;font-size:12px}.nsfw input{width:17px;height:17px;margin:1px 0 0;accent-color:#ba9aff;flex:none}.nsfw span span{display:block;margin-top:3px;color:#b8a9ca;font-size:11px}
+    .upload-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:13px 0}.upload-card{min-width:0;border:1px dashed #53637c;border-radius:14px;padding:12px;background:#101722}.upload-title{font-size:12px;font-weight:750;margin-bottom:8px}.upload-control{display:flex;justify-content:center;align-items:center;text-align:center;min-height:100px;border-radius:10px;background:#151f2e;color:#bdc9dd;cursor:pointer;overflow:hidden}.upload-control img{display:block;width:100%;height:170px;object-fit:contain;background:#0b1018}.upload-control .empty-upload{padding:10px}.file-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}.upload-card .helper{min-height:30px}.consent{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #35445a;border-radius:12px;margin-top:12px;font-size:12px;color:#d1d9e6}.consent input{width:17px;height:17px;margin:1px 0 0;flex:none;accent-color:#8fb2ff}
+    .generate{width:100%;border:0;color:#101622;background:linear-gradient(110deg,#8fb2ff,#b8a4ff);font-size:15px;margin-top:14px;padding:14px}.generate:hover:not(:disabled){filter:brightness(1.08)}.status{min-height:23px;margin:8px 2px 0;color:var(--muted);font-size:12px}.status.error{color:var(--red)}.status.ok{color:var(--green)}.status.warn{color:var(--amber)}
+    .invite-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:2px;color:#c1cce0}.invite-content{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:12px}.invite-panel{display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.invite-panel.open{display:block}.notice{color:var(--muted);font-size:11px;margin-top:8px}
+    .gallery-panel{position:sticky;top:12px;min-height:460px}.gallery-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:13px}.gallery-header h2{font-size:16px;margin:0}.gallery-header p{font-size:11px;color:var(--muted);margin:4px 0 0}.gallery{display:grid;grid-template-columns:1fr;gap:11px}.empty{display:grid;place-items:center;min-height:240px;text-align:center;padding:24px;color:var(--muted);border:1px dashed #35445a;border-radius:14px;background:#111823}.card{border:1px solid #29364a;background:#101722;border-radius:14px;overflow:hidden}.media-frame{background:#090d14;display:grid;place-items:center;min-height:160px;max-height:490px}.media-frame img,.media-frame video{display:block;width:100%;max-height:490px;object-fit:contain}.media-tools{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid #ffffff0d}.media-tools{flex-wrap:wrap}.media-tools small{font-size:10px;color:var(--muted)}.download{font-size:11px;padding:6px 10px;border-radius:9px;background:#1d2a3d}.card-copy{padding:9px 11px 12px}.card-prompt{color:#d2d9e5;font-size:11px;line-height:1.5;max-height:54px;overflow:auto;white-space:pre-wrap;word-break:break-word}.card-status{font-size:11px;color:var(--muted);margin-top:6px}.card-status.error{color:var(--red)}.ttl{padding:10px 12px;margin-top:12px;border-radius:11px;background:#111a27;color:#acb8cb;font-size:11px}.hidden{display:none!important}
+    @media(max-width:850px){.layout{grid-template-columns:minmax(0,1.2fr) minmax(265px,.8fr);gap:12px}.app{padding-left:14px;padding-right:14px}.panel{padding:15px}.gallery-panel{top:8px}}
+    @media(max-width:680px){.app{padding:12px 11px 34px}.top{padding-bottom:13px}.mark{width:38px;height:38px}.layout{grid-template-columns:1fr}.gallery-panel{position:static;min-height:0}.gallery{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.gallery .empty{grid-column:1/-1;min-height:150px}.mode-tab{font-size:12px;gap:5px}.mode-tab .ico{font-size:16px}.panel{border-radius:15px}.prompt{min-height:130px}}
+    @media(max-width:410px){.app{padding-left:8px;padding-right:8px}.credit-pill{padding:7px 9px;font-size:11px}.subtitle{font-size:11px}.mode-tabs{gap:4px;padding:4px}.mode-tab{min-height:43px;padding:7px 4px}.row{gap:8px}.upload-grid{gap:8px}.upload-card{padding:9px}.upload-control{min-height:90px}}
+    .card-actions{display:flex;justify-content:flex-end;padding:0 12px 12px}.btn-delete,.btn-clear{border-color:#5b3340;background:#2a1820;color:var(--red);font-size:12px;padding:7px 12px;border-radius:10px}.btn-clear{padding:6px 10px;white-space:nowrap}.btn-delete:disabled,.btn-clear:disabled{opacity:.45;cursor:not-allowed}
+  </style>
+  <link rel="stylesheet" href="/ui-refresh.css">
+  <link rel="stylesheet" href="/studio-renovation.css">
+</head>
+<body>
+<main class="app studio-home">
+  <header class="top">
+    <div class="brand"><div class="mark">S</div><div><h1>Studio</h1><div class="subtitle">สร้างภาพได้ทันที ไม่ต้องสร้างบัญชี · แชต วิดีโอ และสลับหน้าในหน้าเดียว</div></div></div>
+    <div style="display:flex;gap:9px;align-items:center"><a id="adminBack" class="hidden" href="/admin">ศูนย์ควบคุม</a><div class="credit-pill"><span class="credit-dot"></span><span id="credits">กำลังโหลดเครดิต…</span><button id="inviteToggle" class="credit-add hidden" type="button" aria-label="เติมเครดิตด้วยรหัสเชิญ" title="เติมเครดิตด้วยรหัสเชิญ" aria-haspopup="dialog" aria-controls="inviteDialog" aria-expanded="false">+</button></div></div>
+  </header>
+
+        <nav class="mode-tabs" aria-label="เลือกประเภทงาน">
+          <button class="mode-tab active" type="button" data-mode="image"><span class="ico">▧</span><span>ภาพ</span></button>
+          <button class="mode-tab" type="button" data-mode="video"><span class="ico">▷</span><span>วิดีโอ</span></button>
+          <button class="mode-tab" type="button" data-mode="swap"><span class="ico">⇄</span><span>สลับหน้า</span></button>
+        </nav>
+  <section id="adminThreadPicker" class="panel admin-thread-picker hidden" aria-labelledby="adminThreadTitle">
+    <div class="admin-thread-heading"><div><h2 id="adminThreadTitle" tabindex="-1">แชท Studio</h2><p>เลือกแชทเพื่อเปิดดูผลงาน หรือเริ่มแชทใหม่</p></div><button id="adminThreadNew" type="button" class="thread-new" disabled>＋ แชทใหม่</button></div>
+    <div id="adminThreadStatus" class="status" role="status" aria-live="polite"></div>
+    <div id="adminThreadList" class="admin-thread-list"></div>
+  </section>
+  <div id="adminThreadBar" class="admin-thread-bar hidden"><button id="adminThreadBack" type="button">‹ แชททั้งหมด</button><strong id="adminThreadName"></strong><button id="adminThreadRename" type="button" aria-label="เปลี่ยนชื่อแชท">✎</button></div>
+  <div class="layout" id="homeWorkspace">
+    <div class="left">
+      <section class="panel home-composer">
+
+        <div class="section-head"><h2 id="modeTitle">สร้างภาพ</h2><span class="mode-tag" id="homeCostMini">5 เครดิต</span><span class="mode-tag" id="availability">พร้อมใช้งาน</span></div>
+        <div id="modeNotice" class="status warn" role="status" style="margin-bottom:10px"></div>
+
+        <div class="home-promptrow">
+        <div id="promptGroup">
+          <label class="field-label" for="prompt">อธิบายภาพที่ต้องการ</label>
+          <textarea id="prompt" class="prompt" maxlength="8000" placeholder="เช่น บ้านไม้ริมทะเลช่วงพระอาทิตย์ตก แสงอบอุ่น โทนภาพยนตร์"></textarea>
+        </div>
+
+          <details id="homeSettings">
+            <summary aria-label="แนบภาพและตั้งค่าการสร้าง">⚙ <span id="homeSettingsLabel">แนบ / ตั้งค่า</span></summary>
+            <div class="home-settings-panel">
+              <div class="home-settings-head"><strong>แนบภาพและตั้งค่า</strong><button type="button" id="homeSettingsDone">เสร็จ ✓</button></div><div id="homeVaultTools" class="vault-tools hidden"><button id="homeVaultOpen" type="button">☁ คลังภาพ</button><span id="homeVaultSpace" role="status"></span></div>
+        <div id="referenceUpload" class="hidden" style="margin-top:13px">
+          <div class="upload-card"><div class="upload-title">แนบภาพอ้างอิง (ไม่บังคับ)</div>
+            <label class="upload-control" id="referencePreview" for="referenceFile"><span class="empty-upload">แตะเพื่อเลือกภาพอ้างอิง</span></label>
+            <input class="file-input" id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px">
+              <div class="helper" id="referenceStatus">ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ</div>
+              <button id="removeReference" type="button" class="download hidden">เอาภาพออก</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="imageFields">
+          <div class="row">
+            <label class="field"><span class="field-label">สัดส่วนภาพ</span><select id="aspect"><option value="1:1">จัตุรัส · 1:1</option><option value="16:9">แนวนอน · 16:9</option><option value="9:16">แนวตั้ง · 9:16</option><option value="4:3">แนวนอน · 4:3</option><option value="3:4">แนวตั้ง · 3:4</option></select></label>
+            <label class="field"><span class="field-label">จำนวนภาพ</span><select id="count"><option value="1">1 ภาพ · 5 เครดิต</option><option value="2">2 ภาพ · 10 เครดิต</option><option value="3">3 ภาพ · 15 เครดิต</option></select></label>
+          </div>
+        </div>
+
+        <div id="videoFields" class="hidden">
+          <div class="row">
+            <label class="field"><span class="field-label">ความยาววิดีโอ</span><select id="seconds"><option value="5">5 วินาที · 5 เครดิต</option><option value="10">10 วินาที · 10 เครดิต</option><option value="15">15 วินาที · 15 เครดิต</option><option value="20">20 วินาที · 20 เครดิต</option><option value="30">30 วินาที · 30 เครดิต</option><option value="60">60 วินาที · 60 เครดิต</option></select></label>
+            <label class="field"><span class="field-label">สัดส่วนวิดีโอ</span><select id="videoAspect"><option value="16:9">แนวนอน · 16:9</option><option value="9:16">แนวตั้ง · 9:16</option><option value="1:1">จัตุรัส · 1:1</option></select></label>
+          </div>
+        </div>
+
+        <div id="swapFields" class="hidden">
+          <div class="upload-grid">
+            <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp"><div class="helper" id="faceStatus">PNG, JPG หรือ WebP</div></div>
+            <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp"><div class="helper" id="targetStatus">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
+          </div>
+          <label class="field-label" for="swapPrompt">คำสั่งเพิ่มเติม (ไม่บังคับ)</label>
+          <textarea id="swapPrompt" class="prompt" style="min-height:82px" maxlength="500" placeholder="เช่น ปรับแสงและสีให้เข้ากับภาพ"></textarea>
+          <label class="consent"><input id="swapConsent" type="checkbox"><span>ฉันได้รับอนุญาตให้ใช้ภาพใบหน้าเหล่านี้ และจะไม่ใช้เพื่อปลอมตัว หลอกลวง หรือทำให้ผู้อื่นเสียหาย</span></label>
+        </div>
+
+        <label id="nsfwRow" class="nsfw hidden"><input id="nsfw" type="checkbox"><span>ใช้สิทธิ์ผู้ใหญ่จากรหัสเชิญ<span>ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด</span></span></label>
+        <div class="cost-note"><span id="costDescription">คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น</span><strong id="cost">5 เครดิต</strong></div>
+              <div class="ttl">ผู้ใช้ทั่วไป: ภาพและวิดีโอถูกลบจากเซิร์ฟเวอร์อัตโนมัติหลัง 15 นาที โปรดดาวน์โหลดก่อนหมดเวลา</div>
+            </div>
+          </details>
+          <button id="generate" class="generate" disabled>สร้างภาพ</button>
+        </div>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+
+      </section>
+
+    </div>
+
+    <aside class="panel gallery-panel">
+      <div class="gallery-header"><div><h2>แชตภาพล่าสุด</h2><p>ทุกคำสั่งและผลลัพธ์อยู่ในหน้าเดียวของอุปกรณ์นี้</p></div><div class="gallery-toolbar"><button type="button" id="homeViewToggle" aria-pressed="false">ดูภาพ</button><span class="mode-tag" id="galleryCount">0</span><button type="button" id="clearAll" class="btn-clear hidden">ลบทั้งหมด</button></div></div>
+      <div id="homeViewStatus" class="status" role="status" aria-live="polite"></div>
+      <div id="gallery" class="gallery gallery-feed"><div class="empty">ยังไม่มีงานในแชตนี้<br><span style="font-size:12px">เลือกโหมด พิมพ์คำสั่ง แล้วผลลัพธ์จะขึ้นเป็นบทสนทนาด้านล่าง</span></div></div>
+    </aside>
+  </div>
+</main>
+<dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteIntro">
+  <div class="invite-dialog-head"><h2 id="inviteTitle">เติมเครดิต / ใช้รหัสเชิญ</h2><button type="button" id="inviteClose" aria-label="ปิด">×</button></div>
+  <div class="invite-balance"><span>เครดิตคงเหลือ</span><strong id="inviteBalance">—</strong></div>
+  <p id="inviteIntro">กรอกรหัสเชิญที่ได้รับจากแอดมินเพื่อรับเครดิตหรือสิทธิ์ใช้งาน</p>
+  <form id="inviteForm">
+    <label class="field-label" for="inviteCode">รหัสเชิญ</label>
+    <input id="inviteCode" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ใส่รหัสเชิญ" required>
+    <button id="redeem" type="submit" disabled>ใช้รหัส</button>
+  </form>
+  <div id="inviteStatus" class="status" role="status" aria-live="polite"></div>
+  <div class="notice" id="entitlementNote">ผู้ใช้ทั่วไปเริ่มต้นที่ 0 เครดิต · รับเครดิตได้จากรหัสเชิญของแอดมินเท่านั้น</div>
+</dialog>
+<dialog id="adminRenameDialog" aria-labelledby="adminRenameTitle"><form id="adminRenameForm"><h2 id="adminRenameTitle">เปลี่ยนชื่อแชท</h2><label for="adminRenameInput" class="field-label">ชื่อแชท</label><input id="adminRenameInput" maxlength="40" required><div class="admin-rename-actions"><button id="adminRenameCancel" type="button">ยกเลิก</button><button id="adminRenameSave" type="submit">บันทึก</button></div><div id="adminRenameStatus" class="status" role="status"></div></form></dialog>
+<script src="/ui-kit.js"></script>
+<script src="/vault-picker.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, inviteBusy: false, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
+  const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
+  const compactLayout = matchMedia('(max-width: 1100px), (max-height: 600px)');
+  const homeSettings = $('homeSettings');
+  const adminRoute = location.pathname === '/admin/studio';
+  if (adminRoute) { document.querySelector('.studio-home').classList.add('home-admin-picker'); $('homeWorkspace').classList.add('hidden'); $('adminThreadPicker').classList.remove('hidden'); }
+  homeSettings.open = !compactLayout.matches && !adminRoute;
+  const fitHomeSettings = () => { const panel = homeSettings.querySelector('.home-settings-panel'); const top = document.querySelector('.home-composer').getBoundingClientRect().top; panel.style.setProperty('--home-panel-space', `${Math.max(60, top - 12)}px`); };
+  homeSettings.addEventListener('toggle', () => { if (homeSettings.open) fitHomeSettings(); });
+  new ResizeObserver(() => { if (homeSettings.open) fitHomeSettings(); }).observe(document.querySelector('.home-composer'));
+  window.addEventListener('resize', fitHomeSettings);
+  const updateHomeLayout = () => { homeSettings.open = !compactLayout.matches && (!state.admin || !!state.threadId); document.querySelector('.studio-home').classList.remove('home-view-only'); $('homeViewToggle').setAttribute('aria-pressed', 'false'); $('homeViewToggle').textContent = 'ดูภาพ'; };
+  compactLayout.addEventListener('change', updateHomeLayout);
+  $('homeSettingsDone').onclick = () => { homeSettings.open = false; homeSettings.querySelector('summary').focus(); };
+  $('homeViewToggle').onclick = () => { const on = document.querySelector('.studio-home').classList.toggle('home-view-only'); $('homeViewToggle').setAttribute('aria-pressed', String(on)); $('homeViewToggle').textContent = on ? 'กลับไปสร้าง' : 'ดูภาพ'; if (on) homeSettings.open = false; };
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function request(path, options = {}) {
+    const response = await fetch(path, { cache: 'no-store', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { const error = new Error(data.error || `HTTP ${response.status}`); error.data = data; throw error; }
+    return data;
+  }
+  const archiveBusy = new Set(), archiveDone = new Set();
+  const archiveLabel = id => archiveBusy.has(id) ? 'กำลังเก็บ…' : archiveDone.has(id) ? '✓ เก็บแล้ว · เก็บซ้ำ' : 'เก็บบนคลาวด์';
+  const archiveMime = mime => ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'].includes(mime);
+  function syncArchiveButtons(id) {
+    for (const button of document.querySelectorAll('[data-archive-id]')) {
+      if (button.dataset.archiveId !== id) continue;
+      button.disabled = archiveBusy.has(id);
+      button.textContent = archiveLabel(id);
+    }
+  }
+  function archiveButton(id) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'download'; button.dataset.archiveId = id;
+    button.disabled = archiveBusy.has(id); button.textContent = archiveLabel(id);
+    button.addEventListener('click', async () => {
+      if (!state.admin || archiveBusy.has(id)) return;
+      archiveBusy.add(id); syncArchiveButtons(id);
+      try {
+        const result = await request(`/api/studio/media/${encodeURIComponent(id)}/archive`, { method: 'POST' });
+        if (!result.ok || result.id !== id) throw new Error('คลังภาพยังไม่ยืนยันผล');
+        archiveDone.add(id); say('เก็บบนคลาวด์สำเร็จ · ไฟล์เดิมยังใช้งานได้', 'ok');
+      } catch (error) { say(error.message, 'error'); }
+      finally { archiveBusy.delete(id); syncArchiveButtons(id); void homeVault.refresh(); }
+    });
+    return button;
+  }
+  const studioPath = suffix => `${state.admin ? '/api/studio' : '/api/public/studio'}${suffix}`;
+  const activeItems = () => state.admin ? state.items.filter(item => item.threadId === state.threadId) : state.items;
+  const activeThread = () => state.threads.find(thread => thread.id === state.threadId);
+  const draftFields = ['prompt', 'swapPrompt', 'aspect', 'count', 'seconds', 'videoAspect'];
+  function saveThreadDraft() {
+    if (!state.threadId) return;
+    state.drafts.set(state.threadId, { mode: state.mode, uploads: state.uploads, consent: $('swapConsent').checked, values: Object.fromEntries(draftFields.map(id => [id, $(id).value])) });
+  }
+  function restoreThreadDraft(id) {
+    const draft = state.drafts.get(id);
+    state.uploads = draft?.uploads || { reference: null, face: null, target: null };
+    const defaults = { prompt: '', swapPrompt: '', aspect: '1:1', count: '1', seconds: '5', videoAspect: '16:9' };
+    for (const field of draftFields) $(field).value = draft?.values[field] ?? defaults[field];
+    $('swapConsent').checked = !!draft?.consent;
+    for (const slot of ['reference', 'face', 'target']) renderUpload(slot, state.uploads[slot]);
+    setMode(draft?.mode || 'image');
+  }
+  function resetHomeView() {
+    document.querySelector('.studio-home').classList.remove('home-view-only');
+    $('homeViewToggle').setAttribute('aria-pressed', 'false'); $('homeViewToggle').textContent = 'ดูภาพ'; homeSettings.open = false;
+  }
+  function renderThreadPicker() {
+    if (!state.admin) return;
+    $('adminThreadNew').disabled = !state.me || state.threadBusy;
+    const list = $('adminThreadList');
+    const threads = [...state.threads].sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const running = new Set(state.items.filter(item => item.status === 'running').map(item => item.threadId));
+    if (state.submitting && state.jobThreadId) running.add(state.jobThreadId);
+    const key = JSON.stringify([threads, [...running], state.threadBusy]);
+    if (state.threadListKey === key) return;
+    state.threadListKey = key;
+    list.replaceChildren(...threads.map(thread => {
+      const row = document.createElement('div'); row.className = 'admin-thread-row';
+      const open = document.createElement('button'); open.type = 'button'; open.className = 'admin-thread-open'; open.dataset.threadOpen = thread.id; open.disabled = state.threadBusy;
+      const icon = document.createElement('span'); icon.className = 'thread-icon'; icon.textContent = '▤'; icon.setAttribute('aria-hidden', 'true');
+      const info = document.createElement('span'); info.className = 'thread-info';
+      const name = document.createElement('strong'); name.textContent = thread.name || 'แชทภาพ';
+      const meta = document.createElement('small'); meta.textContent = `${thread.count || 0} งาน${thread.updatedAt ? ' · ' + new Date(thread.updatedAt).toLocaleString('th-TH') : ''}${running.has(thread.id) ? ' · กำลังทำงาน' : ''}`;
+      info.append(name, meta); const arrow = document.createElement('span'); arrow.className = 'thread-arrow'; arrow.textContent = '›'; arrow.setAttribute('aria-hidden', 'true'); open.append(icon, info, arrow); row.append(open);
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'admin-thread-delete'; del.textContent = 'ลบ'; del.dataset.threadDelete = thread.id; del.setAttribute('aria-label', 'ลบแชท ' + name.textContent); del.disabled = state.threadBusy || threads.length <= 1 || running.has(thread.id); row.append(del);
+      return row;
+    }));
+    if (!threads.length) { const hint = document.createElement('p'); hint.className = 'thread-empty'; hint.textContent = state.me ? 'ยังไม่มีแชท · กดแชทใหม่เพื่อเริ่ม' : 'กำลังโหลดแชท…'; list.append(hint); }
+  }
+  function openThread(id) {
+    if (!state.admin || !state.threads.some(thread => thread.id === id)) return;
+    saveThreadDraft(); state.threadId = id; resetHomeView();
+    document.querySelector('.studio-home').classList.remove('home-admin-picker');
+    $('adminThreadPicker').classList.add('hidden'); $('adminThreadBar').classList.remove('hidden'); $('homeWorkspace').classList.remove('hidden');
+    $('adminThreadName').textContent = activeThread().name; document.querySelector('.gallery-header h2').textContent = activeThread().name;
+    restoreThreadDraft(id); say(''); state.renderKey = ''; render(); document.querySelector('.gallery-panel').scrollTop = 0;
+  }
+  function showThreadPicker(force = false) {
+    if (!state.admin) return;
+    if (!force && Object.values(state.uploads).some(upload => upload?.uploading)) return say('รอให้อัปโหลดภาพเสร็จก่อนกลับรายการแชท', 'warn');
+    saveThreadDraft(); state.threadId = null; resetHomeView(); state.renderKey = '';
+    $('gallery').replaceChildren(); $('homeWorkspace').classList.add('hidden'); $('adminThreadBar').classList.add('hidden'); $('adminThreadPicker').classList.remove('hidden');
+    document.querySelector('.studio-home').classList.add('home-admin-picker'); say(''); renderThreadPicker(); $('adminThreadTitle').focus();
+  }
+  async function threadAction(action) {
+    if (!state.admin || state.threadBusy) return;
+    state.threadBusy = true; renderThreadPicker();
+    try { while (state.refreshing) await delay(50); await action(); }
+    catch (error) { say(error.message, 'error'); }
+    finally { state.threadBusy = false; renderThreadPicker(); }
+  }
+  $('adminThreadBack').onclick = () => showThreadPicker();
+  $('adminThreadNew').onclick = () => threadAction(async () => {
+    const result = await request('/api/studio/threads', { method: 'POST', body: JSON.stringify({}) });
+    state.threads = [...state.threads.filter(t => t.id !== result.thread.id), result.thread]; openThread(result.thread.id); await refresh();
+  });
+  $('adminThreadList').addEventListener('click', async event => {
+    const open = event.target.closest('[data-thread-open]'); if (open && !state.threadBusy) return openThread(open.dataset.threadOpen);
+    const del = event.target.closest('[data-thread-delete]'); if (!del || state.threadBusy || !state.admin) return;
+    const id = del.dataset.threadDelete, thread = state.threads.find(t => t.id === id); if (!thread || (state.submitting && state.jobThreadId === id)) return;
+    if (!(await UIKit.confirm(`ลบแชท “${thread.name}” และผลงานในแชทนี้เท่านั้น?`, {title:'ลบแชท?',ok:'ลบแชท'}))) return;
+    await threadAction(async () => { await request('/api/studio/threads/' + encodeURIComponent(id), {method:'DELETE'}); state.drafts.delete(id); state.threads = state.threads.filter(t => t.id !== id); state.items = state.items.filter(item => item.threadId !== id); await refresh(); });
+  });
+  const renameDialog = $('adminRenameDialog');
+  let renameId = null;
+  $('adminThreadRename').onclick = () => { if (!state.admin || !activeThread() || state.threadBusy) return; renameId = state.threadId; $('adminRenameInput').value = activeThread().name; $('adminRenameStatus').textContent = ''; renameDialog.showModal(); };
+  $('adminRenameCancel').onclick = () => renameDialog.close();
+  $('adminRenameForm').onsubmit = async event => {
+    event.preventDefault(); const name = $('adminRenameInput').value.trim(), id = renameId; if (!state.admin || !id || !name || state.threadBusy) return;
+    $('adminRenameSave').disabled = true; state.threadBusy = true;
+    try { const result = await request('/api/studio/threads/' + encodeURIComponent(id) + '/rename', {method:'POST',body:JSON.stringify({name})}); state.threads = state.threads.map(t => t.id === id ? result.thread : t); if (state.threadId === id) { $('adminThreadName').textContent = result.thread.name; document.querySelector('.gallery-header h2').textContent = result.thread.name; } renameDialog.close(); }
+    catch(error) { $('adminRenameStatus').textContent = error.message; }
+    finally { $('adminRenameSave').disabled = false; state.threadBusy = false; renderThreadPicker(); }
+  };
+  const modeConfig = mode => state.me?.config?.modes?.[mode] || { enabled: false };
+  const modeAuthorized = mode => state.me?.admin === true || state.me?.entitlements?.[mode] === true;
+  const estimatedCost = () => state.mode === 'video' ? Math.ceil((Number($('seconds').value) || 5) / 5) * 5
+    : state.mode === 'image' ? (Number($('count').value) || 1) * 5 : 5;
+  function setMode(mode) {
+    state.mode = mode;
+    if (mode === 'swap') homeSettings.open = true;
+    $('homeSettingsLabel').textContent = mode === 'swap' ? 'เลือกภาพ' : 'แนบ / ตั้งค่า';
+    document.querySelectorAll('.mode-tab').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
+    $('imageFields').classList.toggle('hidden', mode !== 'image');
+    $('videoFields').classList.toggle('hidden', mode !== 'video');
+    $('swapFields').classList.toggle('hidden', mode !== 'swap');
+    $('referenceUpload').classList.toggle('hidden', mode === 'swap');
+    $('promptGroup').classList.toggle('hidden', mode === 'swap');
+    $('modeTitle').textContent = mode === 'image' ? 'สร้างภาพ' : mode === 'video' ? 'สร้างวิดีโอ' : 'สลับหน้า';
+    $('generate').textContent = mode === 'image' ? 'สร้างภาพ' : mode === 'video' ? 'สร้างวิดีโอ' : 'สลับหน้า';
+    $('nsfwRow').classList.toggle('hidden', mode === 'swap' || state.me?.entitlements?.nsfw !== true);
+    if (mode === 'swap') $('nsfw').checked = false;
+    $('costDescription').textContent = mode === 'video' ? 'คิด 5 เครดิตต่อทุก 5 วินาที' : mode === 'swap' ? 'คิดเครดิตต่อภาพที่ส่งสำเร็จ' : 'คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น';
+    updateControls();
+  }
+  function updateControls() {
+    const configured = modeConfig(state.mode).enabled === true;
+    const authorized = modeAuthorized(state.mode);
+    const needsPrompt = state.mode !== 'swap';
+    const promptReady = !needsPrompt || !!$('prompt').value.trim();
+    const swapReady = state.mode !== 'swap' || (!!state.uploads.face?.id && !!state.uploads.target?.id && $('swapConsent').checked);
+    const credits = state.me?.admin ? Infinity : state.me?.credits?.available || 0;
+    $('availability').textContent = !authorized ? 'ยังไม่ได้รับสิทธิ์' : configured ? 'พร้อมใช้งาน' : 'ยังไม่ตั้งค่า';
+    $('availability').style.color = authorized && configured ? 'var(--green)' : 'var(--amber)';
+    $('cost').textContent = `${estimatedCost()} เครดิต`;
+    $('homeCostMini').textContent = $('cost').textContent;
+    const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id);
+    $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ 1' : 'แนบ / ตั้งค่า';
+    $('generate').disabled = !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
+    $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
+      : !authorized ? 'โหมดนี้ต้องได้รับสิทธิ์จากรหัสเชิญ · กด + ข้างยอดเครดิต'
+      : !configured ? 'โหมดนี้ยังไม่ได้ตั้งโมเดล เลือกโหมดอื่นที่พร้อมใช้งานได้'
+      : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ยังไม่มีเครดิต — กด + ข้างยอดเครดิตเพื่อใช้รหัสเชิญ' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
+      : '';
+    if (state.mode === 'video' && credits < estimatedCost()) $('generate').title = 'เครดิตไม่พอสำหรับความยาวนี้';
+    else $('generate').removeAttribute('title');
+  }
+  function showMe(me) {
+    state.me = me;
+    const c = me.credits || {};
+    $('credits').textContent = me.admin ? 'แอดมิน · ไม่จำกัดเครดิต' : `เครดิต ${c.available ?? 0}`;
+    $('adminBack').classList.toggle('hidden', !me.admin);
+    $('inviteBalance').textContent = me.admin ? 'ไม่จำกัด' : String(c.available ?? 0);
+    $('inviteToggle').classList.toggle('hidden', state.admin || me.admin === true);
+    syncInviteControls();
+    const rights = ['image', 'video', 'swap'].filter(kind => me.entitlements?.[kind] === true)
+      .map(kind => ({ image: 'ภาพ', video: 'วิดีโอ', swap: 'สลับหน้า' })[kind]);
+    const rightsNote = rights.length ? `สิทธิ์โหมด: ${rights.join(' · ')}` : 'ยังไม่มีสิทธิ์ใช้โหมดสร้างสื่อ';
+    const nsfwNote = me.entitlements?.nsfw ? ` · NSFW ถึง ${new Date(me.entitlements.expiresAt).toLocaleString()}` : '';
+    $('entitlementNote').textContent = me.admin
+      ? 'แอดมิน · เข้าใช้โหมดที่ตั้งค่าไว้ได้'
+      : `${rightsNote}${nsfwNote} · เครดิตและสิทธิ์ได้จากรหัสเชิญของแอดมิน`;
+    $('nsfwRow').classList.toggle('hidden', state.mode === 'swap' || me.entitlements?.nsfw !== true);
+    if (me.entitlements?.nsfw !== true) $('nsfw').checked = false;
+    updateControls();
+  }
+  const modeLabel = kind => ({ image: 'ภาพ', video: 'วิดีโอ', swap: 'สลับหน้า' }[kind] || 'งาน');
+  const itemCountLabel = item => {
+    if (item.kind === 'video') return 'วิดีโอ 1 คลิป';
+    const count = Math.max(1, Array.isArray(item.outputs) ? item.outputs.length : Number(item.n) || 1);
+    return `${modeLabel(item.kind)} ${count} ${count > 1 ? 'รายการ' : 'รายการ'}`;
+  };
+  function render() {
+    const gallery = $('gallery');
+    if (state.admin && !state.threadId) { gallery.replaceChildren(); renderThreadPicker(); return; }
+    const items = [...activeItems()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const renderKey = JSON.stringify(items);
+    if (state.renderKey === renderKey) return;
+    state.renderKey = renderKey;
+    $('galleryCount').textContent = String(items.length);
+    $('clearAll').classList.toggle('hidden', state.admin || !items.some(item => item.status !== 'running'));
+    if (!items.length) {
+      gallery.innerHTML = '<div class="empty">ยังไม่มีงานในแชตนี้<br><span style="font-size:12px">เลือกโหมด พิมพ์คำสั่ง แล้วผลลัพธ์จะขึ้นเป็นบทสนทนาด้านล่าง</span></div>';
+      return;
+    }
+    gallery.replaceChildren(...items.map((item, index) => {
+      const card = document.createElement('article');
+      card.className = `turn-card${index === 0 ? ' latest-result' : ''}`;
+      if (index === 0) card.setAttribute('aria-label', 'ผลงานล่าสุด');
+
+      const user = document.createElement('div');
+      user.className = 'turn-user';
+      const bubble = document.createElement('div');
+      bubble.className = 'turn-user-bubble';
+      bubble.textContent = item.prompt || 'สลับหน้า';
+      const meta = document.createElement('div');
+      meta.className = 'turn-user-meta';
+      const created = item.createdAt ? new Date(item.createdAt).toLocaleString() : '';
+      meta.textContent = `${modeLabel(item.kind)} · ${itemCountLabel(item)}${created ? ` · ${created}` : ''}`;
+      user.append(bubble, meta);
+      card.append(user);
+
+      const ai = document.createElement('div');
+      ai.className = 'turn-ai';
+      const aiHead = document.createElement('div');
+      aiHead.className = 'turn-ai-head';
+      const headTitle = document.createElement('strong');
+      headTitle.textContent = item.status === 'running' ? 'AI กำลังทำงาน' : item.status === 'error' ? 'AI ตอบกลับไม่สำเร็จ' : 'ผลลัพธ์จาก AI';
+      const headStatus = document.createElement('span');
+      headStatus.className = `turn-state ${item.status}`;
+      headStatus.textContent = state.admin
+        ? item.status === 'done' ? 'ส่วนตัวของแอดมิน' : item.status === 'running' ? 'กำลังทำงาน' : 'ไม่สำเร็จ'
+        : item.status === 'done' ? 'เสร็จแล้ว · ลบอัตโนมัติใน 15 นาที' : item.status === 'running' ? 'กำลังทำงาน' : 'ไม่สำเร็จ · ไม่มีการหักเครดิต';
+      aiHead.append(headTitle, headStatus);
+      ai.append(aiHead);
+
+      if (item.outputs?.length) {
+        const grid = document.createElement('div');
+        grid.className = `turn-media-grid${item.outputs.length === 1 ? ' one' : ''}`;
+        for (const output of item.outputs) {
+          const figure = document.createElement('figure');
+          figure.className = 'turn-media';
+          const frame = document.createElement('div');
+          frame.className = 'turn-media-frame';
+          const src = `${studioPath('/media/' + encodeURIComponent(output.id))}?v=${output.id}`;
+          const media = item.kind === 'video' || output.mime?.startsWith('video/')
+            ? document.createElement('video') : document.createElement('img');
+          if (media.tagName === 'VIDEO') { media.controls = true; media.preload = 'metadata'; media.playsInline = true; }
+          else { media.alt = item.kind === 'swap' ? 'ภาพสลับหน้า' : 'ภาพที่สร้าง'; }
+          media.src = src;
+          frame.append(media);
+          figure.append(frame);
+          const tools = document.createElement('figcaption');
+          tools.className = 'turn-media-tools';
+          const left = document.createElement('small');
+          left.textContent = item.kind === 'video' ? 'วิดีโอ' : item.kind === 'swap' ? 'สลับหน้า' : 'ภาพ';
+          const right = document.createElement('div');
+          right.className = 'turn-media-actions';
+          const link = document.createElement('a');
+          link.className = 'download';
+          link.textContent = 'ดาวน์โหลด';
+          link.href = `${studioPath('/media/' + encodeURIComponent(output.id))}?download=1`;
+          link.setAttribute('download', '');
+          right.append(link);
+          if (state.admin && archiveMime(output.mime)) right.append(archiveButton(output.id));
+          tools.append(left, right);
+          figure.append(tools);
+          grid.append(figure);
+        }
+        ai.append(grid);
+      } else {
+        const placeholder = document.createElement('div');
+        placeholder.className = `turn-placeholder ${item.status}`;
+        placeholder.textContent = item.status === 'running' ? (item.statusText || 'กำลังสร้างผลลัพธ์…') : (item.error || 'งานไม่สำเร็จ');
+        ai.append(placeholder);
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'turn-footer';
+      const statusText = document.createElement('div');
+      statusText.className = `turn-status-copy${item.status === 'error' ? ' error' : ''}`;
+      statusText.textContent = item.status === 'done'
+        ? 'งานนี้ยังอยู่ในแชตหน้านี้ คุณดาวน์โหลดหรือกลับมาดูใหม่ได้ตลอดจนกว่าจะหมดเวลาเก็บ'
+        : item.status === 'running'
+          ? 'ระบบจะรีเฟรชให้อัตโนมัติเมื่อยังเปิดหน้านี้อยู่'
+          : 'ข้อความและรูปอัปโหลดยังอยู่ตามเดิม แก้ไขคำสั่งแล้วลองใหม่ได้';
+      footer.append(statusText);
+      const actions = document.createElement('div');
+      actions.className = 'turn-actions';
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn-delete'; del.dataset.del = item.id;
+      del.textContent = '🗑 ลบ'; del.disabled = item.status === 'running';
+      if (item.status === 'running') del.title = 'งานกำลังรันอยู่ — รอให้เสร็จก่อนลบ';
+      actions.append(del);
+      footer.append(actions);
+      ai.append(footer);
+
+      card.append(ai);
+      return card;
+    }));
+  }
+  async function loadData() {
+    let me;
+    if (state.admin) {
+      const modeRows = Object.fromEntries(['image', 'video', 'swap'].map(kind => {
+        const mode = state.adminConfig?.modes?.[kind] || {};
+        const provider = state.adminProviders.find(item => item.id === mode.providerId);
+        return [kind, { enabled: !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
+      }));
+      me = { admin: true, config: { enabled: Object.values(modeRows).some(mode => mode.enabled), modes: modeRows }, credits: { available: Infinity, limit: '∞' }, entitlements: {} };
+    } else {
+      me = await request('/api/public/me');
+    }
+    const rows = await request(studioPath('/items'));
+    showMe(me); state.items = rows.items || []; state.running = state.items.some(item => item.status === 'running');
+    if (state.admin) {
+      for(const id of Object.keys(rows.archives||{})){archiveDone.add(id);syncArchiveButtons(id);}
+      state.threads = Array.isArray(rows.threads) ? rows.threads : [];
+      if (state.threadId && !activeThread()) showThreadPicker(true);
+      if (activeThread()) { $('adminThreadName').textContent = activeThread().name; document.querySelector('.gallery-header h2').textContent = activeThread().name; }
+      renderThreadPicker();
+    }
+    render();
+    updateControls();
+  }
+  async function refresh() {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    try { await loadData(); }
+    catch (error) { say(error.message, 'error'); }
+    finally { state.refreshing = false; }
+  }
+  function renderUpload(slot, data) {
+    const prefix = slot === 'reference' ? 'reference' : slot;
+    const title = slot === 'face' ? 'ภาพใบหน้าต้นทาง' : slot === 'target' ? 'ภาพเป้าหมาย' : 'ภาพอ้างอิง';
+    const preview = $(`${prefix}Preview`);
+    const status = $(`${prefix}Status`);
+    preview.replaceChildren();
+    if (data?.preview) {
+      const image = document.createElement('img'); image.src = data.preview; image.alt = title; preview.append(image);
+      status.textContent = data.uploading ? 'กำลังอัปโหลด…' : data.id ? 'อัปโหลดแล้ว · พร้อมใช้' : 'อัปโหลดไม่สำเร็จ';
+    } else {
+      const empty = document.createElement('span'); empty.className = 'empty-upload';
+      empty.textContent = slot === 'face' ? 'แตะเพื่อเลือกภาพใบหน้า' : slot === 'target' ? 'แตะเพื่อเลือกภาพเป้าหมาย' : 'แตะเพื่อเลือกภาพอ้างอิง';
+      preview.append(empty);
+      status.textContent = slot === 'face' ? 'PNG, JPG หรือ WebP'
+        : slot === 'target' ? 'เลือกภาพที่ต้องการนำใบหน้าไปใส่'
+        : 'ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ';
+    }
+    if (slot === 'reference') $('removeReference').classList.toggle('hidden', !data?.id && !data?.uploading);
+    const card = preview.closest('.upload-card');
+    card.querySelector('[data-archive-id]')?.remove();
+    if (state.admin && data?.id && !data.uploading && archiveMime(data.mime)) card.append(archiveButton(data.id));
+  }
+  async function uploadFile(slot, file) {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { say('เลือกได้เฉพาะ PNG, JPG หรือ WebP', 'error'); return; }
+    if (file.size > 12 * 1024 * 1024) { say('ไฟล์ต้องไม่เกิน 12 MB', 'error'); return; }
+    const preview = URL.createObjectURL(file);
+    const pending = { preview, uploading: true, id: '' };
+    state.uploads[slot] = pending; renderUpload(slot, pending); updateControls();
+    try {
+      const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
+      const saved = await request(studioPath('/upload'), { method: 'POST', body: JSON.stringify({
+        name: file.name, data: dataUrl, slot,
+        nsfwAllowed: slot === 'reference' && $('nsfw').checked
+      }) });
+      if (state.uploads[slot] !== pending) return;
+      state.uploads[slot] = { preview, id: saved.id, mime: saved.mime || file.type, uploading: false }; renderUpload(slot, state.uploads[slot]); say('อัปโหลดภาพแล้วและพร้อมใช้งาน', 'ok');
+    } catch (error) {
+      if (state.uploads[slot] !== pending) return;
+      state.uploads[slot] = { preview, uploading: false, id: '' }; renderUpload(slot, state.uploads[slot]); say(error.message, 'error');
+    }
+    updateControls();
+  }
+  async function generate() {
+    if (state.submitting || state.running || (state.admin && !activeThread())) return;
+    const jobThreadId = state.threadId;
+    const mode = state.mode, prompt = (mode === 'swap' ? $('swapPrompt').value.trim() : $('prompt').value.trim());
+    if (mode !== 'swap' && !prompt) return say('พิมพ์คำอธิบายก่อน', 'error');
+    if (mode === 'swap' && (!state.uploads.face?.id || !state.uploads.target?.id || !$('swapConsent').checked)) return say('เลือกภาพทั้งสองใบและยืนยันสิทธิ์ก่อน', 'error');
+    const cost = estimatedCost();
+    if (!modeAuthorized(mode)) return say('โหมดนี้ต้องได้รับสิทธิ์จากรหัสเชิญที่แอดมินออกให้ก่อน', 'error');
+    if (!state.me?.admin && (state.me?.credits?.available || 0) < cost) return say(!(state.me?.credits?.limit > 0) ? 'ยังไม่มีเครดิต ต้องใช้รหัสเชิญจากแอดมินก่อน' : `เครดิตไม่พอ ต้องใช้ ${cost} เครดิต`, 'error');
+    const body = { kind: mode, prompt: mode === 'swap' ? (prompt || 'สลับใบหน้าอย่างเป็นธรรมชาติ') : prompt, nsfwAllowed: $('nsfw').checked };
+    if (mode === 'image') { body.n = Number($('count').value) || 1; body.aspect = $('aspect').value; }
+    if (mode === 'video') { body.seconds = Number($('seconds').value) || 5; body.aspect = $('videoAspect').value; }
+    if (mode === 'swap') { body.faceId = state.uploads.face.id; body.targetId = state.uploads.target.id; body.consent = $('swapConsent').checked; }
+    else if (state.uploads.reference?.id) body.refIds = [state.uploads.reference.id];
+    if (state.admin) {
+      body.threadId = jobThreadId;
+      const config = state.adminConfig?.modes?.[mode] || {};
+      const provider = state.adminProviders.find(item => item.id === config.providerId);
+      body.model = config.model;
+      body.provider = provider ? { id: provider.id, type: provider.type, baseUrl: provider.baseUrl, envKey: provider.envKey } : {};
+      body.nsfwAllowed = false;
+    }
+    if (compactLayout.matches) homeSettings.open = false;
+    state.submitting = true; state.running = true; state.jobThreadId = jobThreadId; updateControls(); say('ส่งงานแล้ว กำลังรอผลลัพธ์…');
+    try {
+      const started = await request(studioPath('/generate'), { method: 'POST', body: JSON.stringify(body) });
+      state.items = [started.item, ...state.items.filter(item => item.id !== started.item.id)]; render();
+      for (let attempt = 0; attempt < 180; attempt++) {
+        await delay(2000);
+        await loadData();
+        if (state.items.find(item => item.id === started.item.id)?.status !== 'running') break;
+      }
+      const result = state.items.find(item => item.id === started.item.id);
+      if (result?.status === 'done') {
+        const field = mode === 'swap' ? 'swapPrompt' : 'prompt';
+        if (!state.admin || state.threadId === jobThreadId) { if ($(field).value.trim() === prompt) $(field).value = ''; }
+        else { const draft = state.drafts.get(jobThreadId); if (draft?.values[field]?.trim() === prompt) draft.values[field] = ''; }
+        if (!state.admin || state.threadId === jobThreadId) say('เสร็จแล้ว · ผลงานรอบนี้อยู่รายการแรก ดาวน์โหลดได้จากรายการผลงาน', 'ok');
+        else if (!state.threadId) say('งานในแชทเสร็จแล้ว · เลือกแชทเพื่อดูผลลัพธ์', 'ok');
+      } else if (result?.status === 'error') {
+        if (!state.admin || !state.threadId || state.threadId === jobThreadId) say(`${result.error || 'งานไม่สำเร็จ'} · เก็บข้อมูลที่กรอกไว้แล้ว แก้ไขและลองใหม่ได้`, 'error');
+      } else {
+        if (!state.admin || !state.threadId || state.threadId === jobThreadId) say('งานยังทำอยู่ · ผลลัพธ์จะแสดงเป็นรายการแรกเมื่อเสร็จ', '');
+      }
+    } catch (error) {
+      state.running = false; await refresh(); say(error.message, 'error');
+    }
+    state.submitting = false; state.jobThreadId = null; renderThreadPicker(); updateControls();
+  }
+  document.querySelectorAll('.mode-tab').forEach(button => button.addEventListener('click', () => { setMode(button.dataset.mode); say(''); }));
+  $('prompt').addEventListener('input', updateControls);
+  $('swapPrompt').addEventListener('input', updateControls);
+  $('swapConsent').addEventListener('change', updateControls);
+  $('count').addEventListener('change', updateControls);
+  $('seconds').addEventListener('change', updateControls);
+  $('generate').addEventListener('click', generate);
+  $('nsfw').addEventListener('change', () => { if ($('nsfw').checked) say('ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด', 'warn'); });
+  $('faceFile').addEventListener('change', event => { uploadFile('face', event.target.files?.[0]); event.target.value = ''; });
+  $('targetFile').addEventListener('change', event => { uploadFile('target', event.target.files?.[0]); event.target.value = ''; });
+  $('referenceFile').addEventListener('change', event => { uploadFile('reference', event.target.files?.[0]); event.target.value = ''; });
+  $('removeReference').addEventListener('click', () => { state.uploads.reference = null; renderUpload('reference', null); updateControls(); });
+  function syncInviteControls() {
+    $('redeem').disabled = state.inviteBusy || !state.me || state.admin || state.me.admin === true;
+    $('redeem').textContent = state.inviteBusy ? 'กำลังใช้รหัส…' : 'ใช้รหัส';
+    $('inviteCode').readOnly = state.inviteBusy;
+  }
+  function inviteFeedback(message, kind = '') {
+    $('inviteStatus').textContent = message;
+    $('inviteStatus').className = `status ${kind}`;
+  }
+  const inviteDialog = $('inviteDialog');
+  $('inviteToggle').addEventListener('click', () => {
+    if (state.admin || !state.me || state.me.admin === true || inviteDialog.open) return;
+    inviteDialog.showModal();
+    $('inviteToggle').setAttribute('aria-expanded', 'true');
+  });
+  $('inviteClose').addEventListener('click', () => inviteDialog.close());
+  inviteDialog.addEventListener('close', () => {
+    $('inviteToggle').setAttribute('aria-expanded', 'false');
+    if (!state.admin && !state.me?.admin) $('inviteToggle').focus();
+  });
+  $('inviteForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (state.inviteBusy || !state.me || state.admin || state.me.admin === true) return;
+    const code = $('inviteCode').value.trim();
+    if (!code) return inviteFeedback('ใส่รหัสเชิญก่อน', 'error');
+    state.inviteBusy = true;
+    syncInviteControls();
+    inviteFeedback('กำลังตรวจสอบรหัสเชิญ…');
+    try {
+      const r = await request('/api/public/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) });
+      $('inviteCode').value = '';
+      const message = r?.creditApplied === false ? 'ใช้รหัสแล้ว แต่เครดิตไม่เพิ่ม — มีเครดิตที่สูงกว่าหรือเท่ากันอยู่ รหัสนี้ถูกทับและนับว่าใช้ไปแล้ว' : 'ใช้รหัสแล้ว สิทธิ์นี้ผูกกับอุปกรณ์นี้';
+      inviteFeedback(message, 'ok');
+      if (!inviteDialog.open) say(message, 'ok');
+      // Wait for any older polling request before reading the new credit balance.
+      while (state.refreshing) await delay(50);
+      await refresh();
+    } catch (error) {
+      inviteFeedback(error.message, 'error');
+      if (!inviteDialog.open) say(error.message, 'error');
+    } finally {
+      state.inviteBusy = false;
+      syncInviteControls();
+    }
+  });
+  async function deleteItem(id, button) {
+    if (!(await UIKit.confirm('ลบรายการนี้และไฟล์ผลลัพธ์ออกจากเซิร์ฟเวอร์?', { title: 'ลบผลงานนี้?', ok: 'ลบ' }))) return;
+    if (button) button.disabled = true;
+    try {
+      await request(studioPath('/items/' + encodeURIComponent(id)), { method: 'DELETE' });
+      state.items = state.items.filter(item => item.id !== id); state.renderKey = ''; render(); say('ลบแล้ว', 'ok');
+    } catch (error) { if (button) button.disabled = false; say(error.message, 'error'); }
+    await refresh();
+  }
+  $('gallery').addEventListener('click', event => {
+    const button = event.target.closest('[data-del]'); if (button) deleteItem(button.dataset.del, button);
+  });
+  $('clearAll').addEventListener('click', async () => {
+    if (state.admin) return; // Account-wide delete is never exposed in a selected admin chat.
+    if (!(await UIKit.confirm('ลบผลงานทั้งหมดในหน้านี้และไฟล์ผลลัพธ์?\nงานที่กำลังรันจะไม่ถูกลบ', { title: 'ลบผลงานทั้งหมด?', ok: 'ลบทั้งหมด' }))) return;
+    $('clearAll').disabled = true;
+    try {
+      await request(studioPath('/items'), { method: 'DELETE' });
+      state.renderKey = ''; say('ลบผลงานทั้งหมดแล้ว', 'ok');
+    } catch (error) { say(error.message, 'error'); }
+    finally { $('clearAll').disabled = false; await refresh(); }
+  });
+  const homeVault=window.VaultPicker.create({button:$('homeVaultOpen'),space:$('homeVaultSpace'),request:(p,o)=>request('/api/studio/vault/'+p,o),onImport:async row=>{
+    if(!state.admin||!state.threadId)throw new Error('เลือกแชทก่อน');
+    if(state.mode==='swap')throw new Error('เลือกโหมดภาพหรือวิดีโอก่อน');
+    const thread=state.threadId;const j=await request('/api/studio/vault/'+encodeURIComponent(row.id)+'/import',{method:'POST'});
+    if(state.threadId!==thread)throw new Error('เปลี่ยนแชทแล้ว กรุณาเลือกภาพอีกครั้ง');
+    state.uploads.reference={id:j.id,mime:j.mime,preview:'/api/studio/media/'+encodeURIComponent(j.id),uploading:false};renderUpload('reference',state.uploads.reference);updateControls();say('นำภาพจาก Cloud มาใช้แล้ว','ok');
+  }});
+  async function start() {
+    if (location.pathname === '/admin/studio') {
+      const me = await request('/api/me');
+      if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin'); return; }
+      state.admin = true;
+      $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();
+      document.querySelector('.studio-home').classList.add('home-admin');
+      const config = await request('/api/admin/public-config');
+      state.adminConfig = config.config || {};
+      state.adminProviders = config.providers || [];
+      $('inviteToggle').classList.add('hidden');
+      if (inviteDialog.open) inviteDialog.close();
+      $('entitlementNote').textContent = 'พื้นที่ส่วนตัวของแอดมิน · ประวัติและไฟล์แยกจากผู้ใช้ทั่วไป';
+      $('availability').textContent = 'พื้นที่แอดมิน';
+      document.querySelector('.subtitle').textContent = 'พื้นที่ส่วนตัวของแอดมิน · แยกจากผู้ใช้ทั่วไป';
+      document.querySelector('.gallery-header p').textContent = 'ผลงานเฉพาะแชทที่เลือก';
+    }
+    setMode('image'); await refresh();
+    setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  }
+  start().catch(error => say(error.message, 'error'));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "_comment": "Profile only. Does not download model weights; checkpoint must already be present in ComfyUI/models/checkpoints and the Qwen text encoder node must be available.",
+  "default_model": "qwen-rapid-aio-nsfw-v23",
+  "default_video_model": "wan-2.2-ti2v-5b",
+  "models": [
+    {
+      "id": "qwen-rapid-aio-nsfw-v23",
+      "display_name": "Qwen Image Edit Rapid AIO NSFW v23",
+      "family": "qwen",
+      "checkpoint": "v23/Qwen-Rapid-AIO-NSFW-v23.safetensors",
+      "defaults": {
+        "steps": 4,
+        "cfg_scale": 1.0,
+        "sampler": "euler_ancestral",
+        "scheduler": "beta"
+      },
+      "clip_skip": 1,
+      "prompt_prefix": "",
+      "prompt_suffix": "",
+      "negative_prefix": "",
+      "negative_suffix": "",
+      "enabled": true
+    }
+  ],
+  "video_models": [
+    {
+      "id": "wan-2.2-ti2v-5b",
+      "display_name": "Wan 2.2 TI2V 5B (video, up to 5 seconds)",
+      "diffusion_model": "wan2.2_ti2v_5B_fp16.safetensors",
+      "text_encoder": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "vae": "wan2.2_vae.safetensors",
+      "fps": 24,
+      "max_seconds": 5,
+      "enabled": true
+    }
+  ]
+}
