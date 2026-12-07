@@ -112,6 +112,10 @@ test('Worker integration: viewer login, gallery list, exact file readback, repea
   const env={IMAGE_BUCKET:memoryBucket(),VAULT_SERVICE_TOKEN:TOKEN,VAULT_VIEW_PASSWORD:'test-password',VAULT_SESSION_SECRET:'test-session-secret'};
   if(VaultQuota){const quota=new VaultQuota({},env);env.VAULT_QUOTA={idFromName:x=>x,get:()=>quota};}
   if(VaultAuth){const instances=new Map();env.VAULT_AUTH={idFromName:x=>x,get(id){if(!instances.has(id)){const values=new Map();const storage={get:async k=>values.get(k),put:async(k,v)=>values.set(k,structuredClone(v)),delete:async k=>values.delete(k),deleteAll:async()=>values.clear(),setAlarm:async()=>{},deleteAlarm:async()=>{}};instances.set(id,new VaultAuth({storage},env));}return instances.get(id);}};}
+  // R2 and the Cloudflare Images binding are local fixtures. Both HTTP routers are real.
+  env.IMAGES = {input(){return {transform(){return {async output(){
+    return {response:()=>new Response(WEBP)};
+  }};}};}};
   const wfetch=(url,init)=>worker.fetch(new Request(url,init),env);
   const h=setup(t,{fetchImpl:(url,init)=>url.startsWith(URL)?wfetch(url,init):json({data:[{b64_json:PNG.toString('base64')}]})});
   const login=await wfetch(`${URL}/api/login`,{method:'POST',body:JSON.stringify({password:env.VAULT_VIEW_PASSWORD})});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];const headers={cookie};
@@ -119,6 +123,8 @@ test('Worker integration: viewer login, gallery list, exact file readback, repea
   for(const img of [up,result]){assert.equal((await h.invoke(img.id)).statusCode,200);await new Promise(r=>setTimeout(r,3));assert.equal((await h.invoke(img.id)).statusCode,200);}
   const gallery=await wfetch(`${URL}/api/images`,{headers});assert.equal(gallery.status,200);const items=(await gallery.json()).items;assert.equal(items.length,2);assert.deepEqual(new Set(items.map(i=>i.id)),new Set([up.id,result.id]));
   for(const img of items){const file=await wfetch(`${URL}/api/images/${img.id}/file`,{headers});assert.equal(file.status,200);assert.deepEqual(Buffer.from(await file.arrayBuffer()),PNG);}
+  const preview = await h.studio.vaultThumbnail('shared', up.id);
+  assert.deepEqual(preview, WEBP);
   const bad=setup(t,{imageVaultToken:'wrong',fetchImpl:wfetch});const img=await upload(bad.studio);assert.equal((await bad.invoke(img.id)).statusCode,502);assert.ok(bad.studio.media('shared',img.id));
 });
 
@@ -153,4 +159,31 @@ test('Private Studio media responses are no-store and same-origin',async t=>{
   const res={set(v){headers={...headers,...v};return this;},sendFile(p){file=p;return this;},status(){return this;},json(){return this;}};
   h.routes.get('get /api/studio/media/:id')({login:'shared',params:{id:up.id},query:{}},res);
   assert.match(headers['Cache-Control'],/no-store/);assert.equal(headers['Cross-Origin-Resource-Policy'],'same-origin');assert.ok(file);
+});
+
+test('Studio thumbnail route checks admin and validates bounded WebP responses', async t => {
+  const id = crypto.randomUUID(), path = `${URL}/internal/v1/users/${OWNER}/images/${id}/thumbnail`;
+  let payload = WEBP, calls = 0;
+  const h = setup(t, {fetchImpl: async (url, options) => {
+    calls++;
+    assert.equal(url, path);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Bearer '+TOKEN);
+    return new Response(payload, {headers:{'content-type':'image/webp'}});
+  }});
+  const route = h.routes.get('get /api/studio/vault/:id/thumbnail');
+  async function invoke(admin) {
+    const res = {statusCode:200, set(headers){this.headers = headers; return this;},
+      status(code){this.statusCode = code; return this;}, type(mime){this.mime = mime; return this;},
+      send(data){this.data = data;}, json(data){this.data = data;}};
+    await route({login:'shared',admin,params:{id}},res);
+    return res;
+  }
+  assert.equal((await invoke(false)).statusCode,403);
+  assert.equal(calls,0);
+  const preview = await invoke(true);
+  assert.deepEqual(preview.data,WEBP);
+  assert.equal(preview.mime,'image/webp');
+  assert.equal(preview.headers['Cache-Control'],'private, no-store');
+  for (payload of [PNG,Buffer.alloc(512*1024+1)]) assert.equal((await invoke(true)).statusCode,502);
 });

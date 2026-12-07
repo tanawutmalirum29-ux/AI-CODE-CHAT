@@ -1006,6 +1006,26 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     if(!Array.isArray(j?.items)||j.items.length>50)throw new StudioError('รายการคลังภาพไม่ถูกต้อง',502);
     return {items:j.items.filter(m=>m&&typeof m.id==='string'&&ID_RE.test(m.id)&&Object.hasOwn(MEDIA_EXT,m.mime)&&Number.isSafeInteger(m.sizeBytes)&&m.sizeBytes>0&&m.sizeBytes<=50*1024*1024).map(m=>({id:m.id,mime:m.mime,name:clip(m.name,180),sizeBytes:m.sizeBytes,createdAt:m.createdAt})),cursor:typeof j.cursor==='string'?j.cursor:null};
   }
+  async function vaultThumbnail(login, id) {
+    if (!ID_RE.test(id)) throw new StudioError('ID ไม่ถูกต้อง', 400);
+    const response = await vaultGet(`/internal/v1/users/${vaultOwner(login)}/images/${id}/thumbnail`);
+    const limit = 512 * 1024;
+    if (response.headers.get('content-type')?.split(';')[0] !== 'image/webp' ||
+        Number(response.headers.get('content-length')) > limit || !response.body) {
+      await response.body?.cancel().catch(() => {});
+      throw new StudioError('ภาพย่อไม่ถูกต้อง', 502);
+    }
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > limit) throw new StudioError('ภาพย่อใหญ่เกินกำหนด', 502);
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks, size);
+    if (sniffMedia(bytes) !== 'image/webp') throw new StudioError('ภาพย่อไม่ถูกต้อง', 502);
+    return bytes;
+  }
   async function vaultImport(login,id) {
     if(!ID_RE.test(id))throw new StudioError('ID ไม่ถูกต้อง',400);
     const response=await vaultGet(`/internal/v1/users/${vaultOwner(login)}/images/${id}/file`);
@@ -1134,7 +1154,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     });
   }
 
-  return { list, threads, createThread, renameThread, removeThread, upload, generate, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { list, threads, createThread, renameThread, removeThread, upload, generate, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------
@@ -1171,6 +1191,17 @@ export function registerStudioRoutes(app, deps) {
     res.set('Cache-Control','no-store');
     if(req.admin!==true||!req.login)return res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
     try{res.json(await handler(req));}catch(e){fail(res,e instanceof StudioError?e:new StudioError('คลังภาพไม่พร้อม กรุณาลองใหม่',502));}
+  });
+  app.get('/api/studio/vault/:id/thumbnail', async (req, res) => {
+    res.set({'Cache-Control':'private, no-store', 'Cross-Origin-Resource-Policy':'same-origin',
+      'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer'});
+    if (req.admin !== true || !req.login) return res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
+    try {
+      const bytes = await studio.vaultThumbnail(req.login, req.params.id);
+      res.type('image/webp').send(bytes);
+    } catch (e) {
+      fail(res, e instanceof StudioError ? e : new StudioError('โหลดภาพย่อไม่สำเร็จ', 502));
+    }
   });
   app.post('/api/studio/media/:id/archive', async (req, res) => {
     res.set('Cache-Control', 'no-store');
