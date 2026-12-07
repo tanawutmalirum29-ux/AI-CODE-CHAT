@@ -24,14 +24,14 @@ test('Workspace view controls update an explicit view state and preserve the fil
   assert.match(html, /\$\('#mobileChangesView'\)\.onclick\s*=\s*\(\)\s*=>\s*\{/);
 });
 
-test('Public and admin Studio share the new task-first layout stylesheet', async () => {
+test('Studio keeps results scrollable and the composer reachable on narrow screens', async () => {
   const html = await read('public/home.html');
   const css = await read('public/ui-refresh.css');
   assert.match(html, /href="\/ui-refresh\.css"/);
   assert.match(css, /\.left\s*\{\s*display:\s*contents/);
-  assert.match(css, /\.gallery-panel\s*\{[^}]*grid-row:\s*1\s*\/\s*span\s*2/s);
+  assert.match(css, /\.has-results \.gallery-panel\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/s);
   assert.match(css, /@media\s*\(max-width:\s*450px\)/);
-  assert.match(css, /\.generate\s*\{[^}]*width:\s*100%/s);
+  assert.match(css, /\.home-composer \.generate\s*\{[^}]*flex-basis:\s*100%/s);
 });
 
 test('Admin control center uses a drawer on tablet widths, not a permanent side rail', async () => {

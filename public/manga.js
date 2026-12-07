@@ -9,7 +9,7 @@ const api = async (url, options = {}) => {
     headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) }
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { location.href = '/admin'; throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
+  if (response.status === 401) { location.replace('/admin?workspace=manga'); throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 };
@@ -32,27 +32,36 @@ function confirmAction(message) {
 }
 function projectPath(id = state.project?.id) { return `manga/projects/${encodeURIComponent(id)}`; }
 function setProjectRail(open) {
+  const wasOpen = $('app').classList.contains('rail-open');
   $('app').classList.toggle('rail-open', open);
+  document.querySelector('.main-content').inert = open;
+  if (open) $('newProjectBtn').focus();
+  else if (wasOpen && matchMedia('(max-width: 700px)').matches) $('projectMenuToggle').focus();
   $('projectMenuToggle').setAttribute('aria-expanded', String(open));
   $('projectMenuToggle').setAttribute('aria-label', open ? 'ปิดรายการโปรเจกต์' : 'เปิดรายการโปรเจกต์');
 }
 function setTab(tab) {
   state.tab = tab;
   for (const key of ['assets', 'scenes', 'gallery']) $(key + 'Tab').hidden = key !== tab;
-  document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('active', item.dataset.tab === tab));
+  document.querySelectorAll('[data-tab]').forEach(item => {
+    const selected = item.dataset.tab === tab;
+    item.classList.toggle('active', selected);
+    item.setAttribute('aria-pressed', String(selected));
+  });
 }
 async function init() {
   try {
     const me = await api('me');
-    if (!me.loggedIn || me.role !== 'admin') { location.href = '/admin'; return; }
+    if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=manga'); return; }
     $('loading').hidden = true; $('app').hidden = false;
     await Promise.all([loadProviders(), loadProjects()]);
     document.querySelectorAll('[data-tab]').forEach(item => item.addEventListener('click', () => setTab(item.dataset.tab)));
     $('projectMenuToggle').addEventListener('click', () => setProjectRail(!$('app').classList.contains('rail-open')));
     $('projectRailScrim').addEventListener('click', () => setProjectRail(false));
     $('projectList').addEventListener('click', event => { if (event.target.closest('button')) setProjectRail(false); });
-    window.addEventListener('keydown', event => { if (event.key === 'Escape') setProjectRail(false); });
-  } catch (error) { $('loading').textContent = error.message; }
+    matchMedia('(max-width: 700px)').addEventListener('change', () => setProjectRail(false));
+    window.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('projectDialog').open) setProjectRail(false); });
+  } catch (error) { if ($('app').hidden) $('loading').textContent = error.message; else notify(error.message, true); }
 }
 async function loadProviders() {
   const data = await api('settings');
@@ -98,7 +107,8 @@ function renderProjectList() {
 async function openProject(projectId) {
   try {
     const data = await api(projectPath(projectId)); state.project = data.project;
-    state.currentAssetId = ''; state.currentSceneId = ''; state.editingAssetId = ''; state.preview = null; state.showArchivedAssets = false;
+    state.currentAssetId = ''; state.showArchivedAssets = false;
+    clearAssetForm(); resetSceneForm();
     $('welcome').hidden = true; $('projectView').hidden = false;
     renderProjectList(); renderProject(); setTab(state.tab);
     schedulePolling();
@@ -119,7 +129,13 @@ function renderProject() {
   $('sceneCount').textContent = project.scenes.length;
   $('mediaCount').textContent = project.media.length;
   renderAssets(); renderScenes(); renderGallery();
-  $('projectView').querySelectorAll('button,input,select,textarea').forEach(control => { if (control.id !== 'archiveProject') control.disabled = !!project.archivedAt; });
+  syncProjectControls($('projectView'));
+}
+function syncProjectControls(root) {
+  const editable = 'button:not([data-tab], .scene-row, #archiveProject, #toggleArchivedAssets), input, select, textarea';
+  for (const control of root.querySelectorAll(editable)) {
+    control.disabled = !!state.project.archivedAt || (control.id === 'assetKind' && !!state.editingAssetId);
+  }
 }
 async function refreshCurrentProject() {
   if (!state.project) return;
@@ -131,6 +147,7 @@ function renderAssets() {
   $('toggleArchivedAssets').textContent = state.showArchivedAssets ? 'กลับไป Asset ที่ใช้งาน' : 'ดู Asset ที่เก็บถาวร';
   if (!assets.length) { list.append(node('div', 'empty-state', state.showArchivedAssets ? 'ไม่มี Asset ที่เก็บถาวร' : 'ยังไม่มี Asset เพิ่มตัวละคร สถานที่ หรือสิ่งของจากแบบฟอร์มด้านซ้าย')); return; }
   for (const asset of assets) list.append(renderAsset(asset));
+  syncProjectControls(list);
 }
 function renderAsset(asset) {
   const card = node('article', 'asset-card');
@@ -188,6 +205,7 @@ function editAsset(asset) {
   state.editingAssetId = asset.id;
   $('assetFormTitle').textContent = `แก้ไข ${asset.name}`;
   $('assetKind').value = asset.kind; $('assetKind').disabled = true;
+  $('outfitsLabel').hidden = asset.kind !== 'character';
   $('assetName').value = asset.name; $('assetDescription').value = asset.description || '';
   $('assetLocked').value = asset.lockedTraits || ''; $('assetPrompt').value = asset.prompt || '';
   $('assetNegative').value = asset.negativePrompt || '';
@@ -197,6 +215,7 @@ function editAsset(asset) {
 }
 function clearAssetForm() {
   state.editingAssetId = ''; $('assetForm').reset(); $('assetKind').disabled = false;
+  $('outfitsLabel').hidden = $('assetKind').value !== 'character';
   $('assetFormTitle').textContent = 'เพิ่ม Asset'; $('assetCancelEdit').hidden = true; $('assetSave').textContent = '＋ บันทึก Asset';
 }
 function parseOutfits(value, existing = []) {
@@ -229,7 +248,12 @@ async function generateAsset(asset) {
   } catch (error) { notify(error.message, true); }
 }
 function checkEngine() {
-  if (!$('providerSelect').value || !$('modelSelect').value) { notify('เลือก Provider และโมเดลภาพก่อนสร้าง', true); return false; }
+  if (!$('providerSelect').value || !$('modelSelect').value) {
+    $('projectSettings').open = true;
+    ($('providerSelect').value ? $('modelSelect') : $('providerSelect')).focus();
+    notify('เลือก Provider และโมเดลภาพก่อนสร้าง', true);
+    return false;
+  }
   return true;
 }
 function renderScenes() {
@@ -304,7 +328,6 @@ function resetSceneForm() {
   state.currentSceneId = ''; state.sceneCharacters = {}; state.sceneProps = []; state.preview = null;
   $('sceneForm').reset(); $('sceneFormTitle').textContent = 'ฉากใหม่'; $('sceneStatus').textContent = 'ยังไม่บันทึก';
   $('scenePreview').hidden = true; $('sceneResults').replaceChildren();
-  renderScenes();
 }
 function fillScene(scene) {
   state.currentSceneId = scene.id;
@@ -319,7 +342,8 @@ function fillScene(scene) {
   $('sceneComposition').value = scene.composition || ''; $('sceneNegative').value = scene.negativePrompt || '';
   $('scenePrompt').value = scene.promptOverride || ''; $('scenePreview').hidden = !scene.promptOverride;
   $('sceneFormTitle').textContent = scene.name; $('sceneStatus').textContent = 'บันทึกแล้ว';
-  renderSceneChoices(); renderScenes(); renderSceneResults(scene);
+  renderScenes();
+  syncProjectControls($('sceneForm'));
 }
 function readSceneForm() {
   return {
@@ -412,22 +436,46 @@ function schedulePolling() {
     schedulePolling();
   }, 2500);
 }
-async function createProject() {
-  const name = prompt('ชื่อเรื่องหรือชื่อโปรเจกต์');
-  if (!name?.trim()) return;
-  const summary = prompt('เรื่องย่อ (ไม่บังคับ)') || '';
-  try {
-    const result = await api('manga/projects', { method: 'POST', body: JSON.stringify({ name: name.trim(), summary }) });
-    state.showArchivedProjects = false; await loadProjects(result.project.id); notify('สร้างโปรเจกต์ใหม่แล้ว');
-  } catch (error) { notify(error.message, true); }
+function openProjectDialog() {
+  $('newProjectError').textContent = '';
+  $('projectDialog').showModal();
+  $('newProjectName').focus();
 }
-
-$('newProjectBtn').addEventListener('click', createProject);
-$('welcomeCreate').addEventListener('click', createProject);
+$('newProjectBtn').addEventListener('click', openProjectDialog);
+$('welcomeCreate').addEventListener('click', openProjectDialog);
+$('cancelProject').onclick = () => $('projectDialog').close();
+$('projectDialog').addEventListener('cancel', event => {
+  if ($('createProjectSubmit').disabled) event.preventDefault();
+});
+$('newProjectForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if ($('createProjectSubmit').disabled) return;
+  const name = $('newProjectName').value.trim();
+  if (!name) { $('newProjectName').focus(); $('newProjectError').textContent = 'กรุณากรอกชื่อเรื่อง'; return; }
+  $('createProjectSubmit').disabled = true;
+  $('cancelProject').disabled = true;
+  $('newProjectError').textContent = '';
+  try {
+    const result = await api('manga/projects', { method: 'POST', body: JSON.stringify({ name, summary: $('newProjectSummary').value.trim() }) });
+    $('newProjectForm').reset();
+    $('projectDialog').close();
+    setProjectRail(false);
+    state.showArchivedProjects = false;
+    await loadProjects(result.project.id);
+    $('projectTitle').focus();
+    notify('สร้างโปรเจกต์ใหม่แล้ว');
+  } catch (error) {
+    if ($('projectDialog').open) $('newProjectError').textContent = error.message;
+    else notify(error.message, true);
+  } finally {
+    $('createProjectSubmit').disabled = false;
+    $('cancelProject').disabled = false;
+  }
+});
 $('saveProject').addEventListener('click', async () => {
   try {
-    await api(projectPath(), { method: 'PATCH', body: JSON.stringify({ styleName: $('styleName').value, stylePrompt: $('stylePrompt').value, negativePrompt: $('projectNegative').value }) });
-    await refreshCurrentProject(); notify('บันทึก Visual Bible แล้ว');
+    await api(projectPath(), { method: 'PATCH', body: JSON.stringify({ summary: $('projectSummaryInput').value, styleName: $('styleName').value, stylePrompt: $('stylePrompt').value, negativePrompt: $('projectNegative').value }) });
+    await refreshCurrentProject(); notify('บันทึกแนวทางภาพแล้ว');
   } catch (error) { notify(error.message, true); }
 });
 $('archiveProject').addEventListener('click', async () => {
@@ -443,7 +491,7 @@ $('toggleArchivedAssets').addEventListener('click', () => { state.showArchivedAs
 $('assetForm').addEventListener('submit', saveAsset);
 $('assetCancelEdit').addEventListener('click', clearAssetForm);
 $('assetKind').addEventListener('change', () => { $('outfitsLabel').hidden = $('assetKind').value !== 'character'; });
-$('newScene').addEventListener('click', resetSceneForm);
+$('newScene').addEventListener('click', () => { resetSceneForm(); renderScenes(); $('sceneName').focus(); });
 $('sceneForm').addEventListener('submit', saveScene);
 $('previewScene').addEventListener('click', previewScene);
 $('generateScene').addEventListener('click', generateScene);
