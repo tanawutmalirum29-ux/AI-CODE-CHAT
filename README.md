@@ -1,5 +1,17 @@
 # AI Code Chat
 
+## เว็บไซต์ที่ใช้งานจริง (AWS Elastic Beanstalk)
+
+- [เปิด Studio สาธารณะ](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/)
+- [ศูนย์ควบคุมแอดมิน](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin)
+- [Studio ส่วนตัว](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/studio)
+- [AI Code Chat](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/coding)
+- [Manga Studio](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/manga)
+- [ตรวจสอบเวอร์ชัน](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/api/meta/version)
+
+> หน้าแอดมินต้องใช้ HTTPS ที่ตั้งค่า TLS อย่างถูกต้องก่อนเข้าสู่ระบบ หาก HTTPS ของโดเมนนี้ยังไม่พร้อม ให้กำหนดโดเมนและใบรับรอง TLS สำหรับ Elastic Beanstalk แล้วใช้โดเมนนั้นกับเส้นทางแอดมินเดิม ห้ามส่งรหัสผ่านผ่าน HTTP
+
+
 ## v1.55.7 — แก้ HTTP 413 ตอนอัปโหลดภาพสลับหน้า
 
 - เพิ่มเพดาน request body ของ Nginx สำหรับ AWS Elastic Beanstalk เป็น 200 MB เพื่อรองรับไฟล์ Base64 (รวมวิดีโอเป้าหมาย 128 MB)
