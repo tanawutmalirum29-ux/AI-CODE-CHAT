@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadSessionSecret } from './runtime-secrets.js';
 import { passwordMatches, SHARED_LOGIN } from './password-auth.js';
+import { decodeTotpSecret, matchTotpCounter, createTotpReplayGuard } from './admin-totp.mjs';
 import { workspace } from './local-workspace.js';
 import { isPrivateHost, assertPublic, prepHistory, compactAgentHistory, messageChars, shouldRetry, dropKey, dropAllKeys, dropProvider, normalizeProviderCreditSettings } from './guards.js';
 import { createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE } from './agent-runtime.js';
@@ -44,16 +45,14 @@ process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
 
 const app = express();
 app.set('trust proxy', 1);
-// Production admin traffic must terminate at a trusted HTTPS proxy. The instance
-// must not be publicly reachable around that proxy (trust proxy = one hop).
-const requireAdminHttps = !['test','development'].includes(process.env.NODE_ENV);
+// HTTP remains supported for existing deployments. Prefer HTTPS at a trusted
+// reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
   const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/manga.html' || p === '/index.html';
   const privateApi = p.startsWith('/api/') && !p.startsWith('/api/public/') && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
-  if (requireAdminHttps && !req.secure) return res.status(426).json({error:'ต้องเปิด AI-CODE-CHAT ผ่าน HTTPS เพื่อป้องกันรหัสผ่านและภาพส่วนตัว'});
   if (privateApi) {
     const origin = req.get('origin');
     const site = req.get('sec-fetch-site');
@@ -606,25 +605,35 @@ const LEGACY_PASSWORD_LOGIN = !process.env.ADMIN_PASSWORD && !!process.env.APP_P
 // APP_PASSWORD remains a migration fallback so an existing admin can sign in and set the new variables.
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD || '');
 if (!ADMIN_PASSWORD) console.warn('⚠ ยังไม่ได้ตั้ง ADMIN_PASSWORD (หรือ APP_PASSWORD เดิม) — เฉพาะหน้าแอดมินจะเข้าไม่ได้');
+// Production fails closed until a dedicated authenticator key is configured.
+const ADMIN_TOTP_REQUIRED = process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_TOTP_SECRET);
+const ADMIN_TOTP_KEY = decodeTotpSecret(process.env.ADMIN_TOTP_SECRET);
+const adminConfigured = Boolean(ADMIN_PASSWORD && (!ADMIN_TOTP_REQUIRED || ADMIN_TOTP_KEY));
+if (ADMIN_TOTP_REQUIRED && !ADMIN_TOTP_KEY) console.warn('Admin login disabled: configure ADMIN_TOTP_SECRET');
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const cookieOf = (req, n) => { for (const c of (req.get('cookie') || '').split(/;\s*/)) { const i = c.indexOf('='); if (i > 0 && c.slice(0, i) === n) return c.slice(i + 1); } return ''; };
 const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
-const adminCredentialVersion = () => hmac(`admin-credentials:${ADMIN_USERNAME}:${ADMIN_PASSWORD}`);
+const adminCredentialVersion = () => ADMIN_TOTP_REQUIRED
+  ? hmac(JSON.stringify(['admin-credentials-totp-v1', ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_TOTP_KEY?.toString('hex') || '']))
+  : hmac(`admin-credentials:${ADMIN_USERNAME}:${ADMIN_PASSWORD}`);
+const consumeTotp = createTotpReplayGuard(process.env.DATA_DIR || './data', hmac('admin-totp-replay:' + (ADMIN_TOTP_KEY?.toString('hex') || '')));
+const adminConfigurationError = () => !ADMIN_PASSWORD ? 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ใน environment ของเซิร์ฟเวอร์' : 'ยังไม่ได้ตั้ง ADMIN_TOTP_SECRET หรือคีย์ไม่ถูกต้อง กรุณาตั้งค่าบน AWS ก่อน';
 const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
 const readSession = req => {
+  if (!adminConfigured) return null;
   const token = cookieOf(req, 'sid');
-  if (token.length > 2048 || (requireAdminHttps && !req.secure)) return null;
+  if (token.length > 2048) return null;
   const [p, sg, extra] = token.split('.');
   if (!p || !sg || extra || !safeEq(sg, hmac(p))) return null;
   try {
     const o = JSON.parse(Buffer.from(p, 'base64url'));
-    const currentCredentials = o.a ? safeEq(o.a, adminCredentialVersion()) : LEGACY_PASSWORD_LOGIN;
+    const currentCredentials = o.a ? safeEq(o.a, adminCredentialVersion()) : !ADMIN_TOTP_REQUIRED && LEGACY_PASSWORD_LOGIN;
     return Number.isSafeInteger(o.i) && Number.isSafeInteger(o.e) && o.i <= Date.now() + 5000 && o.e - o.i === ADMIN_SESSION_MS && o.e > Date.now() && o.u === SHARED_LOGIN && o.r === 'admin' && currentCredentials
       ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin' } : null;
   } catch { return null; }
 };
-// Admin cookies require HTTPS in production; public visitor cookies keep their existing behavior.
-const setCookie = (req, res, n, v, age) => res.append('Set-Cookie', `${n}=${v}; Path=/; HttpOnly; SameSite=${n === 'sid' ? 'Strict' : 'Lax'}; Max-Age=${age}${req.secure || (n === 'sid' && requireAdminHttps) ? '; Secure' : ''}`);
+// Secure cookies are used on HTTPS; HTTP deployments still support signed admin sessions.
+const setCookie = (req, res, n, v, age) => res.append('Set-Cookie', `${n}=${v}; Path=/; HttpOnly; SameSite=${n === 'sid' ? 'Strict' : 'Lax'}; Max-Age=${age}${req.secure ? '; Secure' : ''}`);
 const PUBLIC_API = new Set(['/me', '/auth/admin/login', '/auth/password', '/auth/logout']);
 const visitorIdForRequest = (req, res) => {
   let id = verifyVisitorCookie(cookieOf(req, 'vid'), SECRET);
@@ -642,7 +651,7 @@ app.use('/api', (req, res, next) => {
   if (req.path.startsWith('/public/')) visitorIdForRequest(req, res);
   if (req.path === '/me' && !s) visitorIdForRequest(req, res);
   if (s || PUBLIC_API.has(req.path) || req.path.startsWith('/public/')) return next();
-  if (!ADMIN_PASSWORD) return res.status(503).json({ error: 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ใน environment ของเซิร์ฟเวอร์', configurationRequired: true });
+  if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
 app.use('/api', (req, res, next) => {
@@ -654,7 +663,7 @@ app.use('/api', (req, res, next) => {
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin' });
-  res.json({ loggedIn: false, configured: !!ADMIN_PASSWORD, role: 'public' });
+  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: ADMIN_TOTP_REQUIRED, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
   const wait = takeHeavySlot('auth:' + privacySafeIpKey(req), 10, Date.now());
@@ -663,10 +672,21 @@ const authThrottle = (req, res) => {
 };
 const adminLogin = (req, res, { legacy = false } = {}) => {
   if (authThrottle(req, res)) return;
-  if (!ADMIN_PASSWORD) return res.status(503).json({ error: 'เซิร์ฟเวอร์ยังไม่ได้ตั้ง ADMIN_PASSWORD', configurationRequired: true });
-  const legacyUsernameAccepted = legacy && LEGACY_PASSWORD_LOGIN && !req.body?.username;
-  if ((!legacyUsernameAccepted && !passwordMatches(req.body?.username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
-    return res.set('Cache-Control', 'no-store').status(401).json({ error: 'ชื่อแอดมินหรือรหัสผ่านไม่ถูกต้อง' });
+  if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
+  const usernameOmitted = req.body?.username === undefined || req.body?.username === '';
+  const usernameOptional = (ADMIN_TOTP_REQUIRED || (legacy && LEGACY_PASSWORD_LOGIN)) && usernameOmitted;
+  if ((!usernameOptional && !passwordMatches(req.body?.username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
+    return res.set('Cache-Control', 'no-store').status(401).json({ error: ADMIN_TOTP_REQUIRED ? 'รหัสผ่านหรือรหัสยืนยันไม่ถูกต้อง' : 'ชื่อแอดมินหรือรหัสผ่านไม่ถูกต้อง' });
+  }
+  if (ADMIN_TOTP_REQUIRED) {
+    const wait = takeHeavySlot('auth:admin-totp', 10, Date.now());
+    if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ลองรหัสยืนยันถี่เกินไป กรุณารอสักครู่' });
+    const counter = matchTotpCounter(ADMIN_TOTP_KEY, req.body?.otp);
+    try {
+      if (counter === null || !consumeTotp(counter)) return res.status(401).json({ error: 'รหัสยืนยันไม่ถูกต้อง หมดอายุ หรือถูกใช้แล้ว กรุณารอรหัสใหม่' });
+    } catch {
+      return res.status(503).json({ error: 'ไม่สามารถบันทึกสถานะการยืนยันได้ กรุณาตรวจสอบที่เก็บข้อมูลบนเซิร์ฟเวอร์' });
+    }
   }
   setCookie(req, res, 'sid', mkSession(SHARED_LOGIN, ADMIN_USERNAME), ADMIN_SESSION_MS / 1000);
   res.set('Cache-Control', 'no-store').json({ ok: true, login: ADMIN_USERNAME, role: 'admin' });
@@ -873,7 +893,7 @@ app.get('/api/admin/system-status', async (_req, res) => {
         nodeEnv: process.env.NODE_ENV || 'production',
         storageDriver: process.env.STORAGE_DRIVER || 'file',
         databaseConfigured: !!process.env.DATABASE_URL,
-        adminCredentialsConfigured: !!ADMIN_PASSWORD
+        adminCredentialsConfigured: adminConfigured
       },
       publicStudio: {
         enabled: true,

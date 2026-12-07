@@ -1,15 +1,19 @@
 # AI Code Chat
 
+## v1.55.17 — ยืนยันตัวตนแอดมินสองขั้นตอน
+
+ตั้ง `ADMIN_TOTP_SECRET` บน AWS ก่อน Deploy รุ่นนี้ ใช้รหัสผ่านเดิมและรหัส Google Authenticator ของ AI-CODE-CHAT ไม่ต้องใช้ Google OAuth หรือชื่อผู้ใช้ใน Production ดู [ขั้นตอนตั้งค่า](ADMIN_TOTP_v1_55_17_TH.md)
+
 ## เว็บไซต์ที่ใช้งานจริง (AWS Elastic Beanstalk)
 
 - [เปิด Studio สาธารณะ](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/)
-- [ศูนย์ควบคุมแอดมิน](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin)
-- [Studio ส่วนตัว](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/studio)
-- [AI Code Chat](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/coding)
-- [Manga Studio](https://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/manga)
+- [ศูนย์ควบคุมแอดมิน](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin)
+- [Studio ส่วนตัว](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/studio)
+- [AI Code Chat](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/coding)
+- [Manga Studio](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/admin/manga)
 - [ตรวจสอบเวอร์ชัน](http://ai-env.eba-w6vtmx8s.ap-southeast-2.elasticbeanstalk.com/api/meta/version)
 
-> หน้าแอดมินต้องใช้ HTTPS ที่ตั้งค่า TLS อย่างถูกต้องก่อนเข้าสู่ระบบ หาก HTTPS ของโดเมนนี้ยังไม่พร้อม ให้กำหนดโดเมนและใบรับรอง TLS สำหรับ Elastic Beanstalk แล้วใช้โดเมนนั้นกับเส้นทางแอดมินเดิม ห้ามส่งรหัสผ่านผ่าน HTTP
+> รุ่นนี้รองรับ HTTP ตามสภาพแวดล้อมเดิม แต่ HTTP ไม่เข้ารหัสรหัสผ่าน รหัส OTP หรือคุกกี้ ควรใช้ HTTPS หรือเครือข่ายส่วนตัวที่เชื่อถือได้ และไม่เปิด HTTP สำหรับแอดมินบนอินเทอร์เน็ตสาธารณะ
 
 
 ## v1.55.7 — แก้ HTTP 413 ตอนอัปโหลดภาพสลับหน้า

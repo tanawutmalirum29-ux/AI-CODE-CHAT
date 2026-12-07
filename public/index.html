@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141514">
 <title>AI Code Chat</title>
-<meta name="app-version" content="1.55.15">
+<meta name="app-version" content="1.55.17">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -532,8 +532,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <h2 id="gateTitle">เข้าสู่ระบบแอดมิน</h2>
   <p>เปิดพื้นที่แชทและจัดการโปรเจกต์โค้ดของคุณ</p>
   <form id="passwordForm">
-    <label>ชื่อแอดมิน<input id="accessUsername" autocomplete="username" maxlength="80" placeholder="ชื่อแอดมิน" aria-label="ชื่อแอดมิน" required></label>
+    <label id="accessUsernameLabel" hidden>ชื่อแอดมิน<input id="accessUsername" autocomplete="username" maxlength="80" placeholder="ชื่อแอดมิน" aria-label="ชื่อแอดมิน" disabled></label>
     <label>รหัสผ่าน<input id="accessPassword" type="password" autocomplete="current-password" maxlength="256" placeholder="รหัสผ่านแอดมิน" aria-label="รหัสผ่านแอดมิน" required></label>
+    <label id="accessOtpLabel">รหัส Google Authenticator<input id="accessOtp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></label>
     <button id="passwordSubmit" type="submit">เข้าใช้งาน</button>
   </form>
   <div class="gate-err" id="gateErr" role="alert" aria-live="polite"></div>
@@ -857,23 +858,28 @@ let stArchiveAdmin = false;
     box.classList.add('on');
     $('#codingNav').inert = true;
     $('main').inert = true;
-    const username = $('#accessUsername'), input = $('#accessPassword'), submit = $('#passwordSubmit');
+    const username = $('#accessUsername'), input = $('#accessPassword'), otp = $('#accessOtp'), submit = $('#passwordSubmit');
+    const needsOtp = me.totpRequired !== false;
+    $('#accessUsernameLabel').hidden = needsOtp; $('#accessUsernameLabel').style.display = needsOtp ? 'none' : '';
+    username.disabled = needsOtp; username.required = !needsOtp;
+    $('#accessOtpLabel').hidden = !needsOtp; $('#accessOtpLabel').style.display = needsOtp ? '' : 'none';
+    otp.disabled = !needsOtp; otp.required = needsOtp;
     if (me.configured === false) {
-      err.textContent = 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ในตัวแปร environment ของเซิร์ฟเวอร์';
-      username.disabled = input.disabled = submit.disabled = true;
-    } else username.focus();
+      err.textContent = me.configurationError || 'ยังไม่ได้ตั้งค่ารหัสแอดมิน';
+      username.disabled = input.disabled = otp.disabled = submit.disabled = true;
+    } else (needsOtp ? input : username).focus();
     form.onsubmit = async event => {
       event.preventDefault();
       err.textContent = ''; submit.disabled = true;
       try {
-        const r = await fetch('/api/auth/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: username.value, password: input.value }) });
+        const r = await fetch('/api/auth/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(!username.disabled ? { username: username.value } : {}), password: input.value, otp: otp.value }) });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
-        input.value = '';
+        input.value = ''; otp.value = '';
         location.reload();
       } catch (e) {
         err.textContent = e.message;
-        input.select();
+        otp.value = ''; (needsOtp ? otp : input).focus();
       } finally { submit.disabled = false; }
     };
     await new Promise(() => {});
