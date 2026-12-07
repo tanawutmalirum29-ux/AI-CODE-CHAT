@@ -1,5 +1,7 @@
 # v1.55.15 — Vault security hardening
 
+Historical release note: v1.55.16 restores HTTP compatibility for admin pages and signed sessions; HTTPS is still recommended. See ADMIN_HTTP_v1_55_16_TH.md.
+
 Base: v1.55.14. Keeps existing image/video archive, quota, receipts, import and admin authorization. No RunPod / FaceFusion changes.
 
 - Production admin pages and private API require HTTPS (test/development exempt). Configure HTTPS at the trusted reverse proxy first; restrict the instance from direct public access, since Express trusts one proxy hop. Public visitor routes remain unchanged.
