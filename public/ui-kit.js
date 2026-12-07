@@ -10,15 +10,15 @@
 .uik-title{margin:0 0 8px;font-size:16px;font-weight:800;line-height:1.35}
 .uik-message{margin:0;color:var(--muted,#9caabd);font-size:14px;line-height:1.6;white-space:pre-line}
 .uik-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
-.uik-btn{min-width:88px;padding:10px 16px;border-radius:11px;border:1px solid #3a4a64;background:#222e42;color:var(--text,#eef3fa);font:inherit;font-weight:700;cursor:pointer;transition:filter .15s}
+.uik-btn{min-width:88px;padding:10px 16px;border-radius:11px;border:1px solid var(--line,#3a4a64);background:var(--raised,#222e42);color:var(--text,#eef3fa);font:inherit;font-weight:700;cursor:pointer;transition:filter .15s}
 .uik-btn:hover{filter:brightness(1.15)}.uik-btn:focus-visible{outline:2px solid var(--blue,var(--accent,#8fb2ff));outline-offset:2px}
-.uik-btn.ok{border-color:transparent;background:linear-gradient(110deg,#8fb2ff,#b8a4ff);color:#101622}
+.uik-btn.ok{border-color:transparent;background:var(--lime,#b8a4ff);color:var(--on-lime,#101622)}
 .uik-btn.danger{border-color:#7a3d4b;background:#4a2330;color:var(--red,#ff929f)}
 .uik-select{position:relative;display:block;width:100%;margin-top:6px}
 .uik-select>select{position:absolute!important;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;margin:0!important}
-.uik-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;margin:0!important;padding:11px 13px;text-align:left;font:inherit;font-weight:500;color:var(--text,#eef3fa);background:#0f1520;border:1px solid var(--line,#3a4658);border-radius:11px;cursor:pointer;transform:none!important}
-.uik-trigger:hover:not(:disabled){filter:none;border-color:#4a5c7a}
-.uik-trigger:focus-visible,.uik-select.open .uik-trigger{outline:none;border-color:var(--blue,var(--accent,#8fb2ff));box-shadow:0 0 0 3px rgba(143,178,255,.12)}
+.uik-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;margin:0!important;padding:11px 13px;text-align:left;font:inherit;font-weight:500;color:var(--text,#eef3fa);background:var(--field,#0f1520);border:1px solid var(--line,#3a4658);border-radius:11px;cursor:pointer;transform:none!important}
+.uik-trigger:hover:not(:disabled){filter:none;border-color:var(--quiet,#9caabd)}
+.uik-trigger:focus-visible,.uik-select.open .uik-trigger{outline:none;border-color:var(--blue,var(--accent,#8fb2ff));box-shadow:0 0 0 2px var(--accent,#8fb2ff)}
 .uik-trigger:disabled{opacity:.5;cursor:not-allowed}
 .uik-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .uik-caret{flex:none;width:9px;height:9px;border-right:2px solid var(--muted,#9caabd);border-bottom:2px solid var(--muted,#9caabd);transform:rotate(45deg) translateY(-2px);transition:transform .15s}
@@ -26,8 +26,8 @@
 .uik-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:1500;max-height:min(280px,46vh);overflow:auto;margin:0;padding:6px;list-style:none;background:var(--panel2,var(--panel,#1b2434));border:1px solid var(--line,#2a3443);border-radius:13px;box-shadow:0 18px 44px rgba(0,0,0,.45);animation:uik-pop .12s ease}
 .uik-select.up .uik-list{top:auto;bottom:calc(100% + 6px)}
 .uik-option{padding:10px 11px;border-radius:9px;cursor:pointer;font-size:14px;color:var(--text,#eef3fa);line-height:1.4}
-.uik-option[aria-selected=true]{background:rgba(143,178,255,.16);font-weight:700}
-.uik-option.active{background:rgba(143,178,255,.28)}
+.uik-option[aria-selected=true]{background:var(--tint,#263349);color:var(--accent,#8fb2ff);font-weight:650}
+.uik-option.active{background:var(--raised,#33445c);outline:1px solid var(--quiet,#9caabd);outline-offset:-1px}
 .uik-option[aria-disabled=true]{opacity:.45;cursor:not-allowed}
 @keyframes uik-fade{from{opacity:0}to{opacity:1}}
 @keyframes uik-pop{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
@@ -78,17 +78,24 @@
   // ---------- Select ----------
   const enhanced = new WeakMap();
   let openInstance = null;
+  let selectCount = 0;
   function closeOpen() { if (openInstance) openInstance.close(); }
 
   function enhance(select) {
     if (enhanced.has(select) || select.multiple || select.size > 1 || select.dataset.native === '1') return;
+    const caption = select.labels?.[0]?.cloneNode(true);
+    caption?.querySelectorAll('select,input,textarea,button').forEach(child => child.remove());
+    const fieldName = caption?.textContent?.trim() || select.title;
+    const listId = 'uik-options-' + ++selectCount;
     const wrap = document.createElement('div'); wrap.className = 'uik-select';
     const trigger = document.createElement('button'); trigger.type = 'button'; trigger.className = 'uik-trigger';
+    trigger.setAttribute('role', 'combobox');
+    trigger.setAttribute('aria-controls', listId);
     trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false');
     const label = document.createElement('span'); label.className = 'uik-label';
     const caret = document.createElement('span'); caret.className = 'uik-caret'; caret.setAttribute('aria-hidden', 'true');
     trigger.append(label, caret);
-    const list = document.createElement('ul'); list.className = 'uik-list'; list.setAttribute('role', 'listbox'); list.hidden = true;
+    const list = document.createElement('ul'); list.className = 'uik-list'; list.setAttribute('role', 'listbox'); list.id = listId; list.hidden = true;
     select.parentNode.insertBefore(wrap, select); wrap.append(select, trigger, list);
     select.tabIndex = -1; select.setAttribute('aria-hidden', 'true');
     let active = -1;
@@ -98,13 +105,14 @@
       const chosen = select.options[select.selectedIndex];
       label.textContent = chosen ? chosen.textContent : '';
       trigger.disabled = select.disabled;
-      const aria = select.getAttribute('aria-label'); if (aria) trigger.setAttribute('aria-label', aria);
+      const name = select.getAttribute('aria-label') || fieldName;
+      if (name) { trigger.setAttribute('aria-label', name); list.setAttribute('aria-label', name); }
     }
     function build() {
       list.replaceChildren();
       options().forEach((option, index) => {
         const item = document.createElement('li'); item.className = 'uik-option'; item.setAttribute('role', 'option');
-        item.textContent = option.textContent; item.dataset.index = String(index);
+        item.textContent = option.textContent; item.dataset.index = String(index); item.id = listId + '-' + index;
         item.setAttribute('aria-selected', String(index === select.selectedIndex));
         if (option.disabled) item.setAttribute('aria-disabled', 'true');
         list.append(item);
@@ -113,7 +121,11 @@
     function highlight(index) {
       active = index;
       [...list.children].forEach((item, i) => item.classList.toggle('active', i === index));
-      list.children[index]?.scrollIntoView({ block: 'nearest' });
+      const item = list.children[index];
+      if (item) {
+        trigger.setAttribute('aria-activedescendant', item.id);
+        item.scrollIntoView({ block: 'nearest' });
+      }
     }
     function choose(index) {
       const option = select.options[index];
@@ -133,6 +145,7 @@
     function close(focus) {
       if (list.hidden) return;
       list.hidden = true; wrap.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false');
+      trigger.removeAttribute('aria-activedescendant');
       if (openInstance?.close === close) openInstance = null;
       if (focus === true) trigger.focus();
     }

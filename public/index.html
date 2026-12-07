@@ -2,7 +2,8 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#141514">
 <title>AI Code Chat</title>
 <meta name="app-version" content="1.55.15">
 <style>
@@ -519,32 +520,35 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 
 </style>
-<link rel="stylesheet" href="/coding-workspace.css">
+<link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/studio-system.css">
 <link rel="stylesheet" href="/studio-renovation.css">
+<link rel="stylesheet" href="/coding-workspace.css">
 </head>
 <body data-workspace-view="chat">
 <div id="ov"></div>
-<div id="passwordGate"><div class="gate-box">
-  <h2>เข้าสู่ระบบแอดมิน</h2>
-  <p>หน้านี้ใช้จัดการระบบ Provider, โปรเจกต์ และรหัสเชิญ</p>
+<div id="passwordGate" role="dialog" aria-modal="true" aria-labelledby="gateTitle"><div class="gate-box">
+  <span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">AI Code Chat</span>
+  <h2 id="gateTitle">เข้าสู่ระบบแอดมิน</h2>
+  <p>เปิดพื้นที่แชทและจัดการโปรเจกต์โค้ดของคุณ</p>
   <form id="passwordForm">
-    <input id="accessUsername" autocomplete="username" maxlength="80" placeholder="ชื่อแอดมิน" aria-label="ชื่อแอดมิน" required>
-    <input id="accessPassword" type="password" autocomplete="current-password" maxlength="256" placeholder="รหัสผ่านแอดมิน" aria-label="รหัสผ่านแอดมิน" required>
+    <label>ชื่อแอดมิน<input id="accessUsername" autocomplete="username" maxlength="80" placeholder="ชื่อแอดมิน" aria-label="ชื่อแอดมิน" required></label>
+    <label>รหัสผ่าน<input id="accessPassword" type="password" autocomplete="current-password" maxlength="256" placeholder="รหัสผ่านแอดมิน" aria-label="รหัสผ่านแอดมิน" required></label>
     <button id="passwordSubmit" type="submit">เข้าใช้งาน</button>
   </form>
   <div class="gate-err" id="gateErr" role="alert" aria-live="polite"></div>
+  <a href="/">กลับไป Studio</a>
 </div></div>
-<aside>
-  <div class="brand"><div class="brand-mark">AI</div><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">ZIP workspace · AI coding</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span></div>
-  <div id="sharedUser"><span id="sharedName"></span><button class="g" id="lockApp" type="button">🔒 ล็อก</button></div>
-  <div class="row" style="margin:10px 0"><a href="/admin/studio" style="flex:1">← ภาพ / วิดีโอ</a><a href="/admin">ศูนย์ควบคุม</a></div>
-  <small class="workspace-kicker">พื้นที่ทำงานโค้ด</small>
-  <div class="side-actions"><button id="sideNew" type="button">＋ แชทใหม่</button><button class="g" id="stOpenSide" type="button">🎨 Studio เดิม</button></div>
+<aside id="codingNav" aria-label="โปรเจกต์และเครื่องมือ">
+  <div class="brand"><img class="coding-mark" src="/studio-mark.svg" width="36" height="36" alt=""><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">ZIP workspace · AI coding</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span><button id="codingNavClose" class="g" type="button" aria-label="ปิดเมนู">×</button></div>
+  <div id="sharedUser"><span id="sharedName"></span><button class="g" id="lockApp" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg> ล็อก</button></div>
+  <div class="workspace-links"><a href="/admin">ศูนย์ควบคุม</a><a href="/admin/studio">Studio ภาพและวิดีโอ</a></div>
+  <div class="side-actions"><button id="sideNew" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg> แชทใหม่</button><button class="g" id="stOpenSide" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg> Studio ในแชท</button></div>
 
   <details class="sec" data-sec="chat">
-    <summary><span class="sec-ic">💬</span><span class="sec-t">แชท</span><span class="sec-s" id="secChatSum"></span></summary>
+    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg></span><span class="sec-t">แชท</span><span class="sec-s" id="secChatSum"></span></summary>
     <div class="sec-body">
-      <select id="cSel"></select>
+      <select id="cSel" aria-label="เลือกแชท"></select>
       <div class="row tools"><button class="g" id="cRen" type="button">✎ เปลี่ยนชื่อ</button><button class="danger" id="cDel" type="button">🗑 ลบแชทนี้</button></div>
       <div class="row" id="cRenRow" hidden><input id="cRenIn" placeholder="ชื่อแชท" maxlength="200"><button id="cRenOk" type="button">บันทึก</button></div>
       <small id="cStat" class="err-note"></small>
@@ -557,10 +561,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
 
   <details class="sec" data-sec="project" open>
-    <summary><span class="sec-ic">📦</span><span class="sec-t">โปรเจกต์</span><span class="sec-s" id="secProjSum"></span></summary>
+    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg></span><span class="sec-t">โปรเจกต์</span><span class="sec-s" id="secProjSum"></span></summary>
     <div class="sec-body">
-      <div class="row"><select id="projectSelect" style="flex:1;min-width:0"><option value="">ยังไม่มีโปรเจกต์</option></select><button class="g" id="projectCreateBtn" title="สร้างโปรเจกต์ใหม่" type="button">＋</button><button class="danger" id="projectDeleteBtn" title="ลบโปรเจกต์นี้" aria-label="ลบโปรเจกต์" type="button">🗑</button></div>
-      <div class="dropzone" id="zipDrop" role="button" tabindex="0"><span class="drop-icon">⇧</span><strong>อัปโหลด ZIP ให้ AI แก้ไข</strong><small>แตะเพื่อเลือกไฟล์ หรือลากมาวาง · สูงสุด 512 MB</small></div>
+      <div class="row"><select id="projectSelect" aria-label="เลือกโปรเจกต์" style="flex:1;min-width:0"><option value="">ยังไม่มีโปรเจกต์</option></select><button class="g" id="projectCreateBtn" title="สร้างโปรเจกต์ใหม่" type="button">＋</button><button class="danger" id="projectDeleteBtn" title="ลบโปรเจกต์นี้" aria-label="ลบโปรเจกต์" type="button">🗑</button></div>
+      <div class="dropzone" id="zipDrop" role="button" tabindex="0"><span class="drop-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#upload"></use></svg></span><strong>อัปโหลด ZIP ให้ AI แก้ไข</strong><small>แตะเพื่อเลือกไฟล์ หรือลากมาวาง · สูงสุด 512 MB</small></div>
       <div class="row"><button id="localImportBtn" style="flex:1" type="button">เลือกไฟล์ ZIP</button><button class="g" id="localExportBtn" type="button">⇩ ดาวน์โหลด ZIP</button></div>
       <input type="file" id="localZip" accept=".zip,application/zip" hidden>
       <small id="localStat" class="note">ยังไม่มี ZIP · อัปโหลดโปรเจกต์เพื่อเริ่มต้น</small>
@@ -568,9 +572,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <details class="sub" id="fileBrowserDetails"><summary>ดูรายการไฟล์ใน ZIP</summary><div id="localFiles" style="max-height:160px;overflow:auto;font-size:12px;color:var(--mute);margin-top:8px"></div></details>
       <details class="sub" id="projectVaultDetails"><summary>เวอร์ชัน / กู้คืน / ความจำโปรเจกต์</summary>
     <small id="projectVersionInfo" style="display:block;color:var(--mute);line-height:1.5;margin:7px 0">ยังไม่มี Snapshot</small>
-    <select id="projectVersionSelect" style="margin-bottom:6px"><option value="">เลือกเวอร์ชัน</option></select>
+    <select id="projectVersionSelect" aria-label="เลือกเวอร์ชันโปรเจกต์" style="margin-bottom:6px"><option value="">เลือกเวอร์ชัน</option></select>
     <div class="row"><button class="g" id="projectSnapshotBtn">บันทึก Snapshot</button><button class="g" id="projectDownloadBtn">ดาวน์โหลดเวอร์ชัน</button><button class="danger" id="projectVersionDeleteBtn" title="ลบ Snapshot ที่เลือก">ลบเวอร์ชัน</button></div>
-    <div class="row"><button class="g" id="projectRestoreBtn">↶ กู้คืนเวอร์ชัน</button><select id="projectDiffBase" style="flex:1;min-width:0"><option value="">เทียบกับ…</option></select><button class="g" id="projectDiffBtn">Diff</button></div>
+    <div class="row"><button class="g" id="projectRestoreBtn">↶ กู้คืนเวอร์ชัน</button><select id="projectDiffBase" aria-label="เวอร์ชันสำหรับเปรียบเทียบ" style="flex:1;min-width:0"><option value="">เทียบกับ…</option></select><button class="g" id="projectDiffBtn">Diff</button></div>
     <small id="projectDiffOut" style="display:block;color:var(--mute);white-space:pre-wrap;max-height:130px;overflow:auto"></small>
     <div class="row"><input id="projectFilePath" placeholder="พาธไฟล์เก่า เช่น src/index.js" style="flex:1;min-width:0"><button class="g" id="projectReadFileBtn">อ่านไฟล์</button></div>
     <pre id="projectFileOut" style="white-space:pre-wrap;max-height:180px;overflow:auto;font-size:11px;color:var(--mute)"></pre>
@@ -582,7 +586,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
 
   <details class="sec" id="publicAdminSection" hidden>
-    <summary><span class="sec-ic">🌐</span><span class="sec-t">ผู้ใช้ทั่วไป · รหัสเชิญ</span></summary>
+    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg></span><span class="sec-t">ผู้ใช้ทั่วไป · รหัสเชิญ</span></summary>
     <div class="sec-body">
       <small class="note">หน้าผู้ใช้ทั่วไปเปิดตลอด ใช้ Provider/คีย์ฝั่งเซิร์ฟเวอร์ชุดเดียวกับแอดมิน · ตั้งค่าเฉพาะโมเดลที่เปิดให้ใช้</small>
       <div style="display:grid;gap:9px;margin-top:8px">
@@ -607,11 +611,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
 
   <details class="sec" data-sec="ai">
-    <summary><span class="sec-ic">🤖</span><span class="sec-t">AI Provider</span><span class="sec-s" id="secAiSum"></span></summary>
+    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg></span><span class="sec-t">AI Provider</span><span class="sec-s" id="secAiSum"></span></summary>
     <div class="sec-body">
       <input id="qKey" type="password" placeholder="🔑 วางคีย์ API ตรงนี้ — ระบบตรวจจับ ทดสอบ เลือกโมเดล และบันทึกให้เอง" autocomplete="off">
       <div id="qOut" class="note" style="white-space:pre-wrap"></div>
-      <select id="pSel"></select>
+      <select id="pSel" aria-label="เลือก Provider"></select>
       <div class="row"><input id="pModel" list="mList" placeholder="Model (เปลี่ยนได้ / กด 'โหลด' ดูรายการ)" autocomplete="off"><button class="g" id="pLoad" type="button" style="white-space:nowrap">โหลด</button></div>
       <datalist id="mList"></datalist>
       <small id="mStat" class="note"></small>
@@ -619,7 +623,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <details class="sub"><summary>ตั้งค่า Provider เอง (ขั้นสูง)</summary>
         <select id="pPreset" style="margin-top:6px"></select>
         <input id="pName" placeholder="ชื่อ เช่น My Claude">
-        <select id="pType"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini (native — รองรับคีย์ AQ. และ AIza)</option><option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Groq, Ollama ฯลฯ)</option><option value="replicate">Replicate (Studio: สลับหน้า)</option><option value="fal">fal.ai (Studio: สลับหน้า)</option><option value="facefusion">FaceFusion Cloud GPU (Studio: สลับภาพ/วิดีโอ)</option></select>
+        <select id="pType" aria-label="ประเภท Provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini (native — รองรับคีย์ AQ. และ AIza)</option><option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Groq, Ollama ฯลฯ)</option><option value="replicate">Replicate (Studio: สลับหน้า)</option><option value="fal">fal.ai (Studio: สลับหน้า)</option><option value="facefusion">FaceFusion Cloud GPU (Studio: สลับภาพ/วิดีโอ)</option></select>
         <input id="pUrl" placeholder="Base URL (เว้นว่าง = ค่าเริ่มต้น)">
         <input id="pKey" type="password" placeholder="API Key (หรือเว้นว่างแล้วตั้งใน env)">
         <input id="pEnv" placeholder="ชื่อ env บนเซิร์ฟเวอร์ เช่น GEMINI_API_KEY (ไม่บังคับ)">
@@ -631,7 +635,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
 
   <details class="sec" data-sec="adv">
-    <summary><span class="sec-ic">🧠</span><span class="sec-t">คำสั่งระบบ</span><span class="sec-s">ขั้นสูง</span></summary>
+    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg></span><span class="sec-t">คำสั่งระบบ</span><span class="sec-s">ขั้นสูง</span></summary>
     <div class="sec-body">
       <small class="note">คำสั่งพื้นฐานที่ส่งให้ AI ทุกครั้ง ปรับได้ตามต้องการ</small>
       <textarea id="sys" rows="6" style="margin-top:8px">ทำงานให้ถูกต้อง ครบถ้วน และมีคุณภาพสูงสุดตามโจทย์ ไม่ลดคุณภาพหรือข้ามขั้นตอนที่จำเป็นเพื่อประหยัด Token, Request หรือเวลา ใช้ภาษาไทย ตรวจโครงสร้างและโค้ดจริงก่อนแก้ วิเคราะห์ผลกระทบและความเชื่อมโยงของระบบ แก้ให้ครบทุกจุดที่เกี่ยวข้อง ใช้เครื่องมือ/อ่านไฟล์/เรียก API ได้ตามความจำเป็นโดยไม่จำกัดจำนวนรอบ ตรวจผลหลังแก้ด้วยการรันทดสอบหรือคำสั่งจริงเมื่อ Environment อนุญาต หากรันไม่ได้ให้ระบุอย่างตรงไปตรงมา ห้ามอ้างผลทดสอบที่ไม่ได้ทำ ระบุไฟล์และผลการเปลี่ยนแปลงให้ชัดเจน อธิบายรายละเอียดเท่าที่จำเป็นต่อการตรวจสอบและใช้งานจริง ห้ามจบงานก่อนทำครบตามคำขอหรือก่อนแจ้งข้อจำกัดที่ยังเหลือ</textarea>
@@ -639,8 +643,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
 </aside>
 <main class="empty">
-  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-expanded="false">☰</button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ">🎨<span class="lbl"> Studio</span></button><select id="qModel" title="เลือกโมเดล/คีย์ — จำไว้ให้"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
-  <div id="empty"><div class="brand-mark" style="width:54px;height:54px;font-size:22px;border-radius:17px">AI</div><h2>เริ่มจาก ZIP โปรเจกต์ของคุณ</h2><div style="max-width:460px;line-height:1.7">นำเข้าโปรเจกต์เป็น ZIP แล้วให้ AI อ่าน วิเคราะห์ และแก้ไฟล์จริง จากนั้นดาวน์โหลด ZIP เวอร์ชันใหม่ได้ทันที</div><div class="qp"><button id="emptyUpload">＋ อัปโหลด ZIP</button><button class="g" data-q="วิเคราะห์โครงสร้างโปรเจกต์นี้และอธิบายส่วนสำคัญ">วิเคราะห์โครงสร้าง</button><button class="g" data-q="ตรวจหาบั๊กและจุดเสี่ยงสำคัญในโปรเจกต์นี้">ตรวจบั๊ก</button><button class="g" data-q="ช่วยปรับปรุง UI ของโปรเจกต์นี้ให้สะอาดและใช้งานง่ายขึ้น">ปรับ UI</button></div></div>
+  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-controls="codingNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></button><select id="qModel" title="เลือกโมเดล/คีย์ — จำไว้ให้"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
+  <section id="empty" aria-labelledby="codeWelcome">
+    <div class="code-intro">
+      <span class="code-glyph"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg></span>
+      <h1 id="codeWelcome">เริ่มแชทกับโปรเจกต์</h1>
+      <p>อัปโหลดไฟล์ ZIP เพื่อให้ AI อ่านโค้ด วิเคราะห์ปัญหา และแก้ไขไฟล์ในโปรเจกต์ของคุณ</p>
+    </div>
+    <button type="button" id="emptyUpload"><svg class="icon" aria-hidden="true"><use href="/icons.svg#upload"></use></svg><span><strong>อัปโหลดโปรเจกต์ ZIP</strong><small>เลือกไฟล์หรือลากมาวางที่นี่</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+    <div class="qp" role="group" aria-label="พรอมต์เริ่มต้น">
+      <button class="g" type="button" data-q="วิเคราะห์โครงสร้างโปรเจกต์นี้และอธิบายส่วนสำคัญ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>วิเคราะห์โครงสร้าง</button>
+      <button class="g" type="button" data-q="ตรวจหาบั๊กและจุดเสี่ยงสำคัญในโปรเจกต์นี้"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg>ตรวจบั๊ก</button>
+      <button class="g" type="button" data-q="ช่วยปรับปรุง UI ของโปรเจกต์นี้ให้สะอาดและใช้งานง่ายขึ้น"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg>ปรับ UI</button>
+    </div>
+  </section>
   <div id="log"></div>
   <div id="in">
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
@@ -648,10 +664,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <option value="off">แชทธรรมดา · ไม่แก้ไฟล์</option>
     </select>
     <div id="chips"></div>
-    <textarea id="msg" rows="3" placeholder="พิมพ์ข้อความ…"></textarea>
+    <textarea id="msg" aria-label="ข้อความแชท" rows="3" placeholder="พิมพ์ข้อความ…"></textarea>
     <div class="row composer-actions">
-      <button class="g" id="attach" type="button">แนบไฟล์บริบท</button>
-      <button class="g" id="promptLibraryOpen" type="button">📚 พรอมต์</button>
+      <button class="g" id="attach" type="button" aria-label="แนบไฟล์บริบท"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg><span>แนบไฟล์</span></button>
+      <button class="g" id="promptLibraryOpen" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg><span>พรอมต์</span></button>
       <button class="g mode-toggle" id="modeToggle" type="button" aria-pressed="true" aria-label="โหมด AI Agent เปิดอยู่">
         <span class="mode-switch" aria-hidden="true"><span></span></span>
         <span class="mode-copy"><strong id="modeName">AI Agent</strong><small id="modeDescription">เปิด · แก้ไขโปรเจกต์</small></span>
@@ -664,13 +680,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 </main>
 <div id="studio" role="dialog" aria-modal="true" aria-label="Studio เจนภาพและวิดีโอ">
   <header class="st-top">
-    <strong>🎨<span class="lbl"> Studio</span></strong>
-    <div class="st-seg" id="stKind" role="group" aria-label="ประเภทงาน"><button type="button" data-k="image" class="on">ภาพ</button><button type="button" data-k="video">วิดีโอ</button><button type="button" data-k="swap">🎭 สลับหน้า</button></div>
+    <strong><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></strong>
+    <div class="st-seg" id="stKind" role="group" aria-label="ประเภทงาน"><button type="button" data-k="image" class="on">ภาพ</button><button type="button" data-k="video">วิดีโอ</button><button type="button" data-k="swap">สลับหน้า</button></div>
     <span class="st-sp"></span>
     <button class="g st-view-toggle" id="stViewToggle" type="button" aria-pressed="false" title="ซ่อนแถบพิมพ์เพื่อดูภาพ">ดูภาพ</button>
     <button class="g" id="stClose" type="button" aria-label="ปิด Studio"><span class="lbl">ปิด </span>✕</button>
   </header>
-  <div id="stThreads" role="tablist" aria-label="แชทภาพ"><div id="stThreadList"></div><button class="g" id="stThreadNew" type="button" title="เริ่มแชทภาพใหม่ (ความจำแยกจากแชทอื่น)">＋ แชทใหม่</button><button class="g" id="stThreadRename" type="button" title="เปลี่ยนชื่อแชทนี้" aria-label="เปลี่ยนชื่อแชทนี้">✎</button><button class="g" id="stThreadDel" type="button" title="ลบแชทนี้" aria-label="ลบแชทนี้">🗑</button></div>
+  <div id="stThreads" role="group" aria-label="แชทภาพ"><div id="stThreadList"></div><button class="g" id="stThreadNew" type="button" title="เริ่มแชทภาพใหม่ (ความจำแยกจากแชทอื่น)">＋ แชทใหม่</button><button class="g" id="stThreadRename" type="button" title="เปลี่ยนชื่อแชทนี้" aria-label="เปลี่ยนชื่อแชทนี้">✎</button><button class="g" id="stThreadDel" type="button" title="ลบแชทนี้" aria-label="ลบแชทนี้">🗑</button></div>
   <details id="stSetup">
   <summary><span id="stSetupSum">⚙ ตั้งค่าโมเดล</span></summary>
   <div class="st-bar">
@@ -725,7 +741,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     </details>
     </div>
     <div id="stRefs"></div>
-    <div class="st-promptrow"><textarea id="stPrompt" rows="1" placeholder="บอกสิ่งที่อยากให้เจน…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง">＋</button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
+    <div class="st-promptrow"><textarea id="stPrompt" rows="1" aria-label="พรอมต์สำหรับ Studio" placeholder="บอกสิ่งที่อยากให้เจน…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง">＋</button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
     <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp" hidden>
     <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
     <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp" hidden>
@@ -734,12 +750,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <div id="promptLibrary" class="prompt-library-modal" hidden role="dialog" aria-modal="true" aria-labelledby="promptLibraryTitle">
   <section class="prompt-dialog">
     <header class="prompt-head">
-      <div><h2 id="promptLibraryTitle">📚 คลังพรอมต์</h2><small id="promptTargetLabel">บันทึกบนเซิร์ฟเวอร์ · ใช้ได้ทั้งแชทและ Studio</small></div>
+      <div><h2 id="promptLibraryTitle">คลังพรอมต์</h2><small id="promptTargetLabel">บันทึกบนเซิร์ฟเวอร์ · ใช้ได้ทั้งแชทและ Studio</small></div>
       <button class="g" id="promptClose" type="button" aria-label="ปิดคลังพรอมต์">ปิด ✕</button>
     </header>
     <div class="prompt-grid">
       <section class="prompt-library-list" aria-label="รายการพรอมต์ที่บันทึก">
-        <div class="prompt-list-tools"><input id="promptSearch" type="search" placeholder="ค้นหาชื่อหรือข้อความพรอมต์"><button id="promptNew" type="button">＋ ใหม่</button></div>
+        <div class="prompt-list-tools"><input id="promptSearch" aria-label="ค้นหาพรอมต์" type="search" placeholder="ค้นหาชื่อหรือข้อความพรอมต์"><button id="promptNew" type="button">＋ ใหม่</button></div>
         <div id="promptItems" role="list"></div>
         <small id="promptCount" class="prompt-muted"></small>
       </section>
@@ -757,7 +773,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     </div>
   </section>
 </div>
-<div id="stLight" role="dialog" aria-label="ดูภาพเต็ม"><img alt=""><button id="stLightArchive" type="button" class="g" hidden>เก็บบนคลาวด์</button><div id="stLightStatus" role="status" aria-live="polite"></div></div>
+<div id="stLight" role="dialog" aria-modal="true" aria-label="ดูภาพเต็ม"><img alt="ผลงาน Studio"><button id="stLightClose" type="button" class="g" aria-label="ปิดภาพเต็ม">×</button><button id="stLightArchive" type="button" class="g" hidden>เก็บบนคลาวด์</button><div id="stLightStatus" role="status" aria-live="polite"></div></div>
 <div id="stEditModal" role="dialog" aria-modal="true" aria-labelledby="stEditTitle" hidden>
   <section class="st-editor-dialog" data-mode="crop">
     <header class="st-editor-head"><b id="stEditTitle">ครอปภาพ</b><button class="g" id="stEditClose" type="button">ปิด ✕</button></header>
@@ -789,13 +805,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <footer class="st-editor-footer"><span id="stEditDimensions"></span><button id="stEditSaveMask" type="button">เสร็จ</button><button id="stEditConfirmCrop" type="button">เสร็จ</button></footer>
   </section>
 </div>
-<div id="cfg"><div class="box">
-  <div class="row" style="align-items:center"><h2 style="flex:1">⚙ ตั้งค่า · คีย์ AI ที่บันทึกไว้</h2><button class="g" id="cfgClose">ปิด ✕</button></div>
+<div id="cfg" role="dialog" aria-modal="true" aria-labelledby="configTitle"><div class="box">
+  <div class="row" style="align-items:center"><h2 style="flex:1" id="configTitle">การเชื่อมต่อ AI ที่บันทึกไว้</h2><button class="g" id="cfgClose">ปิด ✕</button></div>
   <div class="sub">คีย์เก็บแบบเข้ารหัสบนเซิร์ฟเวอร์ ไม่ถูกส่งกลับมาที่เบราว์เซอร์ (แสดงเฉพาะ 4 ตัวท้าย) ลบแล้วกู้คืนไม่ได้ ต้องวางคีย์ใหม่</div>
   <div id="cfgList"></div>
   <div class="row" style="flex-wrap:wrap;margin-top:6px"><button id="cfgAdd">＋ เพิ่มคีย์ใหม่</button><button class="danger" id="cfgDelAll">🗑 ลบคีย์ทั้งหมด</button></div>
   <section class="diag-panel" id="diagPanel" aria-labelledby="diagTitle">
-    <h3 id="diagTitle">🩺 วินิจฉัยระบบ</h3>
+    <h3 id="diagTitle">วินิจฉัยระบบ</h3>
     <div class="sub">รวบรวมเวอร์ชัน สถานะ Provider, ข้อมูล RunPod, GPU, Node และข้อผิดพลาด เพื่อให้ AI วิเคราะห์ได้ตรงจุด รายงานไม่ดึงข้อมูล Pod เองจนกดสร้างรายงาน</div>
     <div class="diag-opts">
       <label><input id="diagIncludePrompts" type="checkbox"><span><b>รวมพรอมต์ Studio</b><br><span class="sub">รวม prompt และ negative prompt ของงานล่าสุด 30 งาน อาจมีข้อความส่วนตัว</span></span></label>
@@ -822,10 +838,6 @@ import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, 
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
-// ห้ามซูม (iOS/Chrome/เดสก์ท็อป)
-for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault());
-document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
-document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -843,6 +855,8 @@ let stArchiveAdmin = false;
   if (!me.loggedIn) {
     const box = $('#passwordGate'), err = $('#gateErr'), form = $('#passwordForm');
     box.classList.add('on');
+    $('#codingNav').inert = true;
+    $('main').inert = true;
     const username = $('#accessUsername'), input = $('#accessPassword'), submit = $('#passwordSubmit');
     if (me.configured === false) {
       err.textContent = 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ในตัวแปร environment ของเซิร์ฟเวอร์';
@@ -868,6 +882,18 @@ let stArchiveAdmin = false;
   $('#sharedName').textContent = me.login || 'แอดมิน';
   $('#lockApp').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
 }
+const drawerMedia = matchMedia('(max-width: 1100px)');
+// Dialogs are siblings. Only the top visible layer should receive keyboard input.
+const workspaceDialogs = ['dlg', 'promptLibrary', 'stEditModal', 'stLight', 'studio', 'cfg'].map(id => $('#' + id));
+function syncDialogLayers() {
+  const top = workspaceDialogs.find(dialog => dialog.getClientRects().length);
+  for (const dialog of workspaceDialogs) dialog.inert = !!top && dialog !== top;
+  $('#codingNav').inert = !!top;
+  $('main').inert = !!top || (drawerMedia.matches && document.body.classList.contains('open'));
+}
+const dialogObserver = new MutationObserver(syncDialogLayers);
+for (const dialog of workspaceDialogs) dialogObserver.observe(dialog, { attributes: true, attributeFilter: ['class', 'hidden'] });
+
 async function initPublicAdminPanel() {
   let providers = [];
   const modeNames = ['image', 'video', 'swap'];
@@ -982,6 +1008,7 @@ function dlgAsk(msg, o = {}) {
     ok.className = o.danger ? 'stop' : '';
     const finish = v => {
       dlgDone = null; box.classList.remove('on'); ok.onclick = no.onclick = cancel.onclick = box.onclick = null; cancel.hidden=true;
+      syncDialogLayers();
       try { prev && prev.focus && prev.focus(); } catch {}
       res(v);
     };
@@ -1146,9 +1173,23 @@ $('#projectCreateBtn').onclick=async()=>{
 $('#localImportBtn').onclick = () => $('#localZip').click();
 $('#zipDrop').onclick = () => $('#localZip').click();
 $('#zipDrop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#localZip').click(); } };
-for (const ev of ['dragenter','dragover']) $('#zipDrop').addEventListener(ev, e => { e.preventDefault(); $('#zipDrop').classList.add('drag'); });
-for (const ev of ['dragleave','drop']) $('#zipDrop').addEventListener(ev, e => { e.preventDefault(); $('#zipDrop').classList.remove('drag'); });
-$('#zipDrop').addEventListener('drop', e => { const f=e.dataTransfer?.files?.[0]; if(!f)return; if(!/\.zip$/i.test(f.name))return toast('รองรับเฉพาะไฟล์ ZIP'); const dt=new DataTransfer();dt.items.add(f);$('#localZip').files=dt.files;$('#localZip').dispatchEvent(new Event('change',{bubbles:true})); });
+for (const zone of [$('#zipDrop'), $('#emptyUpload')]) {
+  for (const eventName of ['dragenter', 'dragover']) {
+    zone.addEventListener(eventName, event => { event.preventDefault(); zone.classList.add('drag'); });
+  }
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+  zone.addEventListener('drop', event => {
+    event.preventDefault();
+    zone.classList.remove('drag');
+    const file = event.dataTransfer?.files?.[0];
+    if (!file || $('#localZip').disabled) return;
+    if (!/\.zip$/i.test(file.name)) return toast('รองรับเฉพาะไฟล์ ZIP');
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    $('#localZip').files = transfer.files;
+    $('#localZip').dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
 $('#emptyUpload').onclick = () => $('#localZip').click();
 $('#localZip').onchange = async e => {
   const f = e.target.files?.[0]; if (!f) return;
@@ -1447,8 +1488,16 @@ function drawCfg() {
     <div class="row"><button class="g" data-a="use">ใช้ตัวนี้</button><button class="g" data-a="test">ทดสอบ</button>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></div>`).join('') : '<small style="color:var(--mute)">ยังไม่มีรายการ</small>';
   $('#cfgDelAll').disabled = !providers.some(p => p.hasKey);
 }
-const openCfg = () => { drawCfg(); $('#cfg').classList.add('on'); closeNav(); };
-const closeCfg = () => $('#cfg').classList.remove('on');
+let configOpener;
+const openCfg = () => {
+  configOpener = document.activeElement;
+  drawCfg(); closeNav(); $('#cfg').classList.add('on'); syncDialogLayers(); $('#cfgClose').focus();
+};
+const closeCfg = () => {
+  if (!$('#cfg').classList.contains('on')) return;
+  $('#cfg').classList.remove('on'); syncDialogLayers();
+  (configOpener?.checkVisibility?.({ visibilityProperty: true }) ? configOpener : $('#menu')).focus();
+};
 const applyServerSettings = st => { providers = st.providers || []; cur = st.cur || 0; if (cur >= providers.length) cur = 0; drawProviders(); drawCfg(); };
 const isRunpodQwenProvider = p => String(p?.model || '') === 'ai-code-chat-fiction'
   || String(p?.name || '').trim().toLowerCase() === 'runpod qwen chat';
@@ -1536,7 +1585,7 @@ $('#diagCopy').onclick = async () => {
 };
 $('#diagMd').onclick = () => diagDownload('AI-CODE-CHAT-diagnostics.md', diagMarkdown, 'text/markdown;charset=utf-8');
 $('#diagJson').onclick = () => diagDownload('AI-CODE-CHAT-diagnostics.json', buildDiagnosticsJson(diagCurrentReport), 'application/json;charset=utf-8');
-$('#cfgAdd').onclick = () => { closeCfg(); document.body.classList.add('open'); document.querySelector('details[data-sec=ai]').open = true; $('#qKey').focus(); };
+$('#cfgAdd').onclick = () => { closeCfg(); openNav(); document.querySelector('details[data-sec=ai]').open = true; $('#qKey').focus(); };
 $('#cfgDelAll').onclick = async () => {
   
   try { applyServerSettings(await api('keys', { method: 'DELETE' })); toast('ลบคีย์ทั้งหมดแล้ว'); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); }
@@ -1753,7 +1802,7 @@ $('#log').addEventListener('toggle', e => { const d = e.target; if (d instanceof
 
 
 let ctl = null;
-const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','aMode','modeToggle'];
+const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } }
 async function send() {
   if (ctl) { ctl.abort(); return; }
@@ -2237,13 +2286,35 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
 const DOTS = '<span class="dots">●●●</span>';
 let tt = 0;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
-const closeNav = () => { document.body.classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); };
-$('#menu').onclick = () => {
-  if (matchMedia('(min-width:1101px)').matches) { document.body.classList.toggle('collapsed'); return; }
-  const open = !document.body.classList.contains('open');
-  document.body.classList.toggle('open', open);
-  $('#menu').setAttribute('aria-expanded', String(open));
+
+function syncNavState() {
+  const expanded = drawerMedia.matches ? document.body.classList.contains('open') : !document.body.classList.contains('collapsed');
+  $('#menu').setAttribute('aria-expanded', String(expanded));
+  $('#menu').setAttribute('aria-label', expanded ? 'ปิดรายการโปรเจกต์และไฟล์' : 'เปิดรายการโปรเจกต์และไฟล์');
+  syncDialogLayers();
+}
+function openNav() {
+  if (drawerMedia.matches) document.body.classList.add('open');
+  else document.body.classList.remove('collapsed');
+  syncNavState();
+}
+const closeNav = () => {
+  const wasOpen = document.body.classList.contains('open');
+  document.body.classList.remove('open');
+  syncNavState();
+  if (wasOpen) {
+    if (document.body.dataset.workspaceView === 'files') setWorkspaceView('chat');
+    $('#menu').focus();
+  }
 };
+$('#codingNavClose').onclick = closeNav;
+$('#menu').onclick = () => {
+  if (!drawerMedia.matches) { document.body.classList.toggle('collapsed'); syncNavState(); return; }
+  openNav();
+  $('#codingNavClose').focus();
+};
+drawerMedia.addEventListener('change', closeNav);
+syncNavState();
 $('#ov').onclick = closeNav;
 const setWorkspaceView = view => {
   document.body.dataset.workspaceView = view;
@@ -2255,9 +2326,10 @@ const setWorkspaceView = view => {
 };
 $('#mobileChatView').onclick = () => { closeNav(); setWorkspaceView('chat'); };
 $('#mobileFilesView').onclick = () => {
-  setWorkspaceView('files'); document.body.classList.add('open'); $('#menu').setAttribute('aria-expanded', 'true');
+  setWorkspaceView('files'); openNav();
   const project = document.querySelector('[data-sec="project"]'); if (project) project.open = true;
   const fileDetails = $('#fileBrowserDetails'); if (fileDetails) fileDetails.open = true;
+  $('#localImportBtn').focus({ preventScroll: true });
   $('#localImportBtn').scrollIntoView({ block: 'nearest' });
 };
 $('#mobileChangesView').onclick = () => {
@@ -2266,8 +2338,8 @@ $('#mobileChangesView').onclick = () => {
   if (changes) changes.scrollIntoView({ behavior: 'smooth', block: 'center' });
   else toast('ยังไม่มีรายการเปลี่ยนแปลงในแชตนี้');
 };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeNav(); closeCfg(); if (!$('#stEditModal').hidden) $('#stEditModal').hidden = true; } });
 $('#nc').onclick = newChat;
+$('#sideNew').onclick = () => { closeNav(); newChat(); };
 function badge() {
   const sel = $('#qModel'); if (!sel) return;
   const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p) })).filter(({ p, models }) => {
@@ -2302,7 +2374,7 @@ const syncEmpty = () => $('main').classList.toggle('empty', !$('#log').children.
 new MutationObserver(syncEmpty).observe($('#log'), { childList: true }); syncEmpty();
 $('#msg').addEventListener('input', e => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 200) + 'px'; });
 $('#msg').placeholder = matchMedia('(pointer:fine)').matches ? 'พิมพ์ข้อความ… (Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่)' : 'พิมพ์ข้อความ…';
-$('#empty').onclick = e => { const q = e.target.dataset?.q; if (q) { $('#msg').value = q; $('#msg').focus(); } };
+$('#empty').onclick = e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) { $('#msg').value = q; $('#msg').focus(); } };
 
 // ================= Studio: แชทเจนภาพ / วิดีโอ / ภาพอ้างอิง =================
 const st = { kind: ({ video: 'video', swap: 'swap' })[ls('studio.kind', 'image')] || 'image', refs: [], mask: null, crop: null, swap: { face: null, target: null }, slotPick: '', items: [], models: {}, pollTimer: 0, sending: false, loadedFor: '', threads: [], threadId: ls('studio.thread', ''), drafts: {}, };
@@ -2490,7 +2562,11 @@ function stSetKind(k) {
   stSetViewOnly(false); stSetOptions(false);
   st.kind = k === 'video' ? 'video' : k === 'swap' ? 'swap' : 'image'; save('studio.kind', st.kind);
   const swap = st.kind === 'swap';
-  document.querySelectorAll('#stKind button').forEach(b => b.classList.toggle('on', b.dataset.k === st.kind));
+  document.querySelectorAll('#stKind button').forEach(button => {
+    const active = button.dataset.k === st.kind;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
   $('#stCount').hidden = st.kind !== 'image'; $('#stSec').hidden = st.kind !== 'video'; $('#stAspect').hidden = swap; $('#stAttach').hidden = swap;
   $('#stSwap').classList.toggle('on', swap); $('#stConsentRow').classList.toggle('on', swap); $('#stAdv').hidden = st.kind !== 'image';
   $('#stModel').placeholder = st.kind === 'video' ? 'โมเดลเจนวิดีโอ (พิมพ์เองได้)' : swap ? 'โมเดลสลับหน้า' : 'โมเดลเจนภาพ (พิมพ์เองได้)';
@@ -2927,13 +3003,17 @@ function stRender() {
     have.delete(it.id);
   }
   for (const el of have.values()) el.remove();
-  if (!items.length) feed.innerHTML = st.kind === 'swap' ? '<div class="st-hint"><b>สลับใบหน้า</b>เลือก ① ใบหน้าต้นทาง และ ② ภาพเป้าหมายด้านล่าง ติ๊กยืนยันสิทธิ์ แล้วกด \"สลับหน้า\" — ผลงานทุกชิ้นถูกเก็บไว้ที่นี่</div>' : '<div class="st-hint"><b>เริ่มเจนได้เลย</b>พิมพ์สิ่งที่ต้องการ แนบภาพอ้างอิงได้ (ปุ่ม 🖼 / ลากวาง / วางจากคลิปบอร์ด) เลือก "ภาพ" หรือ "วิดีโอ" ด้านบน ผลงานทุกชิ้นถูกเก็บไว้ที่นี่</div>';
+  if (!items.length) {
+    const title = { image: 'สร้างภาพในแชทนี้', video: 'สร้างวิดีโอในแชทนี้', swap: 'สลับหน้าในแชทนี้' }[st.kind];
+    const hint = st.kind === 'swap' ? 'เลือกภาพใบหน้าและภาพเป้าหมาย แล้วยืนยันสิทธิ์การใช้ภาพในแผงตั้งค่า' : 'เลือกโมเดลในแผงตั้งค่า แล้วพิมพ์คำบรรยายที่ช่องด้านล่างเพื่อเริ่มงาน';
+    feed.innerHTML = `<div class="st-hint"><b>${title}</b>${hint}</div>`;
+  }
   if (grew || near) feed.scrollTop = feed.scrollHeight;
 }
 // ---- แชทภาพหลายเธรด: ฟีด ภาพที่ต่อกัน รูปแนบ กรอบ Mask และข้อความที่ค้างอยู่ แยกกันทีละแชท ----
 const stThreadItems = () => st.items.filter(i => i.threadId === st.threadId);
 function stThreadsDraw() {
-  $('#stThreadList').innerHTML = st.threads.map(t => `<button type="button" class="g ${t.id === st.threadId ? 'on' : ''}" data-thread="${esc(t.id)}" role="tab" aria-selected="${t.id === st.threadId}" title="${esc(t.name)}">${esc(t.name)}</button>`).join('');
+  $('#stThreadList').innerHTML = st.threads.map(t => `<button type="button" class="g ${t.id === st.threadId ? 'on' : ''}" data-thread="${esc(t.id)}" aria-pressed="${t.id === st.threadId}" title="${esc(t.name)}">${esc(t.name)}</button>`).join('');
   $('#stThreadDel').hidden = st.threads.length <= 1;
   $('#stThreadList .on')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
 }
@@ -3003,7 +3083,11 @@ async function promptLibraryReload() {
     $('#promptStatus').textContent = 'โหลดคลังไม่สำเร็จ: ' + error.message;
   }
 }
-function promptLibraryClose() { $('#promptLibrary').hidden = true; }
+function promptLibraryClose() {
+  $('#promptLibrary').hidden = true;
+  syncDialogLayers();
+  $(promptLibraryTarget === 'studio' ? '#stPromptLibraryOpen' : '#promptLibraryOpen').focus();
+}
 async function promptLibraryOpen(target) {
   promptLibraryTarget = target === 'studio' ? 'studio' : 'chat';
   $('#promptTargetLabel').textContent = promptLibraryTarget === 'studio'
@@ -3016,8 +3100,9 @@ async function promptLibraryOpen(target) {
     negativePrompt: promptLibraryTarget === 'studio' ? $('#stNeg').value : ''
   });
   $('#promptLibrary').hidden = false;
-  await promptLibraryReload();
+  syncDialogLayers();
   $('#promptSearch').focus();
+  await promptLibraryReload();
 }
 function promptApplyValues(record) {
   const prompt = String(record?.prompt ?? '').trim();
@@ -3038,6 +3123,7 @@ function promptApplyValues(record) {
   }
   const title = String(record?.title || '').trim();
   promptLibraryClose();
+  $(promptLibraryTarget === 'studio' ? '#stPrompt' : '#msg').focus();
   toast(title ? `เติมพรอมต์ “${title}” แล้ว` : 'เติมพรอมต์แล้ว');
 }
 $('#promptLibraryOpen').onclick = () => promptLibraryOpen('chat');
@@ -3292,7 +3378,7 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   st.refs.push({id:j.id,mime:j.mime,name:j.name,busy:false});stRefsDraw();stSetOptions(false);toast('นำภาพจาก Cloud มาใช้แล้ว');
 }});
 async function stOpen() {
-  $('#studio').classList.add('on'); closeNav(); gpuDraw(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
+  closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); gpuDraw(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
   await stFetch();
   $('#stVaultTools').hidden = !stArchiveAdmin; if(stArchiveAdmin) void stVault.refresh();
   const p = stProv();
@@ -3303,8 +3389,8 @@ async function stOpen() {
     stLoadModels(true, true);
   }
 }
-const stClose = () => { stSetViewOnly(false); stSetOptions(false); $('#studio').classList.remove('on'); clearTimeout(st.pollTimer); };
-const stLight = id => { if (!id) return; stLightId = id; $('#stLight img').src = stMedia(id); stArchiveUi(); $('#stLight').classList.add('on'); };
+const stClose = () => { stSetViewOnly(false); stSetOptions(false); $('#studio').classList.remove('on'); syncDialogLayers(); $('#stOpen').focus(); clearTimeout(st.pollTimer); };
+const stLight = id => { if (!id) return; stLightId = id; $('#stLight img').src = stMedia(id); stArchiveUi(); $('#stLight').classList.add('on'); syncDialogLayers(); $('#stLightClose').focus(); };
 $('#stLightArchive').onclick = event => {
   event.stopPropagation();
   void stArchiveImage(stLightId).then(()=>stVault.refresh());
@@ -3379,16 +3465,18 @@ $('#stFeed').onclick = async e => {
 };
 $('#stLight').onclick = () => $('#stLight').classList.remove('on');
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+  if ($('#dlg').classList.contains('on')) return;
   if (!$('#promptLibrary').hidden) return promptLibraryClose();
   if ($('#stLight').classList.contains('on')) return $('#stLight').classList.remove('on');
-  if ($('#dlg').classList.contains('on')) return;
+  if (!$('#stEditModal').hidden) { $('#stEditModal').hidden = true; return; }
   if ($('#studio').classList.contains('on')) {
     if (!$('#stOptionsPanel').hidden) { stSetOptions(false); return; }
     if ($('#stSetup').open) { $('#stSetup').open = false; return; }
     if ($('#studio').classList.contains('st-view-only')) { stSetViewOnly(false); return; }
     stClose();
-  }
+  } else if ($('#cfg').classList.contains('on')) closeCfg();
+  else closeNav();
 });
 </script>
 <script>
@@ -3399,7 +3487,6 @@ document.addEventListener('keydown', e => {
     const k = d.dataset.sec; if (k in saved) d.open = !!saved[k];
     d.addEventListener('toggle', () => { saved[k] = d.open; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} });
   });
-  $('sideNew').onclick = () => { $('nc').click(); document.body.classList.remove('open'); };
   const sel = id => { const e = $(id); return e && e.selectedIndex >= 0 ? (e.options[e.selectedIndex]?.textContent || '').trim() : ''; };
   const sum = () => {
     const proj = sel('projectSelect'); $('secProjSum').textContent = proj && !/ยังไม่มี/.test(proj) ? proj : '';

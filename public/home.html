@@ -2,68 +2,80 @@
 <html lang="th">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#10131b">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#141514">
+  <meta name="description" content="เมื่อมีสิทธิ์จากรหัสเชิญ คุณสร้างภาพได้ทันที ไม่ต้องสร้างบัญชี พร้อมเครื่องมือวิดีโอและสลับหน้าใน Studio">
   <title>Studio · แชตภาพ วิดีโอ และสลับหน้า</title>
-  <style>
-    :root{color-scheme:dark;--bg:#0d111a;--panel:#151c29;--panel2:#1b2434;--line:#283449;--text:#eef2fa;--muted:#9ba8bd;--blue:#8fb2ff;--violet:#b9a1ff;--green:#71d6af;--red:#ff929f;--amber:#f2c979}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -240px,#263958 0,transparent 700px),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-    button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:1px solid #3a4a64;background:#222e42;border-radius:12px;padding:10px 14px;font-weight:700;transition:.15s ease}button:hover:not(:disabled){filter:brightness(1.12);transform:translateY(-1px)}button:disabled{opacity:.42;cursor:not-allowed}
-    input,textarea,select{width:100%;border:1px solid var(--line);background:#0f1520;border-radius:11px;padding:12px 13px;outline:none}input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 3px #8fb2ff1d}
-    a{color:#b9ceff;text-decoration:none}a:hover{text-decoration:underline}.app{width:min(1240px,100%);margin:auto;padding:18px 22px 46px}
-    .top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 2px 18px;border-bottom:1px solid #ffffff12}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;background:linear-gradient(140deg,#8fb2ff,#c0a7ff);color:#101521;font-weight:950;box-shadow:0 10px 30px #7898ed33}
-    h1{font-size:19px;line-height:1.2;margin:0}.subtitle{margin-top:3px;color:var(--muted);font-size:12px}.credit-pill{display:flex;align-items:center;gap:9px;border:1px solid #34435a;background:#172131;border-radius:999px;padding:8px 13px;font-weight:750;font-size:13px;white-space:nowrap}.credit-dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 13px #71d6af66}
-    .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(310px,.95fr);gap:18px;margin-top:18px;align-items:start}.left{min-width:0}.panel{background:linear-gradient(160deg,#192231f2,#131a26f5);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 18px 52px #0002}.panel+.panel{margin-top:16px}
-    .mode-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:6px;background:#0e1520;border:1px solid #263247;border-radius:15px;margin-bottom:18px}.mode-tab{display:flex;align-items:center;justify-content:center;gap:8px;min-height:47px;padding:9px 8px;border:1px solid transparent;background:transparent;color:#aab6ca;border-radius:11px;font-size:14px}.mode-tab.active{color:#f2f5fc;background:linear-gradient(135deg,#293a56,#28334a);border-color:#465b7a;box-shadow:0 5px 18px #0002}.mode-tab .ico{font-size:18px}
-    .mode-tag{font-size:11px;color:var(--muted);background:#111a27;border:1px solid #29364b;padding:4px 8px;border-radius:999px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:2px 0 12px}.section-head h2{font-size:16px;margin:0}.section-head small{color:var(--muted);font-size:12px}
-    .field-label{display:block;font-size:12px;color:#bac5d7;margin:0 0 6px;font-weight:700}.prompt{resize:vertical;min-height:150px;line-height:1.6}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:13px}.field{min-width:0}.helper{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}
-    .cost-note{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;margin-top:14px;border-radius:12px;background:#111a27;border:1px solid #29364b;color:#c2cede;font-size:12px}.cost-note strong{color:#f5d997;font-size:13px;white-space:nowrap}
-    .nsfw{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;margin-top:12px;border:1px solid #4d3d64;background:#231b30;border-radius:12px;color:#e7d4ff;font-size:12px}.nsfw input{width:17px;height:17px;margin:1px 0 0;accent-color:#ba9aff;flex:none}.nsfw span span{display:block;margin-top:3px;color:#b8a9ca;font-size:11px}
-    .upload-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:13px 0}.upload-card{min-width:0;border:1px dashed #53637c;border-radius:14px;padding:12px;background:#101722}.upload-title{font-size:12px;font-weight:750;margin-bottom:8px}.upload-control{display:flex;justify-content:center;align-items:center;text-align:center;min-height:100px;border-radius:10px;background:#151f2e;color:#bdc9dd;cursor:pointer;overflow:hidden}.upload-control img{display:block;width:100%;height:170px;object-fit:contain;background:#0b1018}.upload-control .empty-upload{padding:10px}.file-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}.upload-card .helper{min-height:30px}.consent{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #35445a;border-radius:12px;margin-top:12px;font-size:12px;color:#d1d9e6}.consent input{width:17px;height:17px;margin:1px 0 0;flex:none;accent-color:#8fb2ff}
-    .generate{width:100%;border:0;color:#101622;background:linear-gradient(110deg,#8fb2ff,#b8a4ff);font-size:15px;margin-top:14px;padding:14px}.generate:hover:not(:disabled){filter:brightness(1.08)}.status{min-height:23px;margin:8px 2px 0;color:var(--muted);font-size:12px}.status.error{color:var(--red)}.status.ok{color:var(--green)}.status.warn{color:var(--amber)}
-    .invite-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:2px;color:#c1cce0}.invite-content{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:12px}.invite-panel{display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.invite-panel.open{display:block}.notice{color:var(--muted);font-size:11px;margin-top:8px}
-    .gallery-panel{position:sticky;top:12px;min-height:460px}.gallery-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:13px}.gallery-header h2{font-size:16px;margin:0}.gallery-header p{font-size:11px;color:var(--muted);margin:4px 0 0}.gallery{display:grid;grid-template-columns:1fr;gap:11px}.empty{display:grid;place-items:center;min-height:240px;text-align:center;padding:24px;color:var(--muted);border:1px dashed #35445a;border-radius:14px;background:#111823}.card{border:1px solid #29364a;background:#101722;border-radius:14px;overflow:hidden}.media-frame{background:#090d14;display:grid;place-items:center;min-height:160px;max-height:490px}.media-frame img,.media-frame video{display:block;width:100%;max-height:490px;object-fit:contain}.media-tools{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid #ffffff0d}.media-tools{flex-wrap:wrap}.media-tools small{font-size:10px;color:var(--muted)}.download{font-size:11px;padding:6px 10px;border-radius:9px;background:#1d2a3d}.card-copy{padding:9px 11px 12px}.card-prompt{color:#d2d9e5;font-size:11px;line-height:1.5;max-height:54px;overflow:auto;white-space:pre-wrap;word-break:break-word}.card-status{font-size:11px;color:var(--muted);margin-top:6px}.card-status.error{color:var(--red)}.ttl{padding:10px 12px;margin-top:12px;border-radius:11px;background:#111a27;color:#acb8cb;font-size:11px}.hidden{display:none!important}
-    @media(max-width:850px){.layout{grid-template-columns:minmax(0,1.2fr) minmax(265px,.8fr);gap:12px}.app{padding-left:14px;padding-right:14px}.panel{padding:15px}.gallery-panel{top:8px}}
-    @media(max-width:680px){.app{padding:12px 11px 34px}.top{padding-bottom:13px}.mark{width:38px;height:38px}.layout{grid-template-columns:1fr}.gallery-panel{position:static;min-height:0}.gallery{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.gallery .empty{grid-column:1/-1;min-height:150px}.mode-tab{font-size:12px;gap:5px}.mode-tab .ico{font-size:16px}.panel{border-radius:15px}.prompt{min-height:130px}}
-    @media(max-width:410px){.app{padding-left:8px;padding-right:8px}.credit-pill{padding:7px 9px;font-size:11px}.subtitle{font-size:11px}.mode-tabs{gap:4px;padding:4px}.mode-tab{min-height:43px;padding:7px 4px}.row{gap:8px}.upload-grid{gap:8px}.upload-card{padding:9px}.upload-control{min-height:90px}}
-    .card-actions{display:flex;justify-content:flex-end;padding:0 12px 12px}.btn-delete,.btn-clear{border-color:#5b3340;background:#2a1820;color:var(--red);font-size:12px;padding:7px 12px;border-radius:10px}.btn-clear{padding:6px 10px;white-space:nowrap}.btn-delete:disabled,.btn-clear:disabled{opacity:.45;cursor:not-allowed}
-  </style>
+  <link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/studio-system.css">
   <link rel="stylesheet" href="/ui-refresh.css">
   <link rel="stylesheet" href="/studio-renovation.css">
 </head>
 <body>
+<a class="skip-link" href="#homeMain">ข้ามไปพื้นที่ทำงาน</a>
 <main class="app studio-home">
+  <aside class="studio-rail" aria-label="เมนู Studio">
+    <div class="rail-brand"><span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span></div>
+    <nav class="rail-nav" aria-label="พื้นที่ทำงาน">
+      <div class="mode-tabs" role="group" aria-label="เลือกประเภทงาน">
+        <p class="rail-label">เครื่องมือสร้างสรรค์</p>
+        <button class="mode-tab active" type="button" data-mode="image" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span>สร้างภาพ</span></button>
+        <button class="mode-tab" type="button" data-mode="video" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#video"></use></svg><span>สร้างวิดีโอ</span></button>
+        <button class="mode-tab" type="button" data-mode="swap" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#swap"></use></svg><span>สลับหน้า</span></button>
+      </div>
+      <div class="rail-library">
+        <p class="rail-label">คลังของฉัน</p>
+        <button class="mode-tab library-tab" id="homeLibrary" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg><span>ผลงานล่าสุด</span></button>
+      </div>
+    </nav>
+    <nav class="private-nav" id="privateNavigation" aria-label="พื้นที่แอดมิน" hidden>
+      <p class="rail-label">พื้นที่แอดมิน</p>
+      <a href="/admin"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg>ศูนย์ควบคุม</a>
+      <a href="/admin/manga"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg>Manga Studio</a>
+      <a href="/admin/coding"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg>AI Code Chat</a>
+    </nav>
+    <div class="rail-foot"><svg class="icon" aria-hidden="true"><use href="/icons.svg#device"></use></svg><div><strong id="spaceName">พื้นที่ส่วนตัว</strong><small class="subtitle">ผูกกับอุปกรณ์นี้</small></div></div>
+  </aside>
   <header class="top">
-    <div class="brand"><div class="mark">S</div><div><h1>Studio</h1><div class="subtitle">สร้างภาพได้ทันที ไม่ต้องสร้างบัญชี · แชต วิดีโอ และสลับหน้าในหน้าเดียว</div></div></div>
-    <div style="display:flex;gap:9px;align-items:center"><a id="adminBack" class="hidden" href="/admin">ศูนย์ควบคุม</a><div class="credit-pill"><span class="credit-dot"></span><span id="credits">กำลังโหลดเครดิต…</span><button id="inviteToggle" class="credit-add hidden" type="button" aria-label="เติมเครดิตด้วยรหัสเชิญ" title="เติมเครดิตด้วยรหัสเชิญ" aria-haspopup="dialog" aria-controls="inviteDialog" aria-expanded="false">+</button></div></div>
+    <div class="mobile-brand"><span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span></div>
+    <div class="breadcrumb"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg><span>พื้นที่ทำงาน</span><span class="crumb-slash" aria-hidden="true">/</span><strong id="routeName">สร้างภาพ</strong></div>
+    <div class="top-actions"><a id="adminBack" class="hidden" href="/admin">ศูนย์ควบคุม</a>
+      <div class="credit-pill"><svg class="icon" aria-hidden="true"><use href="/icons.svg#credit"></use></svg><span id="credits">กำลังโหลดเครดิต…</span><button id="inviteToggle" class="credit-add hidden" type="button" aria-label="เติมเครดิตด้วยรหัสเชิญ" title="เติมเครดิตด้วยรหัสเชิญ" aria-haspopup="dialog" aria-controls="inviteDialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button></div>
+    </div>
   </header>
-
-        <nav class="mode-tabs" aria-label="เลือกประเภทงาน">
-          <button class="mode-tab active" type="button" data-mode="image"><span class="ico">▧</span><span>ภาพ</span></button>
-          <button class="mode-tab" type="button" data-mode="video"><span class="ico">▷</span><span>วิดีโอ</span></button>
-          <button class="mode-tab" type="button" data-mode="swap"><span class="ico">⇄</span><span>สลับหน้า</span></button>
-        </nav>
+  <div class="home-main" id="homeMain" tabindex="-1">
   <section id="adminThreadPicker" class="panel admin-thread-picker hidden" aria-labelledby="adminThreadTitle">
-    <div class="admin-thread-heading"><div><h2 id="adminThreadTitle" tabindex="-1">แชท Studio</h2><p>เลือกแชทเพื่อเปิดดูผลงาน หรือเริ่มแชทใหม่</p></div><button id="adminThreadNew" type="button" class="thread-new" disabled>＋ แชทใหม่</button></div>
+    <div class="admin-thread-heading"><div><h1 id="adminThreadTitle" tabindex="-1">แชทใน Studio</h1><p>เลือกแชทเพื่อเปิดดูผลงาน หรือเริ่มแชทใหม่</p></div><button id="adminThreadNew" type="button" class="thread-new" disabled>＋ แชทใหม่</button></div>
     <div id="adminThreadStatus" class="status" role="status" aria-live="polite"></div>
     <div id="adminThreadList" class="admin-thread-list"></div>
   </section>
-  <div id="adminThreadBar" class="admin-thread-bar hidden"><button id="adminThreadBack" type="button">‹ แชททั้งหมด</button><strong id="adminThreadName"></strong><button id="adminThreadRename" type="button" aria-label="เปลี่ยนชื่อแชท">✎</button></div>
+  <div id="adminThreadBar" class="admin-thread-bar hidden"><button id="adminThreadBack" type="button">‹ แชททั้งหมด</button><strong id="adminThreadName" tabindex="-1"></strong><button id="adminThreadRename" type="button" aria-label="เปลี่ยนชื่อแชท">✎</button></div>
   <div class="layout" id="homeWorkspace">
+    <section class="studio-cover" aria-labelledby="coverTitle">
+      <img src="/art/dune-gate.webp" alt="" width="1536" height="508" fetchpriority="high">
+      <div class="cover-copy">
+        <h1 id="coverTitle">สตูดิโอสร้างภาพ</h1>
+        <p id="coverDescription">เปลี่ยนคำบรรยายให้เป็นภาพในแบบของคุณ</p>
+        <button class="cover-action" id="coverPrompt" type="button">ใช้พรอมต์ภาพนี้ <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></button>
+      </div>
+    </section>
+    <aside class="panel gallery-panel" aria-labelledby="galleryTitle">
+      <div class="gallery-header"><div><h2 id="galleryTitle" tabindex="-1">แชตภาพล่าสุด</h2><p>คำสั่งและผลงานของอุปกรณ์นี้</p></div><div class="gallery-toolbar"><span class="mode-tag" id="galleryCount">0</span><button type="button" id="homeViewToggle" aria-pressed="false">ดูเฉพาะผลงาน</button><button type="button" id="clearAll" class="btn-clear hidden">ลบทั้งหมด</button></div></div>
+      <div id="homeViewStatus" class="status" role="status" aria-live="polite"></div>
+      <div id="gallery" class="gallery gallery-feed"></div>
+    </aside>
     <div class="left">
       <section class="panel home-composer">
 
-        <div class="section-head"><h2 id="modeTitle">สร้างภาพ</h2><span class="mode-tag" id="homeCostMini">5 เครดิต</span><span class="mode-tag" id="availability">พร้อมใช้งาน</span></div>
-        <div id="modeNotice" class="status warn" role="status" style="margin-bottom:10px"></div>
-
+        <div class="section-head"><div class="section-name"><svg class="icon" aria-hidden="true"><use href="/icons.svg#prompt"></use></svg><h2 id="modeTitle">คำสั่งสร้างภาพ</h2></div><span class="mode-tag" id="availability">กำลังตรวจสอบสิทธิ์</span></div>
         <div class="home-promptrow">
-        <div id="promptGroup">
-          <label class="field-label" for="prompt">อธิบายภาพที่ต้องการ</label>
-          <textarea id="prompt" class="prompt" maxlength="8000" placeholder="เช่น บ้านไม้ริมทะเลช่วงพระอาทิตย์ตก แสงอบอุ่น โทนภาพยนตร์"></textarea>
-        </div>
-
+          <div id="promptGroup">
+            <label class="field-label sr-only" id="promptLabel" for="prompt">อธิบายภาพที่ต้องการ</label>
+            <textarea id="prompt" class="prompt" maxlength="8000" rows="2" placeholder="บรรยายสิ่งที่อยากเห็น เช่น บ้านไม้ริมทะเลตอนเย็น แสงอบอุ่น โทนภาพยนตร์"></textarea>
+          </div>
+          <div class="composer-tools">
           <details id="homeSettings">
-            <summary aria-label="แนบภาพและตั้งค่าการสร้าง">⚙ <span id="homeSettingsLabel">แนบ / ตั้งค่า</span></summary>
+            <summary aria-label="แนบภาพและตั้งค่าการสร้าง"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg><span id="homeSettingsLabel">แนบภาพและตั้งค่า</span></summary>
             <div class="home-settings-panel">
               <div class="home-settings-head"><strong>แนบภาพและตั้งค่า</strong><button type="button" id="homeSettingsDone">เสร็จ ✓</button></div><div id="homeVaultTools" class="vault-tools hidden"><button id="homeVaultOpen" type="button">☁ คลังภาพ</button><span id="homeVaultSpace" role="status"></span></div>
         <div id="referenceUpload" class="hidden" style="margin-top:13px">
@@ -103,26 +115,42 @@
 
         <label id="nsfwRow" class="nsfw hidden"><input id="nsfw" type="checkbox"><span>ใช้สิทธิ์ผู้ใหญ่จากรหัสเชิญ<span>ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด</span></span></label>
         <div class="cost-note"><span id="costDescription">คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น</span><strong id="cost">5 เครดิต</strong></div>
-              <div class="ttl">ผู้ใช้ทั่วไป: ภาพและวิดีโอถูกลบจากเซิร์ฟเวอร์อัตโนมัติหลัง 15 นาที โปรดดาวน์โหลดก่อนหมดเวลา</div>
+              <div class="ttl">ดาวน์โหลดผลงานสาธารณะภายใน 15 นาที ก่อนระบบลบไฟล์อัตโนมัติ</div>
             </div>
           </details>
-          <button id="generate" class="generate" disabled>สร้างภาพ</button>
+            <span class="mode-tag" id="homeCostMini">5 เครดิต</span>
+            <button id="generate" class="generate" disabled><svg class="icon" aria-hidden="true"><use href="/icons.svg#spark"></use></svg><span id="generateLabel">สร้างภาพ</span></button>
+          </div>
         </div>
+        <div class="composer-notice"><span id="modeNotice" role="status"></span><button id="noticeRedeem" type="button" hidden>ใช้รหัสเชิญ</button><a href="/admin#public" id="configureMode" hidden>ตั้งค่าโมเดล</a></div>
         <div id="status" class="status" role="status" aria-live="polite"></div>
 
       </section>
 
     </div>
 
-    <aside class="panel gallery-panel">
-      <div class="gallery-header"><div><h2>แชตภาพล่าสุด</h2><p>ทุกคำสั่งและผลลัพธ์อยู่ในหน้าเดียวของอุปกรณ์นี้</p></div><div class="gallery-toolbar"><button type="button" id="homeViewToggle" aria-pressed="false">ดูภาพ</button><span class="mode-tag" id="galleryCount">0</span><button type="button" id="clearAll" class="btn-clear hidden">ลบทั้งหมด</button></div></div>
-      <div id="homeViewStatus" class="status" role="status" aria-live="polite"></div>
-      <div id="gallery" class="gallery gallery-feed"><div class="empty">ยังไม่มีงานในแชตนี้<br><span style="font-size:12px">เลือกโหมด พิมพ์คำสั่ง แล้วผลลัพธ์จะขึ้นเป็นบทสนทนาด้านล่าง</span></div></div>
-    </aside>
+    <section class="idea-section" aria-labelledby="ideaTitle">
+      <h2 id="ideaTitle"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>ไอเดียตั้งต้น</h2>
+      <div class="idea-grid">
+        <button type="button" class="idea-card" data-prompt="ยอดเขาสูงสะท้อนเงาบนทะเลสาบสีเทอร์ควอยซ์ หมอกบางลอยเหนือผิวน้ำ แสงแรกยามเช้ากระทบยอดเขา" data-motion="กล้องค่อย ๆ เคลื่อนต่ำเหนือผิวน้ำ เข้าหายอดเขาที่รับแสงแรกยามเช้า" aria-label="ใช้พรอมต์ แสงแรกริมทะเลสาบ">
+          <img src="/art/alpine-lake.webp" alt="" width="510" height="510" loading="lazy">
+          <span class="idea-copy"><span><small>ภาพถ่ายภูมิทัศน์</small><strong>แสงแรกริมทะเลสาบ</strong></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></span>
+        </button>
+        <button type="button" class="idea-card" data-prompt="แจกันแก้วเป่าทรงโค้งสีมะนาวบนฉากสีลาเวนเดอร์ แสงจากหน้าต่างสร้างเงายาวและประกายบนพื้นผิวแก้ว" data-motion="กล้องหมุนรอบแจกันแก้วสีมะนาวบนฉากสีลาเวนเดอร์อย่างช้า ๆ แสงไล้ผ่านร่องแก้ว" aria-label="ใช้พรอมต์ แจกันแก้วสีมะนาว">
+          <img src="/art/glass-study.webp" alt="" width="510" height="510" loading="lazy">
+          <span class="idea-copy"><span><small>ภาพถ่ายสินค้า</small><strong>แจกันแก้วสีมะนาว</strong></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></span>
+        </button>
+        <button type="button" class="idea-card" data-prompt="ตรอกเล็กในโตเกียวหลังฝนตก โคมไฟสีส้มสะท้อนบนพื้นถนน คนถือร่มเดินผ่านร้านไม้ วาดด้วยเส้นหมึกละเอียด" data-motion="กล้องเคลื่อนตามคนถือร่มในตรอกโตเกียว โคมไฟสะท้อนบนถนนเปียกฝน ลายเส้นมังงะ" aria-label="ใช้พรอมต์ โตเกียวหลังฝน">
+          <img src="/art/tokyo-rain.webp" alt="" width="510" height="510" loading="lazy">
+          <span class="idea-copy"><span><small>ภาพประกอบมังงะ</small><strong>โตเกียวหลังฝน</strong></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></span>
+        </button>
+      </div>
+    </section>
+  </div>
   </div>
 </main>
 <dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteIntro">
-  <div class="invite-dialog-head"><h2 id="inviteTitle">เติมเครดิต / ใช้รหัสเชิญ</h2><button type="button" id="inviteClose" aria-label="ปิด">×</button></div>
+  <div class="invite-dialog-head"><h2 id="inviteTitle">เติมเครดิตด้วยรหัสเชิญ</h2><button type="button" id="inviteClose" aria-label="ปิด">×</button></div>
   <div class="invite-balance"><span>เครดิตคงเหลือ</span><strong id="inviteBalance">—</strong></div>
   <p id="inviteIntro">กรอกรหัสเชิญที่ได้รับจากแอดมินเพื่อรับเครดิตหรือสิทธิ์ใช้งาน</p>
   <form id="inviteForm">
@@ -143,17 +171,62 @@
   const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
   const compactLayout = matchMedia('(max-width: 1100px), (max-height: 600px)');
   const homeSettings = $('homeSettings');
-  const adminRoute = location.pathname === '/admin/studio';
+  const adminRoute = location.pathname.replace(/\/+$/, '') === '/admin/studio';
   if (adminRoute) { document.querySelector('.studio-home').classList.add('home-admin-picker'); $('homeWorkspace').classList.add('hidden'); $('adminThreadPicker').classList.remove('hidden'); }
-  homeSettings.open = !compactLayout.matches && !adminRoute;
-  const fitHomeSettings = () => { const panel = homeSettings.querySelector('.home-settings-panel'); const top = document.querySelector('.home-composer').getBoundingClientRect().top; panel.style.setProperty('--home-panel-space', `${Math.max(60, top - 12)}px`); };
+  const studio = document.querySelector('.studio-home');
+  const modeCopy = {
+    image: { name: 'สร้างภาพ', title: 'สตูดิโอสร้างภาพ', description: 'เปลี่ยนคำบรรยายให้เป็นภาพในแบบของคุณ', placeholder: 'บรรยายสิ่งที่อยากเห็น เช่น บ้านไม้ริมทะเลตอนเย็น แสงอบอุ่น โทนภาพยนตร์' },
+    video: { name: 'สร้างวิดีโอ', title: 'สตูดิโอสร้างวิดีโอ', description: 'เล่าฉาก การเคลื่อนไหว และจังหวะที่อยากเห็น', placeholder: 'บรรยายฉากและการเคลื่อนไหว เช่น กล้องเลื่อนผ่านเนินทรายอย่างช้า ๆ' },
+    swap: { name: 'สลับหน้า', title: 'สตูดิโอสลับหน้า', description: 'เลือกภาพใบหน้าและภาพเป้าหมายที่ได้รับอนุญาตให้ใช้' }
+  };
+  const fitHomeSettings = () => {
+    const top = document.querySelector('.home-composer').getBoundingClientRect().top;
+    homeSettings.style.setProperty('--home-panel-space', Math.max(60, top - 12) + 'px');
+  };
+  const closeHomeSettings = () => { homeSettings.open = false; homeSettings.querySelector('summary').focus(); };
   homeSettings.addEventListener('toggle', () => { if (homeSettings.open) fitHomeSettings(); });
-  new ResizeObserver(() => { if (homeSettings.open) fitHomeSettings(); }).observe(document.querySelector('.home-composer'));
+  new ResizeObserver(fitHomeSettings).observe(document.querySelector('.home-composer'));
   window.addEventListener('resize', fitHomeSettings);
-  const updateHomeLayout = () => { homeSettings.open = !compactLayout.matches && (!state.admin || !!state.threadId); document.querySelector('.studio-home').classList.remove('home-view-only'); $('homeViewToggle').setAttribute('aria-pressed', 'false'); $('homeViewToggle').textContent = 'ดูภาพ'; };
-  compactLayout.addEventListener('change', updateHomeLayout);
-  $('homeSettingsDone').onclick = () => { homeSettings.open = false; homeSettings.querySelector('summary').focus(); };
-  $('homeViewToggle').onclick = () => { const on = document.querySelector('.studio-home').classList.toggle('home-view-only'); $('homeViewToggle').setAttribute('aria-pressed', String(on)); $('homeViewToggle').textContent = on ? 'กลับไปสร้าง' : 'ดูภาพ'; if (on) homeSettings.open = false; };
+  $('homeSettingsDone').onclick = closeHomeSettings;
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && homeSettings.open && !document.querySelector('dialog[open], .uik-select.open')) closeHomeSettings();
+  });
+  function setGalleryView(on) {
+    studio.classList.toggle('home-view-only', on);
+    if (on) homeSettings.open = false;
+    $('homeViewToggle').setAttribute('aria-pressed', String(on));
+    $('homeViewToggle').textContent = on ? 'กลับไปสร้าง' : 'ดูเฉพาะผลงาน';
+    $('homeLibrary').setAttribute('aria-pressed', String(on));
+    $('routeName').textContent = on ? 'ผลงานล่าสุด' : modeCopy[state.mode].name;
+    document.querySelectorAll('.mode-tab[data-mode]').forEach(button => {
+      const selected = !on && button.dataset.mode === state.mode;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+  }
+  $('homeLibrary').onclick = () => { setGalleryView(true); $('galleryTitle').focus(); };
+  $('homeViewToggle').onclick = () => {
+    const on = !studio.classList.contains('home-view-only');
+    setGalleryView(on);
+    if (!on) (state.mode === 'swap' ? homeSettings.querySelector('summary') : $('prompt')).focus();
+  };
+  function useExample(text) {
+    const field = $('prompt');
+    const separator = field.value.trim() ? '\n' : '';
+    const addition = separator + text;
+    if (field.value.length + addition.length > field.maxLength) return say('ข้อความเกิน 8,000 ตัวอักษร กรุณาย่อพรอมต์ก่อนเพิ่มตัวอย่าง', 'warn');
+    field.setRangeText(addition, field.value.length, field.value.length, 'end');
+    homeSettings.open = false;
+    field.focus();
+    updateControls();
+  }
+  $('coverPrompt').onclick = () => useExample(state.mode === 'video'
+    ? 'กล้องเคลื่อนไปตามสันทรายสีทอง เข้าหาประตูหินรูปวงแหวนขนาดใหญ่ เงาทอดยาวในแสงเย็น'
+    : 'วงแหวนหินขนาดใหญ่ตั้งอยู่ท่ามกลางเนินทรายสีทอง แสงอาทิตย์ยามเย็นทอดเงายาว ภาพถ่ายสถาปัตยกรรมมุมกว้าง');
+  document.querySelectorAll('.idea-card').forEach(button => {
+    button.onclick = () => useExample(state.mode === 'video' ? button.dataset.motion : button.dataset.prompt);
+  });
+  $('noticeRedeem').onclick = () => { inviteReturnFocus = $('noticeRedeem'); $('inviteToggle').click(); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function request(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
@@ -205,8 +278,7 @@
     setMode(draft?.mode || 'image');
   }
   function resetHomeView() {
-    document.querySelector('.studio-home').classList.remove('home-view-only');
-    $('homeViewToggle').setAttribute('aria-pressed', 'false'); $('homeViewToggle').textContent = 'ดูภาพ'; homeSettings.open = false;
+    setGalleryView(false); homeSettings.open = false;
   }
   function renderThreadPicker() {
     if (!state.admin) return;
@@ -237,14 +309,14 @@
     document.querySelector('.studio-home').classList.remove('home-admin-picker');
     $('adminThreadPicker').classList.add('hidden'); $('adminThreadBar').classList.remove('hidden'); $('homeWorkspace').classList.remove('hidden');
     $('adminThreadName').textContent = activeThread().name; document.querySelector('.gallery-header h2').textContent = activeThread().name;
-    restoreThreadDraft(id); say(''); state.renderKey = ''; render(); document.querySelector('.gallery-panel').scrollTop = 0;
+    restoreThreadDraft(id); say(''); state.renderKey = ''; render(); document.querySelector('.gallery-panel').scrollTop = 0; $('adminThreadName').focus();
   }
   function showThreadPicker(force = false) {
     if (!state.admin) return;
     if (!force && Object.values(state.uploads).some(upload => upload?.uploading)) return say('รอให้อัปโหลดภาพเสร็จก่อนกลับรายการแชท', 'warn');
-    saveThreadDraft(); state.threadId = null; resetHomeView(); state.renderKey = '';
+    saveThreadDraft(); state.threadId = null; studio.classList.remove('has-results'); resetHomeView(); state.renderKey = '';
     $('gallery').replaceChildren(); $('homeWorkspace').classList.add('hidden'); $('adminThreadBar').classList.add('hidden'); $('adminThreadPicker').classList.remove('hidden');
-    document.querySelector('.studio-home').classList.add('home-admin-picker'); say(''); renderThreadPicker(); $('adminThreadTitle').focus();
+    document.querySelector('.studio-home').classList.add('home-admin-picker'); say(''); $('routeName').textContent = 'แชทใน Studio'; renderThreadPicker(); $('adminThreadTitle').focus();
   }
   async function threadAction(action) {
     if (!state.admin || state.threadBusy) return;
@@ -282,16 +354,23 @@
     : state.mode === 'image' ? (Number($('count').value) || 1) * 5 : 5;
   function setMode(mode) {
     state.mode = mode;
-    if (mode === 'swap') homeSettings.open = true;
-    $('homeSettingsLabel').textContent = mode === 'swap' ? 'เลือกภาพ' : 'แนบ / ตั้งค่า';
-    document.querySelectorAll('.mode-tab').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
+    const copy = modeCopy[mode];
+    studio.dataset.mode = mode;
+    setGalleryView(false);
+    homeSettings.open = mode === 'swap';
+    $('coverTitle').textContent = copy.title;
+    $('coverDescription').textContent = copy.description;
+    $('coverPrompt').hidden = mode === 'swap';
+    $('coverPrompt').firstChild.textContent = mode === 'video' ? 'ใช้ฉากนี้เป็นพรอมต์ ' : 'ใช้พรอมต์ภาพนี้ ';
+    if (copy.placeholder) $('prompt').placeholder = copy.placeholder;
+    $('promptLabel').textContent = mode === 'video' ? 'อธิบายวิดีโอที่ต้องการ' : 'อธิบายภาพที่ต้องการ';
     $('imageFields').classList.toggle('hidden', mode !== 'image');
     $('videoFields').classList.toggle('hidden', mode !== 'video');
     $('swapFields').classList.toggle('hidden', mode !== 'swap');
     $('referenceUpload').classList.toggle('hidden', mode === 'swap');
     $('promptGroup').classList.toggle('hidden', mode === 'swap');
-    $('modeTitle').textContent = mode === 'image' ? 'สร้างภาพ' : mode === 'video' ? 'สร้างวิดีโอ' : 'สลับหน้า';
-    $('generate').textContent = mode === 'image' ? 'สร้างภาพ' : mode === 'video' ? 'สร้างวิดีโอ' : 'สลับหน้า';
+    $('modeTitle').textContent = mode === 'swap' ? 'ภาพสำหรับสลับหน้า' : 'คำสั่ง' + copy.name;
+    $('generateLabel').textContent = copy.name;
     $('nsfwRow').classList.toggle('hidden', mode === 'swap' || state.me?.entitlements?.nsfw !== true);
     if (mode === 'swap') $('nsfw').checked = false;
     $('costDescription').textContent = mode === 'video' ? 'คิด 5 เครดิตต่อทุก 5 วินาที' : mode === 'swap' ? 'คิดเครดิตต่อภาพที่ส่งสำเร็จ' : 'คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น';
@@ -304,25 +383,27 @@
     const promptReady = !needsPrompt || !!$('prompt').value.trim();
     const swapReady = state.mode !== 'swap' || (!!state.uploads.face?.id && !!state.uploads.target?.id && $('swapConsent').checked);
     const credits = state.me?.admin ? Infinity : state.me?.credits?.available || 0;
-    $('availability').textContent = !authorized ? 'ยังไม่ได้รับสิทธิ์' : configured ? 'พร้อมใช้งาน' : 'ยังไม่ตั้งค่า';
+    $('availability').textContent = !state.me ? 'กำลังตรวจสอบสิทธิ์' : !authorized ? 'ต้องใช้รหัสเชิญ' : configured ? 'พร้อมใช้งาน' : 'ยังไม่ตั้งค่า';
     $('availability').style.color = authorized && configured ? 'var(--green)' : 'var(--amber)';
     $('cost').textContent = `${estimatedCost()} เครดิต`;
     $('homeCostMini').textContent = $('cost').textContent;
     const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id);
-    $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ 1' : 'แนบ / ตั้งค่า';
+    $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ 1' : 'แนบภาพและตั้งค่า';
     $('generate').disabled = !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
-      : !authorized ? 'โหมดนี้ต้องได้รับสิทธิ์จากรหัสเชิญ · กด + ข้างยอดเครดิต'
+      : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
       : !configured ? 'โหมดนี้ยังไม่ได้ตั้งโมเดล เลือกโหมดอื่นที่พร้อมใช้งานได้'
-      : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ยังไม่มีเครดิต — กด + ข้างยอดเครดิตเพื่อใช้รหัสเชิญ' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
+      : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ใช้รหัสเชิญเพื่อเพิ่มเครดิต' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
       : '';
+    $('noticeRedeem').hidden = !state.me || state.me.admin || (authorized && credits >= estimatedCost());
+    $('configureMode').hidden = !state.me?.admin || configured;
     if (state.mode === 'video' && credits < estimatedCost()) $('generate').title = 'เครดิตไม่พอสำหรับความยาวนี้';
     else $('generate').removeAttribute('title');
   }
   function showMe(me) {
     state.me = me;
     const c = me.credits || {};
-    $('credits').textContent = me.admin ? 'แอดมิน · ไม่จำกัดเครดิต' : `เครดิต ${c.available ?? 0}`;
+    $('credits').textContent = me.admin ? 'แอดมิน · ไม่จำกัดเครดิต' : `${c.available ?? 0} เครดิต`;
     $('adminBack').classList.toggle('hidden', !me.admin);
     $('inviteBalance').textContent = me.admin ? 'ไม่จำกัด' : String(c.available ?? 0);
     $('inviteToggle').classList.toggle('hidden', state.admin || me.admin === true);
@@ -351,10 +432,11 @@
     const renderKey = JSON.stringify(items);
     if (state.renderKey === renderKey) return;
     state.renderKey = renderKey;
+    studio.classList.toggle('has-results', items.length > 0);
     $('galleryCount').textContent = String(items.length);
     $('clearAll').classList.toggle('hidden', state.admin || !items.some(item => item.status !== 'running'));
     if (!items.length) {
-      gallery.innerHTML = '<div class="empty">ยังไม่มีงานในแชตนี้<br><span style="font-size:12px">เลือกโหมด พิมพ์คำสั่ง แล้วผลลัพธ์จะขึ้นเป็นบทสนทนาด้านล่าง</span></div>';
+      gallery.innerHTML = '<div class="empty"><svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg><strong>ยังไม่มีผลงานในแชตนี้</strong><span>เมื่อส่งคำสั่งสร้างงานแล้ว คำสั่งและผลลัพธ์จะแสดงที่นี่</span></div>';
       return;
     }
     gallery.replaceChildren(...items.map((item, index) => {
@@ -576,7 +658,7 @@
     }
     state.submitting = false; state.jobThreadId = null; renderThreadPicker(); updateControls();
   }
-  document.querySelectorAll('.mode-tab').forEach(button => button.addEventListener('click', () => { setMode(button.dataset.mode); say(''); }));
+  document.querySelectorAll('.mode-tab[data-mode]').forEach(button => button.addEventListener('click', () => { setMode(button.dataset.mode); say(''); }));
   $('prompt').addEventListener('input', updateControls);
   $('swapPrompt').addEventListener('input', updateControls);
   $('swapConsent').addEventListener('change', updateControls);
@@ -598,6 +680,7 @@
     $('inviteStatus').className = `status ${kind}`;
   }
   const inviteDialog = $('inviteDialog');
+  let inviteReturnFocus;
   $('inviteToggle').addEventListener('click', () => {
     if (state.admin || !state.me || state.me.admin === true || inviteDialog.open) return;
     inviteDialog.showModal();
@@ -606,7 +689,8 @@
   $('inviteClose').addEventListener('click', () => inviteDialog.close());
   inviteDialog.addEventListener('close', () => {
     $('inviteToggle').setAttribute('aria-expanded', 'false');
-    if (!state.admin && !state.me?.admin) $('inviteToggle').focus();
+    if (!state.admin && !state.me?.admin) (inviteReturnFocus && !inviteReturnFocus.hidden ? inviteReturnFocus : $('inviteToggle')).focus();
+    inviteReturnFocus = null;
   });
   $('inviteForm').addEventListener('submit', async event => {
     event.preventDefault();
@@ -663,10 +747,11 @@
     state.uploads.reference={id:j.id,mime:j.mime,preview:'/api/studio/media/'+encodeURIComponent(j.id),uploading:false};renderUpload('reference',state.uploads.reference);updateControls();say('นำภาพจาก Cloud มาใช้แล้ว','ok');
   }});
   async function start() {
-    if (location.pathname === '/admin/studio') {
+    if (adminRoute) {
       const me = await request('/api/me');
-      if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin'); return; }
+      if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=studio'); return; }
       state.admin = true;
+      $('privateNavigation').hidden = false;
       $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();
       document.querySelector('.studio-home').classList.add('home-admin');
       const config = await request('/api/admin/public-config');
@@ -676,10 +761,12 @@
       if (inviteDialog.open) inviteDialog.close();
       $('entitlementNote').textContent = 'พื้นที่ส่วนตัวของแอดมิน · ประวัติและไฟล์แยกจากผู้ใช้ทั่วไป';
       $('availability').textContent = 'พื้นที่แอดมิน';
-      document.querySelector('.subtitle').textContent = 'พื้นที่ส่วนตัวของแอดมิน · แยกจากผู้ใช้ทั่วไป';
+      $('spaceName').textContent = 'พื้นที่แอดมิน';
+      document.querySelector('.subtitle').textContent = 'ประวัติแยกตามแชท';
       document.querySelector('.gallery-header p').textContent = 'ผลงานเฉพาะแชทที่เลือก';
     }
-    setMode('image'); await refresh();
+    if (!state.admin) setMode('image');
+    await refresh();
     setInterval(() => { if (!document.hidden) refresh(); }, 10000);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

@@ -5,10 +5,15 @@ const $ = id => document.getElementById(id);
 const kinds = ['image', 'video', 'swap'];
 const labels = { image: 'สร้างภาพ', video: 'สร้างวิดีโอ', swap: 'สลับหน้า' };
 let providers = [], savedConfig = {}, busy = false, dirty = false;
+const navMedia = matchMedia('(max-width: 1000px)');
 const setAdminNav = open => {
+  const wasOpen = $('dashboard').classList.contains('nav-open');
+  $('adminMain').inert = open;
   $('dashboard').classList.toggle('nav-open', open);
   $('adminNavToggle').setAttribute('aria-expanded', String(open));
   $('adminNavToggle').setAttribute('aria-label', open ? 'ปิดเมนูศูนย์ควบคุม' : 'เปิดเมนูศูนย์ควบคุม');
+  if (open) $('adminNavClose').focus();
+  else if (wasOpen && navMedia.matches) $('adminNavToggle').focus();
 };
 function message(text, error = false) {
   $('message').hidden = !text;
@@ -30,15 +35,17 @@ async function api(url, options = {}) {
 }
 function page(name) {
   setAdminNav(false);
-  const section = document.querySelector(`[data-section="${name}"]`);
-  if (!section) return;
-  document.querySelectorAll('[data-section]').forEach(node => { node.hidden = node !== section; });
-  document.querySelectorAll('[data-page]').forEach(button => button.classList.toggle('active', button.dataset.page === name));
-  $('pageTitle').textContent = {
-    overview: 'ภาพรวมเซิร์ฟเวอร์', public: 'การเข้าถึงสาธารณะ',
-    providers: 'โมเดลและการเชื่อมต่อ', invites: 'รหัสเชิญและสิทธิ์'
-  }[name];
-  history.replaceState(null, '', `/admin#${name}`);
+  const links = [...document.querySelectorAll('[data-page]')];
+  const active = links.find(link => link.dataset.page === name) || links[0];
+  for (const link of links) {
+    link.classList.toggle('active', link === active);
+    if (link === active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  for (const section of document.querySelectorAll('[data-section]')) {
+    section.hidden = section.dataset.section !== active.dataset.page;
+  }
+  $('pageTitle').textContent = active.textContent.trim();
 }
 function selectProviders(select, value = '') {
   select.replaceChildren(new Option('ไม่ได้เลือก', ''));
@@ -264,11 +271,19 @@ $('copyCode').onclick = async () => {
 };
 $('refresh').onclick = reload;
 $('adminNavToggle').addEventListener('click', () => setAdminNav(!$('dashboard').classList.contains('nav-open')));
+$('adminNavClose').addEventListener('click', () => setAdminNav(false));
+navMedia.addEventListener('change', () => setAdminNav(false));
 $('adminNavScrim').addEventListener('click', () => setAdminNav(false));
 window.addEventListener('keydown', event => { if (event.key === 'Escape') setAdminNav(false); });
 $('logout').onclick = async () => { await api('auth/logout', { method: 'POST' }); location.reload(); };
-document.querySelectorAll('[data-page]').forEach(button => { button.onclick = () => page(button.dataset.page); });
-document.querySelectorAll('[data-goto]').forEach(button => { button.onclick = () => page(button.dataset.goto); });
+$('adminNav').addEventListener('click', event => {
+  if (event.target.closest('[data-page]')) setAdminNav(false);
+});
+window.addEventListener('hashchange', () => {
+  page(location.hash.slice(1));
+  $('pageTitle').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
 async function boot() {
   try {
     const me = await api('me');
@@ -277,6 +292,8 @@ async function boot() {
       if (me.configured === false) $('loginError').textContent = 'เซิร์ฟเวอร์ยังไม่ได้ตั้ง ADMIN_PASSWORD';
       return;
     }
+    const workspace = new URLSearchParams(location.search).get('workspace');
+    if (['studio', 'manga'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
     $('loginScreen').hidden = true; $('dashboard').hidden = false; $('adminName').textContent = me.login || 'แอดมิน';
     page(location.hash.slice(1) || 'overview'); await reload();
   } catch (error) { $('loginError').textContent = error.message; }

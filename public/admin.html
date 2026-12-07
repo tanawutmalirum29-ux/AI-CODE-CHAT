@@ -2,65 +2,75 @@
 <html lang="th">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10151d"><title>Studio · ศูนย์ควบคุม</title>
+<meta name="theme-color" content="#141514"><title>Studio · ศูนย์ควบคุม</title>
+<link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/studio-system.css">
 <link rel="stylesheet" href="/admin.css">
 </head>
 <body>
 <section id="loginScreen" class="login-screen">
-  <form id="loginForm" class="login-card">
-    <div class="brand-icon">S</div><p class="eyebrow">STUDIO / CONTROL CENTER</p>
-    <h1>เข้าสู่ระบบแอดมิน</h1><p class="muted">พื้นที่จัดการเซิร์ฟเวอร์ โมเดล และสิทธิ์ผู้ใช้งาน</p>
-    <label>ชื่อแอดมิน<input id="username" autocomplete="username" required></label>
-    <label>รหัสผ่าน<input id="password" type="password" autocomplete="current-password" required></label>
-    <button id="loginSubmit" class="primary">เข้าสู่ศูนย์ควบคุม</button>
-    <p id="loginError" class="error" role="alert"></p><a href="/">กลับหน้า Studio</a>
-  </form>
+  <div class="login-layout">
+    <div class="login-art" aria-hidden="true"><img src="/art/glass-study.webp" alt="" width="510" height="510"></div>
+    <form id="loginForm" class="login-card">
+      <span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span>
+      <h1>เข้าสู่ระบบแอดมิน</h1><p class="muted">จัดการพื้นที่สร้างงาน โมเดล และสิทธิ์ผู้ใช้</p>
+      <label>ชื่อแอดมิน<input id="username" autocomplete="username" required></label>
+      <label>รหัสผ่าน<input id="password" type="password" autocomplete="current-password" required></label>
+      <button id="loginSubmit" class="primary">เข้าสู่ศูนย์ควบคุม <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+      <p id="loginError" class="error" role="alert"></p><a class="return-link" href="/">กลับไป Studio</a>
+    </form>
+  </div>
 </section>
 <div id="dashboard" class="shell" hidden>
   <button id="adminNavScrim" class="nav-scrim" type="button" aria-label="ปิดเมนู"></button>
   <aside id="adminNav">
-    <a class="brand" href="/admin"><span class="brand-icon">S</span><span>Studio <small>CONTROL CENTER</small></span></a>
-    <p class="nav-label">พื้นที่สร้างงาน</p>
-    <a class="nav-link studio-link" href="/admin/studio">▧ &nbsp; สร้างภาพ / วิดีโอ</a>
-    <p class="nav-label">ควบคุมระบบ</p>
-    <nav>
-      <button data-page="overview" class="nav-link active">◉ &nbsp; ภาพรวมเซิร์ฟเวอร์</button>
-      <button data-page="public" class="nav-link">◎ &nbsp; การเข้าถึงสาธารณะ</button>
-      <button data-page="providers" class="nav-link">▤ &nbsp; โมเดลและการเชื่อมต่อ</button>
-      <button data-page="invites" class="nav-link">⌘ &nbsp; รหัสเชิญและสิทธิ์</button>
+    <div class="nav-head"><a class="brand" href="/admin" aria-label="หน้าหลักศูนย์ควบคุม"><span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span></a><button id="adminNavClose" type="button" aria-label="ปิดเมนู">×</button></div>
+    <p class="nav-label">เครื่องมือสร้างสรรค์</p>
+    <a class="nav-link studio-link" href="/admin/studio"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg>Studio ภาพและวิดีโอ</a>
+    <a class="nav-link" href="/admin/manga"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg>Manga Studio</a>
+    <a class="nav-link" href="/admin/coding"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg>AI Code Chat</a>
+    <p class="nav-label">ศูนย์ควบคุม</p>
+    <nav aria-label="ศูนย์ควบคุม">
+      <a href="#overview" data-page="overview" class="nav-link active"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg>ภาพรวมเซิร์ฟเวอร์</a>
+      <a href="#public" data-page="public" class="nav-link"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg>การเข้าถึงสาธารณะ</a>
+      <a href="#providers" data-page="providers" class="nav-link"><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg>โมเดลและการเชื่อมต่อ</a>
+      <a href="#invites" data-page="invites" class="nav-link"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>รหัสเชิญและสิทธิ์</a>
     </nav>
-    <div class="sidebar-bottom"><p class="nav-label">เครื่องมือเพิ่มเติม</p>
-      <a class="nav-link secondary-link" href="/admin/coding">⌨ &nbsp; แชตโค้ด / เครื่องมือเดิม</a>
-      <a class="nav-link secondary-link" href="/" target="_blank" rel="noopener">↗ &nbsp; ดูหน้าเว็บไซต์</a>
-      <button class="nav-link secondary-link" id="logout">ออกจากระบบ</button>
+    <div class="sidebar-bottom">
+      <a class="nav-link secondary-link" href="/" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg>เปิด Studio สาธารณะ</a>
+      <button class="nav-link secondary-link" id="logout"><svg class="icon" aria-hidden="true"><use href="/icons.svg#logout"></use></svg>ออกจากระบบ</button>
       <small id="versionLabel" class="muted"></small>
     </div>
   </aside>
-  <main>
-    <header><button id="adminNavToggle" class="nav-toggle" type="button" aria-label="เปิดเมนูศูนย์ควบคุม" aria-controls="adminNav" aria-expanded="false">☰</button><div><p class="eyebrow">ADMIN WORKSPACE</p><h1 id="pageTitle">ภาพรวมเซิร์ฟเวอร์</h1></div>
-      <div class="actions"><span class="admin-badge" id="adminName">แอดมิน</span><button id="refresh">↻ รีเฟรช</button></div>
+  <main id="adminMain">
+    <header><button id="adminNavToggle" class="nav-toggle" type="button" aria-label="เปิดเมนูศูนย์ควบคุม" aria-controls="adminNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div><p class="workspace-location">ศูนย์ควบคุม</p><h1 id="pageTitle" tabindex="-1">ภาพรวมเซิร์ฟเวอร์</h1></div>
+      <div class="actions"><span class="admin-badge" id="adminName">แอดมิน</span><button id="refresh">รีเฟรช</button></div>
     </header>
     <div id="message" class="message" role="status" aria-live="polite" hidden></div>
     <section data-section="overview">
-      <div class="hero"><div><p class="eyebrow">CREATE FIRST. MANAGE WITH CLARITY.</p><h2>ภาพและวิดีโอคือพื้นที่หลักของคุณ</h2><p>จัดการผู้ใช้และการเชื่อมต่อแยกจากพื้นที่สร้างงาน สถานะด้านล่างอ่านจากเซิร์ฟเวอร์จริง</p></div><a class="primary button" href="/admin/studio">เปิด Studio →</a></div>
+      <div class="hero"><div><h2>Studio ส่วนตัว</h2><p>สร้างภาพ วิดีโอ และสลับหน้าในแชทของแอดมิน</p>
+        <a class="primary button" href="/admin/studio">เปิด Studio <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a></div></div>
       <div class="metrics">
-        <article class="card"><span class="muted">การเข้าถึงสาธารณะ</span><strong id="overviewEnabled">—</strong><small>อ่านจากค่าที่บันทึกจริง</small></article>
-        <article class="card"><span class="muted">โหมดที่ตั้งค่าพร้อม</span><strong id="overviewModes">—</strong><small>ไม่ใช่ผลทดสอบ GPU</small></article>
-        <article class="card"><span class="muted">เซิร์ฟเวอร์ทำงานมาแล้ว</span><strong id="uptime">—</strong><small>นับจากการเริ่ม process</small></article>
-        <article class="card"><span class="muted">ที่เก็บข้อมูล</span><strong id="storage">—</strong><small id="storageNote">—</small></article>
+        <article class="card"><span class="metric-label"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg>การเข้าถึงสาธารณะ</span><strong id="overviewEnabled">—</strong><small>สถานะหน้าสาธารณะ</small></article>
+        <article class="card"><span class="metric-label"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>โหมดที่ตั้งค่าพร้อม</span><strong id="overviewModes">—</strong><small>โหมดที่ระบุโมเดลแล้ว</small></article>
+        <article class="card"><span class="metric-label"><svg class="icon" aria-hidden="true"><use href="/icons.svg#clock"></use></svg>เซิร์ฟเวอร์ทำงานมาแล้ว</span><strong id="uptime">—</strong><small>ตั้งแต่เริ่มระบบครั้งล่าสุด</small></article>
+        <article class="card"><span class="metric-label"><svg class="icon" aria-hidden="true"><use href="/icons.svg#database"></use></svg>ที่เก็บข้อมูล</span><strong id="storage">—</strong><small id="storageNote">—</small></article>
       </div>
-      <div class="split"><article class="card"><h2>ตรวจความพร้อมของหน้าสาธารณะ</h2><div id="checklist" class="status-list"></div><button data-goto="public">ตั้งค่าโมเดลสาธารณะ →</button></article>
-      <article class="card"><h2>ขอบเขตการควบคุม</h2><p class="muted">หน้านี้เปลี่ยนการตั้งค่าเว็บที่บันทึกบนเซิร์ฟเวอร์ และเรียกตรวจรายการโมเดลผ่าน API ได้จริง</p><p class="muted">ไม่ได้มีสิทธิ์เปิด–ปิด Pod, รีสตาร์ต AWS หรือจัดการ GPU โดยอัตโนมัติ จึงไม่แสดงปุ่มควบคุมที่ยังไม่มี API รองรับ</p><p class="muted">ผู้ใช้ทั่วไปต้องได้รับสิทธิ์แต่ละโหมดและเครดิตผ่านรหัสเชิญก่อนใช้งาน</p></article></div>
+      <div class="split"><article class="card"><h2>ตรวจความพร้อมของหน้าสาธารณะ</h2><div id="checklist" class="status-list"></div><a class="button" href="#public">ตั้งค่าโมเดลสาธารณะ <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></a></article>
+      <article class="card"><h2>จัดการระบบ</h2>
+        <a class="shortcut" href="#providers"><span><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg>โมเดลและการเชื่อมต่อ</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></a>
+        <a class="shortcut" href="#invites"><span><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>รหัสเชิญและสิทธิ์ผู้ใช้</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></a>
+        <p class="muted">ผู้ใช้ทั่วไปต้องมีเครดิตและสิทธิ์ของแต่ละโหมดจากรหัสเชิญก่อนสร้างงาน</p></article></div>
     </section>
     <section data-section="public" hidden>
-      <article class="card activation"><div><h2>หน้าสาธารณะเปิด แต่ทุกโหมดต้องมีสิทธิ์</h2><p class="muted">ผู้ใช้ทั่วไปต้องมีรหัสเชิญที่ให้สิทธิ์ภาพ วิดีโอ หรือสลับหน้าเป็นรายโหมดก่อนส่งงาน ใช้ Provider และคีย์ฝั่งเซิร์ฟเวอร์ชุดเดียวกับแอดมิน</p></div>
+      <article class="card activation"><div><h2>สิทธิ์สำหรับผู้ใช้ทั่วไป</h2><p class="muted">ผู้ใช้ทั่วไปต้องมีรหัสเชิญที่ให้สิทธิ์ภาพ วิดีโอ หรือสลับหน้าเป็นรายโหมดก่อนส่งงาน ใช้ Provider และคีย์ฝั่งเซิร์ฟเวอร์ชุดเดียวกับแอดมิน</p></div>
         <strong class="admin-badge">เปิดตลอด</strong>
       </article>
       <div class="split">
         <article class="card"><h2>โมเดลสำหรับผู้ใช้ทั่วไป</h2><p class="muted">ใช้ Provider/คีย์ที่แอดมินตั้งไว้ เลือกโมเดลจริงสำหรับแต่ละโหมด; เว้นว่างไว้เฉพาะโหมดที่ยังไม่มีบริการ</p><div id="modeSettings"></div>
           <button id="saveConfig" class="primary">บันทึกโมเดลและการตั้งค่า</button><p id="savedState" class="muted" role="status"></p>
         </article>
-        <div><article class="card"><h2>เส้นทางสร้างภาพ</h2>
+        <div><article class="card"><h2>ตัวตรวจความปลอดภัยของสื่อ</h2>
           <p class="muted">ผู้ไม่มีสิทธิ์ NSFW ต้องผ่านตัวตรวจภาพ/วิดีโอทั้งก่อนเก็บไฟล์อ้างอิงและก่อนส่งผลลัพธ์ หากตัวตรวจไม่พร้อม ระบบจะปฏิเสธและไม่หักเครดิต</p>
           <p class="muted">เลือก Provider ที่มี endpoint POST /v1/moderation และทดสอบให้ผ่านก่อนเปิดสิทธิ์ให้ผู้ใช้</p>
           <label>Provider สำหรับทดสอบ (ไม่บังคับ)<select id="scannerProvider"></select></label>
@@ -70,7 +80,7 @@
       </div>
     </section>
     <section data-section="providers" hidden>
-      <article class="card"><div class="card-heading"><div><h2>การเชื่อมต่อที่บันทึกไว้</h2><p class="muted">ดึงรายการโมเดลจริงผ่าน API เดิม โดยไม่แสดงคีย์</p></div><a class="button" href="/admin/coding">ตั้งค่าเชิงลึก</a></div><div id="providerList" class="provider-list"></div></article>
+      <article class="card"><div class="card-heading"><div><h2>การเชื่อมต่อที่บันทึกไว้</h2><p class="muted">ดึงรายการโมเดลจริงผ่าน API เดิม โดยไม่แสดงคีย์</p></div><a class="button" href="/admin/coding">จัดการการเชื่อมต่อ</a></div><div id="providerList" class="provider-list"></div></article>
     </section>
     <section data-section="invites" hidden>
       <div class="split"><article class="card"><h2>สร้างรหัสเชิญ</h2><form id="inviteForm">
