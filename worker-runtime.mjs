@@ -3,7 +3,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import pg from 'pg';
 export const isWorker = process.env.CLOUDFLARE_WORKER === '1';
 const requests = new AsyncLocalStorage();
 const current = () => {
@@ -42,6 +41,7 @@ function safeDbError(error){
   return storageError('เชื่อม/บันทึก PostgreSQL ไม่สำเร็จ ('+type+')');
 }
 async function connect(url) {
+  const {default:pg}=await import('pg');
   const client=new pg.Client(workerPgOptions(url));
   try{await client.connect();return client;}catch(e){await client.end().catch(()=>{});throw safeDbError(e);}
 }
