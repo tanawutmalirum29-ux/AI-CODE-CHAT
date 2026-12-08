@@ -38,3 +38,5 @@ jobs:
       - run: node --check cloudflare/free-ui/app.js
       - name: Bundle Workers Free without credentials or Docker
         run: npx --yes wrangler@4.171.1 deploy --dry-run --outdir /tmp/ai-code-chat-worker
+      - name: Exercise original application in local Workers runtime
+        run: node scripts/check-cloudflare-original.mjs

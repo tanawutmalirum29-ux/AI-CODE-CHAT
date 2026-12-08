@@ -2,7 +2,7 @@
 // รองรับ OpenAI-compatible (images/generations, images/edits, videos), Google Gemini/Imagen/Veo
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
-import { isWorker, scopedMap, scopedSet, checkpointMedia } from './cloudflare/worker-runtime.mjs';
+import { isWorker, scopedMap, scopedSet, checkpointMedia, afterMediaResponse } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -428,6 +428,7 @@ export function createStudioStore({ dataDir }) {
     state.ownerLogin = String(login);
     const entry = { dir, file, state };
     users.set(login, entry);
+    if(isWorker)persist(entry); // stable default thread and recovered status across requests
     return entry;
   }
   function persist(entry) {
@@ -1011,7 +1012,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           try { store.persist(entry); } catch { /* retry on next poll */ }
         } finally { recovering.delete(item.id); }
       })();
-      if(isWorker)pending.push(task);
+      if(isWorker){pending.push(task);break;}
     }
     if(isWorker)return Promise.all(pending);
   }
@@ -1440,7 +1441,7 @@ export function registerStudioRoutes(app, deps) {
         'Content-Type': media.mime, 'Cache-Control': 'private, no-store, max-age=0',
         'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox"
       });
-      if(isWorker) await studio.mediaDelivered(login, req.publicVisitorId, req.params.id);
+      if(isWorker) afterMediaResponse(()=>studio.mediaDelivered(login, req.publicVisitorId, req.params.id));
       else res.once('finish', () => {
         if (res.statusCode < 400) studio.mediaDelivered(login, req.publicVisitorId, req.params.id).catch(() => {});
       });

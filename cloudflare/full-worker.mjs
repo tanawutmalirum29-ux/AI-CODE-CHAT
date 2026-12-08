@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { httpServerHandler } from 'cloudflare:node';
 import { app } from '../server.js';
-import { workerRequest } from './worker-runtime.mjs';
+import { workerRequest } from '../worker-runtime.mjs';
 
 const server=createServer(app);
 const node=httpServerHandler(server);

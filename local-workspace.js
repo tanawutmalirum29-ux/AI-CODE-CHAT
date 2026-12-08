@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isWorker, scopedMap } from './cloudflare/worker-runtime.mjs';
+import { isWorker, scopedMap } from './worker-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';

@@ -108,7 +108,10 @@ export async function prepareMedia(login){
   const session={client,owner,baseline:new Map()};
   scope.media=session;
   try{
+    await client.query('begin');
+    await client.query('select pg_advisory_xact_lock(7426033)');
     await client.query('create table if not exists cf_original_media_files(owner text not null, path text not null, data bytea not null, primary key(owner,path))');
+    await client.query('commit');
     const lock=await client.query('select pg_try_advisory_lock(7426032,hashtext($1)) as ok',[owner]);
     if(!lock.rows[0]?.ok)throw storageError('คลังภาพกำลังประมวลผลงานเดิม กรุณาลองอีกครั้ง',409);
     const usage=(await client.query('select count(*)::int as files, coalesce(sum(octet_length(data)),0)::bigint as bytes from cf_original_media_files where owner=$1',[owner])).rows[0];
@@ -122,6 +125,7 @@ export async function prepareMedia(login){
     session.ready=true;
   }catch(error){scope.media=undefined;await client.end().catch(()=>{});throw safeDbError(error);}
 }
+export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
 export async function checkpointMedia(){
   if(!isWorker)return;
   const session=current().media;
@@ -139,13 +143,14 @@ export async function checkpointMedia(){
 export async function workerRequest(run){
   const scope={collections:new Map()};
   return requests.run(scope,async()=>{
-    let response;
+    let response,streaming=false;
     try{
       response=await run();
       if(scope.media?.ready){
         // Original Studio/Manga handlers finish before we commit file changes.
         // Buffer only these bounded responses; coding NDJSON stays streaming.
         const bytes=await response.arrayBuffer();
+        if(response.status<400)for(const fn of scope.completions||[])await fn();
         await checkpointMedia();
         return new Response(bytes.byteLength?bytes:null,{status:response.status,statusText:response.statusText,headers:response.headers});
       }
@@ -154,6 +159,7 @@ export async function workerRequest(run){
         const reader=response.body.getReader();
         const cleanup=async()=>{if(scope.database){const db=await scope.database.catch(()=>null);await db?.end().catch(()=>{});scope.database=undefined;}};
         const body=new ReadableStream({async pull(controller){try{const r=await reader.read();if(r.done){controller.close();await cleanup();}else controller.enqueue(r.value);}catch(e){controller.error(e);await cleanup();}},async cancel(reason){try{await reader.cancel(reason);}finally{await cleanup();}}});
+        streaming=true;
         return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
       }
       return response;
@@ -162,7 +168,7 @@ export async function workerRequest(run){
       return Response.json({error:Number.isInteger(error?.status)?error.message:'Worker Backend ไม่พร้อม ตรวจ DATABASE_URL และ Observability'},{status:Number.isInteger(error?.status)&&error.status>=400&&error.status<600?error.status:503,headers:{'Cache-Control':'no-store'}});
     }finally{
       if(scope.media){await scope.media.client.end().catch(()=>{});}
-      if(scope.database&&(!response?.body||scope.media)){const db=await scope.database.catch(()=>null);await db?.end().catch(()=>{});scope.database=undefined;}
+      if(scope.database&&!streaming){const db=await scope.database.catch(()=>null);await db?.end().catch(()=>{});scope.database=undefined;}
     }
   });
 }

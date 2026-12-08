@@ -1,5 +1,5 @@
 import express from 'express';
-import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle } from './cloudflare/worker-runtime.mjs';
+import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
