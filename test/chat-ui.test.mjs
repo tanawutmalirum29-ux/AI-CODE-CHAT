@@ -33,10 +33,11 @@ test('UI version is synchronized with package version', async () => {
   assert.match(html, new RegExp(`<meta name="app-version" content="${pkg.version.replaceAll('.', '\\.')}">`));
 });
 
-test('admin username/password gate stays separate from the public Studio', async () => {
+test('admin password-only gate stays separate from the public Studio', async () => {
   assert.match(html, /id="passwordGate"/);
   assert.match(html, /id="passwordForm"/);
-  assert.match(html, /id="accessUsername"/);
+  assert.match(html, /id="accessPassword"/);
+  assert.doesNotMatch(html, /id="accessUsername"|id="accessOtp"/);
   assert.match(html, /\/api\/auth\/admin\/login/);
   const home = await readFile(new URL('../public/home.html', import.meta.url), 'utf8');
   assert.match(home, /สร้างภาพได้ทันที ไม่ต้องสร้างบัญชี/);
