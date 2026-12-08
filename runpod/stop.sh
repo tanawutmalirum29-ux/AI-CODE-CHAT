@@ -115,4 +115,4 @@ if (( STOP_FAILURE != 0 )); then
   log "มีอย่างน้อยหนึ่งบริการที่ไม่สามารถหยุดได้อย่างปลอดภัย; ตรวจ log และ PID ด้วยตนเอง"
   exit 1
 fi
-log "หยุดบริการครบแล้ว; ไม่ลบ Ollama models, /workspace/models, ComfyUI, Network Volume หรือ log files"
+log "หยุดบริการครบแล้ว; ไม่ลบ Ollama models, /workspace/models, ComfyUI, Network Volume, Async job records/results หรือ log files"

@@ -6,6 +6,7 @@ import logging
 import random
 import time
 import uuid
+from dataclasses import asdict
 
 from PIL import Image, ImageOps
 
@@ -16,6 +17,7 @@ from models_config import ModelSpec
 from params import SEED_MAX, ImageRequest
 from settings import Settings
 from workflows import build_workflow
+from output_cleanup import cleanup_output
 
 log = logging.getLogger("bridge.service")
 
@@ -32,6 +34,8 @@ class ImageService:
             self._slots.put_nowait(i)
         self._waiting = 0
         self._client_id = "bridge-" + uuid.uuid4().hex[:12]
+        self._quarantined: set[int] = set()
+        self._cleanup_tasks: set[asyncio.Task] = set()
 
     # ---------- โมเดล ----------
     def _resolve(self, requested: str | None) -> ModelSpec:
@@ -52,23 +56,86 @@ class ImageService:
     # ---------- คิว ----------
     async def _acquire(self, deadline: float) -> int:
         if not self._slots.empty():
-            return self._slots.get_nowait()
+            slot = self._slots.get_nowait()
+            return await self._wait_gpu_idle(slot, deadline)
         if self._waiting >= self.s.queue_max:
             raise BridgeError(429, "queue_full", "คิวสร้างภาพเต็ม ลองใหม่ภายหลัง", {"Retry-After": "15"})
         self._waiting += 1
         try:
-            return await asyncio.wait_for(self._slots.get(), max(0.0, deadline - time.monotonic()))
+            slot = await asyncio.wait_for(self._slots.get(), max(0.0, deadline - time.monotonic()))
+            return await self._wait_gpu_idle(slot, deadline)
         except asyncio.TimeoutError:
             raise BridgeError(504, "timeout", "รอคิวสร้างภาพนานเกินกำหนด")
         finally:
             self._waiting -= 1
 
-    # ---------- สร้างภาพ ----------
-    async def generate(self, req: ImageRequest) -> list[bytes]:
-        spec = self._resolve(req.model)
-        deadline = time.monotonic() + self.s.request_timeout
+    async def _wait_gpu_idle(self, slot, deadline):
+        try:
+            while True:
+                queue = await self.comfy.queue_state()
+                if not (queue.get("queue_running") or queue.get("queue_pending")):
+                    return slot
+                if time.monotonic() >= deadline:
+                    raise BridgeError(504, "timeout", "GPU ยังมีงานเดิมอยู่; ไม่โหลดโมเดลซ้อน")
+                await asyncio.sleep(min(self.s.poll_interval, 1))
+        except BaseException:
+            self._slots.put_nowait(slot)
+            raise
 
-        # ตรวจ/เตรียมอินพุตก่อนเข้าคิว (ภาพเสีย/มาสก์ว่าง/ไฟล์ใหญ่ตอบ 4xx ทันที)
+    async def settle_cleanup(self, context):
+        slot = context.manager.recovery_slot
+        if slot is not None:
+            context.manager.recovery_slot = None
+        else:
+            slot = await asyncio.wait_for(self._slots.get(), self.s.job_queue_timeout)
+        pid = context.record.get("prompt_id") or context.record.get("cleanup_prompt_id")
+        settled = await self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout) if pid else False
+        if not pid:
+            try:
+                q = await self.comfy.queue_state()
+                settled = not (q.get("queue_running") or q.get("queue_pending"))
+            except BridgeError:
+                pass
+        if settled:
+            self._slots.put_nowait(slot)
+            context.manager.finish_cleanup(context.id)
+        else:
+            self._quarantine(slot, pid, context)
+        return settled
+
+    def _quarantine(self, slot, pid, context=None):
+        self._quarantined.add(slot)
+        if context:
+            try:
+                context.update(cleanup_pending=True, cleanup_prompt_id=pid)
+            except Exception:
+                # Disk failure must never prevent GPU cleanup. The already-durable
+                # submission marker still permits reconciliation after restart.
+                context.record.update(cleanup_pending=True, cleanup_prompt_id=pid)
+                log.error("Unable to persist cleanup marker; GPU slot remains quarantined")
+        task = asyncio.create_task(self._release_when_idle(slot, pid, context))
+        self._cleanup_tasks.add(task)
+        task.add_done_callback(self._cleanup_tasks.discard)
+
+    async def _download(self, ref, context=None):
+        if context is None:
+            return await self.comfy.fetch_image(ref)
+        deadline = min(context.deadline, time.monotonic() + self.s.job_download_timeout)
+        while True:
+            try:
+                return await self.comfy.fetch_image(ref, timeout=max(1, deadline - time.monotonic()))
+            except BridgeError as exc:
+                if exc.code not in ("comfyui_unavailable", "comfyui_error"):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise BridgeError(504, "download_timeout", "ดาวน์โหลดผลภาพเกินเวลาที่กำหนด; ไม่มีการสร้างภาพซ้ำ") from exc
+                context.update(reconnecting=True)
+                await asyncio.sleep(min(2, self.s.poll_interval))
+
+    # ---------- สร้างภาพ ----------
+    def validate_request(self, req: ImageRequest):
+        """Local validation happens before a durable job is admitted."""
+        spec = self._resolve(req.model)
         init_png = mask_png = None
         img = mask_img = None
         if req.images:
@@ -80,11 +147,106 @@ class ImageService:
                 mask_png = prepare_mask(mask_img, img.size, size, self.s.mask_blur)
         else:
             size = parse_size(req.size, self.s)
+        return spec, size, init_png, mask_png, img, mask_img
 
+    async def _reconcile_submission(self, client_id: str, grace: float) -> str:
+        deadline = time.monotonic() + grace
+        while True:
+            try:
+                pid = await self.comfy.find_client_prompt(client_id)
+                if pid:
+                    return pid
+            except BridgeError:
+                pass
+            if time.monotonic() >= deadline:
+                raise BridgeError(502, "submission_unknown", "ยืนยันไม่ได้ว่า ComfyUI รับงานหรือไม่; ไม่ส่งซ้ำโดยอัตโนมัติเพื่อป้องกันงานซ้ำ")
+            await asyncio.sleep(min(2.0, self.s.poll_interval))
+
+    async def _recover(self, req, context):
+        """Attach to the SAME ComfyUI prompt, or fail honestly after executor loss."""
+        slot = context.manager.recovery_slot
+        if slot is not None:
+            context.manager.recovery_slot = None
+        else:
+            slot = await asyncio.wait_for(self._slots.get(), self.s.job_queue_timeout)
+        pid = context.record.get("prompt_id")
+        settled = True
+        watcher = None
+        try:
+            if not pid:
+                settled = False
+                pid = await self._reconcile_submission(context.record["submission_client_id"], self.s.job_network_grace)
+                context.prompt_submitted(pid)
+                settled = True
+            context.workflow = context.record.get("workflow") or {}
+            ready = asyncio.Event()
+            watcher = asyncio.create_task(self.comfy.watch_events(context.record["submission_client_id"], context.on_event, ready))
+            refs = await self.comfy.wait_for_result(pid, max(0, context.deadline - time.monotonic()), context=context)
+            data = await self._download(refs[0], context)
+            if req.mask:
+                _, size, _, _, img, mask = self.validate_request(req)
+                fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
+                scale = min(fitted.width / img.width, fitted.height / img.height)
+                data = composite_inpaint(data, img, mask, self.s.mask_blur / max(scale, 1e-6))
+            context.save_output(context.record["image_index"], data, None)
+            cleanup_output(refs[0])
+            self.comfy.note_model_completed(context.record["model"])
+            context.metric(recovered_executor=True, per_image_seconds_measurement="recovered image duration unavailable")
+            pid = None
+        except BaseException:
+            self.comfy.mark_model_unknown()
+            if not context.shutting_down:
+                if pid:
+                    settled = await asyncio.shield(self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout))
+            raise
+        finally:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            if settled or context.shutting_down:
+                self._slots.put_nowait(slot)
+            else:
+                self._quarantine(slot, pid, context)
+        if len(context.record["outputs"]) < req.n:
+            return await self.generate(req, context=context)
+        return []
+
+    async def _release_when_idle(self, slot: int, prompt_id: str | None, context=None):
+        """Quarantine a slot after uncertain cancellation; do not overlap GPU work."""
+        try:
+            while True:
+                try:
+                    q = await self.comfy.queue_state()
+                    items = [*(q.get("queue_running") or []), *(q.get("queue_pending") or [])]
+                    ids = [it[1] for it in items if isinstance(it, (list, tuple)) and len(it) > 1]
+                    if not ids or (prompt_id is not None and prompt_id not in ids):
+                        self._slots.put_nowait(slot)
+                        if context and not context.shutting_down:
+                            context.manager.finish_cleanup(context.id)
+                        return
+                    if prompt_id:
+                        await self.comfy.cancel(prompt_id)
+                except BridgeError:
+                    pass
+                await asyncio.sleep(5)
+        finally:
+            self._quarantined.discard(slot)
+
+    async def generate(self, req: ImageRequest, *, context=None) -> list[bytes]:
+        if context and context.record.get("submission_started"):
+            return await self._recover(req, context)
+        spec, size, init_png, mask_png, img, mask_img = self.validate_request(req)
+        if context and context.record.get("model_snapshot") and context.record["model_snapshot"] != asdict(spec):
+            raise BridgeError(409, "model_configuration_changed", "ค่าตั้งโมเดลเปลี่ยนหลังรับงาน; ไม่เปลี่ยนคุณภาพของงานเดิมโดยอัตโนมัติ โปรดส่งงานใหม่")
+        deadline = time.monotonic() + self.s.request_timeout if context is None else context.deadline
+        if context:
+            context.update(model=spec.id, quality={
+                "model": spec.id, "steps": req.steps or spec.steps, "cfg_scale": req.cfg_scale or spec.cfg_scale,
+                "sampler": spec.sampler, "scheduler": spec.scheduler, "batch_size": 1,
+                "width": size[0], "height": size[1], "weight_precision": "unchanged"})
         names = await self.comfy.checkpoints()
         if spec.checkpoint not in names:
             raise BridgeError(503, "model_unavailable", "ไม่พบไฟล์ checkpoint ของโมเดลนี้บน ComfyUI (ตรวจ config/models.json และโฟลเดอร์ checkpoints)")
-
         node_schemas = None
         if spec.family == "qwen":
             try:
@@ -92,48 +254,195 @@ class ImageService:
             except BridgeError as exc:
                 if exc.code == "comfyui_unavailable":
                     raise
-                raise BridgeError(503, "qwen_nodes_unavailable",
-                                  "ComfyUI ยังไม่พร้อมสำหรับ Qwen: อัปเดต ComfyUI หรือเปิดใช้ TextEncodeQwenImageEditPlus") from exc
-
-        slot = await self._acquire(deadline)
-        pid: str | None = None
+                raise BridgeError(503, "qwen_nodes_unavailable", "ComfyUI ยังไม่พร้อมสำหรับ Qwen: อัปเดต ComfyUI หรือเปิดใช้ TextEncodeQwenImageEditPlus") from exc
+        # A unique SaveImage input prevents cached UI filenames from referring to
+        # files already copied/deleted by Bridge. Sampler/model caches stay intact.
         try:
-            await self.comfy.activate_model(spec.id)
+            save_schema = await self.comfy.object_info("SaveImage")
+        except BridgeError as exc:
+            if getattr(exc, "upstream_status", None) == 404:
+                raise BridgeError(503, "missing_node", "ไม่พบ SaveImage บน ComfyUI; อัปเดต ComfyUI ก่อนรับงาน") from exc
+            raise
+        save_inputs = (save_schema.get("SaveImage", {}).get("input") or {}).get("required") or {}
+        if not all(name in save_inputs for name in ("images", "filename_prefix")):
+            raise BridgeError(503, "missing_node", "ComfyUI ต้องมี SaveImage พร้อม images และ filename_prefix เพื่อเก็บผลอย่างปลอดภัย")
+        output_id = context.id if context else uuid.uuid4().hex
+        if req.allow_vae_tiling:
+            node_schemas = dict(node_schemas or {})
+            for node in ("VAEDecodeTiled", "VAEEncodeTiled"):
+                node_schemas[node] = await self.comfy.object_info(node)
+
+        queue_deadline = deadline
+        if context:
+            queue_left = self.s.job_queue_timeout - (time.time() - context.record["created_at"])
+            queue_deadline = time.monotonic() + max(0, queue_left)
+        try:
+            slot = await self._acquire(queue_deadline)
+        except BridgeError as exc:
+            if context and exc.code == "timeout":
+                raise BridgeError(504, "queue_timeout", "รอคิว GPU นานเกินกำหนด") from exc
+            raise
+        pid = None
+        uncertain_submission = False
+        settled = True
+        watcher = None
+        gpu_start = time.monotonic()
+        try:
+            if context:
+                if context.record.get("cancel_requested"):
+                    raise asyncio.CancelledError()
+                if not context.record.get("started_at"):
+                    context.update(started_at=time.time())
+                context.metric(queue_seconds=max(0, context.record["started_at"] - context.record["created_at"]))
+                deadline = context.deadline
+                context.stage("loading_model")
+                plan = await asyncio.to_thread(context.resources.plan, spec,
+                                             None if req.memory_mode == "auto" else req.memory_mode)
+                context.metric(memory_profile=plan.get("profile"), memory_mode=plan.get("mode"),
+                               resource_warnings=plan.get("warnings", []),
+                               memory_active_profile=plan.get("active_profile"), memory_active_mode=plan.get("active_mode"),
+                               memory_restart_required=plan.get("restart_required", False))
+                if "system_ram_pressure" in plan.get("blockers", []):
+                    raise BridgeError(507, "system_ram_oom", "RAM ที่เหลือจริงต่ำกว่าพื้นที่สำรอง; ปิดโปรแกรมอื่นก่อน offload โมเดล")
+                if "disk_space_low" in plan.get("blockers", []):
+                    raise BridgeError(507, "disk_full", "พื้นที่ SSD ต่ำกว่าพื้นที่สำรอง")
+            # Never free/reload an executor model while reattaching a running job.
+            recovering = bool(context and context.record.get("submission_started"))
+            cold = False if recovering else await self.comfy.activate_model(spec.id)
+            if context:
+                context.metric(cold_start=None if recovering else cold, cache_state="unknown_after_restart" if recovering else ("cold" if cold is True else "warm" if cold is False else "unknown"))
             image_name = mask_name = None
-            if init_png:
+            if init_png and not recovering:
                 image_name = await self.comfy.upload_image(f"bridge_init_{slot}.png", init_png)
-            if mask_png:
+            elif init_png:
+                image_name = f"bridge_init_{slot}.png"
+            if mask_png and not recovering:
                 mask_name = await self.comfy.upload_image(f"bridge_mask_{slot}.png", mask_png)
+            elif mask_png:
+                mask_name = f"bridge_mask_{slot}.png"
             seed0 = req.seed if req.seed is not None else random.SystemRandom().randrange(SEED_MAX + 1)
-            out: list[bytes] = []
-            for i in range(req.n):
-                wf = build_workflow(
-                    req.kind, spec, prompt=req.prompt, negative=req.negative_prompt,
-                    seed=(seed0 + i) % (SEED_MAX + 1),
-                    steps=req.steps or spec.steps, cfg=req.cfg_scale or spec.cfg_scale, size=size,
-                    strength=req.strength, image_name=image_name, mask_name=mask_name,
-                    node_schemas=node_schemas)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise BridgeError(504, "timeout", "คำขอใช้เวลานานเกินกำหนด")
-                pid = await self.comfy.queue_prompt(wf, self._client_id)
-                refs = await self.comfy.wait_for_result(pid, min(self.s.comfy_timeout, remaining))
-                generated = await self.comfy.fetch_image(refs[0])
-                if req.mask and img is not None and mask_img is not None:
-                    fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
-                    scale = min(fitted.width / img.width, fitted.height / img.height)
-                    source_blur = self.s.mask_blur / max(scale, 1e-6)
-                    generated = composite_inpaint(generated, img, mask_img, source_blur)
-                out.append(generated)
-                pid = None
+            out = []
+            first = len(context.record.get("outputs") or []) if context else 0
+            for i in range(first, req.n):
+                image_start = time.monotonic()
+                attempt = context.record.get("attempt", 0) if recovering else 0
+                while True:
+                    wf = build_workflow(
+                        req.kind, spec, prompt=req.prompt, negative=req.negative_prompt,
+                        seed=(seed0 + i) % (SEED_MAX + 1), steps=req.steps or spec.steps,
+                        cfg=req.cfg_scale or spec.cfg_scale, size=size, strength=req.strength,
+                        image_name=image_name, mask_name=mask_name, node_schemas=node_schemas,
+                        **({"memory_options": {"vae_tiling": True, "tile_size": 512}} if req.allow_vae_tiling else {}))
+                    for output_node in wf.values():
+                        if output_node.get("class_type") == "PreviewImage":
+                            output_node["class_type"] = "SaveImage"
+                            output_node["inputs"]["filename_prefix"] = f"bridge/image_{output_id}_{i}"
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise BridgeError(504, "processing_timeout" if context else "timeout", "คำขอใช้เวลานานเกินกำหนด")
+                    client_id = f"bridge-image-{context.id}-{i}-{attempt}" if context else self._client_id
+                    if context:
+                        context.workflow = wf
+                        ready = asyncio.Event()
+                        watcher = asyncio.create_task(self.comfy.watch_events(client_id, context.on_event, ready))
+                        try:
+                            await asyncio.wait_for(ready.wait(), 3.2)
+                        except asyncio.TimeoutError:
+                            pass
+                        context.stage("loading_model")
+                    try:
+                        if recovering:
+                            pid = context.record.get("prompt_id")
+                            if not pid:
+                                uncertain_submission = True
+                                pid = await self._reconcile_submission(context.record["submission_client_id"], self.s.job_network_grace)
+                                uncertain_submission = False
+                            context.prompt_submitted(pid)
+                            recovering = False
+                        else:
+                            if context:
+                                context.before_submit(client_id, wf, i)
+                                uncertain_submission = True
+                            submission = asyncio.create_task(self.comfy.queue_prompt(wf, client_id))
+                            try:
+                                pid = await asyncio.shield(submission)
+                            except asyncio.CancelledError:
+                                # urllib runs in a thread; cancellation cannot stop an
+                                # in-flight POST. Settle it before releasing the slot.
+                                try:
+                                    pid = await asyncio.wait_for(asyncio.shield(submission), self.comfy.call_timeout + 5)
+                                    uncertain_submission = False
+                                    if context:
+                                        context.prompt_submitted(pid)
+                                except Exception:
+                                    uncertain_submission = True
+                                raise
+                            except BridgeError as exc:
+                                if context and exc.code in ("comfyui_unavailable", "comfyui_bad_response"):
+                                    pid = await self._reconcile_submission(client_id, self.s.job_network_grace)
+                                else:
+                                    uncertain_submission = False
+                                    raise
+                            uncertain_submission = False
+                            if context:
+                                context.prompt_submitted(pid)
+                        refs = await self.comfy.wait_for_result(pid, remaining if context else min(self.s.comfy_timeout, remaining), context=context)
+                        if context:
+                            context.stage("saving")
+                        generated = await self._download(refs[0], context)
+                        if req.mask and img is not None and mask_img is not None:
+                            fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
+                            scale = min(fitted.width / img.width, fitted.height / img.height)
+                            generated = composite_inpaint(generated, img, mask_img, self.s.mask_blur / max(scale, 1e-6))
+                        if context:
+                            context.save_output(i, generated, time.monotonic() - image_start)
+                        else:
+                            out.append(generated)
+                        cleanup_output(refs[0])
+                        self.comfy.note_model_completed(spec.id)
+                        pid = None
+                        break
+                    except BridgeError as exc:
+                        if context and exc.code == "cuda_oom" and attempt < self.s.job_oom_retries:
+                            settled = await self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout) if pid else True
+                            if not settled:
+                                raise BridgeError(503, "gpu_cleanup_unconfirmed", "ยืนยันการหยุดงานเดิมไม่ได้; หยุดคิว GPU เพื่อป้องกันงานซ้อน") from exc
+                            await self.comfy.free_memory()
+                            attempt += 1
+                            plan = await asyncio.to_thread(context.resources.plan, spec,
+                                                         None if req.memory_mode == "auto" else req.memory_mode, attempt)
+                            context.metric(oom_retries=attempt, recommended_memory_profile=plan.get("profile"),
+                                           oom_recovery="released model cache; quality and runtime CLI unchanged")
+                            context.update(attempt=attempt, prompt_id=None, submission_started=False)
+                            pid = None
+                            if plan.get("blockers"):
+                                raise exc
+                            continue
+                        raise
+                    finally:
+                        if watcher:
+                            watcher.cancel()
+                            await asyncio.gather(watcher, return_exceptions=True)
+                            watcher = None
+            if context:
+                context.metric(processing_seconds=time.monotonic() - gpu_start, generation_seconds=time.monotonic() - gpu_start)
             return out
         except BaseException:
-            # หมดเวลา/ผู้ใช้ตัดการเชื่อมต่อ/ข้อผิดพลาด → ยกเลิกงานที่ค้างใน ComfyUI เพื่อไม่ให้กิน GPU ต่อ
-            if pid:
-                await self.comfy.cancel(pid)
+            self.comfy.mark_model_unknown()
+            if not (context and context.shutting_down):
+                if pid:
+                    settled = await asyncio.shield(self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout))
+                elif uncertain_submission:
+                    settled = False
             raise
         finally:
-            self._slots.put_nowait(slot)
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            if settled or (context and context.shutting_down):
+                self._slots.put_nowait(slot)
+            else:
+                self._quarantine(slot, pid, context)
 
     @property
     def waiting(self) -> int:

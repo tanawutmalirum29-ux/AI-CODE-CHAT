@@ -133,7 +133,10 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
   const out = {};
   const pick = (src, keys) => {
     const selected = own(src, keys);
-    for (const [key, value] of Object.entries(selected)) if (typeof value === 'string') selected[key] = redactDiagnosticText(value, secrets);
+    for (const [key, value] of Object.entries(selected)) {
+      if (typeof value === 'string') selected[key] = redactDiagnosticText(value, secrets);
+      else if (value !== null && typeof value !== 'boolean' && !(typeof value === 'number' && Number.isFinite(value))) delete selected[key];
+    }
     return selected;
   };
   out.status = String(payload.status || 'ok').slice(0, 30);
@@ -163,6 +166,31 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
   out.recentErrors = sanitizeRemoteErrors(payload.recentErrors, secrets);
   out.timing = pick(payload.timing, ['sampleCount', 'averageMs', 'maximumMs', 'proxyLimitSeconds', 'nearProxyLimit']);
   out.logTails = sanitizeLogTails(payload.logTails, secrets);
+  const resources = payload.resources || {};
+  out.resources = {
+    gpu: pick(resources.gpu, ['available', 'name', 'architecture', 'computeCapability', 'memoryTotalMiB', 'memoryUsedMiB', 'memoryFreeMiB', 'utilizationPercent', 'temperatureC', 'driverVersion']),
+    ram: pick(resources.ram, ['totalBytes', 'availableBytes', 'usedBytes', 'cgroupLimitBytes']),
+    cpu: pick(resources.cpu, ['name', 'model', 'logicalCores', 'physicalCores', 'usableCores']),
+    disk: pick(resources.disk, ['totalBytes', 'freeBytes', 'usedBytes']),
+    runtime: pick(resources.runtime, ['mode', 'profile', 'torch', 'cuda', 'driverVersion'])
+  };
+  out.resources.runtime.torch = pick(resources.runtime?.torch, ['version', 'cudaVersion', 'cudaAvailable', 'bf16Supported', 'fp8StorageAvailable', 'sdpaAvailable']);
+  const adaptive = payload.adaptive || {};
+  out.adaptive = {
+    ...pick(adaptive, ['profile', 'mode', 'active_profile', 'active_mode', 'restart_required', 'loadedModel']),
+    warnings: (Array.isArray(adaptive.warnings) ? adaptive.warnings : []).slice(0, 16).map(value => redactDiagnosticText(value, secrets).slice(0, 400)),
+    blockers: (Array.isArray(adaptive.blockers) ? adaptive.blockers : []).slice(0, 16).map(value => redactDiagnosticText(value, secrets).slice(0, 400))
+  };
+  const jobs = payload.imageJobs || payload.image_jobs || {};
+  out.imageJobs = {
+    ...pick(jobs, ['queued', 'running', 'completed', 'failed', 'cancelled', 'queue_depth', 'loaded_model', 'active_model', 'active_stage', 'elapsed_seconds', 'average_seconds', 'peak_vram_bytes', 'peak_ram_bytes']),
+    active: { ...pick(jobs.active, ['model', 'stage', 'status', 'elapsed_seconds', 'progress']), metrics: pick(jobs.active?.metrics, ['peak_vram_bytes', 'peak_ram_bytes', 'processing_seconds', 'memory_profile', 'memory_mode', 'memory_active_profile', 'memory_active_mode', 'memory_restart_required', 'model_load_seconds']) },
+    metrics: pick(jobs.metrics, ['completed', 'failed', 'failure_rate', 'average_seconds', 'cold_start_seconds', 'warm_start_seconds', 'peak_vram_bytes', 'peak_ram_bytes', 'offload_count', 'cost_per_image', 'cost_per_100', 'cost_per_1000']),
+    last_error: pick(jobs.last_error || jobs.latestError, ['code', 'message']),
+    statistics: { ...pick(jobs.statistics, ['jobs', 'terminal_jobs', 'successful_jobs', 'failed_jobs', 'cancelled_jobs', 'successful_images', 'failure_rate', 'first_model_load_seconds', 'first_image_job_seconds', 'average_seconds_per_image', 'cold_model_job_seconds', 'warm_model_job_seconds', 'average_queue_seconds', 'sampled_peak_vram_bytes', 'sampled_peak_ram_bytes', 'offload_count', 'oom_retries', 'busy_seconds', 'hourly_rate', 'billed_seconds']),
+      busy_cost_estimate: pick(jobs.statistics?.busy_cost_estimate, ['total', 'per_successful_image', 'per_100_images', 'per_1000_images']),
+      allocated_cost: pick(jobs.statistics?.allocated_cost, ['total', 'per_successful_image', 'per_100_images', 'per_1000_images']) }
+  };
   return out;
 }
 function sanitizeLogTails(value, secrets) {

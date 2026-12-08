@@ -6,3 +6,6 @@ Pillow>=10.3
 httpx>=0.27,<1
 opennsfw-onnx==0.1.0
 imageio-ffmpeg==0.6.0
+
+# Optional telemetry protocol, no GPU inference dependency in Bridge
+websockets>=13,<16

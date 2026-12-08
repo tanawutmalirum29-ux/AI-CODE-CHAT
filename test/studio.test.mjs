@@ -189,6 +189,24 @@ test('OpenAI-compatible video accepts a direct URL in a JSON response', async ()
   assert.ok(calls.some(call => call.url === 'https://cdn.example.test/video.mp4'));
 });
 
+test('video polling only displays actual numeric progress, never null as zero percent', async () => {
+  let polls = 0;
+  const messages = [];
+  const { studio } = setup(url => {
+    if (url.endsWith('/videos')) return json({ id: 'video-job', status: 'queued' });
+    if (url.endsWith('/content')) return new Response(MP4, { headers: { 'content-type': 'video/mp4' } });
+    polls++;
+    if (polls > 1) messages.push(studio.list('u1')[0].statusText);
+    return json({ status: polls === 4 ? 'completed' : 'processing', progress: [null, '12', 42][polls - 1] });
+  });
+  try {
+    const item = await studio.generate('u1', { kind: 'video', prompt: 'clip', model: 'video-any', provider: {} });
+    const done = await waitDone(studio, 'u1', item.id);
+    assert.equal(done.status, 'done');
+    assert.deepEqual(messages, ['กำลังเจนวิดีโอ', 'กำลังเจนวิดีโอ', 'กำลังเจนวิดีโอ 42%']);
+  } finally { studio.close(); }
+});
+
 test('reference images switch to /images/edits multipart', async () => {
   const { studio, calls } = setup(() => json({ data: [{ b64_json: PNG.toString('base64') }] }));
   const up = studio.upload('u1', { name: 'ref.png', data: PNG.toString('base64') });
@@ -581,7 +599,7 @@ import { LOCAL_SD_RE, isLocalSdModel, isLocalQwenModel, isRunPodBase, normalizeG
 function setupRunPod(handler, { key = 'rp-image-secret-key' } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-rp-'));
   const calls = [];
-  const fetchImpl = async (url, init = {}) => { calls.push({ url: String(url), init }); return handler(String(url), init, calls); };
+  const fetchImpl = async (url, init = {}) => { if (String(url).endsWith('/capabilities')) return json({ error: 'legacy bridge' }, 404); calls.push({ url: String(url), init }); return handler(String(url), init, calls); };
   const studio = createStudio({
     dataDir, fetchImpl, allowPrivate: false, pollMs: 5,
     loadSettings: async () => ({ providers: [] }),

@@ -167,6 +167,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
+  const jobRequestHelpers = import('/studio-job-utils.mjs');
   const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, inviteBusy: false, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
   const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
   const compactLayout = matchMedia('(max-width: 1100px), (max-height: 600px)');
@@ -231,7 +232,7 @@
   async function request(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) { const error = new Error(data.error || `HTTP ${response.status}`); error.data = data; throw error; }
+    if (!response.ok) { const error = new Error(data.error || `HTTP ${response.status}`); error.data = data; error.status = response.status; throw error; }
     return data;
   }
   const archiveBusy = new Set(), archiveDone = new Set();
@@ -507,7 +508,7 @@
       } else {
         const placeholder = document.createElement('div');
         placeholder.className = `turn-placeholder ${item.status}`;
-        placeholder.textContent = item.status === 'running' ? (item.statusText || 'กำลังสร้างผลลัพธ์…') : (item.error || 'งานไม่สำเร็จ');
+        placeholder.textContent = item.status === 'running' ? `${item.statusText || 'กำลังสร้างผลลัพธ์…'} · ผ่านไป ${Math.max(0, Math.floor((Date.now() - Number(item.createdAt)) / 1000))} วินาที` : (item.error || 'งานไม่สำเร็จ');
         ai.append(placeholder);
       }
 
@@ -518,7 +519,7 @@
       statusText.textContent = item.status === 'done'
         ? 'งานนี้ยังอยู่ในแชตหน้านี้ คุณดาวน์โหลดหรือกลับมาดูใหม่ได้ตลอดจนกว่าจะหมดเวลาเก็บ'
         : item.status === 'running'
-          ? 'ระบบจะรีเฟรชให้อัตโนมัติเมื่อยังเปิดหน้านี้อยู่'
+          ? 'งานยังดำเนินต่อเมื่อปิดหน้าเว็บ กลับมาดูสถานะและผลลัพธ์ภายหลังได้'
           : 'ข้อความและรูปอัปโหลดยังอยู่ตามเดิม แก้ไขคำสั่งแล้วลองใหม่ได้';
       footer.append(statusText);
       const actions = document.createElement('div');
@@ -527,6 +528,11 @@
       del.type = 'button'; del.className = 'btn-delete'; del.dataset.del = item.id;
       del.textContent = '🗑 ลบ'; del.disabled = item.status === 'running';
       if (item.status === 'running') del.title = 'งานกำลังรันอยู่ — รอให้เสร็จก่อนลบ';
+      if (item.status === 'running' && item.canCancel) {
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-delete';
+        cancel.dataset.cancel = item.id; cancel.disabled = item.cancelRequested === true;
+        cancel.textContent = item.cancelRequested ? 'กำลังรอยกเลิก' : 'ยกเลิกงานนี้'; actions.append(cancel);
+      }
       actions.append(del);
       footer.append(actions);
       ai.append(footer);
@@ -633,8 +639,12 @@
     }
     if (compactLayout.matches) homeSettings.open = false;
     state.submitting = true; state.running = true; state.jobThreadId = jobThreadId; updateControls(); say('ส่งงานแล้ว กำลังรอผลลัพธ์…');
+    let pendingSubmission;
     try {
+      pendingSubmission = await (await jobRequestHelpers).pendingStudioRequest(body, state.admin ? 'admin-home-studio' : 'public-studio');
+      body.requestId = pendingSubmission.id;
       const started = await request(studioPath('/generate'), { method: 'POST', body: JSON.stringify(body) });
+      pendingSubmission.clear();
       state.items = [started.item, ...state.items.filter(item => item.id !== started.item.id)]; render();
       for (let attempt = 0; attempt < 180; attempt++) {
         await delay(2000);
@@ -654,6 +664,7 @@
         if (!state.admin || !state.threadId || state.threadId === jobThreadId) say('งานยังทำอยู่ · ผลลัพธ์จะแสดงเป็นรายการแรกเมื่อเสร็จ', '');
       }
     } catch (error) {
+      if (error.status >= 400 && error.status < 500 && ![408, 409].includes(error.status)) pendingSubmission?.clear();
       state.running = false; await refresh(); say(error.message, 'error');
     }
     state.submitting = false; state.jobThreadId = null; renderThreadPicker(); updateControls();
@@ -727,6 +738,12 @@
     await refresh();
   }
   $('gallery').addEventListener('click', event => {
+    const cancel = event.target.closest('[data-cancel]');
+    if (cancel) {
+      cancel.disabled = true;
+      request(studioPath('/items/' + encodeURIComponent(cancel.dataset.cancel) + '/cancel'), { method: 'POST', body: '{}' }).then(refresh).catch(error => { cancel.disabled = false; say(error.message, 'error'); });
+      return;
+    }
     const button = event.target.closest('[data-del]'); if (button) deleteItem(button.dataset.del, button);
   });
   $('clearAll').addEventListener('click', async () => {

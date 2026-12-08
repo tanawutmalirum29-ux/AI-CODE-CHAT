@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
 import {
   STUDIO_LIMITS, MEDIA_EXT, sniffMedia, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
@@ -42,7 +43,7 @@ export function createHttp({ fetchImpl = fetch, assertPublic, allowPrivate = fal
     }
     if (!res.ok) {
       const body = scrub(await res.text().catch(() => '')).slice(0, 500);
-      throw new StudioError(`${what}: HTTP ${res.status}${body ? ' — ' + body : ''}`, res.status);
+      throw Object.assign(new StudioError(`${what}: HTTP ${res.status}${body ? ' — ' + body : ''}`, res.status), { responseReceived: true });
     }
     return res;
   }
@@ -143,7 +144,7 @@ export function createAdapters(http, { pollMs } = {}) {
     }
   }
   async function openaiVideo(p, o, progress) {
-    const headers = { authorization: 'Bearer ' + p.key };
+    const headers = { authorization: 'Bearer ' + p.key, ...(p.bridgeVideoOwner ? { 'X-Bridge-Owner': p.bridgeVideoOwner } : {}) };
     const params = o.params || {};
     const timeoutMs = Math.max(60_000, Math.min(Number(p.timeoutMs) || 1_200_000, 7_200_000));
     const fd = new FormData();
@@ -219,7 +220,8 @@ export function createAdapters(http, { pollMs } = {}) {
         throw new StudioError('เจนวิดีโอไม่สำเร็จ: ' + clip(typeof providerError === 'string' ? providerError : JSON.stringify(providerError), 400), 502);
       }
       if (Date.now() > deadline) throw new StudioError(`เจนวิดีโอเกินเวลาที่ตั้งไว้ ${Math.round(timeoutMs / 60000)} นาที`, 504);
-      progress(`กำลังเจนวิดีโอ${Number.isFinite(Number(j.progress)) ? ` ${Math.round(Number(j.progress))}%` : ''}`);
+      const measuredProgress = typeof j.progress === 'number' && Number.isFinite(j.progress) && j.progress >= 0 && j.progress <= 100;
+      progress(`กำลังเจนวิดีโอ${measuredProgress ? ` ${Math.round(j.progress)}%` : ''}`);
       await sleep(pollMs ?? 5000);
     }
     const res = await request(`${p.base}/videos/${encodeURIComponent(id)}/content`, { headers }, { what: 'ดาวน์โหลดวิดีโอ', timeoutMs: Math.max(1000, Math.min(timeoutMs, deadline - Date.now())) });
@@ -421,15 +423,27 @@ export function createStudioStore({ dataDir }) {
     // แชทภาพหลายเธรด: ข้อมูลเก่าที่ไม่มี threadId ถูกรวมเข้าแชทแรก
     if (!Array.isArray(state.threads) || !state.threads.length) state.threads = [{ id: crypto.randomUUID(), name: 'แชทภาพ 1', createdAt: Date.now(), updatedAt: Date.now() }];
     for (const it of state.items) if (!state.threads.some(t => t.id === it.threadId)) it.threadId = state.threads[0].id;
-    for (const it of state.items) if (it.status === 'running') { it.status = 'error'; it.error = 'ถูกขัดจังหวะเพราะเซิร์ฟเวอร์รีสตาร์ท — ลองส่งใหม่'; }
+    for (const it of state.items) if (it.status === 'running' && !it.bridgeJob) { it.status = 'error'; it.error = 'ถูกขัดจังหวะเพราะเซิร์ฟเวอร์รีสตาร์ท — ลองส่งใหม่'; }
+    state.ownerLogin = String(login);
     const entry = { dir, file, state };
     users.set(login, entry);
     return entry;
   }
   function persist(entry) {
-    fs.mkdirSync(entry.dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(entry.file + '.tmp', JSON.stringify(entry.state), { mode: 0o600 });
-    fs.renameSync(entry.file + '.tmp', entry.file);
+    let descriptor;
+    try {
+      fs.mkdirSync(entry.dir, { recursive: true, mode: 0o700 });
+      descriptor = fs.openSync(entry.file + '.tmp', 'w', 0o600);
+      fs.writeFileSync(descriptor, JSON.stringify(entry.state));
+      fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
+      fs.renameSync(entry.file + '.tmp', entry.file);
+      if (process.platform !== 'win32') {
+        descriptor = fs.openSync(entry.dir, 'r'); fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
+      }
+    } catch (error) {
+      if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch { /* preserve the original storage error */ }
+      throw Object.assign(new StudioError('บันทึกสถานะงานไม่สำเร็จ — ตรวจพื้นที่และสิทธิ์จัดเก็บก่อนติดตามงานต่อ', 507), { code: 'STUDIO_PERSISTENCE_FAILED', cause: error });
+    }
   }
   const mediaFile = (entry, id, mime) => path.join(entry.dir, `${id}.${MEDIA_EXT[mime]}`);
   function writeMedia(entry, buffer, mime) {
@@ -451,14 +465,15 @@ export function createStudioStore({ dataDir }) {
   function pruneExpiredPublic(entry, now = Date.now()) {
     let changed = false;
     const expiredThreads = new Set();
+    const activeRefs = new Set(entry.state.items.filter(item => item.status === 'running').flatMap(item => [...(item.refIds || []), ...(item.maskId ? [item.maskId] : [])]));
     entry.state.uploads = entry.state.uploads.filter(upload => {
-      if (!upload.isPublicUpload || !Number(upload.expiresAt) || Number(upload.expiresAt) > now) return true;
+      if (activeRefs.has(upload.id) || !upload.isPublicUpload || !Number(upload.expiresAt) || Number(upload.expiresAt) > now) return true;
       removeMedia(entry, upload.id, upload.mime);
       changed = true;
       return false;
     });
     entry.state.items = entry.state.items.filter(item => {
-      if (item.isPublic !== true || item.status === 'running' || !Number(item.expiresAt) || Number(item.expiresAt) > now) return true;
+      if (item.isPublic !== true || item.status === 'running' || (item.outputs || []).some(output => activeRefs.has(output.id)) || !Number(item.expiresAt) || Number(item.expiresAt) > now) return true;
       for (const output of item.outputs || []) removeMedia(entry, output.id, output.mime);
       expiredThreads.add(item.threadId);
       changed = true;
@@ -539,24 +554,43 @@ export function createStudioStore({ dataDir }) {
     }
     return removed;
   }
-  return { load, persist, writeMedia, removeMedia, findMedia, mediaFile, pruneUploads, pruneItems, sweepOrphanFiles, pruneExpiredPublic, sweepExpiredPublicItems };
+  function recoverableEntries() {
+    const entries = [...users.entries()];
+    try {
+      for (const name of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!name.isDirectory() || !/^[a-f0-9]{32}$/.test(name.name)) continue;
+        try {
+          const state = JSON.parse(fs.readFileSync(path.join(root, name.name, 'state.json'), 'utf8'));
+          const login = state.ownerLogin;
+          if (typeof login !== 'string' || path.basename(dirOf(login)) !== name.name || users.has(login)) continue;
+          if (state.items?.some(item => item.status === 'running' && item.bridgeJob)) entries.push([login, load(login)]);
+        } catch { /* incomplete state is never used to create a remote job */ }
+      }
+    } catch { /* first startup */ }
+    return entries;
+  }
+  return { load, persist, writeMedia, removeMedia, findMedia, mediaFile, pruneUploads, pruneItems, sweepOrphanFiles, pruneExpiredPublic, sweepExpiredPublicItems, recoverableEntries };
 }
 
 // ---------- Service ----------
-export function createStudio({ dataDir, resolveProvider, loadSettings, assertPublic, allowPrivate = false, fetchImpl = fetch, pollMs, publicAccessStore, moderatePublicOutput, imageVaultUrl, imageVaultToken }) {
+export function createStudio({ dataDir, resolveProvider, loadSettings, assertPublic, allowPrivate = false, fetchImpl = fetch, pollMs, publicAccessStore, moderatePublicOutput, imageVaultUrl, imageVaultToken, bridgeOwnerNamespace = '' }) {
   const store = createStudioStore({ dataDir });
   const keysSeen = new Set();
   const http = createHttp({ fetchImpl, assertPublic, allowPrivate, secrets: () => [...keysSeen] });
   const adapters = createAdapters(http, { pollMs });
+  const bridgeImages = createBridgeImageClient(http, { pollMs });
+  const activeJobs = new Map(), submitting = new Map(), recovering = new Set(), admissions = new Map();
+  let closed = false;
   const running = new Map(); // login -> จำนวนงานที่กำลังรัน
   store.sweepExpiredPublicItems(Date.now(), true);
-  setInterval(() => store.sweepExpiredPublicItems(Date.now(), true), 60_000).unref();
-  const publicItem = it => ({ id: it.id, kind: it.kind, prompt: it.prompt, model: it.model, provider: it.provider, aspect: it.aspect, n: it.n, seconds: it.seconds, size: it.size || '', params: it.params || {}, threadId: it.threadId, maskId: it.maskId || '', preserve: !!it.preserve, refIds: it.refIds, refMimes: it.refMimes || [], note: it.note || '', swapVerification: it.swapVerification || '', status: it.status, statusText: it.statusText || '', error: it.error || '', outputs: it.outputs || [], createdAt: it.createdAt, finishedAt: it.finishedAt || null, expiresAt: it.isPublic ? (it.expiresAt || null) : null });
+  const sweepTimer = setInterval(() => store.sweepExpiredPublicItems(Date.now(), true), 60_000); sweepTimer.unref();
+  const publicItem = it => ({ id: it.id, kind: it.kind, prompt: it.prompt, model: it.model, provider: it.provider, aspect: it.aspect, n: it.n, seconds: it.seconds, size: it.size || '', params: it.params || {}, threadId: it.threadId, maskId: it.maskId || '', preserve: !!it.preserve, refIds: it.refIds, refMimes: it.refMimes || [], note: it.note || '', swapVerification: it.swapVerification || '', status: it.status, statusText: it.statusText || '', stage: it.jobStage || '', progress: it.jobProgress ?? null, elapsedSeconds: it.jobElapsedSeconds ?? null, canCancel: it.status === 'running' && it.bridgeJob?.protocol === BRIDGE_IMAGE_PROTOCOL, cancelRequested: it.bridgeJob?.cancelRequested === true, errorCode: it.errorCode || '', error: it.error || '', outputs: it.outputs || [], createdAt: it.createdAt, finishedAt: it.finishedAt || null, expiresAt: it.isPublic ? (it.expiresAt || null) : null });
 
   function list(login) {
     const entry = store.load(login);
+    resumePending(login, entry);
     store.pruneExpiredPublic(entry);
-    return entry.state.items.filter(item => item.mangaJob !== true).map(publicItem);
+    return entry.state.items.filter(item => item.mangaJob !== true && !(item.isPublic && item.status !== 'running' && item.expiresAt && item.expiresAt <= Date.now())).map(publicItem);
   }
 
   // ---- แชทภาพหลายเธรด: แต่ละแชทมีฟีดผลงานและ "ภาพล่าสุดที่ต่อกัน" ของตัวเอง ไม่ปนกัน ----
@@ -650,18 +684,49 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     })();
   }
 
-  function loadRefs(entry, ids, allowedMimes = REF_MIMES) {
+  function loadRefs(entry, ids, allowedMimes = REF_MIMES, { allowExpired = false } = {}) {
     const refs = [];
     for (const id of ids) {
       if (!ID_RE.test(id)) throw new StudioError('รหัสภาพอ้างอิงไม่ถูกต้อง', 400);
       const m = store.findMedia(entry, id);
-      if (!m || !allowedMimes.has(m.mime)) throw new StudioError('ไม่พบภาพอ้างอิงหรือชนิดไฟล์นี้ใช้กับ Provider ที่เลือกไม่ได้ — อัปโหลดใหม่', 404);
+      if (!m || (!allowExpired && m.isPublic && m.expiresAt && m.expiresAt <= Date.now()) || !allowedMimes.has(m.mime)) throw new StudioError('ไม่พบภาพอ้างอิงหรือชนิดไฟล์นี้ใช้กับ Provider ที่เลือกไม่ได้ — อัปโหลดใหม่', 404);
       refs.push({ id, mime: m.mime, buffer: fs.readFileSync(store.mediaFile(entry, id, m.mime)) });
     }
     return refs;
   }
 
+  function requestFingerprint(body) {
+    const sorted = value => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).filter(key => key !== 'requestId').sort().map(key => [key, sorted(value[key])])) : value;
+    return crypto.createHash('sha256').update(JSON.stringify(sorted(body || {}))).digest('hex');
+  }
+  function admitGeneration(login, body, access) {
+    const waiting = admissions.get(login) || 0;
+    if (store.load(login).state.items.filter(item => item.status === 'running').length + waiting >= STUDIO_LIMITS.maxRunningPerUser) return Promise.reject(new StudioError(`มีงานกำลังรันครบ ${STUDIO_LIMITS.maxRunningPerUser} งาน — รอให้เสร็จก่อน`, 429));
+    admissions.set(login, waiting + 1);
+    return generateOnce(login, body, access).finally(() => admissions.set(login, Math.max(0, (admissions.get(login) || 1) - 1)));
+  }
   async function generate(login, body, access = {}) {
+    const key = String(body?.requestId || '');
+    if (!key) return admitGeneration(login, body, access);
+    if (!/^[A-Za-z0-9.:_-]{8,128}$/.test(key)) throw new StudioError('รหัสคำขอไม่ถูกต้อง', 400);
+    const fingerprint = requestFingerprint(body), entry = store.load(login);
+    const existing = entry.state.items.find(item => item.clientRequestId === key);
+    if (existing) {
+      if (existing.clientFingerprint !== fingerprint) throw new StudioError('รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว', 409);
+      resumePending(login, entry);
+      return publicItem(existing);
+    }
+    const slot = String(login) + '\0' + key, inflight = submitting.get(slot);
+    if (inflight) {
+      if (inflight.fingerprint !== fingerprint) throw new StudioError('รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว', 409);
+      return inflight.promise;
+    }
+    const promise = admitGeneration(login, body, access);
+    submitting.set(slot, { fingerprint, promise });
+    try { return await promise; } finally { submitting.delete(slot); }
+  }
+  async function generateOnce(login, body, access = {}) {
     const b = body || {};
     const publicMode = access.public === true;
     const adminBypass = publicMode && access.admin === true;
@@ -725,7 +790,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       if (incompatibility) throw new StudioError(incompatibility, 400);
     }
     if (p.key) keysSeen.add(p.key); // รองรับ OpenAI-compatible endpoint แบบ local ที่ไม่บังคับ Auth
-    if ((running.get(login) || 0) >= STUDIO_LIMITS.maxRunningPerUser) throw new StudioError(`มีงานกำลังรันครบ ${STUDIO_LIMITS.maxRunningPerUser} งาน — รอให้เสร็จก่อน`, 429);
+    if (store.load(login).state.items.filter(item => item.status === 'running').length >= STUDIO_LIMITS.maxRunningPerUser) throw new StudioError(`มีงานกำลังรันครบ ${STUDIO_LIMITS.maxRunningPerUser} งาน — รอให้เสร็จก่อน`, 429);
 
     const entry = store.load(login);
     if (publicMode) store.pruneExpiredPublic(entry);
@@ -770,6 +835,14 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const providerName = clip(providerInput.name || b.provider?.name || p.base.replace(/^https?:\/\//, ''), 60);
     const note = kind === 'swap' ? clip(prompt, 500) : '';
     const item = { id: crypto.randomUUID(), kind, prompt: kind === 'swap' ? (note || 'สลับใบหน้า') : prompt, note, model, provider: providerName, aspect, n, seconds, size, params, preserve, threadId: thread.id, maskId: mask ? mask.id : '', refIds, refMimes: refs.map(r => r.mime), status: 'running', statusText: 'กำลังส่งงาน', outputs: [], createdAt: Date.now() };
+    if (b.requestId) { item.clientRequestId = String(b.requestId); item.clientFingerprint = requestFingerprint(b); }
+    if (kind === 'image' && bridgeImageCandidate(p)) {
+      item.bridgeJob = { key: item.id, owner: bridgeOwner(login, bridgeOwnerNamespace), base: p.base,
+        provider: { id: providerInput.id || '', name: providerInput.name || '', type: p.type, baseUrl: p.base, envKey: providerInput.envKey || '' },
+        settingsLogin: publicMode ? (access.settingsLogin || login) : login,
+        moderationProviderId: moderationInput?.id || '', nsfwAllowed: !!nsfwAllowed,
+        memoryMode: p.memoryMode || 'auto', allowVaeTiling: p.allowVaeTiling === true };
+    }
     if (publicMode && !adminBypass) {
       item.isPublic = true;
       item.publicVisitorId = access.visitorId;
@@ -791,7 +864,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           throw new StudioError('สิทธิ์หรือข้อกำหนดของพรอมต์เปลี่ยนไป กรุณาตรวจสอบแล้วลองใหม่', 403);
         }
         item.creditCost = publicJobCreditCost({ kind, imageCount: n, seconds });
-        return reservePublicCredits(state, { visitorId: access.visitorId, jobId: item.id, imageCount: n, creditCost: item.creditCost });
+        return reservePublicCredits(state, { visitorId: access.visitorId, jobId: item.id, imageCount: n, creditCost: item.creditCost, asyncPending: !!item.bridgeJob });
       });
       if (!reserved?.ok) {
         const noCredits = !(Number(reserved?.balance?.limit) > 0);
@@ -810,42 +883,69 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       if (item.isPublic) await publicAccessStore.updatePublicAccess(state => releasePublicReservation(state, { visitorId: item.publicVisitorId, jobId: item.id })).catch(() => {});
       throw error;
     }
-    running.set(login, (running.get(login) || 0) + 1);
+    executeItem(login, entry, item, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed });
+    return publicItem(item);
+  }
 
+  function executeItem(login, entry, item, p, options, access = {}) {
+    if (closed || activeJobs.has(item.id)) return;
+    const controller = new AbortController();
+    activeJobs.set(item.id, { controller });
+    running.set(login, (running.get(login) || 0) + 1);
+    const { kind, model, prompt } = item, { refs } = options;
+    const nsfwAllowed = item.isPublic ? item.nsfwRestricted === true : access.nsfwAllowed;
+    const moderationProvider = access.moderationProvider;
     (async () => {
       const generatedOutputs = [];
+      let paused = false;
       try {
-        const progress = t => { item.statusText = t; };
+        const progress = (text, details = null) => {
+          item.statusText = text;
+          if (details) {
+            item.jobStage = details.stage; item.jobProgress = details.progress;
+            item.jobElapsedSeconds = details.elapsedSeconds; item.jobMetrics = details.metrics;
+          }
+        };
         item.statusText = kind === 'video' ? 'กำลังเจนวิดีโอ' : kind === 'swap' ? 'กำลังสลับใบหน้า' : 'กำลังเจนภาพ';
-        const buffers = await adapters.run(kind, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, progress);
+        if (kind === 'video' && bridgeImageCandidate(p)) {
+          try {
+            if (await bridgeImages.capabilities(p)) p.bridgeVideoOwner = bridgeOwner(login, bridgeOwnerNamespace);
+          } catch (error) {
+            // No video has been submitted yet. Existing video adapters do not use
+            // the durable image journal, so discovery cannot pretend to be pending.
+            error.code = 'BRIDGE_VIDEO_DISCOVERY_FAILED'; throw error;
+          }
+        }
+        let buffers = null;
+        if (item.bridgeJob) {
+          buffers = await bridgeImages.run(p, options, { state: item.bridgeJob, persist: () => store.persist(entry), signal: controller.signal }, progress);
+          if (buffers === null) { delete item.bridgeJob; store.persist(entry); }
+        }
+        if (buffers === null) buffers = await adapters.run(kind, p, options, progress);
         if (!buffers.length) throw new StudioError('Provider ไม่ส่งผลลัพธ์กลับมา — ตรวจชื่อโมเดล/สิทธิ์ของคีย์', 502);
         if (item.isPublic) {
           const latestEntitlements = publicEntitlements(await publicAccessStore.getPublicAccess(), item.publicVisitorId);
-          if (latestEntitlements[kind] !== true) {
-            throw new StudioError('สิทธิ์ใช้โหมดนี้หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
-          }
-          if (nsfwAllowed && !latestEntitlements.nsfw) {
-            throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
-          }
+          if (latestEntitlements[kind] !== true) throw new StudioError('สิทธิ์ใช้โหมดนี้หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
+          if (nsfwAllowed && !latestEntitlements.nsfw) throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
         }
-        if (kind === 'swap' && !publicMode) {
-          item.swapVerification = buffers.some(buf => refs.some(ref => Buffer.isBuffer(buf) && buf.equals(ref.buffer))) ? 'unchanged-input' : 'unverified';
-        }
+        if (kind === 'swap' && !item.isPublic) item.swapVerification = buffers.some(buf => refs.some(ref => Buffer.isBuffer(buf) && buf.equals(ref.buffer))) ? 'unchanged-input' : 'unverified';
         const prepared = [];
         for (const buf of buffers) {
           const mime = sniffMedia(buf);
           const wantsVideo = kind === 'video' || (kind === 'swap' && refs[1]?.mime?.startsWith('video/'));
-          const ok = wantsVideo ? mime?.startsWith('video/') : mime?.startsWith('image/');
-          if (!ok) throw new StudioError('ผลลัพธ์จาก Provider ไม่ใช่ไฟล์' + (wantsVideo ? 'วิดีโอ' : 'ภาพ') + 'ที่รองรับ', 502);
+          if (!(wantsVideo ? mime?.startsWith('video/') : mime?.startsWith('image/'))) throw new StudioError('ผลลัพธ์จาก Provider ไม่ใช่ไฟล์' + (wantsVideo ? 'วิดีโอ' : 'ภาพ') + 'ที่รองรับ', 502);
           if (item.isPublic && !nsfwAllowed) {
             const verdict = await moderatePublicOutput(buf, { model, prompt, provider: moderationProvider, mime, purpose: 'output' });
             if (verdict?.allowed !== true) throw new StudioError('ผลลัพธ์ถูกปิดกั้นโดยตัวตรวจความปลอดภัย — ไม่หักเครดิต', 422);
           }
           prepared.push({ buf, mime });
         }
-        for (const { buf, mime } of prepared) generatedOutputs.push({ id: store.writeMedia(entry, buf, mime), mime });
+        // Reuse durable staged files after a crash between writing media and binding credits.
+        if (item.stagedOutputs?.length === prepared.length && item.stagedOutputs.every(output => fs.existsSync(store.mediaFile(entry, output.id, output.mime)))) generatedOutputs.push(...item.stagedOutputs);
+        else for (const { buf, mime } of prepared) generatedOutputs.push({ id: store.writeMedia(entry, buf, mime), mime });
         item.stagedOutputs = generatedOutputs;
-        item.finishedAt = Date.now();
+        item.finishedAt ||= Date.now();
+        store.persist(entry);
         if (item.isPublic) {
           item.expiresAt = item.finishedAt + PUBLIC_CREDIT_POLICY.imageTtlMs;
           for (const output of generatedOutputs) output.expiresAt = item.expiresAt;
@@ -855,29 +955,74 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           }));
           if (!bound) throw new StudioError('จองเครดิตของภาพไม่สำเร็จ — ไม่หักเครดิต', 500);
         }
-        item.outputs = generatedOutputs;
-        delete item.stagedOutputs;
-        item.status = 'done'; item.statusText = '';
-      } catch (e) {
-        for (const output of [...generatedOutputs, ...(item.outputs || [])]) store.removeMedia(entry, output.id, output.mime);
-        item.outputs = [];
-        delete item.stagedOutputs;
-        item.status = 'error'; item.error = http.scrub(clip(e?.message || String(e), 700));
-        if (item.isPublic) await publicAccessStore.updatePublicAccess(state => releasePublicReservation(state, {
-          visitorId: item.publicVisitorId, jobId: item.id
-        })).catch(() => {});
+        item.outputs = generatedOutputs; delete item.stagedOutputs;
+        item.status = 'done'; item.statusText = ''; item.error = ''; item.jobStage = 'completed';
+      } catch (error) {
+        if (error.code === 'BRIDGE_POLL_PAUSED' || error.code === 'BRIDGE_DISCOVERY_PENDING' || (item.bridgeJob && error.code === 'STUDIO_PERSISTENCE_FAILED')) { paused = true; item.statusText = error.code === 'STUDIO_PERSISTENCE_FAILED' ? error.message : 'รอติดต่อ GPU Bridge — ยังไม่ส่งคำขอซ้ำ'; if (item.bridgeJob && error.code !== 'BRIDGE_POLL_PAUSED') item.bridgeJob.nextResumeAt = Date.now() + 30_000; return; }
+        for (const output of [...generatedOutputs, ...(item.outputs || []), ...(item.stagedOutputs || [])]) store.removeMedia(entry, output.id, output.mime);
+        item.outputs = []; delete item.stagedOutputs;
+        item.status = error.code === 'BRIDGE_CANCELLED' ? 'cancelled' : 'error';
+        item.error = http.scrub(clip(error?.message || String(error), 700)); item.errorCode = clip(error.code || '', 80);
+        item.jobStage = item.status === 'cancelled' ? 'cancelled' : 'failed'; item.jobProgress = null;
+        if (item.isPublic) await publicAccessStore.updatePublicAccess(state => releasePublicReservation(state, { visitorId: item.publicVisitorId, jobId: item.id })).catch(() => {});
       } finally {
-        item.finishedAt ||= Date.now();
-        if (item.isPublic && !item.expiresAt) item.expiresAt = item.finishedAt + PUBLIC_CREDIT_POLICY.imageTtlMs;
+        activeJobs.delete(item.id);
         running.set(login, Math.max(0, (running.get(login) || 1) - 1));
-        try { store.persist(entry); } catch (e) { console.error('studio persist:', e.message); }
-        if (typeof access.onSettled === 'function') {
+        if (!paused) {
+          item.finishedAt ||= Date.now();
+          if (item.isPublic && !item.expiresAt) item.expiresAt = item.finishedAt + PUBLIC_CREDIT_POLICY.imageTtlMs;
+        }
+        try { store.persist(entry); } catch (error) { console.error('studio persist:', error.message); }
+        if (!paused && typeof access.onSettled === 'function') {
           try { await access.onSettled({ item: publicItem(item) }); }
-          catch (e) { console.error('studio completion hook:', clip(e?.message || String(e), 240)); }
+          catch (error) { console.error('studio completion hook:', clip(error?.message || String(error), 240)); }
         }
       }
     })();
+  }
+
+  function resumePending(login, entry = store.load(login)) {
+    if (closed) return;
+    for (const item of entry.state.items) {
+      if (item.status !== 'running' || !item.bridgeJob || Number(item.bridgeJob.nextResumeAt) > Date.now() || activeJobs.has(item.id) || recovering.has(item.id)) continue;
+      recovering.add(item.id);
+      (async () => {
+        try {
+          const job = item.bridgeJob, settings = await loadSettings(job.settingsLogin || login);
+          const saved = (settings.providers || []).find(provider => provider.id === job.provider?.id);
+          const input = saved || job.provider;
+          if (!input) throw new StudioError('ไม่พบ Provider เดิมสำหรับกู้คืนงาน', 503);
+          const p = resolveProvider({ ...input, model: item.model }, settings.providers || []);
+          if (p.base !== job.base || !p.key) throw new StudioError('ตั้งค่า Endpoint และ Key ของ GPU เดิมก่อนติดตามงานต่อ', 503);
+          await assertPublic(p.base, allowPrivate);
+          keysSeen.add(p.key); p.memoryMode = job.memoryMode || 'auto'; p.allowVaeTiling = job.allowVaeTiling === true;
+          const moderationInput = (settings.providers || []).find(provider => provider.id === job.moderationProviderId) || input;
+          const moderationProvider = item.isPublic && !item.nsfwRestricted ? resolveProvider({ ...moderationInput, model: moderationInput.model || item.model }, settings.providers || []) : null;
+          const refs = loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true }), mask = item.maskId ? loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true })[0] : null;
+          const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!mask }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
+          executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted });
+        } catch (error) {
+          item.statusText = 'รอเชื่อมต่อเพื่อกู้คืนงานเดิม: ' + http.scrub(clip(error?.message || 'การตั้งค่าไม่พร้อม', 240));
+          try { store.persist(entry); } catch { /* retry on next poll */ }
+        } finally { recovering.delete(item.id); }
+      })();
+    }
+  }
+  function recoverAll() { if (!closed) for (const [login, entry] of store.recoverableEntries()) resumePending(login, entry); }
+  const recoveryTimer = setInterval(recoverAll, 30_000); recoveryTimer.unref();
+  const startupTimer = setTimeout(recoverAll, 0); startupTimer.unref();
+  async function cancel(login, id) {
+    const entry = store.load(login), item = entry.state.items.find(row => row.id === id);
+    if (!item || item.mangaJob) throw new StudioError('ไม่พบงานภาพนี้', 404);
+    if (item.status !== 'running') return publicItem(item);
+    if (!item.bridgeJob || item.bridgeJob.protocol !== BRIDGE_IMAGE_PROTOCOL) throw new StudioError('Provider นี้ไม่รองรับการยกเลิกงานภาพแบบปลอดภัย', 409);
+    item.bridgeJob.cancelRequested = true; item.statusText = 'ส่งคำขอยกเลิกงานเดิมแล้ว — กำลังรอ GPU ยืนยัน';
+    store.persist(entry); resumePending(login, entry);
     return publicItem(item);
+  }
+  function close() {
+    closed = true; clearInterval(sweepTimer); clearInterval(recoveryTimer); clearTimeout(startupTimer);
+    for (const job of activeJobs.values()) job.controller.abort();
   }
 
   function remove(login, id) {
@@ -945,7 +1090,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     store.pruneExpiredPublic(entry);
     if (!ID_RE.test(id)) return null;
     const m = store.findMedia(entry, id);
-    if (!m) return null;
+    if (!m || (m.isPublic && m.expiresAt && m.expiresAt <= Date.now())) return null;
     const file = store.mediaFile(entry, id, m.mime);
     return fs.existsSync(file) ? {
       file, mime: m.mime, isPublic: m.isPublic === true, permission: m.permission || null,
@@ -1154,7 +1299,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     });
   }
 
-  return { list, threads, createThread, renameThread, removeThread, upload, generate, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { list, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------
@@ -1182,6 +1327,7 @@ export function registerStudioRoutes(app, deps) {
   app.post('/api/studio/upload', async (req, res) => { try { res.json(await studio.upload(req.login, req.body || {})); } catch (e) { fail(res, e); } });
   app.post('/api/studio/generate', async (req, res) => { try { res.json({ item: await studio.generate(req.login, req.body) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/items', (req, res) => { try { res.set('Cache-Control', 'no-store').json({ ok: true, ...studio.removeAll(req.login) }); } catch (e) { fail(res, e); } });
+  app.post('/api/studio/items/:id/cancel', async (req, res) => { try { res.set('Cache-Control', 'no-store').json({ item: await studio.cancel(req.login, req.params.id) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/items/:id', (req, res) => { try { studio.remove(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });
   for (const [method,route,handler] of [
     ['get','/api/studio/vault/storage',req=>studio.vaultStorage()],
@@ -1226,6 +1372,7 @@ export function registerStudioRoutes(app, deps) {
     try { res.set('Cache-Control', 'no-store').json({ ok: true, ...studio.removeAll(visitorLogin(req)) }); }
     catch (e) { fail(res, e); }
   });
+  app.post('/api/public/studio/items/:id/cancel', async (req, res) => { try { res.set('Cache-Control', 'no-store').json({ item: await studio.cancel(visitorLogin(req), req.params.id) }); } catch (e) { fail(res, e); } });
   app.delete('/api/public/studio/items/:id', (req, res) => {
     try { studio.remove(visitorLogin(req), req.params.id); res.set('Cache-Control', 'no-store').json({ ok: true }); }
     catch (e) { fail(res, e); }

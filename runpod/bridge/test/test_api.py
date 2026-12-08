@@ -57,7 +57,7 @@ class ApiTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.cfg = Path(self.tmp.name) / "models.json"; self.cfg.write_text(json.dumps(MODELS))
         self.settings = Settings(api_key=KEY, comfy_url=self.fake.url, models_config=self.cfg, poll_interval=0.02,
-                                 max_upload_bytes=64 * 1024, request_timeout=5.0, comfy_timeout=5.0)
+                                 max_upload_bytes=64 * 1024, request_timeout=5.0, comfy_timeout=5.0, job_dir=Path(self.tmp.name) / "jobs")
         self.app = create_app(self.settings)
         self.client = TestClient(self.app).__enter__()   # context manager = event loop เดียวตลอดการทดสอบ
 

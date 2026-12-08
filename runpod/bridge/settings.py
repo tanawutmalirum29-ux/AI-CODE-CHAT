@@ -61,6 +61,23 @@ class Settings:
     comfy_call_timeout: float = 30.0               # ต่อการเรียก HTTP แต่ละครั้ง
     poll_interval: float = 0.5
     mask_blur: float = 4.0
+    # Durable asynchronous jobs have their own policy; legacy HTTP deadlines stay unchanged.
+    job_dir: Path = HERE.parent / "data" / "image-jobs"
+    job_queue_timeout: float = 86400.0
+    job_max_seconds: float = 14400.0
+    job_load_timeout: float = 3600.0
+    job_processing_timeout: float = 10800.0
+    job_no_progress_timeout: float = 1800.0
+    job_network_grace: float = 180.0
+    job_download_timeout: float = 180.0
+    job_cancel_timeout: float = 15.0
+    job_retention_seconds: float = 604800.0
+    job_key_retention_seconds: float = 2592000.0
+    job_max_records: int = 1000
+    job_storage_max_bytes: int = 10 * 1024 ** 3
+    job_disk_reserve_bytes: int = 1024 ** 3
+    job_oom_retries: int = 1
+    gpu_hourly_rate: float = 0.0
 
     def __post_init__(self):
         if len(self.api_key or "") < MIN_KEY_LEN:
@@ -68,6 +85,8 @@ class Settings:
         if self.concurrency != 1:
             raise SettingsError("GPU worker รองรับงานพร้อมกันครั้งละ 1 งานเท่านั้น")
         validate_comfy_url(self.comfy_url)
+        if self.job_key_retention_seconds < self.job_retention_seconds:
+            raise SettingsError("IMAGE_JOB_KEY_RETENTION_SECONDS ต้องไม่น้อยกว่า IMAGE_JOB_RETENTION_SECONDS")
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -88,5 +107,23 @@ class Settings:
             queue_max=_num(env, "IMAGE_QUEUE_MAX", 4, 0, 50, int),
             request_timeout=_num(env, "IMAGE_REQUEST_TIMEOUT", 280.0, 5.0, 3600.0, float),
             comfy_timeout=_num(env, "IMAGE_COMFY_TIMEOUT", 240.0, 5.0, 3600.0, float),
+            comfy_call_timeout=_num(env, "IMAGE_NETWORK_TIMEOUT", 30.0, 1.0, 120.0, float),
+            poll_interval=_num(env, "IMAGE_POLL_INTERVAL", 0.5, 0.1, 10.0, float),
             mask_blur=_num(env, "IMAGE_MASK_BLUR", 4.0, 0.0, 32.0, float),
+            job_dir=Path(env.get("IMAGE_JOB_DIR") or HERE.parent / "data" / "image-jobs"),
+            job_queue_timeout=_num(env, "IMAGE_JOB_QUEUE_TIMEOUT", 86400.0, 5.0, 604800.0, float),
+            job_max_seconds=_num(env, "IMAGE_JOB_MAX_SECONDS", 14400.0, 60.0, 604800.0, float),
+            job_load_timeout=_num(env, "IMAGE_JOB_LOAD_TIMEOUT", 3600.0, 30.0, 604800.0, float),
+            job_processing_timeout=_num(env, "IMAGE_JOB_PROCESSING_TIMEOUT", 10800.0, 30.0, 604800.0, float),
+            job_no_progress_timeout=_num(env, "IMAGE_JOB_NO_PROGRESS_TIMEOUT", 1800.0, 30.0, 86400.0, float),
+            job_network_grace=_num(env, "IMAGE_JOB_NETWORK_GRACE", 180.0, 5.0, 3600.0, float),
+            job_download_timeout=_num(env, "IMAGE_JOB_DOWNLOAD_TIMEOUT", 180.0, 5.0, 3600.0, float),
+            job_cancel_timeout=_num(env, "IMAGE_JOB_CANCEL_TIMEOUT", 15.0, 1.0, 120.0, float),
+            job_retention_seconds=_num(env, "IMAGE_JOB_RETENTION_SECONDS", 604800.0, 60.0, 31536000.0, float),
+            job_key_retention_seconds=_num(env, "IMAGE_JOB_KEY_RETENTION_SECONDS", 2592000.0, 60.0, 31536000.0, float),
+            job_max_records=_num(env, "IMAGE_JOB_MAX_RECORDS", 1000, 1, 100000, int),
+            job_storage_max_bytes=_num(env, "IMAGE_JOB_STORAGE_MAX_BYTES", 10 * 1024 ** 3, 1024 ** 2, 1024 ** 4, int),
+            job_disk_reserve_bytes=_num(env, "IMAGE_JOB_DISK_RESERVE_BYTES", 1024 ** 3, 0, 1024 ** 4, int),
+            job_oom_retries=_num(env, "IMAGE_JOB_OOM_RETRIES", 1, 0, 2, int),
+            gpu_hourly_rate=_num(env, "GPU_HOURLY_RATE", 0.0, 0.0, 1000.0, float),
         )

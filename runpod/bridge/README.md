@@ -3,6 +3,8 @@
 แปลง OpenAI-compatible Images และ Videos API ที่ Studio เรียก ให้เป็นงานของ ComfyUI บน Pod เดียวกัน ใช้ GPU slot เดียวและ unload โมเดลเดิมอัตโนมัติเมื่อเปลี่ยนโหมด
 **สถานะ:** ทดสอบกับ ComfyUI จำลอง (Mock) เท่านั้น — ยังไม่เคยรันกับ ComfyUI/GPU จริง, RunPod Proxy หรือ AWS deployment. Wan weights ต้องติดตั้งแยกจาก ZIP
 
+ตั้งแต่ **v1.56.0** Studio ใช้ durable Async Image Jobs เมื่อ `/v1/capabilities` ประกาศ `ai-code-chat.image-jobs.v1` ชุด API ภาพแบบ synchronous ด้านล่างยังอยู่เพื่อความเข้ากันได้ อ่าน [สัญญา API และการกู้คืน](../ASYNC_IMAGE_JOBS_TH.md), [Adaptive GPU](../ADAPTIVE_GPU_TH.md), [Local Worker](../../local-worker/README_TH.md) และ [Benchmark](../benchmark/README_TH.md)
+
 ## รัน
 ```bash
 cd runpod/bridge
@@ -29,11 +31,19 @@ bash runpod/update-bridge.sh
 |---|---|---|---|
 | GET | `/health` | ไม่ต้อง | `{"status":"ok","comfyui":true/false}` ใช้เป็น health check |
 | GET | `/v1/models` | Bearer | เฉพาะโมเดลใน config ที่ไฟล์มีจริงใน ComfyUI และตระกูลที่รองรับ |
+| GET | `/v1/capabilities` | Bearer | ประกาศ async image protocol และนโยบาย retention |
+| POST | `/v1/images/jobs` | Bearer + Idempotency-Key | JSON generation หรือ multipart edit/inpaint; บันทึกงานแล้วคืน ID |
+| GET | `/v1/images/jobs/by-key/{key}` | Bearer + owner | กู้ ID จากคำขอที่ขาดการเชื่อมต่อ |
+| GET | `/v1/images/jobs/{id}` | Bearer + owner | สถานะ/ขั้นตอน/เวลาจริง; poll ด้วย HTTP สั้น |
+| GET | `/v1/images/jobs/{id}/result` | Bearer + owner | OpenAI-compatible `data[].b64_json` จากไฟล์ที่บันทึกแล้ว |
+| GET | `/v1/images/jobs/{id}/content/{index}` | Bearer + owner | PNG ของภาพที่ระบุ |
+| POST | `/v1/images/jobs/{id}/cancel` | Bearer + owner | ยกเลิกเฉพาะงาน; 202 เมื่อยังรอยืนยันการคืนทรัพยากร |
 | POST | `/v1/images/generations` | Bearer | JSON: `model, prompt, n, size, negative_prompt?, steps?, cfg_scale?, seed?` |
 | POST | `/v1/images/edits` | Bearer | multipart: `image` หรือ `image[]` (ใช้ภาพแรก), `mask?`, `prompt, model, n, size, strength?` + ฟิลด์เดียวกับข้างบน |
 | POST | `/v1/videos` | Bearer | multipart: `model, prompt, seconds?, size?, seed?, negative_prompt?, input_reference?`; คืน job ID ทันที |
-| GET | `/v1/videos/{id}` | Bearer | สถานะ `queued`, `processing`, `completed` หรือ `failed` |
-| GET | `/v1/videos/{id}/content` | Bearer | ดาวน์โหลดผล MP4/WebM ที่เสร็จแล้ว; job/output หมดอายุใน 15 นาที |
+| GET | `/v1/videos/{id}` | Bearer + owner | สถานะ/ขั้นตอนจริง รวม `cancelled` และ `cleanup_pending` |
+| GET | `/v1/videos/{id}/content` | Bearer + owner | ดาวน์โหลดผล MP4/WebM ที่บันทึกแล้ว; retention ตามนโยบายวิดีโอ |
+| POST | `/v1/videos/{id}/cancel` | Bearer + owner | ยกเลิกเฉพาะ prompt ของงานวิดีโอ |
 | POST | `/v1/moderation` | Bearer | ภาพ: `{"media_type":"image/png","image":"<base64>"}`; วิดีโอ: `{"media_type":"video/mp4","video":"<base64>"}`. คืนผลตรวจเท่านั้นและไม่เก็บไฟล์ |
 
 ภาพตอบ `{"created":…, "data":[{"b64_json":"<PNG>"}]}`; วิดีโอตอบ `{"id":"…","status":"queued"}` ให้ client poll จนเสร็จ. ข้อผิดพลาดตอบ `{"error":{"message","type","code"}}`
@@ -69,6 +79,8 @@ bash runpod/update-bridge.sh
 | `IMAGE_REQUEST_TIMEOUT` | 280 | วินาทีทั้งคำขอรวมรอคิว (< 300 ของ Studio) |
 | `IMAGE_COMFY_TIMEOUT` | 240 | วินาทีรอ ComfyUI ต่อภาพ; video jobs เป็น async และรอได้ถึง 30 นาที |
 | `IMAGE_MASK_BLUR` | 4 | รัศมีเบลอขอบมาสก์ (พิกเซล) |
+
+`IMAGE_REQUEST_TIMEOUT` / `IMAGE_COMFY_TIMEOUT` ใช้กับ API ภาพ synchronous เดิม ไม่ใช่อายุ Async Image Job ซึ่งใช้ queue/load/processing/no-progress/network/download budgets แยกกันและค่าเริ่มต้นสูงสุด 4 ชั่วโมง ดูตารางใน [คู่มือ Async](../ASYNC_IMAGE_JOBS_TH.md) และ `.env.example` สำหรับค่าที่ปรับได้ ใช้ `IMAGE_JOB_DIR` / `VIDEO_JOB_DIR` บน storage ถาวร พร้อมรักษา `DATA_DIR` และ `SESSION_SECRET` ของ Studio เดิมเพื่อให้กู้ ownership/job history ได้
 
 ## config/models.json
 ```json

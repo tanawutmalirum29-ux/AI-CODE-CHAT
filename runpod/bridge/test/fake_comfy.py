@@ -30,6 +30,11 @@ class FakeComfy:
         self.mode = "ok"            # ok | hang | error | reject | down_object_info
         self.delay = 0.0           # หน่วงก่อนงานเสร็จ (วินาที)
         self.prompts: dict[str, dict] = {}
+        self.clients: dict[str, str] = {}
+        self.history_errors: dict[str, dict] = {}
+        self.oom_remaining = 0
+        self.ignore_cancel = False
+        self.targeted_cancel = True
         self.video_prompts: set[str] = set()
         self.finish_at: dict[str, float] = {}
         self.uploads: dict[str, bytes] = {}
@@ -63,6 +68,8 @@ class FakeComfy:
                         names = fake.checkpoints
                         req = [["COMBO", {"options": names}] if fake.combo_format else [names, {}]][0]
                         return self._send(200, {node: {"input": {"required": {"ckpt_name": req}}}})
+                    if node == "SaveImage":
+                        return self._send(200, {node: {"input": {"required": {"images": ["IMAGE"], "filename_prefix": ["STRING", {"default": "ComfyUI"}]}}}})
                     video_schemas = {
                         "UNETLoader": ("unet_name", fake.video_files["unet"]),
                         "CLIPLoader": ("clip_name", fake.video_files["clip"]),
@@ -98,14 +105,20 @@ class FakeComfy:
                     if node in schemas:
                         return self._send(200, {node: schemas[node]})
                 if p == "/queue":
-                    return self._send(200, {"queue_running": [[0, pid, {}, {}, []] for pid in fake.running], "queue_pending": []})
+                    # The real executor removes completed prompts from its queue.
+                    if fake.mode != "hang":
+                        fake.running = [pid for pid in fake.running if time.monotonic() < fake.finish_at.get(pid, 0)]
+                    return self._send(200, {"queue_running": [[0, pid, {}, {"client_id": fake.clients.get(pid)}, []] for pid in fake.running], "queue_pending": []})
+                if p == "/history":
+                    return self._send(200, {pid: {"prompt": [0, pid, fake.prompts[pid], {"client_id": fake.clients.get(pid)}, []]}
+                                            for pid in fake.prompts if pid not in fake.running})
                 m = re.match(r"^/history/([0-9a-f-]+)$", p)
                 if m:
                     pid = m.group(1)
                     if pid not in fake.prompts or fake.mode == "hang": return self._send(200, {})
                     if time.monotonic() < fake.finish_at.get(pid, 0): return self._send(200, {})
-                    if fake.mode == "error":
-                        return self._send(200, {pid: {"status": {"status_str": "error", "completed": False, "messages": [["execution_error", {}]]}, "outputs": {}}})
+                    if fake.mode == "error" or pid in fake.history_errors:
+                        return self._send(200, {pid: {"status": {"status_str": "error", "completed": False, "messages": [["execution_error", fake.history_errors.get(pid, {})]]}, "outputs": {}}})
                     outputs = ({"11": {"images": [{"filename": f"{pid}.mp4", "subfolder": "", "type": "temp"}], "animated": [True]}}
                                if pid in fake.video_prompts else
                                {"8": {"images": [{"filename": f"{pid}.png", "subfolder": "", "type": "temp"}]}})
@@ -123,7 +136,12 @@ class FakeComfy:
                     if fake.mode == "reject": return self._send(400, {"error": {"message": "invalid prompt: /secret/path/x"}, "node_errors": {}})
                     pid = str(uuid.uuid4())
                     with fake.lock:
-                        fake.prompts[pid] = json.loads(body)["prompt"]; fake.finish_at[pid] = time.monotonic() + fake.delay
+                        posted = json.loads(body)
+                        fake.prompts[pid] = posted["prompt"]; fake.finish_at[pid] = time.monotonic() + fake.delay
+                        fake.clients[pid] = posted.get("client_id", "")
+                        if fake.oom_remaining > 0:
+                            fake.oom_remaining -= 1
+                            fake.history_errors[pid] = {"exception_type": "torch.OutOfMemoryError", "exception_message": "CUDA out of memory"}
                         if any(node.get("class_type") == "SaveVideo" for node in fake.prompts[pid].values()):
                             fake.video_prompts.add(pid)
                         fake.running = [pid]
@@ -137,6 +155,14 @@ class FakeComfy:
                     start = m.end(); end = body.rindex(b"\r\n--")
                     fake.uploads[name] = body[start:end]
                     return self._send(200, {"name": name, "subfolder": "", "type": "input"})
+                cancel_match = re.fullmatch(r"/api/jobs/([0-9a-f-]+)/cancel", p)
+                if cancel_match and fake.targeted_cancel:
+                    pid = cancel_match.group(1)
+                    if pid in fake.running:
+                        fake.interrupted.append(pid)
+                        if not fake.ignore_cancel:
+                            fake.running.remove(pid)
+                    return self._send(200, {"cancelled": True})
                 if p == "/interrupt":
                     fake.interrupted.append(json.loads(body or b"{}").get("prompt_id", "")); fake.running = []
                     return self._send(200, {})

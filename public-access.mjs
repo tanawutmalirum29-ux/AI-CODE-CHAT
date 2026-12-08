@@ -8,6 +8,9 @@ export const PUBLIC_CREDIT_POLICY = Object.freeze({
   videoSecondsPerBlock: 5,
   resetMs: 24 * 60 * 60 * 1000,
   imageTtlMs: 15 * 60 * 1000,
+  // Accepted GPU jobs may spend up to 7 days in queue + 7 days executing.
+  // This is an uncharged reservation; delivered output keeps the 15-minute TTL.
+  maxPendingJobMs: 15 * 24 * 60 * 60 * 1000,
   maxInviteDurationMs: 365 * 24 * 60 * 60 * 1000,
   maxDailyBonusCredits: 300
 });
@@ -128,7 +131,7 @@ function cleanVisitorCredits(visitor, now) {
     for (const [mediaId, output] of Object.entries(reservation.outputs || {})) {
       if (Number(output.expiresAt) <= now) delete reservation.outputs[mediaId];
     }
-    if (Number(reservation.expiresAt) <= now || (!reservation.outputs && Number(reservation.createdAt) + PUBLIC_CREDIT_POLICY.imageTtlMs <= now)
+    if (Number(reservation.expiresAt) <= now || (!reservation.outputs && Number(reservation.createdAt) + (reservation.asyncPending === true ? PUBLIC_CREDIT_POLICY.maxPendingJobMs : PUBLIC_CREDIT_POLICY.imageTtlMs) <= now)
       || (reservation.outputs && !Object.keys(reservation.outputs).length)) {
       delete credits.reservations[jobId];
     }
@@ -197,7 +200,7 @@ export function publicJobCreditCost({ kind = 'image', imageCount = 1, seconds = 
   return count * PUBLIC_CREDIT_POLICY.creditsPerImage;
 }
 
-export function reservePublicCredits(stateInput, { visitorId, jobId, imageCount = 1, creditCost = null, now = Date.now() } = {}) {
+export function reservePublicCredits(stateInput, { visitorId, jobId, imageCount = 1, creditCost = null, asyncPending = false, now = Date.now() } = {}) {
   const state = normalizePublicAccessState(stateInput);
   const count = Math.max(1, Math.min(4, Math.floor(Number(imageCount) || 1)));
   if (!visitorId || !/^[A-Za-z0-9_-]{1,80}$/.test(String(jobId || ''))) return { ok: false, reason: 'invalid' };
@@ -210,7 +213,8 @@ export function reservePublicCredits(stateInput, { visitorId, jobId, imageCount 
   if (balance.available < amount) return { ok: false, reason: 'insufficient', balance };
   visitor.credits.reservations[jobId] = {
     createdAt: now,
-    expiresAt: now + PUBLIC_CREDIT_POLICY.imageTtlMs,
+    expiresAt: now + (asyncPending ? PUBLIC_CREDIT_POLICY.maxPendingJobMs : PUBLIC_CREDIT_POLICY.imageTtlMs),
+    ...(asyncPending ? { asyncPending: true } : {}),
     reservedImages: count,
     reservedCredits: amount,
     outputs: null
@@ -228,6 +232,7 @@ export function bindPublicOutputs(stateInput, { visitorId, jobId, mediaIds = [],
     return true;
   }
   const expiresAt = now + PUBLIC_CREDIT_POLICY.imageTtlMs;
+  delete reservation.asyncPending;
   reservation.outputs = Object.fromEntries(ids.map((id, index) => [id, {
     deliveredAt: null, expiresAt,
     credits: Math.max(1, Math.floor(Number(outputCosts[index]) || PUBLIC_CREDIT_POLICY.creditsPerImage))

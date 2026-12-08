@@ -158,7 +158,8 @@ def _build_qwen_workflow(kind: str, spec: ModelSpec, *, prompt: str, seed: int, 
 def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, seed: int, steps: int, cfg: float,
                    size: tuple[int, int], strength: float | None = None,
                    image_name: str | None = None, mask_name: str | None = None,
-                   node_schemas: Mapping[str, Any] | None = None) -> dict:
+                   node_schemas: Mapping[str, Any] | None = None,
+                   memory_options: Mapping[str, Any] | None = None) -> dict:
     if not spec.supported:
         # ห้ามใช้ workflow SDXL กับตระกูลที่ยังไม่มี workflow เฉพาะ เช่น FLUX
         raise BridgeError(400, "model_family_not_supported",
@@ -166,8 +167,9 @@ def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, se
     if kind not in KIND_FILES:
         raise ValueError(f"unknown workflow kind: {kind}")
     if spec.family == "qwen":
-        return _build_qwen_workflow(kind, spec, prompt=prompt, seed=seed, steps=steps, cfg=cfg,
-                                    size=size, image_name=image_name, node_schemas=node_schemas)
+        graph = _build_qwen_workflow(kind, spec, prompt=prompt, seed=seed, steps=steps, cfg=cfg,
+                                     size=size, image_name=image_name, node_schemas=node_schemas)
+        return apply_memory_options(graph, memory_options, node_schemas)
     wf = copy.deepcopy(_template(kind))
     wf["1"]["inputs"]["ckpt_name"] = spec.checkpoint
     wf["2"]["inputs"]["stop_at_clip_layer"] = -int(spec.clip_skip)
@@ -185,7 +187,53 @@ def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, se
         k["denoise"] = float(strength if strength is not None else DEFAULT_STRENGTH[kind])
         if kind == "inpaint":
             wf["10"]["inputs"]["image"] = mask_name
-    return wf
+    return apply_memory_options(wf, memory_options, node_schemas)
+
+
+def apply_memory_options(graph: dict, options: Mapping[str, Any] | None,
+                         node_schemas: Mapping[str, Any] | None) -> dict:
+    """Tiling is opt-in: no quality-affecting rewrite is implicit in a memory tier.
+
+    Qwen's internal reference encoding remains owned by TextEncodeQwenImageEditPlus;
+    replacing the standalone VAE nodes cannot tile that internal operation.
+    Unknown required fields/schema changes fail closed instead of guessing CLI/nodes.
+    """
+    if not options or not options.get("vae_tiling"):
+        return graph
+    result = copy.deepcopy(graph)
+    for node in result.values():
+        original = node.get("class_type")
+        if original not in {"VAEDecode", "VAEEncode"}:
+            continue
+        name = original + "Tiled"
+        raw = (node_schemas or {}).get(name)
+        info = raw.get(name, raw) if isinstance(raw, dict) else None
+        required = info.get("input", {}).get("required", {}) if isinstance(info, dict) else {}
+        source = "samples" if original == "VAEDecode" else "pixels"
+        expected = {source: "LATENT" if original == "VAEDecode" else "IMAGE", "vae": "VAE", "tile_size": "INT"}
+        if not isinstance(required, dict) or not set(expected).issubset(required):
+            raise BridgeError(503, "memory_node_unavailable", f"ComfyUI ไม่มี schema {name} ที่รองรับ; ปิด VAE tiling หรืออัปเดต ComfyUI")
+        for field, dtype in expected.items():
+            spec = required[field]
+            if not isinstance(spec, (list, tuple)) or not spec or spec[0] != dtype:
+                raise BridgeError(503, "memory_node_unavailable", f"schema ของ {name} ไม่ตรงกับ workflow")
+        inputs = {source: node["inputs"][source], "vae": node["inputs"]["vae"]}
+        for field, spec in required.items():
+            if field in inputs:
+                continue
+            metadata = spec[1] if isinstance(spec, (list, tuple)) and len(spec) > 1 and isinstance(spec[1], dict) else {}
+            value = int(options.get("tile_size", 512)) if field == "tile_size" else metadata.get("default")
+            if value is None or not isinstance(value, (int, float, str, bool)):
+                raise BridgeError(503, "memory_node_unavailable", f"schema ของ {name} มี input ที่ยังไม่รองรับ")
+            if isinstance(value, (int, float)):
+                lo, hi, step = metadata.get("min"), metadata.get("max"), metadata.get("step")
+                if lo is not None and value < lo or hi is not None and value > hi:
+                    raise BridgeError(400, "invalid_memory_option", "VAE tile size อยู่นอกช่วงที่ ComfyUI รองรับ")
+                if step and lo is not None and (value - lo) % step:
+                    raise BridgeError(400, "invalid_memory_option", "VAE tile size ไม่ตรงกับ step ของ ComfyUI")
+            inputs[field] = value
+        node.update(class_type=name, inputs=inputs)
+    return result
 
 
 def build_wan_video_workflow(spec: VideoModelSpec, *, prompt: str, negative: str, seed: int,

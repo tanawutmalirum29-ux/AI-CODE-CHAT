@@ -13,7 +13,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 
-from errors import BridgeError
+from errors import BridgeError, execution_error
 from settings import validate_comfy_url
 
 log = logging.getLogger("bridge.comfy")
@@ -97,6 +97,8 @@ class ComfyClient:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self._model_lock = asyncio.Lock()
         self._active_model_id: str | None = None
+        self._loaded_model_id: str | None = None
+        self.targeted_cancel_supported: bool | None = None
 
     # ---------- ชั้นล่าง (blocking) ----------
     def _http(self, method: str, path: str, *, body: bytes | None = None, headers: dict | None = None,
@@ -111,15 +113,24 @@ class ComfyClient:
             except Exception:
                 detail = ""
             try:
-                diagnostic_detail = _safe_node_error_summary(json.loads(detail)) if detail else ""
+                error_payload = json.loads(detail) if detail else {}
+                diagnostic_detail = _safe_node_error_summary(error_payload)
             except (TypeError, ValueError):
                 diagnostic_detail = ""
+                error_payload = {}
             log.warning("ComfyUI %s %s -> HTTP %s (response body omitted)", method, path.split("?")[0], e.code)
             if e.code == 400:
                 err = BridgeError(502, "comfyui_rejected", "ComfyUI ปฏิเสธ workflow (ตรวจชื่อโมเดล/ค่าพารามิเตอร์ และดู Diagnostics)")
+                error_info = error_payload.get("error", {}) if isinstance(error_payload, dict) else {}
+                if isinstance(error_info, dict):
+                    description = str(error_info.get("message", "")) + " " + str(error_info.get("details", ""))
+                    if "does not exist" in description.lower() and ("node" in description.lower() or "class_type" in description.lower()):
+                        err = BridgeError(503, "missing_node", "ไม่พบ ComfyUI node ที่ workflow ต้องใช้; ตรวจรุ่นและ custom nodes")
                 err.diagnostic_message = diagnostic_detail
                 raise err
-            raise BridgeError(502, "comfyui_error", f"ComfyUI ตอบ HTTP {e.code}")
+            err = BridgeError(502, "comfyui_error", f"ComfyUI ตอบ HTTP {e.code}")
+            err.upstream_status = e.code
+            raise err
         except OSError:  # URLError, ConnectionError, timeout
             raise _unavailable()
         if len(data) > max_bytes:
@@ -161,16 +172,26 @@ class ComfyClient:
         except BridgeError:
             return False
 
-    async def activate_model(self, model_id: str) -> None:
+    async def activate_model(self, model_id: str) -> bool | None:
         """Free the previous model before switching image/video profiles on the single GPU."""
         async with self._model_lock:
             if self._active_model_id == model_id:
-                return
+                return False if self._loaded_model_id == model_id else None
             await asyncio.to_thread(
                 self._json, "POST", "/free",
                 {"unload_models": True, "free_memory": True}, timeout=30.0,
             )
             self._active_model_id = model_id
+            self._loaded_model_id = None
+            return True
+
+    def note_model_completed(self, model_id: str) -> None:
+        # A recovered/retried prompt is stronger evidence than a startup cache guess.
+        self._active_model_id = model_id
+        self._loaded_model_id = model_id
+
+    def mark_model_unknown(self) -> None:
+        self._loaded_model_id = None
 
     async def checkpoints(self) -> list[str]:
         """รายชื่อไฟล์ checkpoint ที่ ComfyUI เห็นจริง (รองรับทั้งรูปแบบ [[...]] เดิมและ ["COMBO",{options}] ใหม่)"""
@@ -218,41 +239,127 @@ class ComfyClient:
             raise BridgeError(502, "comfyui_bad_response", "ComfyUI ไม่ส่ง prompt_id กลับมา")
         return pid
 
-    async def wait_for_result(self, prompt_id: str, timeout: float) -> list[ImageRef]:
-        """poll /history/{id} จนเสร็จ — หมดเวลา → BridgeError 504"""
+    async def history(self, prompt_id: str) -> dict | None:
+        if not _PROMPT_ID_RE.fullmatch(prompt_id or ""):
+            raise ValueError("invalid prompt id")
+        data = await asyncio.to_thread(self._json, "GET", f"/history/{prompt_id}")
+        entry = data.get(prompt_id) if isinstance(data, dict) else None
+        return entry if isinstance(entry, dict) else None
+
+    async def queue_state(self) -> dict:
+        value = await asyncio.to_thread(self._json, "GET", "/queue", timeout=5.0)
+        if not isinstance(value, dict):
+            raise _unavailable()
+        return value
+
+    async def find_client_prompt(self, client_id: str) -> str | None:
+        """Reconcile a lost /prompt response; never resubmit an ambiguous execution."""
+        queue = await self.queue_state()
+        def match(candidates):
+            for item in candidates:
+                if (isinstance(item, (list, tuple)) and len(item) > 3 and isinstance(item[3], dict)
+                        and item[3].get("client_id") == client_id and _PROMPT_ID_RE.fullmatch(str(item[1]))):
+                    return item[1]
+            return None
+        found = match([*(queue.get("queue_running") or []), *(queue.get("queue_pending") or [])])
+        if found:
+            return found
+        history = await asyncio.to_thread(self._json, "GET", "/history?max_items=20")
+        return match(v.get("prompt") for v in history.values() if isinstance(v, dict)) if isinstance(history, dict) else None
+
+    async def watch_events(self, client_id: str, callback, ready: asyncio.Event) -> None:
+        """Optional local WebSocket observation. Loss of telemetry never cancels a job."""
+        try:
+            from websockets.legacy.client import connect
+        except ImportError:
+            ready.set()
+            return
+        url = self.base.replace("http://", "ws://", 1) + "/ws?clientId=" + urllib.parse.quote(client_id, safe="")
+        try:
+            while True:
+                try:
+                    async with connect(url, open_timeout=3, close_timeout=1, max_size=2 * 1024 * 1024,
+                                       ping_interval=20, ping_timeout=20) as socket:
+                        ready.set()
+                        async for raw in socket:
+                            if not isinstance(raw, str):
+                                continue  # binary previews are not retained in Bridge RAM
+                            try:
+                                value = json.loads(raw)
+                            except (TypeError, ValueError):
+                                continue
+                            if isinstance(value, dict):
+                                callback(value)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    ready.set()
+                    await asyncio.sleep(5)
+        finally:
+            ready.set()
+
+    @staticmethod
+    def result_from_history(entry: dict) -> list[ImageRef] | None:
+        status = entry.get("status") or {}
+        if status.get("status_str") == "error":
+            err = BridgeError(502, "generation_failed", "ComfyUI สร้างภาพไม่สำเร็จ (ดู Diagnostics)")
+            for item in status.get("messages", []) if isinstance(status.get("messages"), list) else []:
+                if isinstance(item, (list, tuple)) and len(item) > 1 and item[0] == "execution_error":
+                    detail = item[1] if isinstance(item[1], dict) else {}
+                    err = execution_error(detail)
+                    err.diagnostic_message = _safe_node_error_summary({"node_errors": {str(detail.get("node_id", "node")): {
+                        "node_type": detail.get("node_type"), "errors": [{
+                            "exception_type": detail.get("exception_type"), "exception_message": detail.get("exception_message")}]}}})
+                elif isinstance(item, (list, tuple)) and item and item[0] == "execution_interrupted":
+                    err = BridgeError(409, "execution_interrupted", "ComfyUI ยกเลิกการประมวลผลแล้ว")
+            raise err
+        refs = _collect_images(entry.get("outputs"))
+        if refs:
+            return refs
+        if status.get("completed"):
+            raise BridgeError(502, "no_image_produced", "ComfyUI ทำงานจบแต่ไม่มีภาพผลลัพธ์")
+        return None
+
+    async def wait_for_result(self, prompt_id: str, timeout: float, *, context=None) -> list[ImageRef]:
         deadline = time.monotonic() + max(0.0, timeout)
+        network_failed_at = None
+        missing_since = None
         while True:
-            hist = await asyncio.to_thread(self._json, "GET", f"/history/{prompt_id}")
-            entry = hist.get(prompt_id) if isinstance(hist, dict) else None
-            if isinstance(entry, dict):
-                status = entry.get("status") or {}
-                if status.get("status_str") == "error":
-                    diagnostic_detail = ""
-                    for item in status.get("messages", []) if isinstance(status.get("messages"), list) else []:
-                        if isinstance(item, (list, tuple)) and len(item) > 1 and item[0] == "execution_error":
-                            detail = item[1] if isinstance(item[1], dict) else {}
-                            safe = _safe_node_error_summary({"node_errors": {str(detail.get("node_id", "node")): {
-                                "node_type": detail.get("node_type"), "errors": [{
-                                    "exception_type": detail.get("exception_type"),
-                                    "exception_message": detail.get("exception_message")
-                                }]}}})
-                            diagnostic_detail = safe or diagnostic_detail
-                    log.warning("ComfyUI job %s failed (node details captured after redaction)", prompt_id)
-                    err = BridgeError(502, "generation_failed", "ComfyUI สร้างภาพไม่สำเร็จ (ดู Diagnostics)")
-                    err.diagnostic_message = diagnostic_detail
-                    raise err
-                refs = _collect_images(entry.get("outputs"))
-                if refs:
-                    return refs
-                if status.get("completed"):
-                    raise BridgeError(502, "no_image_produced", "ComfyUI ทำงานจบแต่ไม่มีภาพผลลัพธ์")
+            if context is not None:
+                await context.check_watchdog()
+            try:
+                entry = await self.history(prompt_id)
+                network_failed_at = None
+                if context is not None and context.record.get("reconnecting"):
+                    context.update(reconnecting=False)
+                if entry is not None:
+                    refs = self.result_from_history(entry)
+                    if refs:
+                        return refs
+                if context is not None and entry is None:
+                    queue = await self.queue_state()
+                    present = any(isinstance(it, (tuple, list)) and len(it) > 1 and it[1] == prompt_id
+                                  for it in [*(queue.get("queue_running") or []), *(queue.get("queue_pending") or [])])
+                    if present:
+                        missing_since = None
+                    else:
+                        missing_since = missing_since or time.monotonic()
+                        if time.monotonic() - missing_since > 5:
+                            raise BridgeError(502, "executor_restarted", "ไม่พบงานเดิมใน ComfyUI; ไม่สามารถทำ sampling ต่อจากขั้นเดิมได้")
+            except BridgeError as exc:
+                if context is None or exc.code not in ("comfyui_unavailable", "comfyui_error"):
+                    raise
+                network_failed_at = network_failed_at or time.monotonic()
+                context.update(reconnecting=True)
+                if time.monotonic() - network_failed_at > context.s.job_network_grace:
+                    raise BridgeError(502, "network_failure", "การเชื่อมต่อ ComfyUI ขาดนานเกินนโยบาย; ตรวจ GPU worker")
             if time.monotonic() >= deadline:
-                raise BridgeError(504, "timeout", "รอ ComfyUI สร้างภาพนานเกินกำหนด")
+                raise BridgeError(504, "processing_timeout" if context else "timeout", "รอ ComfyUI สร้างภาพนานเกินนโยบายเวลาสูงสุด")
             await asyncio.sleep(self.poll_interval)
 
-    async def fetch_image(self, ref: ImageRef) -> bytes:
+    async def fetch_image(self, ref: ImageRef, *, timeout: float = 60.0) -> bytes:
         q = urllib.parse.urlencode({"filename": ref.filename, "subfolder": ref.subfolder, "type": ref.type})
-        return await asyncio.to_thread(self._http, "GET", f"/view?{q}", timeout=60.0, max_bytes=MAX_IMAGE_BYTES)
+        return await asyncio.to_thread(self._http, "GET", f"/view?{q}", timeout=timeout, max_bytes=MAX_IMAGE_BYTES)
 
     async def wait_for_video_result(self, prompt_id: str, timeout: float, on_poll=None) -> list[VideoRef]:
         started = time.monotonic()
@@ -283,19 +390,53 @@ class ComfyClient:
         q = urllib.parse.urlencode({"filename": ref.filename, "subfolder": ref.subfolder, "type": ref.type})
         return await asyncio.to_thread(self._http, "GET", f"/view?{q}", timeout=180.0, max_bytes=MAX_VIDEO_BYTES)
 
-    async def cancel(self, prompt_id: str) -> None:
-        """ยกเลิกงานแบบ best-effort: ลบออกจากคิว และ interrupt ถ้ากำลังรันอยู่ (ไม่โยนข้อผิดพลาด)"""
-        if not _PROMPT_ID_RE.match(prompt_id or ""):
-            return
+    async def free_memory(self) -> None:
+        await asyncio.to_thread(self._json, "POST", "/free", {"unload_models": True, "free_memory": True})
+        self._active_model_id = None
+        self._loaded_model_id = None
+
+    async def cancel(self, prompt_id: str) -> bool:
+        """Only use atomic targeted cancellation; never call legacy global /interrupt.
+
+        Older ComfyUI can safely remove a queued prompt, but cannot guarantee that
+        a global interrupt won't race another client's prompt. Keep the GPU slot
+        quarantined when running cancellation cannot be confirmed.
+        """
+        if not _PROMPT_ID_RE.fullmatch(prompt_id or ""):
+            return False
         try:
-            q = await asyncio.to_thread(self._json, "GET", "/queue", timeout=5.0)
+            q = await self.queue_state()
             running = [it[1] for it in (q.get("queue_running") or []) if isinstance(it, list) and len(it) > 1]
             if prompt_id in running:
-                await asyncio.to_thread(self._json, "POST", "/interrupt", {"prompt_id": prompt_id}, timeout=5.0)
+                try:
+                    await asyncio.to_thread(self._json, "POST", f"/api/jobs/{prompt_id}/cancel", {}, timeout=5.0)
+                    self.targeted_cancel_supported = True
+                except BridgeError as exc:
+                    if getattr(exc, "upstream_status", None) == 404:
+                        self.targeted_cancel_supported = False
+                    return False
             else:
                 await asyncio.to_thread(self._json, "POST", "/queue", {"delete": [prompt_id]}, timeout=5.0)
-        except Exception as e:  # noqa: BLE001
-            log.warning("cancel %s failed: %s", prompt_id, type(e).__name__)
+            return True
+        except Exception:
+            log.warning("targeted cancellation unconfirmed (prompt_id=%s)", prompt_id)
+            return False
+
+    async def cancel_and_wait(self, prompt_id: str, timeout: float = 15.0) -> bool:
+        await self.cancel(prompt_id)
+        deadline = time.monotonic() + max(0, timeout)
+        while True:
+            try:
+                queue = await self.queue_state()
+                ids = [it[1] for it in [*(queue.get("queue_running") or []), *(queue.get("queue_pending") or [])]
+                       if isinstance(it, (list, tuple)) and len(it) > 1]
+                if prompt_id not in ids:
+                    return True
+            except BridgeError:
+                pass
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(min(self.poll_interval, 1.0))
 
 
 def _collect_images(outputs) -> list[ImageRef]:

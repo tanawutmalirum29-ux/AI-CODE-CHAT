@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import shutil
 import math
 import logging
 import os
 import re
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -15,8 +16,11 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from comfy_client import ComfyClient, MAX_VIDEO_BYTES
-from errors import BridgeError
+from comfy_client import ComfyClient, MAX_VIDEO_BYTES, _collect_videos
+from errors import BridgeError, execution_error
+from job_store import atomic_bytes, principal, TERMINAL, JOB_ID
+from output_cleanup import cleanup_output
+from resource_manager import ResourceManager
 from imaging import load_upload
 from settings import Settings
 from video_models import VideoModelSpec
@@ -62,12 +66,72 @@ class VideoService:
         self.comfy = comfy
         self.image_service = image_service
         self.models = models
-        self.output_dir = Path(output_dir or tempfile.mkdtemp(prefix="ai-code-chat-video-"))
+        self.output_dir = Path(output_dir or os.environ.get("VIDEO_JOB_DIR") or settings.job_dir.parent / "video-jobs").resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.jobs: dict[str, dict] = {}
         self.tasks: set[asyncio.Task] = set()
-        # วินาทีต่อ (วินาทีวิดีโอ x fps x พิกเซล) ที่เรียนรู้จากงานก่อนหน้า; ค่าเริ่มต้น ~5 นาทีสำหรับ 5 วิ 1280x704
-        self.sec_per_work = 300.0 / (5 * 24 * 1280 * 704)
+        self.job_tasks: dict[str, asyncio.Task] = {}
+        self.closing = False
+        self.started = False
+        self._load()
+
+    def _persist(self, job):
+        job["updated_at"] = time.time()
+        atomic_bytes(self.output_dir / (job["id"] + ".json"), json.dumps(job, ensure_ascii=False).encode())
+
+    def _load(self):
+        for path in sorted(self.output_dir.glob("*.json"))[:self.s.job_max_records]:
+            if path.is_symlink() or not JOB_ID.fullmatch(path.stem):
+                continue
+            try:
+                if path.stat().st_size > 64 * 1024:
+                    continue
+                job = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(job, dict) or job.get("id") != path.stem or not isinstance(job.get("owner"), str):
+                    continue
+                if job.get("status") not in {"queued", "processing", *TERMINAL}:
+                    continue
+                if job.get("path") and job["path"] not in {job["id"] + ".mp4", job["id"] + ".webm"}:
+                    continue
+                if job.get("reference") and job["reference"] != job["id"] + ".reference.png":
+                    continue
+                self.jobs[job["id"]] = job
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+
+    def _track(self, task, job_id=None):
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        if job_id:
+            self.job_tasks[job_id] = task
+            task.add_done_callback(lambda done: self.job_tasks.pop(job_id, None) if self.job_tasks.get(job_id) is done else None)
+        return task
+
+    async def start(self):
+        # Called before image workers start. Never wait for our own recovered prompt
+        # through _acquire(), which waits for an idle Comfy queue.
+        if self.started:
+            return
+        # Re-read after the process ownership lock: a former worker may have
+        # completed an atomic record write between construction and lock claim.
+        self.jobs.clear()
+        self._load()
+        self.started = True
+        for job in self.jobs.values():
+            if job["status"] not in TERMINAL and not job.get("submission_started"):
+                self._terminal(job, "failed", "executor_interrupted", "Bridge เริ่มใหม่ก่อนงานวิดีโอถูกส่ง; ไม่มีการสร้างซ้ำอัตโนมัติ")
+            if job["status"] not in TERMINAL and job.get("submission_started"):
+                slot = await asyncio.wait_for(self.image_service._slots.get(), self.s.job_cancel_timeout + 1)
+                self._track(asyncio.create_task(self._recover(job, slot)), job["id"])
+        self._cleanup()
+
+    async def close(self):
+        self.closing = True
+        for _ in range(2):
+            tasks = list(self.tasks)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def available_models(self) -> list[dict]:
         if not self.models:
@@ -99,21 +163,53 @@ class VideoService:
                 })
         return output
 
+    def _safe_file(self, name):
+        if not isinstance(name, str) or not name or Path(name).name != name or "\\" in name or ":" in name:
+            return None
+        path = self.output_dir / name
+        if path.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_nlink != 1:
+            return None
+        return path
+
+    def _remove_reference(self, job):
+        path = self._safe_file(job.get("reference"))
+        if path:
+            path.unlink(missing_ok=True)
+        job["reference"] = None
+
+    def _terminal(self, job, status, code=None, message=None):
+        self._remove_reference(job)
+        job.update(status=status, stage=status, progress=100 if status == "completed" else None,
+                   completed_at=time.time(), cleanup_pending=False, error=message or "", error_code=code)
+        self._persist(job)
+
     def _cleanup(self) -> None:
         now = time.time()
         for job_id, job in list(self.jobs.items()):
-            if job["status"] in {"queued", "processing"} or now - job["created_at"] < 900:
+            if job["status"] not in TERMINAL or now - float(job.get("completed_at") or job["created_at"]) < self.s.job_retention_seconds:
                 continue
-            if job.get("path"):
-                try:
-                    Path(job["path"]).unlink(missing_ok=True)
-                except OSError:
-                    pass
+            for name in (job.get("path"), job.get("reference"), job_id + ".json"):
+                path = self._safe_file(name)
+                if path:
+                    path.unlink(missing_ok=True)
             self.jobs.pop(job_id, None)
 
-    async def submit(self, fields: dict[str, str], reference: bytes | None) -> dict:
+    def _space(self, extra=0, exclude=None):
+        used = sum(p.stat().st_size for p in self.output_dir.iterdir() if p.is_file() and not p.is_symlink())
+        reserve = sum(MAX_VIDEO_BYTES for job in self.jobs.values() if job["status"] not in TERMINAL and job["id"] != exclude)
+        if used + reserve + extra > self.s.job_storage_max_bytes:
+            raise BridgeError(507, "job_storage_full", "พื้นที่จัดเก็บผลวิดีโอถึงเพดานที่กำหนด")
+        if shutil.disk_usage(self.output_dir).free < self.s.job_disk_reserve_bytes + reserve + extra:
+            raise BridgeError(507, "disk_full", "SSD ไม่พอสำหรับผลวิดีโอและพื้นที่สำรอง")
+
+    async def submit(self, fields: dict[str, str], reference: bytes | None, *, owner=None) -> dict:
         self._cleanup()
-        outstanding = sum(job["status"] in {"queued", "processing"} for job in self.jobs.values())
+        outstanding = sum(job["status"] not in TERMINAL for job in self.jobs.values())
+        images = getattr(self.image_service, "image_jobs", None)
+        if images:
+            outstanding += sum(job["status"] not in TERMINAL for job in images.store.records())
         if outstanding >= self.s.queue_max + 1:
             raise BridgeError(429, "queue_full", "คิวสร้างวิดีโอเต็ม ลองใหม่ภายหลัง", {"Retry-After": "30"})
         model_id = str(fields.get("model") or "").strip()
@@ -147,102 +243,274 @@ class VideoService:
         if reference is not None and len(reference) > MAX_VIDEO_REFERENCE_BYTES:
             raise BridgeError(413, "file_too_large", "ภาพอ้างอิงใหญ่เกิน 12 MB")
 
+        if reference is not None:
+            load_upload(reference, self.s, "image")  # reject malformed input before it enters the GPU queue
+        if len(self.jobs) >= self.s.job_max_records:
+            raise BridgeError(429, "job_storage_full", "จำนวนงานวิดีโอที่จัดเก็บถึงขีดจำกัด")
+        self._space(MAX_VIDEO_BYTES + len(reference or b""))
         job_id = str(uuid.uuid4())
-        self.jobs[job_id] = {
-            "id": job_id, "status": "queued", "progress": 0, "created_at": time.time(),
-            "error": "", "path": "", "mime": "", "model": model_id,
+        record = {
+            "id": job_id, "status": "queued", "stage": "queued", "progress": None, "created_at": time.time(),
+            "error": "", "path": "", "mime": "", "model": model_id, "owner": owner or principal(None),
+            "started_at": None, "completed_at": None, "prompt_id": None, "client_id": "bridge-video-" + job_id,
+            "submission_started": False, "cancel_requested": False, "cleanup_pending": False,
+            "reference": job_id + ".reference.png" if reference is not None else None,
         }
-        task = asyncio.create_task(self._run(job_id, model, prompt, negative, seed, seconds, width, height, reference))
-        self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
-        return {"id": job_id, "object": "video", "status": "queued", "progress": 0}
+        if reference is not None:
+            atomic_bytes(self.output_dir / record["reference"], reference)
+        self._persist(record)
+        self.jobs[job_id] = record
+        self._track(asyncio.create_task(self._run(job_id, model, prompt, negative, seed, seconds, width, height)), job_id)
+        return self.status(job_id, owner)
+
+    def _stage(self, job, stage, progress=None):
+        job.update(status="processing", stage=stage, progress=progress)
+        self._persist(job)
+
+    async def _save_result(self, job, refs):
+        self._stage(job, "saving")
+        data = await asyncio.wait_for(self.comfy.fetch_video(refs[0]), self.s.job_download_timeout)
+        if not data or len(data) > MAX_VIDEO_BYTES:
+            raise BridgeError(413, "video_too_large", "วิดีโอผลลัพธ์ใหญ่เกิน 300 MB")
+        mime = _video_mime(data)
+        ext = "mp4" if mime == "video/mp4" else "webm"
+        self._space(len(data), exclude=job["id"])
+        name = job["id"] + "." + ext
+        atomic_bytes(self.output_dir / name, data)
+        job.update(path=name, mime=mime)
+        self._terminal(job, "completed")
+        for ref in refs:
+            cleanup_output(ref)
+
+    async def _finish_after_quarantine(self, job):
+        while not self.closing:
+            try:
+                queue = await self.comfy.queue_state()
+                ids = [it[1] for it in [*(queue.get("queue_running") or []), *(queue.get("queue_pending") or [])]
+                       if isinstance(it, (list, tuple)) and len(it) > 1]
+                if not ids or job.get("prompt_id") and job["prompt_id"] not in ids:
+                    self._terminal(job, job.get("pending_final", "failed"), job.get("pending_code"), job.get("pending_error"))
+                    return
+            except BridgeError:
+                pass
+            await asyncio.sleep(5)
+
+    async def _cleanup_failed(self, job, slot, status, code, message):
+        self.comfy.mark_model_unknown()
+        pid = job.get("prompt_id")
+        settled = not job.get("submission_started")
+        if pid:
+            try:
+                settled = await asyncio.shield(self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout))
+            except Exception:
+                settled = False
+        elif job.get("submission_started"):
+            try:
+                queue = await self.comfy.queue_state()
+                settled = not (queue.get("queue_running") or queue.get("queue_pending"))
+            except BridgeError:
+                settled = False
+        if settled:
+            self._terminal(job, status, code, message)
+            return False
+        job.update(status="processing", stage="cleanup_pending", progress=None, cleanup_pending=True,
+                   pending_final=status, pending_code=code, pending_error=message)
+        if slot is not None:
+            self.image_service._quarantine(slot, pid)
+            self._track(asyncio.create_task(self._finish_after_quarantine(job)))
+        try:
+            self._persist(job)
+        except (BridgeError, OSError):
+            log.warning("video cleanup journal could not be updated; GPU slot remains quarantined")
+        return slot is not None
+
+    async def _recover(self, job, slot):
+        quarantined = False
+        try:
+            if not job.get("prompt_id"):
+                job["prompt_id"] = await self.comfy.find_client_prompt(job["client_id"])
+                self._persist(job)
+            pid = job.get("prompt_id")
+            entry = await self.comfy.history(pid) if pid else None
+            refs = _collect_videos(entry.get("outputs")) if isinstance(entry, dict) else []
+            if refs and not job.get("cancel_requested"):
+                await self._save_result(job, refs)
+            else:
+                quarantined = await self._cleanup_failed(job, slot, "cancelled" if job.get("cancel_requested") else "failed",
+                                                        "executor_interrupted", "Bridge เริ่มใหม่ระหว่างงานวิดีโอ; ไม่สามารถกู้ sampling step เดิม")
+        except asyncio.CancelledError:
+            quarantined = await self._cleanup_failed(job, slot, "cancelled" if job.get("cancel_requested") else "failed",
+                                                    "executor_interrupted", "กู้คืนงานวิดีโอถูกหยุด; ไม่เริ่ม sampling ใหม่")
+        except Exception:
+            quarantined = await self._cleanup_failed(job, slot, "failed", "executor_interrupted", "กู้ผลวิดีโอไม่สำเร็จหลัง Bridge เริ่มใหม่")
+        finally:
+            if not quarantined:
+                self.image_service.release_gpu_slot(slot)
+
+    async def _wait_video(self, job, deadline, observed):
+        network_since = None
+        resource = ResourceManager(storage_path=os.environ.get("STORAGE_PATH") or self.s.job_dir)
+        last_sample = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                raise BridgeError(504, "processing_timeout", "งานวิดีโอเกินเวลาสูงสุดที่กำหนด")
+            if now - last_sample >= 10:
+                sample = await asyncio.to_thread(resource.sample)
+                last_sample = now
+                utilization = (sample.get("gpu") or {}).get("utilizationPercent")
+                if utilization is not None and utilization > 0:
+                    observed["last_signal"] = now
+            stage_limit = self.s.job_load_timeout if job.get("stage") == "loading_model" else self.s.job_processing_timeout
+            if now - observed["stage_started"] > stage_limit:
+                raise BridgeError(504, "model_loading_timeout" if job.get("stage") == "loading_model" else "processing_timeout", "ขั้นตอนวิดีโอเกินเวลาที่กำหนด")
+            if now - observed["last_signal"] > self.s.job_no_progress_timeout:
+                raise BridgeError(504, "no_progress_timeout", "งานวิดีโอไม่มีสัญญาณความคืบหน้าเกินเวลาที่กำหนด")
+            try:
+                entry = await self.comfy.history(job["prompt_id"])
+                network_since = None
+            except BridgeError as exc:
+                if exc.code not in {"comfyui_unavailable", "comfyui_error"}:
+                    raise
+                network_since = network_since or now
+                if now - network_since > self.s.job_network_grace:
+                    raise BridgeError(502, "network_failure", "ติดต่อ ComfyUI ไม่ได้เกินช่วงกู้คืนการเชื่อมต่อ") from exc
+                await asyncio.sleep(min(self.s.poll_interval, 2))
+                continue
+            if isinstance(entry, dict):
+                status = entry.get("status") or {}
+                if status.get("status_str") == "error":
+                    for item in status.get("messages") or []:
+                        if isinstance(item, (list, tuple)) and len(item) > 1 and item[0] == "execution_error" and isinstance(item[1], dict):
+                            raise execution_error(item[1])
+                    raise BridgeError(502, "generation_failed", "ComfyUI สร้างวิดีโอไม่สำเร็จ")
+                refs = _collect_videos(entry.get("outputs"))
+                if refs:
+                    return refs
+                if status.get("completed"):
+                    raise BridgeError(502, "no_video_produced", "ComfyUI ทำงานจบแต่ไม่มีไฟล์วิดีโอ")
+            await asyncio.sleep(self.s.poll_interval)
 
     async def _run(self, job_id: str, model: VideoModelSpec, prompt: str, negative: str,
-                   seed: int, seconds: int, width: int, height: int, reference: bytes | None) -> None:
+                   seed: int, seconds: int, width: int, height: int) -> None:
         job = self.jobs[job_id]
-        job["status"] = "processing"
-        job["progress"] = 5
-        deadline = time.monotonic() + 30 * 60
         slot = None
-        prompt_id = None
+        watcher = None
+        quarantined = False
         try:
-            slot = await self.image_service.acquire_gpu_slot(deadline)
+            slot = await self.image_service.acquire_gpu_slot(time.monotonic() + self.s.job_queue_timeout)
+            job["started_at"] = time.time()
+            deadline = time.monotonic() + self.s.job_max_seconds
+            self._stage(job, "loading_model")
             await self.comfy.activate_model(model.id)
             image_name = None
-            if reference is not None:
-                image = load_upload(reference, self.s, "image")
+            reference_path = self._safe_file(job.get("reference"))
+            if reference_path:
+                image = load_upload(reference_path.read_bytes(), self.s, "image")
                 image = ImageOps.pad(image.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS, color=(0, 0, 0))
                 buf = io.BytesIO()
                 image.save(buf, format="PNG")
-                image_name = await self.comfy.upload_image(f"bridge_video_{job_id[:8]}.png", buf.getvalue())
-            workflow = build_wan_video_workflow(
-                model, prompt=prompt, negative=negative, seed=seed,
-                seconds=seconds, width=width, height=height, image_name=image_name,
-                filename_prefix=f"bridge/video_{job_id[:8]}",
-            )
-            prompt_id = await self.comfy.queue_prompt(workflow, "bridge-video-" + job_id[:12])
-            job["progress"] = 10
-            work = seconds * model.fps * width * height
-            est = max(30.0, self.sec_per_work * work)
-            t0 = time.monotonic()
+                image_name = await self.comfy.upload_image(f"bridge_video_{slot}.png", buf.getvalue())
+            workflow = build_wan_video_workflow(model, prompt=prompt, negative=negative, seed=seed,
+                                               seconds=seconds, width=width, height=height, image_name=image_name,
+                                               filename_prefix=f"bridge/video_{job_id}")
+            observed = {"last_signal": time.monotonic(), "stage_started": time.monotonic()}
 
-            def on_poll(elapsed: float) -> None:
-                # ComfyUI ไม่มี HTTP progress จึงประมาณจากเวลา (เข้าใกล้ 95% แต่ไม่ถึงจนกว่างานจะเสร็จจริง)
-                r = elapsed / est
-                job["progress"] = max(job["progress"], min(95, int(10 + 85 * (1 - math.exp(-1.6 * r)))))
+            def on_event(event):
+                data = event.get("data") or {}
+                if not isinstance(data, dict) or data.get("prompt_id") and data["prompt_id"] != job.get("prompt_id"):
+                    return
+                if event.get("type") == "executing" and data.get("node") is not None:
+                    node = str((workflow.get(str(data["node"])) or {}).get("class_type", ""))
+                    stage = "loading_model" if "Loader" in node else "decoding" if "Decode" in node else "encoding" if "Encode" in node or node == "LoadImage" else "saving" if node == "SaveVideo" else "processing"
+                    observed.update(last_signal=time.monotonic(), stage_started=time.monotonic())
+                    self._stage(job, stage)
+                elif event.get("type") == "progress":
+                    value, maximum = data.get("value"), data.get("max")
+                    if (isinstance(value, (int, float)) and isinstance(maximum, (int, float))
+                            and math.isfinite(value) and math.isfinite(maximum) and maximum > 0 and 0 <= value <= maximum):
+                        observed["last_signal"] = time.monotonic()
+                        job.update(progress=round(value / maximum * 100, 1), progress_scope="sampler", step=value, total_steps=maximum)
+                        self._persist(job)
 
-            refs = await self.comfy.wait_for_video_result(prompt_id, max(1.0, deadline - time.monotonic()), on_poll)
-            observed = time.monotonic() - t0
-            if observed > 5 and work > 0:
-                self.sec_per_work = 0.5 * self.sec_per_work + 0.5 * (observed / work)
-            job["progress"] = 96
-            data = await self.comfy.fetch_video(refs[0])
-            if not data or len(data) > MAX_VIDEO_BYTES:
-                raise BridgeError(413, "video_too_large", "วิดีโอผลลัพธ์ใหญ่เกิน 300 MB")
-            mime = _video_mime(data)
-            ext = "mp4" if mime == "video/mp4" else "webm"
-            path = self.output_dir / f"{job_id}.{ext}"
-            path.write_bytes(data)
+            ready = asyncio.Event()
+            watcher = asyncio.create_task(self.comfy.watch_events(job["client_id"], on_event, ready))
             try:
-                os.chmod(path, 0o600)
-            except OSError:
+                await asyncio.wait_for(ready.wait(), 3.2)
+            except asyncio.TimeoutError:
                 pass
-            job.update(status="completed", progress=100, path=str(path), mime=mime)
+            job["submission_started"] = True
+            self._persist(job)
+            submission = asyncio.create_task(self.comfy.queue_prompt(workflow, job["client_id"]))
+            try:
+                job["prompt_id"] = await asyncio.shield(submission)
+            except asyncio.CancelledError:
+                try:
+                    job["prompt_id"] = await asyncio.wait_for(asyncio.shield(submission), self.comfy.call_timeout + 5)
+                except Exception:
+                    job["prompt_id"] = await self.comfy.find_client_prompt(job["client_id"])
+                self._persist(job)
+                raise
+            except BridgeError:
+                job["prompt_id"] = await self.comfy.find_client_prompt(job["client_id"])
+                self._persist(job)
+                if not job["prompt_id"]:
+                    raise BridgeError(502, "submission_unknown", "ไม่ยืนยันการส่งงานวิดีโอ; ไม่มีการสร้างซ้ำอัตโนมัติ")
+            self._persist(job)
+            refs = await self._wait_video(job, deadline, observed)
+            self.comfy.note_model_completed(model.id)
+            await self._save_result(job, refs)
         except asyncio.CancelledError:
-            job.update(status="failed", error="ยกเลิกงานแล้ว")
-            if prompt_id:
-                await self.comfy.cancel(prompt_id)
-            raise
+            status = "cancelled" if job.get("cancel_requested") else "failed"
+            code = "cancelled" if job.get("cancel_requested") else "executor_interrupted"
+            quarantined = await self._cleanup_failed(job, slot, status, code,
+                                                     "ยกเลิกงานแล้ว" if status == "cancelled" else "Bridge หยุดระหว่างงานวิดีโอ; ไม่มีการเริ่ม sampling ใหม่อัตโนมัติ")
         except Exception as exc:
-            log.warning("video job %s failed (%s; code=%s)", job_id, type(exc).__name__, getattr(exc, "code", "internal"))
-            code = getattr(exc, "code", "internal")
-            job.update(status="failed", error=f"เจนวิดีโอไม่สำเร็จ [{code}] (ตรวจ Diagnostics)")
-            if prompt_id:
-                await self.comfy.cancel(prompt_id)
+            code = getattr(exc, "code", "internal_error")
+            log.warning("video job failed (%s; code=%s)", type(exc).__name__, code)
+            quarantined = await self._cleanup_failed(job, slot, "failed", code, f"เจนวิดีโอไม่สำเร็จ [{code}] (ตรวจ Diagnostics)")
         finally:
-            if slot is not None:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            if slot is not None and not quarantined:
                 self.image_service.release_gpu_slot(slot)
 
-    def status(self, job_id: str) -> dict | None:
-        self._cleanup()
-        if not _JOB_ID_RE.fullmatch(job_id):
+    def _owned(self, job_id, owner):
+        if not JOB_ID.fullmatch(job_id or ""):
             return None
         job = self.jobs.get(job_id)
+        return job if job and job.get("owner") == (owner or principal(None)) else None
+
+    def status(self, job_id: str, owner=None) -> dict | None:
+        self._cleanup()
+        job = self._owned(job_id, owner)
         if not job:
             return None
-        return {
-            "id": job_id, "object": "video", "status": job["status"],
-            "progress": int(job.get("progress", 0)),
-            **({"error": job["error"]} if job.get("error") else {}),
-        }
+        elapsed = max(0, (job.get("completed_at") or time.time()) - job["created_at"])
+        return {"id": job_id, "object": "video", "status": job["status"], "stage": job.get("stage"),
+                "progress": job.get("progress"), "progress_scope": job.get("progress_scope"),
+                "elapsed_seconds": round(elapsed, 3), "cleanup_pending": bool(job.get("cleanup_pending")),
+                **({"error": job["error"], "error_code": job.get("error_code")} if job.get("error") else {})}
 
-    def result(self, job_id: str) -> dict | None:
-        if not _JOB_ID_RE.fullmatch(job_id):
+    async def cancel(self, job_id: str, owner=None) -> dict | None:
+        job = self._owned(job_id, owner)
+        if not job:
             return None
-        job = self.jobs.get(job_id)
-        if not job or job["status"] != "completed" or not job.get("path"):
+        if job["status"] not in TERMINAL and not job.get("cancel_requested"):
+            job["cancel_requested"] = True
+            self._persist(job)
+            task = self.job_tasks.get(job_id)
+            if task:
+                task.cancel()
+            elif not job.get("submission_started"):
+                self._terminal(job, "cancelled", "cancelled", "ยกเลิกงานแล้ว")
+        return self.status(job_id, owner)
+
+    def result(self, job_id: str, owner=None) -> dict | None:
+        self._cleanup()
+        job = self._owned(job_id, owner)
+        if not job or job["status"] != "completed":
             return None
-        path = Path(job["path"])
-        if path.parent != self.output_dir or not path.is_file():
-            return None
-        return {"path": path, "mime": job["mime"]}
+        path = self._safe_file(job.get("path"))
+        return {"path": path, "mime": job["mime"]} if path else None

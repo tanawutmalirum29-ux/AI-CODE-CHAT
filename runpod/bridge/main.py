@@ -17,6 +17,8 @@ import math
 import os
 import tempfile
 import time
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -36,6 +38,8 @@ from settings import Settings
 from diagnostics import DiagnosticsState, collect_bridge_diagnostics
 from video_models import load_video_models
 from video_service import VideoService
+from image_jobs import ImageJobs
+from job_store import principal
 
 log = logging.getLogger("bridge")
 JSON_BODY_LIMIT = 256 * 1024
@@ -131,9 +135,35 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     video_models = load_video_models(s.models_config)
     video_svc = VideoService(s, comfy, svc, video_models)
 
-    app = FastAPI(title="AI-CODE-CHAT Image Bridge", docs_url=None, redoc_url=None, openapi_url=None)
+    image_jobs = ImageJobs(s, svc)
+    svc.image_jobs = image_jobs
+    svc.video_service = video_svc
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            image_jobs._lock_process()
+        except Exception:
+            image_jobs.store.close()
+            raise
+        try:
+            await video_svc.start()
+            await image_jobs.start()
+            yield
+        finally:
+            try:
+                await image_jobs.close(release_lock=False)
+                await video_svc.close()
+                for task in list(svc._cleanup_tasks):
+                    task.cancel()
+                await asyncio.gather(*svc._cleanup_tasks, return_exceptions=True)
+            finally:
+                image_jobs.release_lock()
+
+    app = FastAPI(title="AI-CODE-CHAT Image Bridge", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.service = svc
     app.state.video_service = video_svc
+    app.state.image_jobs = image_jobs
     app.state.settings = s
     app.state.nsfw_classifier = classifier
     diagnostic_secrets = tuple(value for key, value in __import__("os").environ.items()
@@ -187,6 +217,69 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         except Exception as exc:  # diagnostics is best-effort and must never crash the Bridge
             app.state.diagnostics.error("diagnostics_partial", "diagnostics", type(exc).__name__, secret=s.api_key)
             return JSONResponse({"status": "partial", "errorCode": type(exc).__name__}, headers={"Cache-Control": "no-store"})
+
+    def job_owner(request: Request) -> str:
+        authed(request)
+        return principal(request.headers.get("x-bridge-owner"))
+
+    @app.get("/v1/capabilities")
+    async def capabilities(request: Request):
+        authed(request)
+        return JSONResponse({"object": "bridge.capabilities", "protocol": "ai-code-chat.image-jobs.v1",
+            "image_jobs": {"version": 1, "submit": "/v1/images/jobs", "edits": "/v1/images/jobs/edits",
+                           "idempotency": True, "owner_header": "X-Bridge-Owner",
+                           "retention_seconds": s.job_retention_seconds,
+                           "key_retention_seconds": s.job_key_retention_seconds,
+                           "max_job_seconds": s.job_max_seconds, "queue_timeout_seconds": s.job_queue_timeout},
+            "memory_management": {"default": "auto", "modes": ["auto", "maximum_compatibility", "balanced", "maximum_performance"],
+                                  "vae_tiling": "explicit_opt_in", "runtime_cli_changes_require_restart": True}},
+            headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/images/jobs/by-key/{key}")
+    async def image_by_key(key: str, request: Request):
+        return JSONResponse(image_jobs.by_key(key, job_owner(request)), headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/images/jobs/{job_id}")
+    async def image_status(job_id: str, request: Request):
+        return JSONResponse(image_jobs.get(job_id, job_owner(request)), headers={"Cache-Control": "no-store", "Retry-After": "2"})
+
+    @app.get("/v1/images/jobs/{job_id}/result")
+    async def image_result(job_id: str, request: Request):
+        owner = job_owner(request)
+        # SQLite owner check stays in the event-loop thread; file data is bounded.
+        return JSONResponse(image_jobs.result(job_id, owner), headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/images/jobs/{job_id}/content/{index}")
+    async def image_content(job_id: str, index: int, request: Request):
+        path = image_jobs.result_path(job_id, job_owner(request), index)
+        return FileResponse(path, media_type="image/png", filename=f"{job_id}-{index}.png", headers={"Cache-Control": "no-store"})
+
+    @app.delete("/v1/images/jobs/{job_id}")
+    @app.post("/v1/images/jobs/{job_id}/cancel")
+    async def image_cancel(job_id: str, request: Request):
+        result = await image_jobs.cancel(job_id, job_owner(request))
+        return JSONResponse(result, status_code=202 if result["status"] not in {"cancelled", "completed", "failed"} else 200,
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/images/jobs")
+    @app.post("/v1/images/jobs/edits")
+    async def image_submit(request: Request):
+        owner = job_owner(request)
+        if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            req = await parse_edit(request)
+        else:
+            if request.url.path.endswith("/edits"):
+                raise BridgeError(415, "unsupported_media_type", "ต้องส่งเป็น multipart/form-data")
+            raw = await read_capped(request, JSON_BODY_LIMIT)
+            try:
+                body = json.loads(raw or b"null")
+            except ValueError:
+                raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON")
+            if not isinstance(body, dict):
+                raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON object")
+            req = parse_request(body, s)
+        result = await image_jobs.submit(req, owner, request.headers.get("idempotency-key", ""))
+        return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store", "Location": "/v1/images/jobs/" + result["id"], "Retry-After": "2"})
 
     @app.post("/v1/moderation")
     async def moderate_media(request: Request):
@@ -295,7 +388,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                     raise BridgeError(413, "file_too_large", "ภาพอ้างอิงใหญ่เกินกำหนด")
                 if not reference_bytes:
                     raise BridgeError(400, "invalid_image", "ภาพอ้างอิงว่างเปล่า")
-            result = await video_svc.submit(fields, reference_bytes)
+            result = await video_svc.submit(fields, reference_bytes, owner=principal(request.headers.get("x-bridge-owner")))
         finally:
             await form.close()
         return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
@@ -303,7 +396,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     @app.get("/v1/videos/{job_id}")
     async def video_status(job_id: str, request: Request):
         authed(request)
-        result = video_svc.status(job_id)
+        result = video_svc.status(job_id, owner=principal(request.headers.get("x-bridge-owner")))
         if result is None:
             raise BridgeError(404, "video_job_not_found", "ไม่พบงานวิดีโอนี้หรือหมดอายุแล้ว")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -311,9 +404,9 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     @app.get("/v1/videos/{job_id}/content")
     async def video_content(job_id: str, request: Request):
         authed(request)
-        result = video_svc.result(job_id)
+        result = video_svc.result(job_id, owner=principal(request.headers.get("x-bridge-owner")))
         if result is None:
-            status = video_svc.status(job_id)
+            status = video_svc.status(job_id, owner=principal(request.headers.get("x-bridge-owner")))
             if status is None:
                 raise BridgeError(404, "video_job_not_found", "ไม่พบงานวิดีโอนี้หรือหมดอายุแล้ว")
             raise BridgeError(409, "video_not_ready", "วิดีโอยังไม่พร้อมดาวน์โหลด")
@@ -322,8 +415,17 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             headers={"Cache-Control": "no-store"},
         )
 
-    @app.post("/v1/images/edits")
-    async def edits(request: Request):
+    @app.delete("/v1/videos/{job_id}")
+    @app.post("/v1/videos/{job_id}/cancel")
+    async def video_cancel(job_id: str, request: Request):
+        authed(request)
+        result = await video_svc.cancel(job_id, owner=principal(request.headers.get("x-bridge-owner")))
+        if result is None:
+            raise BridgeError(404, "video_job_not_found", "ไม่พบงานวิดีโอนี้หรือหมดอายุแล้ว")
+        return JSONResponse(result, status_code=202 if result["status"] not in {"cancelled", "completed", "failed"} else 200,
+                            headers={"Cache-Control": "no-store"})
+
+    async def parse_edit(request: Request):
         authed(request)
         ctype = request.headers.get("content-type", "")
         if not ctype.lower().startswith("multipart/form-data"):
@@ -361,6 +463,11 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                 req.mask = await read_file(m, "mask")
         finally:
             await form.close()
+        return req
+
+    @app.post("/v1/images/edits")
+    async def edits(request: Request):
+        req = await parse_edit(request)
         return respond(await svc.generate(req))
 
     return app

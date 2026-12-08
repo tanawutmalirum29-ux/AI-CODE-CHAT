@@ -1,0 +1,89 @@
+# Adaptive GPU และ Low VRAM
+
+## นโยบายคุณภาพ
+
+โมเดลหลักยังเป็น `qwen-rapid-aio-nsfw-v23`: **4 steps, CFG 1.0, euler_ancestral, beta, batch 1** การเลือก memory profile ไม่มีการเปลี่ยน checkpoint, resolution, sampler, scheduler, steps หรือ dtype ของ weights ระบบยอมใช้ offload และรอนานขึ้นก่อนพิจารณาตัวเลือกที่อาจเปลี่ยนภาพ
+
+VAE tiled encode/decode ต้องเปิดเป็นตัวเลือกอย่างชัดเจนและ installed ComfyUI ต้องรายงาน node/input schema ที่รองรับ Tiling อาจทำให้ pixels/seams ต่างเล็กน้อย จึงปิดเป็นค่าเริ่มต้น Qwen reference encoder มี VAE operation ภายใน node ของมันเองซึ่ง Bridge ไม่ดัดแปลงโดยเดาพารามิเตอร์
+
+## Auto ดูทรัพยากรจริง
+
+อ่าน GPU รุ่น/compute capability/driver/VRAM total-used-free/utilization/temperature จาก NVIDIA; อ่าน RAM total/available/swap และ cgroup limit สำหรับ RunPod/container; อ่าน CPU cores/affinity, พื้นที่ filesystem ที่เหลือ และ bytes/dtype metadata จาก safetensors header โดยไม่โหลด weights ใน Bridge
+
+ComfyUI interpreter เป็นผู้ตรวจ torch version, CUDA runtime, compiled architectures, BF16 API และ SDPA พร้อมทดลอง CUDA allocation/operation ขนาดเล็กแล้ว synchronize ใน process ชั่วคราวก่อนเริ่ม worker เพื่อจับ kernel/architecture ที่รันไม่ได้จริง โดยไม่ตัดสินจากรายชื่อ compiled architecture เพียงอย่างเดียวเพราะ PTX fallback อาจใช้ได้ ข้อมูลบันทึกลง runtime profile Bridge แยก venv จึงไม่ import torch หรือโหลด CUDA stack ของตัวเอง สิ่งที่ probe ไม่ได้รายงานเป็น `null`/unknown รวมถึงชนิด SSD ซึ่งไม่อนุมานจาก path
+
+| VRAM พร้อมใช้งานโดยประมาณ | Profile |
+|---|---|
+| ต่ำกว่า 6 GB | Experimental |
+| 6–8 GB | Ultra Low Memory |
+| 12 GB | Low Memory |
+| 16 GB | Balanced Low Memory |
+| 24 GB | Balanced |
+| 32–48 GB และช่วงกลางก่อน 96 GB | Performance |
+| ประมาณ 96 GB ขึ้นไป | High Performance |
+
+เกณฑ์คำนึงถึงหน่วยความจำที่โปรแกรมอื่นใช้ด้วย และมี margin เล็กน้อยสำหรับ driver/desktop แผนดูขนาดโมเดลร่วมกับ RAM/VRAM ที่เหลือ แต่ bytes บน disk เป็นเพียงสัญญาณประมาณ working set จึงไม่อ้างว่าสามารถพิสูจน์ว่า Qwen AIO รันได้จากขนาดไฟล์เพียงอย่างเดียว หาก RAM available ต่ำกว่า headroom (2–8 GiB ตาม RAM) หรือ disk free ต่ำกว่า 1 GiB ระบบป้องกันการเริ่มงานที่เสี่ยงทำให้เครื่องเต็ม
+
+**RTX 2000 Ada 16 GB + RAM 31 GB:** เป็นเป้าหมายหลักของ Balanced Low Memory การอ่าน RAM ต้องใช้ cgroup limit ของ Pod ไม่ใช้ RAM ทั้ง host ถ้า driver/กระบวนการอื่นใช้ VRAM มากจะลด tier ตามทรัพยากรที่เหลือจริง และจะเตือนเมื่อ model file อาจใหญ่กว่าหน่วยความจำรวมที่ใช้ได้ ยังไม่มีผล inference จริงบนชุดฮาร์ดแวร์นี้จากรอบพัฒนาปัจจุบัน
+
+## CLI ใช้เฉพาะสิ่งที่ installed ComfyUI รองรับ
+
+`resource_manager.py` เรียก `main.py --help` จาก ComfyUI ที่จะใช้งานจริงก่อนประกอบ argv แยกตัวเลือกกลุ่ม VRAM ที่ขัดกัน ไม่ส่งชื่อ option ที่ไม่มี และไม่เดาว่ารองรับจากเลขเวอร์ชันอย่างเดียว
+
+- ComfyUI รุ่นใหม่ที่มี DynamicVRAM: Auto คง native dynamic/partial model loading และส่ง `--lowvram` เป็น fallback เฉพาะ tier ต่ำเมื่อ installed CLI รองรับ ตัวเลือกนี้ไม่มีผลเมื่อ dynamic mode ทำงาน แต่ช่วยเมื่อ dynamic ใช้ไม่ได้บน GPU/torch นั้น จึงไม่อ้างว่าพบ flag แล้ว dynamic ต้องทำงานเสมอ
+- รุ่นเก่าที่ไม่มี dynamic mode: ใช้ `--lowvram` หรือ `--novram` ตาม profile เมื่อ `--help` ประกาศรองรับ
+- Maximum Compatibility: เลือก legacy offloader (`--disable-dynamic-vram` + `--novram` เมื่อรองรับ) เพื่อใช้ RAM/transfer มากขึ้น แนะนำ benchmark เทียบ Auto เพราะไม่เร็วกว่าเสมอ
+- Balanced / Maximum Performance บนการ์ดใหญ่ไม่บังคับ lowvram, novram หรือ cache-none และไม่บังคับทุก tensor เข้า GPU จนสูญเสีย smart memory ของ ComfyUI
+- สำรอง VRAM ผ่าน `--reserve-vram` เมื่อมี option; รุ่นที่มี `--cache-ram` ใช้ RAM headroom กับ profile ต่ำ โดยไม่ unload/reload ทุกภาพ
+- คง pinned/async offload และ memory-efficient attention ที่ ComfyUI เลือกได้เอง ไม่บังคับ experimental kernels, Sage Attention หรือ FP8 compute
+- Safetensors memory mapping ใช้ตาม native loader; ไม่เปิด `--mmap-torch-files` แบบครอบจักรวาลเพราะ checkpoint format/torch รุ่นเก่าอาจไม่รองรับ
+- ไม่ส่ง `--fast`, dtype downcast flags, `--disable-smart-memory`, `--high-ram` หรือ `--fast-disk` ระบบใช้ `--disable-fast-disk` หาก installed revision มีตัวเลือก เพื่อไม่บังคับ disk-backed offload แทน RAM
+- CPU VAE เปิดได้ด้วย `IMAGE_CPU_VAE=1` บน RunPod หรือ `cpu_vae` ใน Local Worker หลังตรวจ actual CLI support
+
+`BRIDGE_MEMORY_MODE=auto` เป็นค่าเริ่มต้นของ deployment ตัวเลือกต่อ job `memory_mode=auto` รับ policy deployment ส่วนค่าที่เลือกต่างจาก process ปัจจุบันแสดง `restart_required` โปรแกรมไม่ restart ComfyUI ระหว่างมีงานเพื่อแกล้งให้ profile ใหม่มีผล การเปลี่ยน launch policy จริงต้องหยุด/เริ่ม worker ขณะที่คิวว่าง
+
+แหล่งข้อมูล upstream ที่ใช้ออกแบบ (ตรวจประกอบกับ `--help` ของเครื่องเสมอ): [ComfyUI CLI](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/cli_args.py), [ComfyUI memory manager](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/model_management.py), [ComfyUI VAE nodes](https://github.com/Comfy-Org/ComfyUI/blob/master/nodes.py), [PyTorch torch.load mmap](https://docs.pytorch.org/docs/stable/generated/torch.load.html)
+
+## เวลาของงานไม่เท่ากับเวลาของ HTTP
+
+Studio ใช้ Async Image Jobs เมื่อ endpoint ประกาศ protocol ที่รู้จัก: submit รับ ID → queue → model load → encoding → sampling → decode → save → poll/download ผล การตัดการเชื่อมต่อหรือปิดหน้าเว็บไม่สั่งยกเลิก GPU job
+
+OpenAI-compatible `/v1/images/generations` และ `/v1/images/edits` แบบ synchronous ยังคงอยู่สำหรับ client/provider เดิมและใช้ timeout เดิม (280/240 วินาทีตามค่าเริ่มต้น) ห้ามนำข้อจำกัดของ synchronous มาตัดอายุ async job
+
+| ตัวแปร | ค่าเริ่มต้น (วินาที) | ขอบเขต |
+|---|---:|---|
+| `IMAGE_JOB_QUEUE_TIMEOUT` | 86400 | เวลารอคิว |
+| `IMAGE_NETWORK_TIMEOUT` | 30 | timeout ต่อ HTTP call ไปยัง ComfyUI; ไม่ใช่อายุงาน GPU |
+| `IMAGE_JOB_MAX_SECONDS` | 14400 | อายุ processing สูงสุดตามนโยบาย |
+| `IMAGE_JOB_LOAD_TIMEOUT` | 3600 | การโหลดโมเดล |
+| `IMAGE_JOB_PROCESSING_TIMEOUT` | 10800 | การประมวลผล |
+| `IMAGE_JOB_NO_PROGRESS_TIMEOUT` | 1800 | ไม่มีหลักฐาน progress ภายในช่วงกำหนด |
+| `IMAGE_JOB_NETWORK_GRACE` | 180 | รอให้การเชื่อม executor กลับมาก่อนสรุปปัญหา |
+| `IMAGE_JOB_DOWNLOAD_TIMEOUT` | 180 | ดึงผลลัพธ์ |
+| `IMAGE_JOB_CANCEL_TIMEOUT` | 15 | รอยืนยันการยกเลิก/คืน slot |
+
+กำหนดนโยบาย 5/15/30/60 นาทีหรือหลายชั่วโมงได้ตามงาน เปอร์เซ็นต์มาจาก Comfy events ที่รู้จริงเท่านั้น ถ้าไม่มีข้อมูลให้ดู stage/elapsed time ไม่สร้างเปอร์เซ็นต์จากเวลาเฉลี่ย หลักฐาน GPU utilization เป็นสัญญาณที่ใช้ร่วมกับเวลาสูงสุด ไม่ได้พิสูจน์ว่า sampling ก้าวหน้าเสมอ
+
+## OOM, คิว และ restart
+
+GPU เดียวมี execution slot เดียวแชร์ภาพและวิดีโอ งานในคิวเก็บ input บน disk ไม่เก็บชุดภาพ decoded ไว้ใน RAM จำนวน request และพื้นที่จัดเก็บมีเพดาน โมเดลเดิมใช้ต่อได้; เปลี่ยน model จึงคืน cache อย่างมีขอบเขต
+
+CUDA OOM ต่างจาก system RAM OOM, missing model/node, unsupported dtype/architecture, disk full และ network failure retry CUDA OOM มีเพดาน (`IMAGE_JOB_OOM_RETRIES=1`, สูงสุด 2) หลังคืน prompt อย่างปลอดภัย คง seed/โมเดล/ขนาด/คุณภาพ ถ้า operator อนุญาต tiling จึงใช้ tiled workflow ที่ผ่าน schema checks หากต้องเปลี่ยน CLI offload policy จะรายงานให้ restart ในช่วง idle และไม่อ้างว่าแก้ process policy ขณะรันแล้ว
+
+การยกเลิกตาม prompt ใช้ atomic Comfy job-cancel endpoint เพื่อไม่ให้ interrupt กระทบผู้ใช้อื่น หากรุ่นที่ติดตั้งยังไม่มี endpoint นี้และ prompt กำลังรัน จะกัน slot/quarantine จนยืนยันว่า executor จบหรือไม่มีงานนั้นแล้ว ไม่ปล่อยงานใหม่ไปชน GPU ที่ยังทำงานค้าง
+
+`IMAGE_JOB_DIR` อยู่บน Network Volume `/workspace/runpod/jobs/images` หรือ Local data directory ทั้ง metadata, idempotency และผลภาพเขียนถาวร หลัง Bridge restart จะ reconcile งานกับ Comfy queue/history ที่ยังอยู่ หลัง executor/Pod restart ไม่สามารถต่อ sampling step เดิมได้ หากไม่มีผลที่บันทึกไว้ต้องแจ้งงานล้มเหลวอย่างชัดเจน ไม่สุ่มเริ่มงานใหม่เอง
+
+ผลภาพเก็บเริ่มต้น 7 วัน, idempotency tombstone 30 วัน, สูงสุด 1000 records และ 10 GiB ค่าจริงปรับได้ใน `.env.example` ผลที่หมดอายุถูกลบตามนโยบาย การ retention ไม่ใช่ backup ของผู้ใช้ ควรดาวน์โหลดภาพที่ต้องการเก็บระยะยาว
+
+งานวิดีโอใช้ GPU slot เดียวกันและเพิ่ม ownership/cancel รวมทั้ง metadata/ผลวิดีโอถาวรใน `VIDEO_JOB_DIR` ความคืบหน้าวิดีโอเดิมที่คำนวณจากเวลาโดยประมาณถูกถอดออก ใช้ Comfy events จริงหรือ stage/elapsed เช่นเดียวกับภาพ หลัง Bridge restart ผลที่บันทึกไว้ยังอ่านได้ งานที่ยังไม่ได้ส่งหรือไม่พบผลจะล้มเหลวอย่างตรงไปตรงมาและไม่มีการ sampling ใหม่อัตโนมัติ
+
+## Diagnostics และต้นทุน
+
+Admin diagnostics แสดง hardware/resources, runtime profile ที่ใช้จริง, profile ที่แนะนำ, loaded model, queue/quarantine, job stage, elapsed และล่าสุดที่ผิดพลาด พร้อมเวลาของ job ที่บันทึกไว้ ข้อมูลที่ไม่มี probe เป็น unknown
+
+Peak VRAM/RAM เป็น **sampled whole-device/system usage** รวมโปรแกรมอื่น ไม่ใช่ allocator peak แบบแยกเฉพาะโมเดล จำนวน offload เป็น unknown หาก ComfyUI ไม่ได้ส่ง counter จริง ไม่มีการปลอมเลขจาก model switch หรือเวลาที่ผ่านไป
+
+ตั้ง `GPU_HOURLY_RATE` เป็นราคาที่คุณจ่ายจริง; ค่า 0 หมายถึงยังไม่กำหนดราคา ใช้ benchmark ที่แยก cold/warm และ success/failure ประกอบการประเมิน ค่าเช่าขณะ idle, เวลาดาวน์โหลดโมเดล, storage/network และ retry อาจเพิ่มต้นทุนจริงนอกเหนือเวลาสร้างภาพ ไม่มีการเช่า Pod หรือใช้บริการมีค่าใช้จ่ายเพิ่มโดยสคริปต์นี้
+
+การทดสอบ inference บน 8/12/16/24/32/48 GB ยังต้องทำบน hardware จริง ใช้ [benchmark runner](benchmark/benchmark.py) และ [Local Worker](../local-worker/README_TH.md) ไม่ถือ automated fixture/synthetic hardware profiles ว่าเป็นผล GPU benchmark

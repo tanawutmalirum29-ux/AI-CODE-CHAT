@@ -1310,6 +1310,8 @@ app.put('/api/settings', async (req, res) => {
         const mx = Number(m.max_seconds); if (Number.isFinite(mx) && mx > 0) row.max_seconds = Math.min(mx, 600);
         return row;
       });
+      const studioMemoryMode = ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(p.studioMemoryMode ?? o?.studioMemoryMode) ? (p.studioMemoryMode ?? o.studioMemoryMode) : 'auto';
+      const studioAllowVaeTiling = (p.studioAllowVaeTiling ?? o?.studioAllowVaeTiling) === true;
       const studioTimeoutMs = Math.max(60000, Math.min(Number(p.studioTimeoutMs ?? o?.studioTimeoutMs) || 1200000, 7200000));
       const studioMaxPixels = Math.max(262144, Math.min(Number(p.studioMaxPixels ?? o?.studioMaxPixels) || 16777216, 67108864));
       const studioStepsMax = Math.max(1, Math.min(Number(p.studioStepsMax ?? o?.studioStepsMax) || 150, 1000));
@@ -1320,7 +1322,7 @@ app.put('/api/settings', async (req, res) => {
       const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? 65536);
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
-      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model || o?.model || '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt || o?.studioModelsFetchedAt) || 0 };
+      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model || o?.model || '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt || o?.studioModelsFetchedAt) || 0 };
     });
     const st = { providers, cur: Math.max(0, Math.min(Number(b.cur) | 0, providers.length - 1)), sys: String(b.sys ?? ''), amode: ['off', 'read', 'ask', 'auto', 'local'].includes(b.amode) ? b.amode : 'auto',
       ...(previousSettings.qwenChatRetired ? { qwenChatRetired: true } : {}) };
@@ -1713,8 +1715,8 @@ async function probeProviderForDiagnostics(saved, settings) {
 }
 async function runpodDiagnosticForProvider(saved, settings) {
   const endpoint = runpodEndpointInfo(saved.baseUrl || '');
-  if (!endpoint) return null;
-  const port = endpoint.port;
+  if (!endpoint && !(saved.type === 'openai' && saved.gpuEndpoint === true)) return null;
+  const port = endpoint?.port || Number(saved.gpuPort) || null;
   const role = 'bridge';
   const started = Date.now();
   try {
@@ -1730,6 +1732,21 @@ async function runpodDiagnosticForProvider(saved, settings) {
       errorCode: String(error?.cause?.code || error?.code || error?.name || 'DIAGNOSTICS_FAILED').slice(0, 80) };
   }
 }
+app.get('/api/studio/gpu/:providerId/diagnostics', async (req, res) => {
+  if (req.admin !== true) return res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้น' });
+  res.set('Cache-Control', 'no-store');
+  const wait = takeHeavySlot('gpu-diagnostics:' + req.login, 40, Date.now());
+  if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ตรวจสถานะถี่เกินไป กรุณารอสักครู่' });
+  try {
+    const settings = await loadSettings(req.login);
+    const saved = (settings.providers || []).find(provider => provider.id === req.params.providerId);
+    if (!saved || !(saved.gpuEndpoint === true || isRunPodBase(saved.baseUrl))) return res.status(404).json({ error: 'ไม่พบ GPU Endpoint นี้' });
+    const result = await runpodDiagnosticForProvider(saved, settings);
+    if (!result) return res.status(404).json({ error: 'Endpoint นี้ไม่รองรับ GPU Diagnostics' });
+    res.json(result);
+  } catch { res.status(503).json({ error: 'ยังอ่านสถานะ GPU ไม่ได้' }); }
+});
+
 function diagnosticFindings(payload) {
   const findings = [];
   for (const test of payload.providerTests || []) if (test.status === 'error') findings.push({ severity: 'warning', title: `Provider ${test.name} เชื่อมต่อไม่สำเร็จ`, detail: test.errorCode || 'ตรวจสอบสถานะเครือข่าย/คีย์' });
@@ -1883,6 +1900,9 @@ function resolveProvider(p = {}, saved = []) {
   if (key && !diagnosticSecretValues.includes(key)) diagnosticSecretValues.push(key);
   const savedRecord = p.id ? (saved || []).find(x => x.id === p.id && baseOf(x) === base) : null;
   return { type, base, key, model: (p.model || '').trim(), maxTokens: Number(p.maxTokens) || 65536,
+    gpuEndpoint: savedRecord?.gpuEndpoint === true || isRunPodBase(base),
+    memoryMode: ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(savedRecord?.studioMemoryMode) ? savedRecord.studioMemoryMode : 'auto',
+    allowVaeTiling: savedRecord?.studioAllowVaeTiling === true,
     timeoutMs: Math.max(60000, Math.min(Number(savedRecord?.studioTimeoutMs) || 1200000, 7200000)),
     maxPixels: Math.max(262144, Math.min(Number(savedRecord?.studioMaxPixels) || 16777216, 67108864)),
     stepsMax: Math.max(1, Math.min(Number(savedRecord?.studioStepsMax) || 150, 1000)), cfgMax: Math.max(0, Math.min(Number(savedRecord?.studioCfgMax) || 100, 1000)),
@@ -1964,7 +1984,7 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
 const studioDiagnostics = registerStudioRoutes(app, {
   dataDir: process.env.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
   allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,
-  moderatePublicOutput, imageVaultUrl: process.env.IMAGE_VAULT_URL, imageVaultToken: process.env.IMAGE_VAULT_TOKEN
+  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultUrl: process.env.IMAGE_VAULT_URL, imageVaultToken: process.env.IMAGE_VAULT_TOKEN
 });
 registerMangaRoutes(app, {
   dataDir: process.env.DATA_DIR || './data', studio: studioDiagnostics, loadSettings

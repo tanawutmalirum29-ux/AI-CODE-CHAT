@@ -36,4 +36,5 @@ STOPPED=1
 "$SCRIPT_DIR/start.sh" image
 STOPPED=0
 trap - ERR
-log "อัปเดต Bridge เสร็จ; ตรวจ GET /health และ POST /v1/moderation ก่อนเปิด Public Studio"
+log "อัปเดต Bridge เสร็จ; ตรวจ GET /health, GET /v1/capabilities (Bearer key) และ POST /v1/moderation ก่อนเปิด Public Studio"
+log "คง Async job records/results และโมเดลเดิมไว้; งาน sampling ที่ถูกตัดไม่สามารถ resume จาก step เดิม"
