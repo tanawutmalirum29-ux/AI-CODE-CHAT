@@ -1,0 +1,36 @@
+{
+  "name": "ai-code-chat",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "containers": [
+    {
+      "class_name": "AICodeChatContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./Dockerfile"
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "APP_CONTAINER",
+        "class_name": "AICodeChatContainer"
+      }
+    ]
+  },
+  "exports": {
+    "AICodeChatContainer": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+  "vars": {
+    "CONTAINER_INSTANCE": "standard-1"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

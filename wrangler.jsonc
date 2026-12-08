@@ -1,34 +1,16 @@
 {
   "name": "ai-code-chat",
-  "main": "cloudflare/worker.mjs",
+  "main": "cloudflare/free-worker.mjs",
   "compatibility_date": "2026-12-03",
-  "containers": [
-    {
-      "class_name": "AICodeChatContainer",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "base": {
-          "dockerfile": "./Dockerfile"
-        }
-      }
-    }
-  ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "APP_CONTAINER",
-        "class_name": "AICodeChatContainer"
-      }
-    ]
-  },
-  "exports": {
-    "AICodeChatContainer": {
-      "type": "durable-object",
-      "storage": "sqlite"
-    }
-  },
-  "vars": {
-    "CONTAINER_INSTANCE": "standard-1"
+  "assets": {
+    "directory": "./cloudflare/free-ui",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/admin",
+      "/admin/*"
+    ],
+    "not_found_handling": "single-page-application"
   },
   "observability": {
     "enabled": true
