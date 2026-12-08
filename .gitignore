@@ -25,3 +25,8 @@ runpod/bridge/config/models.json
 /local-worker/.venv/
 /local-worker/.env
 /local-worker/worker.json
+
+# Cloudflare local secrets and generated files
+.dev.vars
+.dev.vars.*
+.wrangler/

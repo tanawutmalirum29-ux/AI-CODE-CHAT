@@ -4,14 +4,13 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadSessionSecret } from './runtime-secrets.js';
 import { passwordMatches, SHARED_LOGIN } from './password-auth.js';
-import { decodeTotpSecret, matchTotpCounter, createTotpReplayGuard } from './admin-totp.mjs';
 import { workspace } from './local-workspace.js';
 import { isPrivateHost, assertPublic, prepHistory, compactAgentHistory, messageChars, shouldRetry, dropKey, dropAllKeys, dropProvider, normalizeProviderCreditSettings } from './guards.js';
 import { createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE } from './agent-runtime.js';
 import { createDataCrypto, redactSensitiveText } from './data-crypto.js';
 import { prepareExportedVersion } from './project-vault-utils.js';
 import { mergeAgentProgressMirror } from './project-memory-utils.js';
-import { isKobAIKey, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, shouldPingOnQuickKey, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from './provider-utils.js';
+import { NVIDIA_BASE, NVIDIA_DEFAULT_MAX_TOKENS, isNvidiaBase, isNvidiaKey, normalizeNvidiaKey, rankNvidiaModels, nvidiaMaxTokens, withNvidiaEnvironmentProvider, isKobAIKey, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, shouldPingOnQuickKey, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from './provider-utils.js';
 import { isRunpodQwenChatProvider, planRunpodQwenTurnPurge } from './history-purge.mjs';
 import { buildHistoryArchive } from './history-export.mjs';
 import { getAppVersionInfo } from './app-version.js';
@@ -44,6 +43,13 @@ const serverStartedAtMs = Date.now();
 process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
 
 const app = express();
+const cloudflareContainer = process.env.CLOUDFLARE_CONTAINER === '1';
+if (cloudflareContainer) {
+  if (!process.env.DATABASE_URL || process.env.STORAGE_DRIVER === 'file') throw new Error('Cloudflare requires DATABASE_URL for durable state');
+  if (String(process.env.SESSION_SECRET || '').length < 32) throw new Error('Cloudflare requires a stable SESSION_SECRET (32+ characters)');
+  if (!String(process.env.ADMIN_PASSWORD || '').trim() || process.env.ADMIN_PASSWORD.length > 256) throw new Error('Cloudflare requires ADMIN_PASSWORD (1–256 characters)');
+  if (process.env.LOCAL_RUN_ENABLED === '1') throw new Error('Local shell execution is disabled in Cloudflare deployment');
+}
 app.set('trust proxy', 1);
 // HTTP remains supported for existing deployments. Prefer HTTPS at a trusted
 // reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
@@ -56,7 +62,7 @@ app.use((req, res, next) => {
   if (privateApi) {
     const origin = req.get('origin');
     const site = req.get('sec-fetch-site');
-    if (site === 'cross-site' || (origin && origin !== `${req.protocol}://${req.get('host')}`)) return res.status(403).json({error:'ไม่อนุญาตคำขอจากเว็บไซต์อื่น'});
+    if (site === 'cross-site' || (origin && origin !== `${req.protocol}://${cloudflareContainer ? req.get('x-forwarded-host') : req.get('host')}`)) return res.status(403).json({error:'ไม่อนุญาตคำขอจากเว็บไซต์อื่น'});
   }
   next();
 });
@@ -584,10 +590,10 @@ function withRunpodEnvironmentProvider(settings = {}) {
   return { ...settings, providers };
 }
 const loadSettings = async login => {
-  const v = await store.getSettings(login); if (!v) return withRunpodEnvironmentProvider({});
-  try { return withRunpodEnvironmentProvider(JSON.parse(unseal(v))); }
+  const v = await store.getSettings(login); if (!v) return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider({}));
+  try { return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider(JSON.parse(unseal(v)))); }
   catch {
-    if (process.env.ALLOW_SETTINGS_RESET === '1') return withRunpodEnvironmentProvider({}); // ยอมทิ้งค่าเดิมเมื่อตั้งใจรีเซ็ตเท่านั้น
+    if (process.env.ALLOW_SETTINGS_RESET === '1') return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider({})); // ยอมทิ้งค่าเดิมเมื่อตั้งใจรีเซ็ตเท่านั้น
     throw new Error('ถอดรหัสการตั้งค่าที่บันทึกไว้ไม่ได้ — SESSION_SECRET/DATA_KEY บนเซิร์ฟเวอร์ถูกเปลี่ยนหรือไม่? ใส่ค่าเดิมกลับ หรือตั้ง env ALLOW_SETTINGS_RESET=1 เพื่อยอมล้างค่าเดิมแล้วตั้งใหม่');
   }
 };
@@ -600,24 +606,17 @@ const publicSettings = st => ({ ...st, providers: (st.providers || []).map(({ ap
 
 // รหัสผ่านเป็นค่าจาก environment เท่านั้น; ทุก session ใช้ข้อมูล namespace เดียวกัน
 const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || 'admin').trim().slice(0, 80);
-const ADMIN_USERNAME_CONFIGURED = !!String(process.env.ADMIN_USERNAME || '').trim();
-const LEGACY_PASSWORD_LOGIN = !process.env.ADMIN_PASSWORD && !!process.env.APP_PASSWORD && !ADMIN_USERNAME_CONFIGURED;
 // APP_PASSWORD remains a migration fallback so an existing admin can sign in and set the new variables.
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD || '');
 if (!ADMIN_PASSWORD) console.warn('⚠ ยังไม่ได้ตั้ง ADMIN_PASSWORD (หรือ APP_PASSWORD เดิม) — เฉพาะหน้าแอดมินจะเข้าไม่ได้');
-// Production fails closed until a dedicated authenticator key is configured.
-const ADMIN_TOTP_REQUIRED = process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_TOTP_SECRET);
-const ADMIN_TOTP_KEY = decodeTotpSecret(process.env.ADMIN_TOTP_SECRET);
-const adminConfigured = Boolean(ADMIN_PASSWORD && (!ADMIN_TOTP_REQUIRED || ADMIN_TOTP_KEY));
-if (ADMIN_TOTP_REQUIRED && !ADMIN_TOTP_KEY) console.warn('Admin login disabled: configure ADMIN_TOTP_SECRET');
+// Fail closed when the admin password is absent or unusable.
+const adminConfigured = Boolean(ADMIN_PASSWORD.trim() && ADMIN_PASSWORD.length <= 256);
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const cookieOf = (req, n) => { for (const c of (req.get('cookie') || '').split(/;\s*/)) { const i = c.indexOf('='); if (i > 0 && c.slice(0, i) === n) return c.slice(i + 1); } return ''; };
 const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
-const adminCredentialVersion = () => ADMIN_TOTP_REQUIRED
-  ? hmac(JSON.stringify(['admin-credentials-totp-v1', ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_TOTP_KEY?.toString('hex') || '']))
-  : hmac(`admin-credentials:${ADMIN_USERNAME}:${ADMIN_PASSWORD}`);
-const consumeTotp = createTotpReplayGuard(process.env.DATA_DIR || './data', hmac('admin-totp-replay:' + (ADMIN_TOTP_KEY?.toString('hex') || '')));
-const adminConfigurationError = () => !ADMIN_PASSWORD ? 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ใน environment ของเซิร์ฟเวอร์' : 'ยังไม่ได้ตั้ง ADMIN_TOTP_SECRET หรือคีย์ไม่ถูกต้อง กรุณาตั้งค่าบน AWS ก่อน';
+// New credential version invalidates older sessions after the login policy change.
+const adminCredentialVersion = () => hmac(JSON.stringify(['admin-password-v2', ADMIN_USERNAME, ADMIN_PASSWORD]));
+const adminConfigurationError = () => 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ที่ใช้งานได้ใน Hosting Secrets';
 const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
 const readSession = req => {
   if (!adminConfigured) return null;
@@ -627,7 +626,7 @@ const readSession = req => {
   if (!p || !sg || extra || !safeEq(sg, hmac(p))) return null;
   try {
     const o = JSON.parse(Buffer.from(p, 'base64url'));
-    const currentCredentials = o.a ? safeEq(o.a, adminCredentialVersion()) : !ADMIN_TOTP_REQUIRED && LEGACY_PASSWORD_LOGIN;
+    const currentCredentials = typeof o.a === 'string' && safeEq(o.a, adminCredentialVersion());
     return Number.isSafeInteger(o.i) && Number.isSafeInteger(o.e) && o.i <= Date.now() + 5000 && o.e - o.i === ADMIN_SESSION_MS && o.e > Date.now() && o.u === SHARED_LOGIN && o.r === 'admin' && currentCredentials
       ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin' } : null;
   } catch { return null; }
@@ -663,36 +662,27 @@ app.use('/api', (req, res, next) => {
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin' });
-  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: ADMIN_TOTP_REQUIRED, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
+  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
-  const wait = takeHeavySlot('auth:' + privacySafeIpKey(req), 10, Date.now());
+  const now = Date.now();
+  const wait = Math.max(takeHeavySlot('auth:' + privacySafeIpKey(req), 10, now), takeHeavySlot('auth:admin-global', 40, now));
   if (wait) { res.set('Retry-After', String(wait)); res.status(429).json({ error: `ลองใส่รหัสถี่เกินไป — รอ ${wait} วินาที` }); return true; }
   return false;
 };
-const adminLogin = (req, res, { legacy = false } = {}) => {
+const adminLogin = (req, res) => {
   if (authThrottle(req, res)) return;
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
-  const usernameOmitted = req.body?.username === undefined || req.body?.username === '';
-  const usernameOptional = (ADMIN_TOTP_REQUIRED || (legacy && LEGACY_PASSWORD_LOGIN)) && usernameOmitted;
-  if ((!usernameOptional && !passwordMatches(req.body?.username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
-    return res.set('Cache-Control', 'no-store').status(401).json({ error: ADMIN_TOTP_REQUIRED ? 'รหัสผ่านหรือรหัสยืนยันไม่ถูกต้อง' : 'ชื่อแอดมินหรือรหัสผ่านไม่ถูกต้อง' });
-  }
-  if (ADMIN_TOTP_REQUIRED) {
-    const wait = takeHeavySlot('auth:admin-totp', 10, Date.now());
-    if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ลองรหัสยืนยันถี่เกินไป กรุณารอสักครู่' });
-    const counter = matchTotpCounter(ADMIN_TOTP_KEY, req.body?.otp);
-    try {
-      if (counter === null || !consumeTotp(counter)) return res.status(401).json({ error: 'รหัสยืนยันไม่ถูกต้อง หมดอายุ หรือถูกใช้แล้ว กรุณารอรหัสใหม่' });
-    } catch {
-      return res.status(503).json({ error: 'ไม่สามารถบันทึกสถานะการยืนยันได้ กรุณาตรวจสอบที่เก็บข้อมูลบนเซิร์ฟเวอร์' });
-    }
+  // A username is optional for older clients, but an explicitly wrong one is rejected.
+  const username = req.body?.username;
+  if ((username !== undefined && username !== '' && !passwordMatches(username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
+    return res.set('Cache-Control', 'no-store').status(401).json({ error: 'รหัสผ่านแอดมินไม่ถูกต้อง' });
   }
   setCookie(req, res, 'sid', mkSession(SHARED_LOGIN, ADMIN_USERNAME), ADMIN_SESSION_MS / 1000);
   res.set('Cache-Control', 'no-store').json({ ok: true, login: ADMIN_USERNAME, role: 'admin' });
 };
 app.post('/api/auth/admin/login', adminLogin);
-app.post('/api/auth/password', (req, res) => adminLogin(req, res, { legacy: true }));
+app.post('/api/auth/password', adminLogin);
 app.post('/api/auth/logout', (req, res) => { setCookie(req, res, 'sid', '', 0); res.json({ ok: true }); });
 
 // ---------- Rate limit ของงานหนัก (นำเข้า/ส่งออก/Snapshot/Restore/สร้างโปรเจกต์) ----------
@@ -1319,7 +1309,7 @@ app.put('/api/settings', async (req, res) => {
       const studioSecondsMax = Math.max(1, Math.min(Number(p.studioSecondsMax ?? o?.studioSecondsMax) || 180, 600));
       // เก็บอัตรา/งบสำหรับ Provider ใหม่หรือ endpoint เดิมเท่านั้น ไม่ย้ายข้ามโฮสต์
       const { modelRates } = normalizeProviderCreditSettings({ isNew: !o, sameEndpoint: !!same, modelRates: p.modelRates, creditBudget: 0 });
-      const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? 65536);
+      const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? (isNvidiaBase(baseUrl) ? NVIDIA_DEFAULT_MAX_TOKENS : 65536));
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
       return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model || o?.model || '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt || o?.studioModelsFetchedAt) || 0 };
@@ -1611,13 +1601,14 @@ const CAND = [
   { name: 'OpenAI', type: 'openai', base: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', pref: [/^gpt-5(\.\d+)?$/, /^gpt-4\.1$/, /^gpt-4o$/] },
   { name: 'DeepSeek', type: 'openai', base: 'https://api.deepseek.com', env: 'DEEPSEEK_API_KEY', pref: [/^deepseek-chat$/] },
   { name: 'Mistral', type: 'openai', base: 'https://api.mistral.ai/v1', env: 'MISTRAL_API_KEY', pref: [/^mistral-large-latest$/, /large/] },
-  { name: 'NVIDIA NIM', type: 'openai', base: 'https://integrate.api.nvidia.com/v1', env: 'NVIDIA_API_KEY', re: /^nvapi-/, strong: 1, pref: [/llama-3\.3-70b/, /70b/] },
+  { name: 'NVIDIA NIM', type: 'openai', base: NVIDIA_BASE, env: 'NVIDIA_API_KEY', re: /^nvapi-/i, strong: 1, pref: [] },
   { name: 'Hugging Face', type: 'openai', base: 'https://router.huggingface.co/v1', env: 'HUGGINGFACE_API_KEY', re: /^hf_/, strong: 1, pref: [/Qwen.*Coder/i, /70B/i] },
   { name: 'Replicate', type: 'replicate', base: 'https://api.replicate.com/v1', env: 'REPLICATE_API_KEY', re: /^r8_/, strong: 1, swapOnly: 1, pref: [] }
 ];
 const NOCHAT = /embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard|search|exp\b|lite|robotics|live|veo|imagen|aqa|computer-use|learnlm|gemma/i;
 function rankModels(c, models) { // เรียงตามความเหมาะสมของผู้ให้บริการ
   if (c.name === 'Kob AI') return rankKobCodingModels(models);
+  if (c.name === 'NVIDIA NIM') return rankNvidiaModels(models);
   const chat = models.filter(m => !NOCHAT.test(m)), pool = chat.length ? chat : models, out = [];
   for (const rx of c.pref) for (const m of pool.filter(x => rx.test(x)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) if (!out.includes(m)) out.push(m);
   for (const m of pool) if (!out.includes(m)) out.push(m);
@@ -1632,12 +1623,12 @@ async function ping(p) {
 }
 const isDef = c => c.type !== 'openai' || c.name === 'OpenAI'; // เจ้าที่ใช้ Base URL เริ่มต้นได้
 async function quickKey(login, key) {
-  key = String(key || '').trim();
+  key = normalizeNvidiaKey(key);
   if (key.length < 8 || /\s/.test(key)) throw new Error('คีย์ไม่ถูกต้อง (ต้องไม่มีช่องว่าง)');
-  const strong = isKobAIKey(key) ? CAND.filter(c => c.name === 'Kob AI') : CAND.filter(c => c.strong && c.re.test(key));
+  const strong = isNvidiaKey(key) ? CAND.filter(c => c.name === 'NVIDIA NIM') : isKobAIKey(key) ? CAND.filter(c => c.name === 'Kob AI') : CAND.filter(c => c.strong && c.re.test(key));
   const list = strong.length ? strong : CAND.filter(c => !c.strong || c.also); // คีย์ที่ไม่มี prefix เฉพาะ → ลอง OpenAI/DeepSeek/Mistral และ Gemini (กัน Google เปลี่ยนรูปแบบคีย์อีก)
   const res = await Promise.allSettled(list.map(c => listModels({ type: c.type, base: c.base, key })));
-  const tried = list.map((c, i) => { const m = res[i].status === 'rejected' ? String(res[i].reason?.message || res[i].reason) : ''; return { name: c.name, ok: res[i].status === 'fulfilled', error: m.slice(0, 160) + (m && c.type === 'gemini' ? hintFor(m) : '') }; });
+  const tried = list.map((c, i) => { const m = res[i].status === 'rejected' ? redactDiagnosticText(String(res[i].reason?.message || res[i].reason), [...diagnosticSecretValues, key], {max: 160}) : ''; return { name: c.name, ok: res[i].status === 'fulfilled', error: m.slice(0, 160) + (m && c.type === 'gemini' ? hintFor(m) : '') }; });
   const hit = res.findIndex(r => r.status === 'fulfilled');
   if (hit < 0) throw new Error('คีย์นี้ใช้ไม่ได้กับเจ้าที่ลอง — ' + tried.map(t => `${t.name}: ${t.error}`).join(' | '));
   const c = list[hit], models = res[hit].value, ranked = rankModels(c, models), cands = ranked.slice(0, 5); // shortlist สำหรับตัวเลือกเริ่มต้น
@@ -1652,7 +1643,7 @@ async function quickKey(login, key) {
   const base = baseOf({ type: c.type, baseUrl: isDef(c) ? '' : c.base });
   let i = providers.findIndex(p => kindOf(p) === c.type && baseOf(p) === base && p.apiKey === key); // คีย์เดิม → อัปเดต, คีย์ใหม่ → เพิ่มเป็นอีกรายการ
   const dup = providers.some((p, j) => j !== i && kindOf(p) === c.type && baseOf(p) === base);
-  const rec = { id: providers[i]?.id || crypto.randomUUID(), name: providers[i]?.name || (dup ? `${c.name} …${key.slice(-4)}` : c.name), type: c.type, baseUrl: isDef(c) ? '' : c.base, model, envKey: c.env, apiKey: key, models, recommendedModels: c.name === 'Kob AI' ? ranked.slice(0, 10) : [] };
+  const rec = { id: providers[i]?.id || crypto.randomUUID(), name: providers[i]?.name || (dup ? `${c.name} …${key.slice(-4)}` : c.name), type: c.type, baseUrl: isDef(c) ? '' : c.base, model, ...(c.name === 'NVIDIA NIM' ? { maxTokens: NVIDIA_DEFAULT_MAX_TOKENS } : {}), envKey: c.env, apiKey: key, models, recommendedModels: ['Kob AI', 'NVIDIA NIM'].includes(c.name) ? ranked.slice(0, 10) : [] };
   if (i < 0) { providers.push(rec); i = providers.length - 1; } else providers[i] = rec;
   const out = { ...st, providers, cur: i, sys: st.sys ?? '', amode: st.amode || 'local' };
   await store.putSettings(login, seal(JSON.stringify(out)));
@@ -1884,10 +1875,11 @@ function resolveProvider(p = {}, saved = []) {
     if (u.protocol !== 'https:') throw new Error('Base URL ต้องเป็น https://');
     if (isPrivateHost(u.hostname)) throw new Error('ไม่อนุญาต Base URL ที่เป็น localhost/เครือข่ายภายใน (ตั้ง env ALLOW_PRIVATE_URLS=1 ถ้าต้องการ)');
   }
-  let key = (p.apiKey || '').trim();
+  let key = normalizeNvidiaKey(p.apiKey);
   if (!key && p.id) { const sv = saved.find(x => x.id === p.id); if (sv?.apiKey && kindOf(sv) === type && baseOf(sv) === base) key = sv.apiKey; } // key ที่บันทึกบนเซิร์ฟเวอร์ (ใช้ได้เฉพาะโฮสต์เดิม)
   if (!key) {
     const name = (p.envKey || '').trim();
+    if (name === 'NVIDIA_API_KEY' && !isNvidiaBase(base)) throw new Error('NVIDIA_API_KEY can only be used with https://integrate.api.nvidia.com/v1');
     if (name) {
       if (!/^[A-Z][A-Z0-9_]*_API_KEY$/.test(name)) throw new Error('ชื่อ env ต้องลงท้ายด้วย _API_KEY เช่น ANTHROPIC_API_KEY');
       if (!ENV_OK.has(name)) throw new Error(`ไม่อนุญาตชื่อ env ${name} — ใช้ได้เฉพาะ ${[...ENV_OK].join(', ')} (เพิ่มด้วย env EXTRA_ENV_KEYS)`);
@@ -1897,9 +1889,11 @@ function resolveProvider(p = {}, saved = []) {
       if (!key) throw new Error(`บนเซิร์ฟเวอร์ยังไม่ได้ตั้ง env ${name}`);
     }
   }
+  if (isNvidiaKey(key) && !isNvidiaBase(base)) throw new Error('NVIDIA key requires its official HTTPS API endpoint');
+  if (isNvidiaBase(base)) key = normalizeNvidiaKey(key);
   if (key && !diagnosticSecretValues.includes(key)) diagnosticSecretValues.push(key);
   const savedRecord = p.id ? (saved || []).find(x => x.id === p.id && baseOf(x) === base) : null;
-  return { type, base, key, model: (p.model || '').trim(), maxTokens: Number(p.maxTokens) || 65536,
+  return { type, base, key, model: (p.model || '').trim(), maxTokens: isNvidiaBase(base) ? nvidiaMaxTokens(p.maxTokens) : (Number(p.maxTokens) || 65536),
     gpuEndpoint: savedRecord?.gpuEndpoint === true || isRunPodBase(base),
     memoryMode: ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(savedRecord?.studioMemoryMode) ? savedRecord.studioMemoryMode : 'auto',
     allowVaeTiling: savedRecord?.studioAllowVaeTiling === true,
@@ -2273,7 +2267,7 @@ app.post('/api/models', async (req, res) => {
       out.classification = classifyMediaModel(m, saved?.studioModelKinds || {});
       return out;
     });
-    const recommendedModels = isKobAIBase(rp.base) ? rankKobCodingModels(models).slice(0, 10) : [];
+    const recommendedModels = isKobAIBase(rp.base) ? rankKobCodingModels(models).slice(0, 10) : isNvidiaBase(rp.base) ? rankNvidiaModels(models).slice(0, 10) : [];
     res.json({ models, modelDetails: details, recommendedModels, fetchedAt: Date.now() });
   } catch (e) {
     const status = Number(e?.status) || 502;

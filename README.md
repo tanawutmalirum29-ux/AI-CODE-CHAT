@@ -1,5 +1,9 @@
 # AI Code Chat
 
+## Cloudflare deployment + NVIDIA NIM
+
+ดู [คู่มือตั้งค่า Cloudflare และ NVIDIA](CLOUDFLARE_DEPLOY_TH.md) — ใช้ Workers + Containers (Workers Paid), PostgreSQL ถาวร และ Secrets; รองรับ AI Chat ผ่าน NVIDIA NIM โดยไม่ต้องมี GPU สำหรับแชท โปรเจกต์ Studio GPU ยังคงใช้ GPU Bridge แยกต่างหาก
+
 ## v1.56.0 — Async Image Jobs และ Adaptive GPU
 
 Studio ส่งงานภาพไปยัง GPU Bridge เป็นงานถาวรและรับ Job ID ทันที จึงไม่ผูกอายุการสร้างภาพไว้กับ HTTP connection งานที่ใช้เวลาหลายนาทียังติดตามต่อได้หลังเน็ตหลุด ปิดหน้าเว็บ หรือเริ่ม Bridge ใหม่ โดยใช้ Idempotency Key ป้องกันการส่งงานเดิมซ้ำ การกู้คืนตรวจผล/คิวของ ComfyUI ที่ยังอยู่; ไม่อ้างว่าสามารถต่อ sampling step หลัง ComfyUI หรือ Pod ดับ
@@ -9,15 +13,15 @@ Studio ส่งงานภาพไปยัง GPU Bridge เป็นงา�
 - ภาพและวิดีโอแชร์ GPU slot เดียว มี durable image queue, cancellation ที่ระบุ prompt, watchdog แยกช่วงเวลา, CUDA OOM retry แบบจำกัด และเพดานพื้นที่เก็บผลลัพธ์
 - Admin diagnostics แสดงทรัพยากร ขั้นตอน เวลาจริง และสถิติ ค่า progress/offload ที่วัดไม่ได้เป็น unknown; VAE tiling ต้องเลือกยอมรับเอง
 - Local GPU Worker แยกจาก RunPod ใช้โมเดลเดิมได้บน Linux/WSL2 และมี launcher สำหรับ Windows 11 เชื่อมจากมือถือ/iPad ผ่าน Authenticated Bridge และ HTTPS/private tunnel
-- คง OpenAI-compatible API แบบ synchronous และ Provider อื่น ระบบสิทธิ์ เครดิต การตรวจเนื้อหา และ admin TOTP เดิม
+- คง OpenAI-compatible API แบบ synchronous และ Provider อื่น ระบบสิทธิ์ เครดิต การตรวจเนื้อหา และระบบแอดมิน (อัปเดตเป็น password-only ในรุ่น Cloudflare)
 
 คู่มือภาษาไทย: [Async Jobs และการอัปเดต](runpod/ASYNC_IMAGE_JOBS_TH.md) · [Adaptive GPU/หน่วยความจำ](runpod/ADAPTIVE_GPU_TH.md) · [ติดตั้ง Local Worker](local-worker/README_TH.md) · [GPU Benchmark](runpod/benchmark/README_TH.md)
 
 **ข้อจำกัดการตรวจรับ:** Automated tests ใช้ fake ComfyUI ที่ระบุชัดเจน ไม่ใช่ผล inference หรือ benchmark GPU จริง รุ่นนี้ยังต้องทดสอบ Qwen checkpoint จริงบน RTX 2000 Ada 16 GB + RAM 31 GB และ GPU 8/12/24/32/48 GB ก่อนรับรองความเหมาะสมของฮาร์ดแวร์ ดู [รายงานการตรวจสอบ](runpod/VALIDATION_v1_56_0_TH.md)
 
-## v1.55.17 — ยืนยันตัวตนแอดมินสองขั้นตอน
+## การล็อกอินแอดมิน (อัปเดตสำหรับ Cloudflare)
 
-ตั้ง `ADMIN_TOTP_SECRET` บน AWS ก่อน Deploy รุ่นนี้ ใช้รหัสผ่านเดิมและรหัส Google Authenticator ของ AI-CODE-CHAT ไม่ต้องใช้ Google OAuth หรือชื่อผู้ใช้ใน Production ดู [ขั้นตอนตั้งค่า](ADMIN_TOTP_v1_55_17_TH.md)
+ใช้รหัสผ่าน `ADMIN_PASSWORD` อย่างเดียว ไม่ต้องกรอกชื่อผู้ใช้หรือรหัส Google Authenticator อีกต่อไป; Session เดิมจะถูกยกเลิกเมื่ออัปเดต. ตั้งรหัสผ่านที่ยาวและสุ่ม ใช้ HTTPS และแนะนำ Cloudflare Access เพิ่มสำหรับหน้าแอดมินที่เปิดอินเทอร์เน็ต.
 
 ## เว็บไซต์ที่ใช้งานจริง (AWS Elastic Beanstalk)
 
@@ -115,7 +119,7 @@ Studio ส่งงานภาพไปยัง GPU Bridge เป็นงา�
 
 - ผู้ใช้ทั่วไปแนบภาพอ้างอิงกับงานสร้างภาพและวิดีโอได้ โดยจำกัดครั้งละ 1 ภาพ; ระบบตรวจภาพก่อนบันทึกและลบไฟล์หลัง 15 นาที
 - ภาพแนบผูกกับอุปกรณ์เดิม ใช้ข้าม visitor ไม่ได้; ถ้าไม่ผ่านตัวตรวจจะไม่บันทึกและไม่คิดเครดิต
-- เข้าแอดมินที่ `/admin` ด้วย `ADMIN_USERNAME` และ `ADMIN_PASSWORD` ที่ตั้งใน AWS
+- เข้าแอดมินที่ `/admin` ด้วย `ADMIN_PASSWORD` ที่ตั้งใน AWS
 
 ## v1.52.0 — หน้า Studio สาธารณะสำหรับภาพ วิดีโอ และสลับหน้า
 
@@ -263,11 +267,11 @@ npm start
 ```
 
 เปิด `http://localhost:3000` แล้วตั้งค่า Provider/API Key จากหน้าเว็บ หรือกำหนดคีย์ผ่าน environment variable ของ Provider
-ก่อนเริ่มเซิร์ฟเวอร์ ให้ตั้ง `ADMIN_USERNAME` และ `ADMIN_PASSWORD` ใน environment ของระบบที่ใช้รันแอป (`APP_PASSWORD` รองรับเป็นค่าเก่าสำหรับย้ายระบบ)
+ก่อนเริ่มเซิร์ฟเวอร์ ให้ตั้ง `ADMIN_PASSWORD` ใน environment ของระบบที่ใช้รันแอป (`APP_PASSWORD` รองรับเป็นค่าเก่าสำหรับย้ายระบบ)
 
 ## Deploy บน AWS Elastic Beanstalk (ZIP)
 
-แพ็กเกจนี้เตรียมค่าเริ่มต้นสำหรับ Elastic Beanstalk ไว้แล้ว ไม่ต้องสร้าง PostgreSQL หรือกรอก `DATABASE_URL`, `SESSION_SECRET` หรือ `DATA_KEY` เอง แต่ต้องกำหนด `ADMIN_USERNAME` และ `ADMIN_PASSWORD` ใน Environment properties ก่อนเปิดเว็บ
+แพ็กเกจนี้เตรียมค่าเริ่มต้นสำหรับ Elastic Beanstalk ไว้แล้ว ไม่ต้องสร้าง PostgreSQL หรือกรอก `DATABASE_URL`, `SESSION_SECRET` หรือ `DATA_KEY` เอง แต่ต้องกำหนด `ADMIN_PASSWORD` ใน Environment properties ก่อนเปิดเว็บ
 
 1. สร้างหรือเลือก Environment แบบ **Node.js 22 หรือใหม่กว่า** บน Elastic Beanstalk
 2. แตก ZIP แล้วบีบอัดไฟล์ทั้งหมดจากภายในโฟลเดอร์โปรเจกต์ใหม่ โดยให้ `package.json`, `server.js`, `Procfile`, `.ebextensions/` และ `.platform/` อยู่ที่ระดับบนสุดของ ZIP
@@ -276,7 +280,7 @@ npm start
 
 ระบบจะสร้าง `SESSION_SECRET` ให้อัตโนมัติครั้งแรกและเก็บไว้ใน `DATA_DIR` พร้อมใช้ File Store แทน PostgreSQL โดยอัตโนมัติ ค่าเริ่มต้นของ EB อยู่ที่ `/var/app/support/ai-code-chat` และ Workspace อยู่ในโฟลเดอร์เดียวกัน ไม่ต้องกรอกรหัสฐานข้อมูลหรือค่าลับของเซิร์ฟเวอร์เอง
 
-`ADMIN_USERNAME` และ `ADMIN_PASSWORD` เป็นค่าที่ต้องกำหนดใน environment/secrets ของ hosting เอง; ห้ามใส่รหัสผ่านจริงลง ZIP หรือไฟล์โค้ด หากยังใช้ `APP_PASSWORD` เดิมอยู่ ระบบยังยอมรับได้เพื่อย้ายรุ่น แต่ควรกำหนดสองค่านี้ก่อนเปิดให้คนทั่วไปใช้
+`ADMIN_PASSWORD` เป็นค่าที่ต้องกำหนดใน environment/secrets ของ hosting เอง; ห้ามใส่รหัสผ่านจริงลง ZIP หรือไฟล์โค้ด หากยังใช้ `APP_PASSWORD` เดิมอยู่ ระบบยังยอมรับได้เพื่อย้ายรุ่น แต่ควรตั้งรหัสผ่านที่ยาวและสุ่มก่อนเปิดให้คนทั่วไปใช้
 
 ผู้ใช้ทั่วไปเริ่มที่ 0 เครดิตและไม่มีสิทธิ์โหมด; แอดมินต้องออก invite ที่ระบุสิทธิ์ภาพ/วิดีโอ/สลับหน้าและเครดิตก่อนใช้งาน สิทธิ์ NSFW เป็นตัวเลือกแยก และตัวตรวจ moderation ต้องพร้อมสำหรับผู้ใช้ที่ไม่มีสิทธิ์ NSFW
 

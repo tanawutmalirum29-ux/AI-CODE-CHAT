@@ -532,9 +532,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <h2 id="gateTitle">เข้าสู่ระบบแอดมิน</h2>
   <p>เปิดพื้นที่แชทและจัดการโปรเจกต์โค้ดของคุณ</p>
   <form id="passwordForm">
-    <label id="accessUsernameLabel" hidden>ชื่อแอดมิน<input id="accessUsername" autocomplete="username" maxlength="80" placeholder="ชื่อแอดมิน" aria-label="ชื่อแอดมิน" disabled></label>
     <label>รหัสผ่าน<input id="accessPassword" type="password" autocomplete="current-password" maxlength="256" placeholder="รหัสผ่านแอดมิน" aria-label="รหัสผ่านแอดมิน" required></label>
-    <label id="accessOtpLabel">รหัส Google Authenticator<input id="accessOtp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></label>
     <button id="passwordSubmit" type="submit">เข้าใช้งาน</button>
   </form>
   <div class="gate-err" id="gateErr" role="alert" aria-live="polite"></div>
@@ -859,28 +857,23 @@ let stArchiveAdmin = false;
     box.classList.add('on');
     $('#codingNav').inert = true;
     $('main').inert = true;
-    const username = $('#accessUsername'), input = $('#accessPassword'), otp = $('#accessOtp'), submit = $('#passwordSubmit');
-    const needsOtp = me.totpRequired !== false;
-    $('#accessUsernameLabel').hidden = needsOtp; $('#accessUsernameLabel').style.display = needsOtp ? 'none' : '';
-    username.disabled = needsOtp; username.required = !needsOtp;
-    $('#accessOtpLabel').hidden = !needsOtp; $('#accessOtpLabel').style.display = needsOtp ? '' : 'none';
-    otp.disabled = !needsOtp; otp.required = needsOtp;
+    const input = $('#accessPassword'), submit = $('#passwordSubmit');
     if (me.configured === false) {
       err.textContent = me.configurationError || 'ยังไม่ได้ตั้งค่ารหัสแอดมิน';
-      username.disabled = input.disabled = otp.disabled = submit.disabled = true;
-    } else (needsOtp ? input : username).focus();
+      input.disabled = submit.disabled = true;
+    } else input.focus();
     form.onsubmit = async event => {
       event.preventDefault();
       err.textContent = ''; submit.disabled = true;
       try {
-        const r = await fetch('/api/auth/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(!username.disabled ? { username: username.value } : {}), password: input.value, otp: otp.value }) });
+        const r = await fetch('/api/auth/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: input.value }) });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
-        input.value = ''; otp.value = '';
+        input.value = '';
         location.reload();
       } catch (e) {
         err.textContent = e.message;
-        otp.value = ''; (needsOtp ? otp : input).focus();
+        input.value = ''; input.focus();
       } finally { submit.disabled = false; }
     };
     await new Promise(() => {});
@@ -1333,7 +1326,7 @@ const PRESETS = [
   { label: 'Fireworks AI', name: 'Fireworks', type: 'openai', baseUrl: 'https://api.fireworks.ai/inference/v1', envKey: 'FIREWORKS_API_KEY' },
   { label: 'Cerebras (เร็วมาก มีโควตาฟรี)', name: 'Cerebras', type: 'openai', baseUrl: 'https://api.cerebras.ai/v1', envKey: 'CEREBRAS_API_KEY' },
   { label: 'SambaNova', name: 'SambaNova', type: 'openai', baseUrl: 'https://api.sambanova.ai/v1', envKey: 'SAMBANOVA_API_KEY' },
-  { label: 'NVIDIA NIM', name: 'NVIDIA NIM', type: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1', envKey: 'NVIDIA_API_KEY' },
+  { label: 'NVIDIA NIM (nvapi-…)', name: 'NVIDIA NIM', type: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1', envKey: 'NVIDIA_API_KEY', maxTokens: 4096, hint: 'วาง NVIDIA API key (nvapi-…) หรือใช้ NVIDIA_API_KEY จาก Hosting Secrets แล้วกดโหลดโมเดล' },
   { label: 'Hugging Face (Inference Providers)', name: 'Hugging Face', type: 'openai', baseUrl: 'https://router.huggingface.co/v1', envKey: 'HUGGINGFACE_API_KEY' },
   { label: 'SiliconFlow', name: 'SiliconFlow', type: 'openai', baseUrl: 'https://api.siliconflow.com/v1', envKey: 'SILICONFLOW_API_KEY' },
   { label: 'Moonshot (Kimi)', name: 'Kimi', type: 'openai', baseUrl: 'https://api.moonshot.ai/v1', envKey: 'MOONSHOT_API_KEY' },
@@ -1356,7 +1349,7 @@ $('#pPreset').onchange = e => {
   const x = PRESETS[+e.target.value]; if (!x.type) return;
   $('#pName').value = x.name; $('#pType').value = x.type; $('#pUrl').value = x.baseUrl;
   $('#pUrl').placeholder = x.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
-  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey; $('#pCreditRate').value = ''; $('#pMaxTokens').value = 65536;
+  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey; $('#pCreditRate').value = ''; $('#pMaxTokens').value = x.maxTokens || 65536;
   $('#mList').innerHTML = ''; $('#mStat').textContent = x.hint || 'ใส่ API Key (หรือใช้ env บนเซิร์ฟเวอร์) แล้วกด "โหลด" เพื่อดูรายการโมเดล';
   e.target.value = '0';
 };
@@ -2245,7 +2238,7 @@ async function quickKey() {
     providers = r.settings.providers; cur = r.settings.cur; drawProviders(); $('#mList').innerHTML = ''; $('#mStat').textContent = '';
     out.style.color = r.test.ok ? '#7ee2a0' : '#ffb86b';
     const testText = r.test.skipped
-      ? 'ตรวจ API key และรายการโมเดลผ่าน · ข้าม Chat Completion ping เพื่อประหยัดเครดิต'
+      ? 'โหลดรายการโมเดลสำเร็จ · ยังไม่ได้ทดสอบการตอบจริงของโมเดล'
       : (r.test.ok ? `ทดสอบเรียกจริงผ่าน (${(r.test.ms / 1000).toFixed(1)} วิ)` : 'ทดสอบเรียกจริงไม่ผ่าน — ' + r.test.error);
     out.textContent = `✓ ตรวจพบ: ${r.name} (${r.host})\n• โมเดลที่ใช้ได้ ${r.models} ตัว · เลือกให้: ${r.model}\n• ${testText}\n• บันทึกคีย์แบบเข้ารหัสบนเซิร์ฟเวอร์ ใช้ข้ามเครื่องได้ และตั้งเป็นตัวที่ใช้อยู่ตอนนี้แล้ว\n• วางคีย์เพิ่มได้อีกหลายตัว · เปลี่ยนโมเดลได้ที่เมนูมุมขวาบนของแชท (จำไว้ให้)`;
   } catch (e) { out.style.color = '#ff8a8a'; out.textContent = '✗ ' + e.message; }

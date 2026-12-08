@@ -231,9 +231,9 @@ async function reload() {
 $('loginForm').onsubmit = async event => {
   event.preventDefault(); $('loginSubmit').disabled = true; $('loginError').textContent = '';
   try {
-    await api('auth/admin/login', { method: 'POST', body: JSON.stringify({ ...(!$('username').disabled ? { username: $('username').value } : {}), password: $('password').value, otp: $('otp').value }) });
-    $('password').value = ''; $('otp').value = ''; await boot();
-  } catch (error) { $('loginError').textContent = error.message; $('otp').value = ''; if (!$('otp').disabled) $('otp').focus(); }
+    await api('auth/admin/login', { method: 'POST', body: JSON.stringify({ password: $('password').value }) });
+    $('password').value = ''; await boot();
+  } catch (error) { $('loginError').textContent = error.message; $('password').value = ''; $('password').focus(); }
   finally { $('loginSubmit').disabled = false; }
 };
 $('saveConfig').onclick = () => saveConfig();
@@ -289,11 +289,6 @@ async function boot() {
     const me = await api('me');
     if (!me.loggedIn) {
       $('loginScreen').hidden = false; $('dashboard').hidden = true;
-      const needsOtp = me.totpRequired !== false;
-      $('usernameLabel').hidden = needsOtp; $('usernameLabel').style.display = needsOtp ? 'none' : '';
-      $('username').disabled = needsOtp; $('username').required = !needsOtp;
-      $('otpLabel').hidden = $('otpHint').hidden = !needsOtp; $('otpLabel').style.display = needsOtp ? '' : 'none';
-      $('otp').required = needsOtp; $('otp').disabled = !needsOtp;
       $('loginSubmit').disabled = me.configured === false;
       if (me.configured === false) $('loginError').textContent = me.configurationError || 'เซิร์ฟเวอร์ยังไม่ได้ตั้งรหัสแอดมิน';
       return;

@@ -47,17 +47,15 @@ test('replay guard persists across process-style reinitialization and supports k
   assert.throws(() => restarted(102));
 });
 
-test('both UI login forms submit OTP and both API login paths use the same handler', () => {
+test('both admin forms require only password and use the same server handler', () => {
   const read = name => fs.readFileSync(new URL('../' + name, import.meta.url), 'utf8');
   const server = read('server.js');
-  assert.match(server, /NODE_ENV === 'production' \|\| Boolean\(process\.env\.ADMIN_TOTP_SECRET\)/);
   assert.match(server, /if \(!adminConfigured\) return null/);
-  assert.match(server, /matchTotpCounter\(ADMIN_TOTP_KEY, req\.body\?\.otp\)/);
+  assert.doesNotMatch(server, /ADMIN_TOTP_REQUIRED|matchTotpCounter|consumeTotp/);
   assert.match(server, /app\.post\('\/api\/auth\/admin\/login', adminLogin\)/);
-  assert.match(server, /app\.post\('\/api\/auth\/password', \(req, res\) => adminLogin/);
-  assert.match(server, /!ADMIN_TOTP_REQUIRED && LEGACY_PASSWORD_LOGIN/);
-  assert.match(read('public/admin.html'), /id="otp"[^>]*autocomplete="one-time-code"/);
-  assert.match(read('public/admin.js'), /otp: \$\('otp'\)\.value/);
-  assert.match(read('public/index.html'), /id="accessOtp"[^>]*autocomplete="one-time-code"/);
-  assert.match(read('public/index.html'), /otp: otp\.value/);
+  assert.match(server, /app\.post\('\/api\/auth\/password', adminLogin\)/);
+  assert.match(server, /admin-password-v2/);
+  assert.doesNotMatch(read('public/admin.html'), /autocomplete="one-time-code"|id="usernameLabel"/);
+  assert.doesNotMatch(read('public/admin.js'), /otp:|needsOtp/);
+  assert.doesNotMatch(read('public/index.html'), /autocomplete="one-time-code"|id="accessUsernameLabel"|otp: otp\.value/);
 });
