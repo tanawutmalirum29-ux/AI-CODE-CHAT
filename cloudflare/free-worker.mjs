@@ -47,14 +47,40 @@ export function pgOptions(value){
   let url;
   try{url=new URL(value);}catch{throw fail(503,'DATABASE_URL ไม่ใช่ PostgreSQL connection string');}
   if(!['postgres:','postgresql:'].includes(url.protocol)||!url.hostname||!url.username||!url.password||url.pathname.length<2)throw fail(503,'DATABASE_URL ไม่สมบูรณ์');
+  // Workers pg-cloudflare sockets do not implement getPeerCertificate(), which SCRAM-SHA-256-PLUS requires.
+  // Use ordinary SCRAM-SHA-256 over certificate-verified TLS; never disable TLS verification.
   // Do not let URL query parameters override certificate verification.
   url.search='';url.hash='';
-  return {connectionString:url.toString(),ssl:{rejectUnauthorized:true},enableChannelBinding:true,connectionTimeoutMillis:12000,query_timeout:15000};
+  return {connectionString:url.toString(),ssl:{rejectUnauthorized:true},enableChannelBinding:false,connectionTimeoutMillis:12000,query_timeout:15000};
+}
+export function classifyDatabaseError(error,stage='query'){
+  // Classify internally; never serialize raw messages, details, SQL or connection strings.
+  const code=String(error?.code||'').toUpperCase(), msg=String(error?.message||'');
+  if(code==='28P01'||code==='28000'||/password authentication failed|authentication failed|invalid password/i.test(msg))return {code:'DB_AUTH',message:'ฐานข้อมูลปฏิเสธชื่อผู้ใช้หรือรหัสผ่าน ตรวจ URL จากหน้า Connect ของฐานข้อมูล'};
+  if(code==='3D000')return {code:'DB_NAME',message:'ไม่พบชื่อฐานข้อมูลใน DATABASE_URL ตรวจชื่อ database ในหน้า Connect'};
+  if(code==='42501'||/permission denied|insufficient privilege/i.test(msg))return {code:'DB_PERMISSION',message:'บัญชีฐานข้อมูลไม่มีสิทธิ์สร้างหรืออ่านเขียนตาราง ใช้ connection string ของ role เจ้าของฐานข้อมูล'};
+  if(code==='42P01')return {code:'DB_SCHEMA',message:'ยังไม่พบตารางของระบบ กรุณาออกจากระบบและล็อกอินใหม่เพื่อสร้างตาราง'};
+  if(/channel binding|SCRAM-SHA-256-PLUS|getPeerCertificate|SASL.*certificate/i.test(msg))return {code:'DB_CHANNEL_BINDING',message:'ไดรเวอร์ฐานข้อมูลไม่รองรับ channel binding ตรวจ endpoint และใช้ PostgreSQL URL ที่รองรับ SCRAM-SHA-256 ผ่าน TLS'};
+  if(/CERT|TLS|SSL/.test(code)||/certificate|TLS handshake|SSL connection|startTls/i.test(msg))return {code:'DB_TLS',message:'ตรวจสอบ TLS certificate ของฐานข้อมูลไม่ผ่าน ใช้ URL สาธารณะที่มีใบรับรองถูกต้อง'};
+  if(['ENOTFOUND','EAI_AGAIN','EHOSTUNREACH','ENETUNREACH','ECONNREFUSED','ECONNRESET','EPIPE'].includes(code)||/socket|network|connection refused|connection terminated|cannot connect|DNS|address.*prohibited|TCP/i.test(msg))return {code:'DB_NETWORK',message:'Worker เชื่อมฐานข้อมูลไม่ได้ ตรวจ host, port, การอนุญาตการเชื่อมต่อภายนอก และสถานะฐานข้อมูล'};
+  if(['ETIMEDOUT','57014'].includes(code)||/timed? ?out|timeout/i.test(msg))return {code:'DB_TIMEOUT',message:'ฐานข้อมูลตอบช้าเกินกำหนด ตรวจว่า database เปิดใช้งานอยู่และลองอีกครั้ง'};
+  if(['53300','53400','57P03','53100','53200'].includes(code)||/quota|too many connections|compute.*suspend/i.test(msg))return {code:'DB_LIMIT',message:'ฐานข้อมูลยังไม่พร้อมหรือเกินโควตา ตรวจสถานะและการใช้งานในหน้าผู้ให้บริการ'};
+  return {code:stage==='connect'?'DB_CONNECT':'DB_QUERY',message:stage==='connect'?'เชื่อม PostgreSQL ไม่สำเร็จ ตรวจ DATABASE_URL และสถานะฐานข้อมูล':'ทำรายการในฐานข้อมูลไม่สำเร็จ ตรวจสิทธิ์และโควตาฐานข้อมูล'};
+}
+function databaseFailure(error,stage){
+  if(Number.isInteger(error?.status)&&error.status>=400&&error.status<=599)return error;
+  const detail=classifyDatabaseError(error,stage);
+  // Only allowlisted error labels and stage go into Cloudflare logs.
+  console.warn('PostgreSQL '+detail.code+' ('+stage+')');
+  return Object.assign(fail(503,detail.message),{publicCode:detail.code});
 }
 async function withPostgres(env,fn){
-  const db=new pg.Client(pgOptions(env.DATABASE_URL));
+  const options=pgOptions(env.DATABASE_URL);
+  let db,stage='connect';
   // Connections belong to this invocation only. No cross-request sockets or global pool.
-  try{await db.connect();return await fn(db);}finally{await db.end().catch(()=>{});}
+  try{db=new pg.Client(options);await db.connect();stage='query';return await fn(db);}
+  catch(error){throw databaseFailure(error,stage);}
+  finally{if(db)await db.end().catch(()=>{});}
 }
 async function initialize(db){
   await db.query('begin');
@@ -227,8 +253,10 @@ export function createFreeWorker({withDb=withPostgres,providerFetch=fetch}={}){
       return reply({error:'API นี้ยังไม่รองรับ Cloudflare Free'},501);
     }catch(error){
       // Never return raw database errors, connection strings, or provider response bodies.
-      if(Number.isInteger(error.status)&&error.status>=400&&error.status<=599)return reply({error:error.message},error.status);
-      return reply({error:'ระบบจัดเก็บข้อมูลไม่พร้อม ตรวจ DATABASE_URL, TLS, สิทธิ์สร้างตาราง และโควตาฐานข้อมูล'},503);
+      if(Number.isInteger(error?.status)&&error.status>=400&&error.status<=599)return reply({error:error.message,...(error.publicCode?{code:error.publicCode}:{})},error.status);
+      const detail=classifyDatabaseError(error);
+      console.warn('PostgreSQL '+detail.code+' (request)');
+      return reply({error:detail.message,code:detail.code},503);
     }
   }};
 }

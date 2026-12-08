@@ -4,7 +4,7 @@ let providers=[],chat=null,busy=false;
 async function api(path,method='GET',body){
   const response=await fetch('/api'+path,{method,headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
   const result=await response.json().catch(()=>({error:'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง'}));
-  if(!response.ok)throw Error(result.error||'HTTP '+response.status);
+  if(!response.ok)throw Error((result.error||'HTTP '+response.status)+(typeof result.code==='string'&&/^DB_[A-Z_]+$/.test(result.code)?' ('+result.code+')':''));
   return result;
 }
 function option(select,id,label){const o=document.createElement('option');o.value=id;o.textContent=label;select.append(o);}

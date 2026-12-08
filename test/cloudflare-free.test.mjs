@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
-import { createFreeWorker, pgOptions } from '../cloudflare/free-worker.mjs';
+import { createFreeWorker, pgOptions, classifyDatabaseError } from '../cloudflare/free-worker.mjs';
 
 const env={ADMIN_PASSWORD:'a-long-unique-test-password',SESSION_SECRET:'s'.repeat(48),DATABASE_URL:'postgresql://user:pass@public.example/db?sslmode=require'};
 const origin='https://app.example';
@@ -16,6 +16,8 @@ test('free deployment has assets and no container bindings; TLS cannot be disabl
  assert.equal(config.durable_objects,undefined);
  const options=pgOptions('postgresql://u:p@example.com/db?sslmode=disable&sslrootcert=evil');
  assert.equal(options.ssl.rejectUnauthorized,true);
+ assert.equal(options.enableChannelBinding,false);
+ assert.ok(config.compatibility_flags.includes('nodejs_compat'));
  assert.equal(new URL(options.connectionString).search,'');
  assert.throws(()=>pgOptions('https://example.com'));
 });
@@ -26,6 +28,19 @@ test('auth and config fail closed before accessing database',async()=>{
  assert.equal((await worker.fetch(request('/api/auth/admin/login','POST',{password:env.ADMIN_PASSWORD},'',{origin:'https://evil.example'}),env)).status,403);
  assert.equal((await worker.fetch(request('/api/settings','GET',undefined,'cf_free_sid=broken'),env)).status,401);
  assert.equal((await worker.fetch(request('/api/meta/version'),{})).status,200);
+});
+test('database diagnostic labels distinguish auth, TLS, socket, channel binding and permissions',()=>{
+ const cases=[
+  [{code:'28P01',message:'secret pg password'},'DB_AUTH'],
+  [{code:'42501'},'DB_PERMISSION'],
+  [{code:'3D000'},'DB_NAME'],
+  [{message:'SASL: Mechanism SCRAM-SHA-256-PLUS requires a certificate'},'DB_CHANNEL_BINDING'],
+  [{code:'ERR_TLS_CERT_ALTNAME_INVALID'},'DB_TLS'],
+  [{code:'ENOTFOUND'},'DB_NETWORK'],
+  [{code:'ETIMEDOUT'},'DB_TIMEOUT'],
+  [{code:'53300'},'DB_LIMIT']
+ ];
+ for(const [error,code] of cases){const result=classifyDatabaseError(error,'connect');assert.equal(result.code,code);assert.doesNotMatch(result.message,/secret pg password/);}
 });
 test('database failures do not expose credentials',async()=>{
  const worker=createFreeWorker({withDb:async()=>{throw Error(env.DATABASE_URL);}});

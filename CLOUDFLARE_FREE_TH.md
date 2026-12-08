@@ -21,3 +21,9 @@ Workers Free มี CPU time 10 ms ต่อ request, 128 MB memory; ไม่�
 ## รุ่นเต็ม
 
 AWS/Node ยังใช้ server.js เหมือนเดิม. Cloudflare Containers แบบเสียเงินใช้ npx wrangler deploy --config wrangler.containers.jsonc และคู่มือ CLOUDFLARE_DEPLOY_TH.md. ไม่ใช้ config นั้นกับ Free.
+
+## แก้ปัญหาเข้าเว็บไม่ได้
+- ใช้ URL จาก Connect ของผู้ให้บริการฐานข้อมูลโดยตรง ไม่ใส่ `psql`, quotes หรือขึ้นบรรทัดใหม่; หากเป็น Neon ให้เลือก direct connection (ปิด pooling) ก่อนลองใหม่.
+- รักษา SESSION_SECRET และ ADMIN_PASSWORD เดิม ไม่ต้องสร้างฐานข้อมูลใหม่. ระบบใช้ TLS ที่ตรวจสอบใบรับรองและ SCRAM-SHA-256 โดยไม่เปิด SCRAM channel binding เนื่องจาก pg-cloudflare ไม่รองรับการอ่าน peer certificate.
+- หน้าเว็บจะแสดงรหัส DB_AUTH, DB_NAME, DB_PERMISSION, DB_TLS, DB_CHANNEL_BINDING, DB_NETWORK, DB_TIMEOUT, DB_LIMIT, DB_CONNECT หรือ DB_QUERY; นำเฉพาะรหัสและข้อความที่แสดงมาวิเคราะห์ต่อ ห้ามเผย DATABASE_URL จริงหรือรหัสผ่าน. ดู Workers → Observability → Logs สำหรับรหัสเดียวกัน.
+- หากการเชื่อม TCP โดยตรงยังมีปัญหา Cloudflare Hyperdrive เป็นทางเลือกที่มีใน Workers Free แต่ต้องสร้าง configuration/binding เพิ่ม ไม่ได้เปิดใช้โดยอัตโนมัติ.
