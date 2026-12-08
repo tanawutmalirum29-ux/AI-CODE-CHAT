@@ -4,6 +4,8 @@
 
 **สถานะการทดสอบ:** มี automated tests สำหรับการเลือกโปรไฟล์ การตรวจทรัพยากร การรักษาไฟล์เดิม การตรวจตัวตน process และคิวภาพ แต่ยังไม่ได้รัน inference บน GPU จริงหรือทดสอบติดตั้งบน Windows 11 จริงในสภาพแวดล้อมพัฒนานี้ ความพร้อมจาก `doctor` เป็นการตรวจ CUDA/ไฟล์/CLI ไม่ใช่การรับประกันว่าโมเดลจะพอดีหน่วยความจำ
 
+CI `windows-latest` สำหรับ Python 3.11 ทดสอบ lifecycle lock, การเขียนไฟล์แบบ atomic, ตัวตน process และ parse PowerShell wrappers ตรวจผลของ commit ที่ใช้งานใน [GitHub Actions](https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT/actions/workflows/ci.yml); งานนี้ไม่ติดตั้ง ComfyUI/CUDA และไม่ใช่ผลทดสอบ GPU หรือการติดตั้งจริงบน Windows 11
+
 ## สิ่งที่ต้องมี
 
 - Python **3.11** และ Git สำหรับติดตั้ง Bridge/moderation dependencies ตามรุ่นที่โครงการใช้งาน

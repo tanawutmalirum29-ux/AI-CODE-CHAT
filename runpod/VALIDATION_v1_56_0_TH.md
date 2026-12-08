@@ -15,7 +15,7 @@
 | Baseline Node ก่อนแก้ | 414 ผ่าน, ข้าม 1, ล้มเหลว 0 |
 | Baseline Python ก่อนแก้ | 90 ผ่าน |
 | Node regression หลังแก้ | 433 ผ่าน, ข้าม 1, ล้มเหลว 0 (434 tests) |
-| Python Bridge + RunPod assets regression | 181 ผ่าน และ 9 subtests ผ่าน, ล้มเหลว 0; 44.89 วินาที ก่อนเพิ่ม regression ของ benchmark รอบสุดท้าย |
+| Python Bridge + RunPod assets regression รอบสุดท้าย | 189 ผ่าน และ 9 subtests ผ่าน, ล้มเหลว 0; 45.77 วินาที |
 | Cost aggregation หลังแก้ missing-duration/first-load | 6 ผ่าน; ไม่ใช้เวลาที่ขาดไปคำนวณต้นทุนต่อภาพเป็นเลขต่ำกว่าจริง |
 | Benchmark runner/comparison/cost รอบสุดท้าย | 21 ผ่าน รวม resume workload/hardware identity, quality validation และ billing persistence |
 | Syntax/undeclared-name QA | ผ่าน รวม inline scripts และ version metadata |
@@ -26,7 +26,7 @@
 
 Node ที่ข้ามหนึ่งรายการคือ integration ไปยัง Image Vault Worker deployment จริงที่ต้องมี endpoint/token โดยเฉพาะ ไม่ใช่กรณี async image ที่ถูกข้าม การทดสอบ Worker source revision ที่ CI ตรึงไว้ยังอยู่ใน regression suite
 
-Python มี dependency deprecation warnings จาก AnyIO pytest plugin, Starlette/httpx test client และ websockets legacy import ไม่มี test failure จาก warnings เหล่านี้ CI รัน Python 3.11 และ Node 22 แยกจากเครื่องพัฒนาซึ่งใช้ Python 3.12 และ Node 24 ให้ดูผลของ commit ที่ส่งใน [GitHub Actions](https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT/actions/workflows/ci.yml) และ PR โดยตรง; ผล local ไม่ใช้แทนสถานะ CI
+Python มี dependency deprecation warnings จาก AnyIO pytest plugin, Starlette/httpx test client และ websockets legacy import ไม่มี test failure จาก warnings เหล่านี้ CI รัน Python 3.11 และ Node 22 แยกจากเครื่องพัฒนาซึ่งใช้ Python 3.12 และ Node 24 เพิ่ม Windows Runner สำหรับ Local Worker file locking/atomic writes/PID ownership และ parse PowerShell wrappers โดยไม่ติดตั้ง ComfyUI/CUDA พร้อมกำหนด psutil ใน development dependencies เพื่อไม่ให้ Linux CI ข้ามการตรวจ PID ให้ดูผลของ commit ที่ส่งใน [GitHub Actions](https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT/actions/workflows/ci.yml) และ PR โดยตรง; ผล local ไม่ใช้แทนสถานะ CI
 
 คำสั่งหลัก:
 
