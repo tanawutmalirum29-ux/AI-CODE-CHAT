@@ -1,5 +1,9 @@
 # AI Code Chat
 
+## Cloudflare deployment + NVIDIA NIM
+
+ดู [คู่มือตั้งค่า Cloudflare และ NVIDIA](CLOUDFLARE_DEPLOY_TH.md) — ใช้ Workers + Containers (Workers Paid), PostgreSQL ถาวร และ Secrets; รองรับ AI Chat ผ่าน NVIDIA NIM โดยไม่ต้องมี GPU สำหรับแชท โปรเจกต์ Studio GPU ยังคงใช้ GPU Bridge แยกต่างหาก
+
 ## v1.56.0 — Async Image Jobs และ Adaptive GPU
 
 Studio ส่งงานภาพไปยัง GPU Bridge เป็นงานถาวรและรับ Job ID ทันที จึงไม่ผูกอายุการสร้างภาพไว้กับ HTTP connection งานที่ใช้เวลาหลายนาทียังติดตามต่อได้หลังเน็ตหลุด ปิดหน้าเว็บ หรือเริ่ม Bridge ใหม่ โดยใช้ Idempotency Key ป้องกันการส่งงานเดิมซ้ำ การกู้คืนตรวจผล/คิวของ ComfyUI ที่ยังอยู่; ไม่อ้างว่าสามารถต่อ sampling step หลัง ComfyUI หรือ Pod ดับ

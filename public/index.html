@@ -1333,7 +1333,7 @@ const PRESETS = [
   { label: 'Fireworks AI', name: 'Fireworks', type: 'openai', baseUrl: 'https://api.fireworks.ai/inference/v1', envKey: 'FIREWORKS_API_KEY' },
   { label: 'Cerebras (เร็วมาก มีโควตาฟรี)', name: 'Cerebras', type: 'openai', baseUrl: 'https://api.cerebras.ai/v1', envKey: 'CEREBRAS_API_KEY' },
   { label: 'SambaNova', name: 'SambaNova', type: 'openai', baseUrl: 'https://api.sambanova.ai/v1', envKey: 'SAMBANOVA_API_KEY' },
-  { label: 'NVIDIA NIM', name: 'NVIDIA NIM', type: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1', envKey: 'NVIDIA_API_KEY' },
+  { label: 'NVIDIA NIM (nvapi-…)', name: 'NVIDIA NIM', type: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1', envKey: 'NVIDIA_API_KEY', maxTokens: 4096, hint: 'วาง NVIDIA API key (nvapi-…) หรือใช้ NVIDIA_API_KEY จาก Hosting Secrets แล้วกดโหลดโมเดล' },
   { label: 'Hugging Face (Inference Providers)', name: 'Hugging Face', type: 'openai', baseUrl: 'https://router.huggingface.co/v1', envKey: 'HUGGINGFACE_API_KEY' },
   { label: 'SiliconFlow', name: 'SiliconFlow', type: 'openai', baseUrl: 'https://api.siliconflow.com/v1', envKey: 'SILICONFLOW_API_KEY' },
   { label: 'Moonshot (Kimi)', name: 'Kimi', type: 'openai', baseUrl: 'https://api.moonshot.ai/v1', envKey: 'MOONSHOT_API_KEY' },
@@ -1356,7 +1356,7 @@ $('#pPreset').onchange = e => {
   const x = PRESETS[+e.target.value]; if (!x.type) return;
   $('#pName').value = x.name; $('#pType').value = x.type; $('#pUrl').value = x.baseUrl;
   $('#pUrl').placeholder = x.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
-  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey; $('#pCreditRate').value = ''; $('#pMaxTokens').value = 65536;
+  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey; $('#pCreditRate').value = ''; $('#pMaxTokens').value = x.maxTokens || 65536;
   $('#mList').innerHTML = ''; $('#mStat').textContent = x.hint || 'ใส่ API Key (หรือใช้ env บนเซิร์ฟเวอร์) แล้วกด "โหลด" เพื่อดูรายการโมเดล';
   e.target.value = '0';
 };
@@ -2245,7 +2245,7 @@ async function quickKey() {
     providers = r.settings.providers; cur = r.settings.cur; drawProviders(); $('#mList').innerHTML = ''; $('#mStat').textContent = '';
     out.style.color = r.test.ok ? '#7ee2a0' : '#ffb86b';
     const testText = r.test.skipped
-      ? 'ตรวจ API key และรายการโมเดลผ่าน · ข้าม Chat Completion ping เพื่อประหยัดเครดิต'
+      ? 'โหลดรายการโมเดลสำเร็จ · ยังไม่ได้ทดสอบการตอบจริงของโมเดล'
       : (r.test.ok ? `ทดสอบเรียกจริงผ่าน (${(r.test.ms / 1000).toFixed(1)} วิ)` : 'ทดสอบเรียกจริงไม่ผ่าน — ' + r.test.error);
     out.textContent = `✓ ตรวจพบ: ${r.name} (${r.host})\n• โมเดลที่ใช้ได้ ${r.models} ตัว · เลือกให้: ${r.model}\n• ${testText}\n• บันทึกคีย์แบบเข้ารหัสบนเซิร์ฟเวอร์ ใช้ข้ามเครื่องได้ และตั้งเป็นตัวที่ใช้อยู่ตอนนี้แล้ว\n• วางคีย์เพิ่มได้อีกหลายตัว · เปลี่ยนโมเดลได้ที่เมนูมุมขวาบนของแชท (จำไว้ให้)`;
   } catch (e) { out.style.color = '#ff8a8a'; out.textContent = '✗ ' + e.message; }

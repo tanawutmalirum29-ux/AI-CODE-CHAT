@@ -82,7 +82,7 @@ export function selectKobDefaultModel(input) {
 }
 
 export function shouldPingOnQuickKey(providerName) {
-  return String(providerName || '') !== 'Kob AI';
+  return !['Kob AI', 'NVIDIA NIM'].includes(String(providerName || ''));
 }
 
 // MiniMax M3.1 Flash returns its thinking stream in `reasoning_content`.
@@ -123,3 +123,36 @@ export function buildOpenAIAssistantMessage(message, model) {
   return out;
 }
 
+
+export const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
+export const NVIDIA_DEFAULT_MAX_TOKENS = 4096;
+export function isNvidiaBase(value) {
+  try {
+    const u = new URL(String(value || '').trim());
+    return u.origin === 'https://integrate.api.nvidia.com' && !u.username && !u.password && !u.search && !u.hash && u.pathname.replace(/\/+$/, '') === '/v1';
+  } catch { return false; }
+}
+export function normalizeNvidiaKey(value) {
+  return String(value || '').trim().replace(/^Bearer\s+(?=nvapi-)/i, '');
+}
+export function isNvidiaKey(value) {
+  return /^nvapi-[^\s]+$/i.test(normalizeNvidiaKey(value));
+}
+export function rankNvidiaModels(input) {
+  const models = [...new Set((Array.isArray(input) ? input : []).map(x => String(x || '').trim()).filter(Boolean))];
+  const nonChat = /embed|rerank|guard|moderation|retriev|asr|whisper|tts|transcrib|diffusion|text-to-image|text-to-video|image-generation|video-generation|segmentation|nemotron-parse|robotics/i;
+  const preferred = [/qwen.*coder|coder.*qwen/i, /deepseek.*(?:coder|v4|r1)/i, /nemotron.*(?:super|ultra|nano)/i, /qwen.*(?:instruct|a\d+b)/i, /kimi|glm|mistral/i, /llama.*instruct/i];
+  const rank = id => { const i = preferred.findIndex(re => re.test(id)); return i < 0 ? preferred.length : i; };
+  return models.filter(id => !nonChat.test(id)).sort((a,b) => rank(a)-rank(b) || a.localeCompare(b, undefined, {numeric:true}));
+}
+export function nvidiaMaxTokens(value) {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : NVIDIA_DEFAULT_MAX_TOKENS;
+}
+export function withNvidiaEnvironmentProvider(settings = {}, env = process.env) {
+  if (!String(env.NVIDIA_API_KEY || '').trim()) return settings;
+  const providers = Array.isArray(settings.providers) ? settings.providers : [];
+  if (providers.some(p => isNvidiaBase(p.baseUrl) && !p.apiKey && p.envKey === 'NVIDIA_API_KEY')) return settings;
+  const model = String(env.NVIDIA_MODEL || '').trim();
+  return { ...settings, providers: [...providers, { id: 'nvidia-nim-env', name: 'NVIDIA NIM (Environment)', type: 'openai', baseUrl: NVIDIA_BASE, envKey: 'NVIDIA_API_KEY', apiKey: '', model, models: model ? [model] : [], maxTokens: NVIDIA_DEFAULT_MAX_TOKENS, recommendedModels: [] }] };
+}
