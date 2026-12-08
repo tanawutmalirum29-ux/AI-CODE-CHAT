@@ -161,12 +161,12 @@ export function createFreeWorker({withDb=withPostgres,providerFetch=fetch}={}){
       if(path==='/api/auth/logout'&&method==='POST')return reply({ok:true},200,{'Set-Cookie':cookie('',0)});
       if(!signedIn(request,env))throw fail(401,'กรุณาเข้าสู่ระบบ');
       if(path==='/api/settings'&&method==='GET'){
-        return withDb(env,async db=>reply({providers:(await db.query('select data from cf_free_providers order by updated desc limit 50')).rows.map(r=>safeProvider(unpack(env,r))),presets:Object.entries(PRESETS).map(([id,p])=>({id,name:p.name}))}));
+        return await withDb(env,async db=>reply({providers:(await db.query('select data from cf_free_providers order by updated desc limit 50')).rows.map(r=>safeProvider(unpack(env,r))),presets:Object.entries(PRESETS).map(([id,p])=>({id,name:p.name}))}));
       }
       if(path==='/api/providers'&&method==='POST'){
         const b=await readJson(request,8192),preset=b.preset;
-        if(!own(PRESETS,preset))throw fail(400,'เลือก Provider ที่รองรับ');
-        const key=normalizeNvidiaKey(b.key);
+        if(typeof preset!=='string'||!own(PRESETS,preset))throw fail(400,'เลือก Provider ที่รองรับ');
+        const key=typeof b.key==='string'?normalizeNvidiaKey(b.key):'';
         if(key.length<8||key.length>4096||/\s/.test(key)||(preset==='nvidia'&&!isNvidiaKey(key)))throw fail(400,'API Key ไม่ถูกต้อง');
         const p={id:crypto.randomUUID(),preset,key,model:'',models:[]};
         await withDb(env,async db=>{
@@ -195,11 +195,11 @@ export function createFreeWorker({withDb=withPostgres,providerFetch=fetch}={}){
           return reply(safeProvider(p));
         }
       }
-      if(path==='/api/chats'&&method==='GET')return withDb(env,async db=>reply((await db.query('select id,title,updated from cf_free_chats order by updated desc limit 100')).rows));
+      if(path==='/api/chats'&&method==='GET')return await withDb(env,async db=>reply((await db.query('select id,title,updated from cf_free_chats order by updated desc limit 100')).rows));
       const chatRoute=/^\/api\/chats\/([^/]+)$/.exec(path);
       if(chatRoute&&uid(chatRoute[1])){
         const id=chatRoute[1];
-        if(method==='GET')return withDb(env,async db=>{const row=(await db.query('select data from cf_free_chats where id=$1',[id])).rows[0];if(!row)throw fail(404,'ไม่พบแชท');return reply(unpack(env,row));});
+        if(method==='GET')return await withDb(env,async db=>{const row=(await db.query('select data from cf_free_chats where id=$1',[id])).rows[0];if(!row)throw fail(404,'ไม่พบแชท');return reply(unpack(env,row));});
         if(method==='DELETE'){await withDb(env,db=>db.query('delete from cf_free_chats where id=$1',[id]));return reply({ok:true});}
       }
       if(path==='/api/chat'&&method==='POST'){
@@ -227,7 +227,7 @@ export function createFreeWorker({withDb=withPostgres,providerFetch=fetch}={}){
       return reply({error:'API นี้ยังไม่รองรับ Cloudflare Free'},501);
     }catch(error){
       // Never return raw database errors, connection strings, or provider response bodies.
-      if(error.status)return reply({error:error.message},error.status);
+      if(Number.isInteger(error.status)&&error.status>=400&&error.status<=599)return reply({error:error.message},error.status);
       return reply({error:'ระบบจัดเก็บข้อมูลไม่พร้อม ตรวจ DATABASE_URL, TLS, สิทธิ์สร้างตาราง และโควตาฐานข้อมูล'},503);
     }
   }};
