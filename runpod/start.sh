@@ -27,10 +27,16 @@ fi
 : "${HF_HOME:=$STORAGE_PATH/.cache/huggingface}"
 : "${COMFYUI_PATH:=$STORAGE_PATH/ComfyUI}"
 : "${COMFYUI_OUTPUT_DIR:=$COMFYUI_PATH/output}"
+: "${COMFYUI_TEMP_DIR:=$COMFYUI_PATH/temp}"
 : "${IMAGE_PORT:=8001}"
 : "${COMFYUI_PORT:=8188}"
 : "${GPU_INDEX:=0}"
 : "${IMAGE_MODELS_CONFIG:=$SCRIPT_DIR/bridge/config/models.json}"
+: "${MODEL_DIR:=$STORAGE_PATH/models}"
+: "${BRIDGE_MEMORY_MODE:=auto}"
+: "${GPU_RUNTIME_PROFILE:=$STORAGE_PATH/runpod/resource-profile.json}"
+: "${IMAGE_JOB_DIR:=$STORAGE_PATH/runpod/jobs/images}"
+: "${VIDEO_JOB_DIR:=$STORAGE_PATH/runpod/jobs/videos}"
 
 [[ "$IMAGE_PORT" == "8001" && "$COMFYUI_PORT" == "8188" ]] \
   || die "เพื่อให้ตรงกับสัญญา RunPod ให้ใช้ IMAGE_PORT=8001 และ COMFYUI_PORT=8188"
@@ -56,7 +62,12 @@ assert_workspace_path LOG_DIR "$LOG_DIR"
 assert_workspace_path HF_HOME "$HF_HOME"
 assert_workspace_path COMFYUI_PATH "$COMFYUI_PATH"
 assert_workspace_path COMFYUI_OUTPUT_DIR "$COMFYUI_OUTPUT_DIR"
+assert_workspace_path COMFYUI_TEMP_DIR "$COMFYUI_TEMP_DIR"
 assert_workspace_path IMAGE_MODELS_CONFIG "$IMAGE_MODELS_CONFIG"
+assert_workspace_path MODEL_DIR "$MODEL_DIR"
+assert_workspace_path GPU_RUNTIME_PROFILE "$GPU_RUNTIME_PROFILE"
+assert_workspace_path IMAGE_JOB_DIR "$IMAGE_JOB_DIR"
+assert_workspace_path VIDEO_JOB_DIR "$VIDEO_JOB_DIR"
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
 validate_secret() {
@@ -233,9 +244,34 @@ done
 
 if (( need_image )); then
   # ComfyUI must remain loopback-only. Only the authenticated Bridge is exposed to RunPod Proxy.
+  COMFY_MEMORY_ARGS=()
+  if ! service_running comfyui; then
+    RESOURCE_ARGS=(--storage "$STORAGE_PATH" --comfy-path "$COMFYUI_PATH" --python "$COMFY_VENV/bin/python"
+      --models-config "$IMAGE_MODELS_CONFIG" --model-dir "$MODEL_DIR" --gpu-index "$GPU_INDEX"
+      --mode "$BRIDGE_MEMORY_MODE" --output "$GPU_RUNTIME_PROFILE")
+    if [[ "${IMAGE_CPU_VAE:-0}" == "1" ]]; then RESOURCE_ARGS+=(--cpu-vae); fi
+    # The installed ComfyUI --help is authoritative; unsupported/conflicting CLI flags are never guessed.
+    "$BRIDGE_VENV/bin/python" "$BRIDGE_DIR/resource_manager.py" "${RESOURCE_ARGS[@]}" || die "Adaptive resource preflight ไม่ผ่าน"
+    COMFY_ARGS_TEXT="$("$BRIDGE_VENV/bin/python" - "$GPU_RUNTIME_PROFILE" "$COMFYUI_TEMP_DIR" "$COMFYUI_PATH" <<'PY'
+import json,sys
+from pathlib import Path
+profile=json.load(open(sys.argv[1],encoding="utf-8"))
+args=list(profile["cliFlags"])
+if "--temp-directory" in profile["supportedFlags"]:
+    args += ["--temp-directory",sys.argv[2]]
+elif Path(sys.argv[2]).resolve() != (Path(sys.argv[3])/"temp").resolve():
+    raise SystemExit("Installed ComfyUI cannot use the configured temp directory")
+for arg in args:
+    print(arg)
+PY
+    )" || die "อ่าน Adaptive launch arguments ไม่ได้"
+    if [[ -n "$COMFY_ARGS_TEXT" ]]; then mapfile -t COMFY_MEMORY_ARGS <<< "$COMFY_ARGS_TEXT"; fi
+  else
+    log "ComfyUI ทำงานอยู่แล้ว; คงโปรไฟล์ที่ใช้งานจริงไว้ (เปลี่ยน CLI Memory Mode ต้องหยุด/เริ่ม worker ในช่วงไม่มีงาน)"
+  fi
   start_service comfyui "$LOG_DIR/comfyui.log" env CUDA_VISIBLE_DEVICES="$GPU_INDEX" \
     "$COMFY_VENV/bin/python" "$COMFYUI_PATH/main.py" --listen 127.0.0.1 --port "$COMFYUI_PORT" \
-    --output-directory "$COMFYUI_OUTPUT_DIR"
+    --output-directory "$COMFYUI_OUTPUT_DIR" "${COMFY_MEMORY_ARGS[@]}"
   if (( SERVICE_STARTED )); then STARTED_THIS_RUN+=(comfyui); fi
   wait_http comfyui "http://127.0.0.1:$COMFYUI_PORT/system_stats" any-200 90
 
@@ -244,16 +280,34 @@ if (( need_image )); then
   IMAGE_API_KEY="$IMAGE_API_KEY" start_service bridge "$LOG_DIR/bridge.log" env HOST=0.0.0.0 PORT="$IMAGE_PORT" \
     IMAGE_MODELS_CONFIG="$IMAGE_MODELS_CONFIG" \
     IMAGE_REQUEST_TIMEOUT="${IMAGE_REQUEST_TIMEOUT:-280}" IMAGE_COMFY_TIMEOUT="${IMAGE_COMFY_TIMEOUT:-240}" \
+    IMAGE_NETWORK_TIMEOUT="${IMAGE_NETWORK_TIMEOUT:-30}" IMAGE_POLL_INTERVAL="${IMAGE_POLL_INTERVAL:-0.5}" \
     IMAGE_MAX_UPLOAD_BYTES="${IMAGE_MAX_UPLOAD_BYTES:-12582912}" IMAGE_MAX_IMAGES="${IMAGE_MAX_IMAGES:-4}" \
     IMAGE_MAX_SIDE="${IMAGE_MAX_SIDE:-1536}" IMAGE_MAX_PIXELS="${IMAGE_MAX_PIXELS:-1572864}" \
     IMAGE_MAX_STEPS="${IMAGE_MAX_STEPS:-80}" IMAGE_CONCURRENCY="${IMAGE_CONCURRENCY:-1}" \
     IMAGE_QUEUE_MAX="${IMAGE_QUEUE_MAX:-4}" IMAGE_MASK_BLUR="${IMAGE_MASK_BLUR:-4}" \
+    STORAGE_PATH="$STORAGE_PATH" MODEL_DIR="$MODEL_DIR" COMFYUI_PATH="$COMFYUI_PATH" GPU_INDEX="$GPU_INDEX" \
+    COMFYUI_OUTPUT_DIR="$COMFYUI_OUTPUT_DIR" COMFYUI_TEMP_DIR="$COMFYUI_TEMP_DIR" \
+    BRIDGE_MEMORY_MODE="$BRIDGE_MEMORY_MODE" GPU_RUNTIME_PROFILE="$GPU_RUNTIME_PROFILE" \
+    IMAGE_JOB_DIR="$IMAGE_JOB_DIR" VIDEO_JOB_DIR="$VIDEO_JOB_DIR" \
+    IMAGE_JOB_QUEUE_TIMEOUT="${IMAGE_JOB_QUEUE_TIMEOUT:-86400}" \
+    IMAGE_JOB_MAX_SECONDS="${IMAGE_JOB_MAX_SECONDS:-14400}" IMAGE_JOB_LOAD_TIMEOUT="${IMAGE_JOB_LOAD_TIMEOUT:-3600}" \
+    IMAGE_JOB_PROCESSING_TIMEOUT="${IMAGE_JOB_PROCESSING_TIMEOUT:-10800}" \
+    IMAGE_JOB_NO_PROGRESS_TIMEOUT="${IMAGE_JOB_NO_PROGRESS_TIMEOUT:-1800}" \
+    IMAGE_JOB_NETWORK_GRACE="${IMAGE_JOB_NETWORK_GRACE:-180}" IMAGE_JOB_DOWNLOAD_TIMEOUT="${IMAGE_JOB_DOWNLOAD_TIMEOUT:-180}" \
+    IMAGE_JOB_CANCEL_TIMEOUT="${IMAGE_JOB_CANCEL_TIMEOUT:-15}" \
+    IMAGE_JOB_RETENTION_SECONDS="${IMAGE_JOB_RETENTION_SECONDS:-604800}" \
+    IMAGE_JOB_KEY_RETENTION_SECONDS="${IMAGE_JOB_KEY_RETENTION_SECONDS:-2592000}" \
+    IMAGE_JOB_MAX_RECORDS="${IMAGE_JOB_MAX_RECORDS:-1000}" \
+    IMAGE_JOB_STORAGE_MAX_BYTES="${IMAGE_JOB_STORAGE_MAX_BYTES:-10737418240}" \
+    IMAGE_JOB_DISK_RESERVE_BYTES="${IMAGE_JOB_DISK_RESERVE_BYTES:-1073741824}" \
+    IMAGE_JOB_OOM_RETRIES="${IMAGE_JOB_OOM_RETRIES:-1}" GPU_HOURLY_RATE="${GPU_HOURLY_RATE:-0}" \
     PUBLIC_NSFW_THRESHOLD="${PUBLIC_NSFW_THRESHOLD:-0.30}" \
     COMFYUI_URL="http://127.0.0.1:$COMFYUI_PORT" PYTHONPATH="$BRIDGE_DIR" \
     CUDA_VISIBLE_DEVICES="$GPU_INDEX" "$BRIDGE_VENV/bin/python" "$BRIDGE_DIR/main.py"
   if (( SERVICE_STARTED )); then STARTED_THIS_RUN+=(bridge); fi
   wait_http bridge "http://127.0.0.1:$IMAGE_PORT/health" comfyui 60
-  log "คำเตือน RunPod Proxy มี timeout 100 วินาที; Bridge ปัจจุบันเป็น synchronous 280 วินาที — งานภาพนานอาจถูกตัดเป็น HTTP 524 ก่อนเสร็จ"
+  log "Studio รุ่นใหม่ใช้ Async Image Jobs: POST รับ Job ID แล้วติดตามผลด้วย HTTP สั้น ไม่ผูกเวลาสร้างภาพกับ Proxy"
+  log "OpenAI Images API แบบ synchronous ยังใช้ได้สำหรับ client เดิม; งานยาวควรเปลี่ยนมาใช้ /v1/images/jobs"
 fi
 
 # Successful start: do not run cleanup trap.

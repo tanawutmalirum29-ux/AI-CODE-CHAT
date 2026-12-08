@@ -25,6 +25,8 @@ class ImageRequest:
     strength: float | None = None
     images: list[bytes] = field(default_factory=list)   # ภาพอ้างอิง (เฉพาะ /edits) — ใช้ภาพแรกเท่านั้น
     mask: bytes | None = None
+    memory_mode: str = "auto"
+    allow_vae_tiling: bool = False
 
     @property
     def kind(self) -> str:
@@ -92,4 +94,14 @@ def parse_request(fields: Mapping[str, Any], s: Settings) -> ImageRequest:
         req.seed = _number(fields["seed"], "seed", 0, SEED_MAX, True)
     if not _missing(fields.get("strength")):
         req.strength = _number(fields["strength"], "strength", 0.05, 1, False)
+    if not _missing(fields.get("memory_mode")):
+        mode = fields["memory_mode"]
+        if mode not in ("auto", "maximum_compatibility", "balanced", "maximum_performance"):
+            raise BridgeError(400, "invalid_parameter", "memory_mode ไม่ถูกต้อง")
+        req.memory_mode = mode
+    if not _missing(fields.get("allow_vae_tiling")):
+        value = fields["allow_vae_tiling"]
+        if str(value).lower() not in ("true", "false", "1", "0"):
+            raise BridgeError(400, "invalid_parameter", "allow_vae_tiling ต้องเป็น true/false")
+        req.allow_vae_tiling = str(value).lower() in ("true", "1")
     return req

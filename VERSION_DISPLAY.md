@@ -1,4 +1,10 @@
-# Runtime version display (v1.27.14)
+# Runtime version display
+
+## v1.56.0 — Async Image Jobs และ Adaptive GPU
+
+`package.json`, lockfile และ UI meta `app-version` ใช้ `1.56.0` ตรงกัน รุ่นนี้เพิ่ม durable image jobs สำหรับ GPU Bridge โดยคง Provider API เดิม, adaptive memory policy, Local Worker และชุด benchmark ที่ไม่สร้างผล GPU สมมติ ตรวจ `/api/meta/version` หลัง Deploy เพื่อยืนยันว่า process ที่ให้บริการเป็นรุ่นใหม่จริง การ Merge repository เพียงอย่างเดียวไม่ยืนยันว่าเว็บหรือ Pod ถูก Deploy แล้ว
+
+## กลไกแสดงเวอร์ชัน (เริ่ม v1.27.14)
 
 ป้ายเวอร์ชันในแถบด้านซ้ายไม่ได้แสดงเลขที่เขียนไว้บนปุ่มอย่างเดียว แต่เปรียบเทียบเวอร์ชันของไฟล์ UI กับเวอร์ชันที่ Server กำลังรันจริง
 

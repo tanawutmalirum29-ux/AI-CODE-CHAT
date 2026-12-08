@@ -1,5 +1,20 @@
 # AI Code Chat
 
+## v1.56.0 — Async Image Jobs และ Adaptive GPU
+
+Studio ส่งงานภาพไปยัง GPU Bridge เป็นงานถาวรและรับ Job ID ทันที จึงไม่ผูกอายุการสร้างภาพไว้กับ HTTP connection งานที่ใช้เวลาหลายนาทียังติดตามต่อได้หลังเน็ตหลุด ปิดหน้าเว็บ หรือเริ่ม Bridge ใหม่ โดยใช้ Idempotency Key ป้องกันการส่งงานเดิมซ้ำ การกู้คืนตรวจผล/คิวของ ComfyUI ที่ยังอยู่; ไม่อ้างว่าสามารถต่อ sampling step หลัง ComfyUI หรือ Pod ดับ
+
+- คง `qwen-rapid-aio-nsfw-v23`, 4 steps, CFG 1.0, `euler_ancestral`, `beta`, batch 1 และความละเอียดที่ผู้ใช้เลือก ไม่ลด precision หรือเปลี่ยนโมเดลอัตโนมัติ
+- Auto ตรวจ VRAM/RAM ที่เหลือจริง รวม cgroup, GPU/driver/CUDA/PyTorch, CPU, disk และ metadata โมเดล ก่อนเลือก native offload policy ตาม CLI ที่ ComfyUI รุ่นติดตั้งรองรับ เครื่องใหญ่ไม่ถูกบังคับใช้ low-VRAM policy
+- ภาพและวิดีโอแชร์ GPU slot เดียว มี durable image queue, cancellation ที่ระบุ prompt, watchdog แยกช่วงเวลา, CUDA OOM retry แบบจำกัด และเพดานพื้นที่เก็บผลลัพธ์
+- Admin diagnostics แสดงทรัพยากร ขั้นตอน เวลาจริง และสถิติ ค่า progress/offload ที่วัดไม่ได้เป็น unknown; VAE tiling ต้องเลือกยอมรับเอง
+- Local GPU Worker แยกจาก RunPod ใช้โมเดลเดิมได้บน Linux/WSL2 และมี launcher สำหรับ Windows 11 เชื่อมจากมือถือ/iPad ผ่าน Authenticated Bridge และ HTTPS/private tunnel
+- คง OpenAI-compatible API แบบ synchronous และ Provider อื่น ระบบสิทธิ์ เครดิต การตรวจเนื้อหา และ admin TOTP เดิม
+
+คู่มือภาษาไทย: [Async Jobs และการอัปเดต](runpod/ASYNC_IMAGE_JOBS_TH.md) · [Adaptive GPU/หน่วยความจำ](runpod/ADAPTIVE_GPU_TH.md) · [ติดตั้ง Local Worker](local-worker/README_TH.md) · [GPU Benchmark](runpod/benchmark/README_TH.md)
+
+**ข้อจำกัดการตรวจรับ:** Automated tests ใช้ fake ComfyUI ที่ระบุชัดเจน ไม่ใช่ผล inference หรือ benchmark GPU จริง รุ่นนี้ยังต้องทดสอบ Qwen checkpoint จริงบน RTX 2000 Ada 16 GB + RAM 31 GB และ GPU 8/12/24/32/48 GB ก่อนรับรองความเหมาะสมของฮาร์ดแวร์ ดู [รายงานการตรวจสอบ](runpod/VALIDATION_v1_56_0_TH.md)
+
 ## v1.55.17 — ยืนยันตัวตนแอดมินสองขั้นตอน
 
 ตั้ง `ADMIN_TOTP_SECRET` บน AWS ก่อน Deploy รุ่นนี้ ใช้รหัสผ่านเดิมและรหัส Google Authenticator ของ AI-CODE-CHAT ไม่ต้องใช้ Google OAuth หรือชื่อผู้ใช้ใน Production ดู [ขั้นตอนตั้งค่า](ADMIN_TOTP_v1_55_17_TH.md)

@@ -77,7 +77,7 @@ class ServiceTests(unittest.TestCase):
             up = Image.open(io.BytesIO(f.uploads["bridge_init_0.png"]))
         self.assertEqual((up.mode, up.size), ("RGB", (1024, 1024)))
         self.assertEqual((w["5"]["inputs"]["image"], w["6"]["inputs"]["denoise"]), ("bridge_init_0.png", 0.4))
-        self.assertEqual(w["8"]["class_type"], "PreviewImage"); self.assertNotIn("11", w)
+        self.assertEqual(w["8"]["class_type"], "SaveImage"); self.assertNotIn("11", w)
 
     def test_inpaint_uploads_mask_and_composites_only_selected_pixels(self):
         mask = Image.new("RGBA", (80, 60), (0, 0, 0, 255)); mask.paste((0, 0, 0, 0), (0, 0, 40, 60))

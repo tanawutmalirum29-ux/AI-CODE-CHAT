@@ -13,6 +13,8 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
+from resource_manager import collect_resources, gpu_info, model_resource_info, select_profile
+
 REQUIRED_NODES = (
     "CheckpointLoaderSimple", "CLIPSetLastLayer", "CLIPTextEncode", "EmptyLatentImage",
     "LoadImage", "LoadImageMask", "SetLatentNoiseMask", "VAEEncode", "KSampler",
@@ -44,20 +46,17 @@ def _package_version(name: str) -> str | None:
 
 
 def _gpu_info() -> dict:
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,compute_cap,memory.total,memory.used,memory.free,driver_version", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=4, check=True,
-        )
-        first = (result.stdout.strip().splitlines() or [""])[0]
-        parts = [x.strip() for x in first.split(",")]
-        if len(parts) < 6:
-            raise ValueError("unexpected nvidia-smi output")
-        return {"available": True, "name": parts[0][:120], "computeCapability": parts[1][:16],
-                "memoryTotalMiB": int(parts[2]), "memoryUsedMiB": int(parts[3]),
-                "memoryFreeMiB": int(parts[4]), "driverVersion": parts[5][:32]}
-    except Exception as exc:  # diagnostics must not break image generation
-        return {"available": False, "errorCode": type(exc).__name__}
+    return gpu_info()
+
+
+def _safe_resource_values(value, secrets):
+    if isinstance(value, str):
+        return _redact(value, secrets)
+    if isinstance(value, dict):
+        return {str(key)[:80]: _safe_resource_values(item, secrets) for key, item in list(value.items())[:100]}
+    if isinstance(value, list):
+        return [_safe_resource_values(item, secrets) for item in value[:150]]
+    return value if value is None or isinstance(value, (int, float, bool)) else None
 
 
 def _directory_size(path: Path, timeout: float = 3.0) -> int | None:
@@ -145,7 +144,7 @@ async def collect_bridge_diagnostics(settings, comfy, service, state: Diagnostic
     if state:
         state.set_secrets(secrets)
     workspace = Path(os.environ.get("STORAGE_PATH", "/workspace"))
-    model_dir = workspace / "models"
+    model_dir = Path(os.environ.get("MODEL_DIR", str(workspace / "models")))
     comfy_path = Path(os.environ.get("COMFYUI_PATH", str(workspace / "ComfyUI")))
     commit = ""
     # setup.sh records the installed ComfyUI revision under /workspace/runpod.
@@ -161,6 +160,15 @@ async def collect_bridge_diagnostics(settings, comfy, service, state: Diagnostic
     for key in ("name", "computeCapability", "driverVersion"):
         if isinstance(gpu.get(key), str):
             gpu[key] = _redact(gpu[key], secrets)
+    resources = await asyncio.to_thread(collect_resources, workspace)
+    resources["gpu"] = gpu
+    active_model_id = getattr(comfy, "_active_model_id", None)
+    spec = service.models.get(active_model_id) or service.models.get(getattr(service, "default_model", ""))
+    model = await asyncio.to_thread(model_resource_info, spec, [model_dir / "checkpoints", comfy_path / "models" / "checkpoints"]) if spec else {}
+    mode = os.environ.get("BRIDGE_MEMORY_MODE", "auto")
+    adaptive = select_profile(resources, model, mode if mode in {"auto", "maximum_compatibility", "balanced", "maximum_performance"} else "auto")
+    adaptive["selectedModel"] = active_model_id
+    adaptive["loadedModel"] = getattr(comfy, "_loaded_model_id", None)
     try:
         disk = shutil.disk_usage(workspace)
         disk_info = {"workspaceUsedBytes": disk.used, "workspaceFreeBytes": disk.free, "workspaceTotalBytes": disk.total,
@@ -198,18 +206,30 @@ async def collect_bridge_diagnostics(settings, comfy, service, state: Diagnostic
     total_slots = int(getattr(service, "total_slots", settings.concurrency))
     free_slots = int(getattr(service, "free_slots", 0))
     waiting = int(getattr(service, "waiting", 0))
+    image_jobs = getattr(service, "image_jobs", None)
+    job_summary = None
+    if image_jobs is not None:
+        try:
+            # The journal's SQLite connection belongs to this event loop/thread.
+            job_summary = _safe_resource_values(image_jobs.summary(), secrets)
+        except Exception:
+            job_summary = {"status": "partial"}
     return {
         "status": "ok",
         "versions": {"python": platform.python_version(), "fastapi": _package_version("fastapi"),
                      "pillow": _package_version("Pillow"), "comfyuiCommit": commit or None},
         "gpu": gpu,
+        "resources": _safe_resource_values(resources, secrets),
+        "adaptive": _safe_resource_values(adaptive, secrets),
+        "imageJobs": job_summary,
         "disk": disk_info,
         "comfy": {"available": comfy_available, "systemStats": comfy_stats,
                   "requiredNodes": node_status, "checkpoints": [_redact(name, secrets)[:180] for name in sorted(checkpoints)[:100]]},
         "models": configured,
         "queue": {"totalSlots": total_slots, "freeSlots": free_slots, "waiting": waiting,
                   "queueMax": settings.queue_max, "requestTimeoutSeconds": settings.request_timeout,
-                  "comfyTimeoutSeconds": settings.comfy_timeout, "concurrency": settings.concurrency},
+                  "comfyTimeoutSeconds": settings.comfy_timeout, "concurrency": settings.concurrency,
+                  "quarantinedSlots": len(getattr(service, "_quarantined", ()))},
         "recentErrors": errors[-50:],
         "timing": {"sampleCount": len(durations), "averageMs": avg, "maximumMs": max_ms,
                    "proxyLimitSeconds": 100, "nearProxyLimit": bool(max_ms is not None and max_ms >= 80_000)},

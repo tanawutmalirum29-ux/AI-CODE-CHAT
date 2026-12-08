@@ -134,8 +134,18 @@ else
   log "คง config/models.json เดิมไว้ ไม่เขียนทับ"
 fi
 "$PYTHON_BIN" -m json.tool "$MODEL_CONFIG" >/dev/null || die "config/models.json ไม่ใช่ JSON ที่ถูกต้อง"
+# Probe the CLI of the installed revision now. start.sh chooses flags from this
+# revision again at every actual launch, so updating ComfyUI cannot leave stale flags.
+PYTHONPATH="$SCRIPT_DIR/bridge" "$BRIDGE_VENV/bin/python" - "$COMFY_VENV/bin/python" "$COMFYUI_PATH" <<'PY'
+import sys
+from pathlib import Path
+from resource_manager import probe_comfy_flags
+flags = probe_comfy_flags(sys.argv[1], Path(sys.argv[2]))
+print(f"ComfyUI launch parser ready ({len(flags)} supported flags); memory mode defaults to Auto")
+PY
 
 fi # SKIP_IMAGE_STACK (models.json)
 
 log "Setup เสร็จ: ComfyUI + Bridge + hf CLI"
+log "งาน/ผลภาพ Async จะเก็บบน Network Volume; คอมพิวเตอร์ส่วนตัวใช้ local-worker ไม่ต้องสร้าง /workspace"
 log "ยังไม่ยืนยันการทำงานกับ GPU จริงหรือ RunPod HTTP Proxy จากสภาพแวดล้อมนี้"

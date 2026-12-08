@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141514">
 <title>AI Code Chat</title>
-<meta name="app-version" content="1.55.17">
+<meta name="app-version" content="1.56.0">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -170,7 +170,7 @@ button{border-radius:10px}button.g{background:#151f30;border-color:#2b3a50}butto
 #gpuBox summary{cursor:pointer;padding:7px 0;color:#a9bad1}#gpuBox[open] summary{color:var(--text)}
 #gpuBox .gpu-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
 #gpuBox .gpu-row b{flex:0 0 100%;font-size:12px;font-weight:600;color:#a9bad1}
-#gpuBox .gpu-row input{flex:1 1 180px;min-width:0}#gpuEndpoints{display:grid;gap:9px;margin:8px 0}.gpu-endpoint{border:1px solid #30415c;border-radius:10px;padding:9px;background:#0d1727}.gpu-endpoint .gpu-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.gpu-endpoint .gpu-fields input{min-width:0}.gpu-endpoint .gpu-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.gpu-endpoint .gpu-status{font-size:12px;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere;flex:1 1 100%}.gpu-endpoint .gpu-status.ok{color:var(--ok)}.gpu-endpoint .gpu-status.fail{color:var(--bad)}@media(max-width:560px){.gpu-endpoint .gpu-fields{grid-template-columns:1fr}}
+.gpu-memory-settings{margin:8px 0}.gpu-memory-settings label{display:block;margin:8px 0;font-size:13px}.gpu-memory-settings select{max-width:100%;margin-top:5px}.gpu-memory-settings small{display:block;color:var(--mute);line-height:1.6}.gpu-memory-settings input[type=checkbox]{width:auto;min-height:24px}.gpu-status[data-telemetry]{line-height:1.7;margin-top:8px;overflow-wrap:anywhere}#gpuBox .gpu-row input{flex:1 1 180px;min-width:0}#gpuEndpoints{display:grid;gap:9px;margin:8px 0}.gpu-endpoint{border:1px solid #30415c;border-radius:10px;padding:9px;background:#0d1727}.gpu-endpoint .gpu-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.gpu-endpoint .gpu-fields input{min-width:0}.gpu-endpoint .gpu-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.gpu-endpoint .gpu-status{font-size:12px;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere;flex:1 1 100%}.gpu-endpoint .gpu-status.ok{color:var(--ok)}.gpu-endpoint .gpu-status.fail{color:var(--bad)}@media(max-width:560px){.gpu-endpoint .gpu-fields{grid-template-columns:1fr}}
 #gpuMsg{color:var(--mute);white-space:pre-wrap;flex:1 1 160px}
 #stFeed{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 16px;display:flex;flex-direction:column;gap:18px;overscroll-behavior:contain}
 .st-hint{margin:auto;max-width:440px;text-align:center;color:var(--mute);line-height:1.7}
@@ -838,6 +838,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
+import { pendingStudioRequest, formatGpuDiagnostics } from "/studio-job-utils.mjs";
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
@@ -2984,8 +2985,8 @@ function stItemHtml(it) {
     gp.steps ? 'Steps ' + gp.steps : '', gp.cfg ? 'CFG ' + gp.cfg : '', gp.seed !== undefined ? 'Seed ' + gp.seed : '', gp.denoise ? 'Denoise ' + gp.denoise : '', it.maskId ? 'Inpaint' : '', it.preserve ? '🔒 คงของเดิม' : ''].filter(Boolean).join(' · ');
   const refs = (it.refIds || []).length ? `<div class="st-ths">${it.refIds.map((id, i) => `${it.kind === 'swap' && i === 1 ? '<span class="st-arrow">→</span>' : ''}${it.refMimes?.[i]?.startsWith('video/') ? `<video class="st-th" src="${stMedia(id)}" muted playsinline preload="metadata"></video>` : `<img class="st-th" src="${stMedia(id)}" data-lb="${esc(id)}" alt="${it.kind === 'swap' ? (i ? 'ภาพเป้าหมาย' : 'ใบหน้าต้นทาง') : 'ภาพอ้างอิง'}">`}`).join('')}</div>` : '';
   let body;
-  if (it.status === 'running') body = `<div class="st-wait"><span class="st-spin"></span><span>${esc(it.statusText || 'กำลังทำงาน')} · <span data-since="${it.createdAt}">${stFmtSec(Date.now() - Number(it.createdAt))}</span></span></div>`;
-  else if (it.status === 'error') body = `<div class="st-err">⚠ ${esc(it.error || 'ไม่สำเร็จ')}</div><div class="st-acts"><button class="g" data-act="retry" type="button">↻ ลองใหม่</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
+  if (it.status === 'running') body = `<div class="st-wait"><span class="st-spin"></span><span>${esc(it.statusText || 'กำลังทำงาน')} · <span data-since="${it.createdAt}">${stFmtSec(Date.now() - Number(it.createdAt))}</span></span></div>${it.canCancel ? `<div class="st-acts"><button class="g" data-act="cancel" type="button" ${it.cancelRequested ? 'disabled' : ''}>${it.cancelRequested ? 'กำลังรอการยกเลิก' : 'ยกเลิกงานนี้'}</button><small>ปิดหน้าเว็บได้ งานยังดำเนินต่อ</small></div>` : ''}`;
+  else if (it.status === 'error' || it.status === 'cancelled') body = `<div class="st-err">⚠ ${esc(it.error || 'ไม่สำเร็จ')}</div><div class="st-acts"><button class="g" data-act="retry" type="button">↻ ลองใหม่</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
   else {
     const outs = it.outputs.map(o => o.mime.startsWith('video/')
       ? `<figure><video controls playsinline preload="metadata" src="${stMedia(o.id)}"></video><div class="st-acts" style="margin:0"><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇ ดาวน์โหลด</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`
@@ -3002,7 +3003,7 @@ function stRender() {
   let grew = false;
   const items = stThreadItems();
   for (const it of items) {
-    const sig = [it.status, it.outputs.length, it.statusText, it.error, it.swapVerification].join('|');
+    const sig = [it.status, it.outputs.length, it.statusText, it.error, it.swapVerification, it.canCancel, it.cancelRequested].join('|');
     let el = have.get(it.id);
     if (!el) { el = document.createElement('div'); el.className = 'st-turn'; el.dataset.id = it.id; feed.appendChild(el); grew = true; }
     if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = stItemHtml(it); }
@@ -3246,14 +3247,18 @@ async function stSubmit(body) {
   if (body.maskId && st.mask?.sourceId && st.mask.sourceId !== body.refIds?.[0]) return toast('Mask ผูกกับภาพต้นฉบับคนละภาพ กรุณาสร้าง Mask ใหม่');
   }
   stSetOptions(false); st.sending = true; $('#stSend').disabled = true;
+  let pendingSubmission;
   try {
     body = await stPrepareFrame(body);
     body.fictionalAdultOnly = !!$('#stEditScope').checked;
+    pendingSubmission = await pendingStudioRequest(body, 'admin-studio');
+    body.requestId = pendingSubmission.id;
     const j = await api('studio/generate', { method: 'POST', body: JSON.stringify(body) });
-    st.items.push(j.item); save(stModelKey(), body.model); save('studio.prov', body.provider.id);
+    pendingSubmission.clear();
+    st.items = [...st.items.filter(item => item.id !== j.item.id), j.item]; save(stModelKey(), body.model); save('studio.prov', body.provider.id);
     stRender(); stSchedule();
     $('#stPrompt').value = ''; $('#stPrompt').style.height = 'auto'; st.mask = null; $('#stEditScope').checked = false; stAdvDraw();
-  } catch (e) { toast(e.message); }
+  } catch (e) { if (e.providerStatus >= 400 && e.providerStatus < 500 && ![408, 409].includes(e.providerStatus)) pendingSubmission?.clear(); toast(e.message); stFetch(); }
   finally { st.sending = false; $('#stSend').disabled = false; }
 }
 
@@ -3278,7 +3283,7 @@ function gpuRows() { return [...$('#gpuEndpoints').querySelectorAll('.gpu-endpoi
 function gpuCaptureEdits() {
   for (const row of gpuRows()) {
     const read = field => row.querySelector(`[data-field="${field}"]`)?.value ?? '';
-    gpuEdits.set(row.dataset.id, { name: read('name'), baseUrl: read('url'), gpuPort: read('port'), key: read('key'), timeout: read('timeout'), pixels: read('pixels'), steps: read('steps'), cfg: read('cfg'), seconds: read('seconds') });
+    gpuEdits.set(row.dataset.id, { name: read('name'), baseUrl: read('url'), gpuPort: read('port'), key: read('key'), memoryMode: read('memoryMode'), vaeTiling: row.querySelector('[data-field="vaeTiling"]')?.checked === true, timeout: read('timeout'), pixels: read('pixels'), steps: read('steps'), cfg: read('cfg'), seconds: read('seconds') });
   }
 }
 function gpuDraw() {
@@ -3300,7 +3305,13 @@ function gpuDraw() {
         <input data-field="cfg" aria-label="CFG สูงสุด" type="number" min="0" max="1000" placeholder="CFG สูงสุด (100)" value="${Number(edit.cfg ?? p.studioCfgMax ?? 100)}">
         <input data-field="seconds" aria-label="วิดีโอยาวสูงสุด" type="number" min="1" max="600" placeholder="วินาทีสูงสุด (180)" value="${Number(edit.seconds ?? p.studioSecondsMax) || 180}">
       </div>
-      <div class="gpu-actions"><button class="g" type="button" data-action="test">ทดสอบ / รีเฟรชโมเดล</button><button class="danger" type="button" data-action="remove">ลบ</button><span class="gpu-status ${gpuStatuses.get(id)?.ok ? 'ok' : gpuStatuses.has(id) ? 'fail' : ''}" data-status>${esc(gpuStatuses.get(id)?.text || '')}</span></div>
+      <details class="gpu-memory-settings"><summary>Memory Management · ตั้งค่าขั้นสูง</summary>
+        <label>นโยบายหน่วยความจำ <select data-field="memoryMode" aria-label="Memory Management">${[['auto','Auto (ค่าเริ่มต้น)'],['maximum_compatibility','Maximum Compatibility'],['balanced','Balanced'],['maximum_performance','Maximum Performance']].map(([value,label]) => `<option value="${value}" ${(edit.memoryMode ?? p.studioMemoryMode ?? 'auto') === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label><input type="checkbox" data-field="vaeTiling" ${(edit.vaeTiling ?? p.studioAllowVaeTiling) === true ? 'checked' : ''}> ยินยอมให้ใช้ VAE Tiling เมื่อจำเป็น (อาจมีความต่างของพิกเซลหรือรอยต่อเล็กน้อย)</label>
+        <small>โมเดล Steps ความละเอียด และความแม่นยำของน้ำหนักคงเดิม · การเปลี่ยน CLI ของ Worker ต้องเริ่ม Worker ใหม่ โดยระบบจะแจ้งก่อน · Timeout ข้างบนใช้กับ Provider เดิม ส่วน Async GPU ใช้นโยบายเวลาที่ Worker</small>
+      </details>
+      <div class="gpu-actions"><button class="g" type="button" data-action="telemetry">สถานะ GPU / RAM</button><button class="g" type="button" data-action="test">ทดสอบ / รีเฟรชโมเดล</button><button class="danger" type="button" data-action="remove">ลบ</button><span class="gpu-status ${gpuStatuses.get(id)?.ok ? 'ok' : gpuStatuses.has(id) ? 'fail' : ''}" data-status>${esc(gpuStatuses.get(id)?.text || '')}</span></div>
+      <div class="gpu-status" data-telemetry role="status" aria-live="polite"></div>
     </section>`;
   }).join('');
   $('#gpuSum').textContent = saved.length ? `(${saved.length} Endpoint)` : '(ยังไม่เชื่อมต่อ)';
@@ -3326,6 +3337,7 @@ async function gpuPersistAndTest(targetId = '') {
     next.push({ ...(old || {}), id: old?.id || uid(), name, type: 'openai', baseUrl: url, model: old?.model || '', maxTokens: old?.maxTokens || 65536,
       envKey: '', apiKey: key || old?.apiKey || '', models: old?.baseUrl === url ? (old.models || []) : [], studioModelMetadata: old?.baseUrl === url ? old.studioModelMetadata || [] : [],
       studioModelsFetchedAt: old?.baseUrl === url ? old.studioModelsFetchedAt || 0 : 0, studioModelKinds: old?.studioModelKinds || {}, gpuEndpoint: true, gpuPort: port,
+      studioMemoryMode: row.querySelector('[data-field="memoryMode"]').value || 'auto', studioAllowVaeTiling: row.querySelector('[data-field="vaeTiling"]').checked,
       studioTimeoutMs: Math.max(60000, Math.min(Number(row.querySelector('[data-field="timeout"]').value) * 60000 || old?.studioTimeoutMs || 1200000, 7200000)), studioMaxPixels: Math.max(262144, Math.min(Number(row.querySelector('[data-field="pixels"]').value) * 1000000 || old?.studioMaxPixels || 16777216, 67108864)),
       studioStepsMax: Math.max(1, Math.min(Number(row.querySelector('[data-field="steps"]').value) || old?.studioStepsMax || 150, 1000)), studioCfgMax: Math.max(0, Math.min(Number(row.querySelector('[data-field="cfg"]').value) || old?.studioCfgMax || 100, 1000)),
       studioSecondsMax: Math.max(1, Math.min(Number(row.querySelector('[data-field="seconds"]').value) || old?.studioSecondsMax || 180, 600)), modelRates: old?.modelRates || {}, creditBudget: 0 });
@@ -3356,9 +3368,22 @@ async function gpuPersistAndTest(targetId = '') {
   $('#gpuMsg').textContent = msgs.join('\n');
 }
 $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 }); gpuDraw(); };
+async function gpuRefreshTelemetry(row) {
+  const provider = providers.find(item => item.id === row?.dataset.id), target = row?.querySelector('[data-telemetry]');
+  if (!provider || !target || row.dataset.telemetryBusy === '1') return;
+  row.dataset.telemetryBusy = '1';
+  try { target.textContent = formatGpuDiagnostics(await api('studio/gpu/' + encodeURIComponent(provider.id) + '/diagnostics')); }
+  catch (error) { target.textContent = 'อ่านสถานะ GPU ไม่สำเร็จ: ' + error.message; }
+  finally { row.dataset.telemetryBusy = ''; }
+}
+setInterval(() => {
+  if (document.hidden || !$('#studio').classList.contains('on') || !$('#gpuBox').open || !$('#stSetup').open) return;
+  for (const row of gpuRows()) gpuRefreshTelemetry(row);
+}, 10000);
 $('#gpuEndpoints').addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]'); if (!button) return;
   const row = button.closest('.gpu-endpoint'), id = row?.dataset.id; if (!id) return;
+  if (button.dataset.action === 'telemetry') { await gpuRefreshTelemetry(row); return; }
   if (button.dataset.action === 'remove') {
     const i = providers.findIndex(p => p.id === id); if (i >= 0) providers.splice(i, 1);
     const d = gpuDrafts.findIndex(p => p.draftKey === id); if (d >= 0) gpuDrafts.splice(d, 1);
@@ -3464,6 +3489,9 @@ $('#stFeed').onclick = async e => {
   } else if (act === 'retry') {
     st.refs = (it.refIds || []).map(r => ({ id: r, name: 'อ้างอิง', busy: false })); stRefsDraw();
     stSubmit({ kind: it.kind, prompt: it.prompt, model: it.model, aspect: it.aspect, frameMode: 'preserve', n: it.n, seconds: it.seconds, refIds: it.refIds || [], negative: it.params?.negative || '', steps: it.params?.steps ?? '', cfg: it.params?.cfg ?? '', seed: it.params?.seed ?? '', denoise: it.params?.denoise ?? '', maskId: it.maskId || '', provider: stPayload().provider });
+  } else if (act === 'cancel') {
+    btn.disabled = true;
+    try { const result = await api('studio/items/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: '{}' }); Object.assign(it, result.item); stRender(); stSchedule(); } catch (err) { btn.disabled = false; toast(err.message); }
   } else if (act === 'del') {
     if (!(await askConfirm('ลบรายการนี้และไฟล์ผลลัพธ์?', { danger: true, ok: 'ลบ' }))) return;
     try { await api('studio/items/' + encodeURIComponent(id), { method: 'DELETE' }); st.items = st.items.filter(x => x.id !== id); stRender(); } catch (err) { toast(err.message); }
