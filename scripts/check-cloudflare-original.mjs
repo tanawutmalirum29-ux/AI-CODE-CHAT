@@ -1,19 +1,28 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { spawnWorkerTestProcess } from './worker-test-process.mjs';
+import { createWorkerTestProvider } from './worker-test-provider.mjs';
 const port=8791,base='http://127.0.0.1:'+port,pw='ci-only-long-password',session='s'.repeat(48);
-const child=spawn('npx',['--yes','wrangler@4.171.1','dev','--local','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false'}});
-let logs='';
-for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-25000);});
-async function call(path,method='GET',data,cookie=''){
- const r=await fetch(base+path,{method,headers:{origin:base,'content-type':'application/json',cookie},body:data===undefined?undefined:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(25000)});
+let worker,fixture,logs='';
+async function call(path,method='GET',data,cookie='',timeout=25000){
+ const r=await fetch(base+path,{method,headers:{origin:base,'content-type':'application/json',cookie},body:data===undefined?undefined:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(timeout)});
  return r;
 }
+async function jsonCall(path,method,data,cookie,timeout=25000){
+ const response=await call(path,method,data,cookie,timeout),text=await response.text();
+ assert.equal(response.status,200,path+': '+text);
+ return JSON.parse(text);
+}
 try{
+ fixture=await createWorkerTestProvider();
+ // This isolated local test alone permits its loopback fake provider.
+ worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.171.1','dev','--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
+ const {child}=worker;
+ for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-25000);});
  let ready=false;
- for(let i=0;i<90;i++){if(child.exitCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
+ for(let i=0;i<90;i++){if(worker.error)throw worker.error;if(child.exitCode!==null||child.signalCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
  assert.ok(ready,'Worker startup failed');
  for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),route+' must serve the original file byte-for-byte');
@@ -33,5 +42,53 @@ try{
  const manga=await call('/api/manga/projects','POST',{name:'CI Manga'},cookie);assert.equal(manga.status,201,await manga.clone().text());
  const project=(await manga.json()).project;
  const mangaList=await call('/api/manga/projects','GET',undefined,cookie);assert.equal(mangaList.status,200,await mangaList.clone().text());assert.ok((await mangaList.json()).projects.some(x=>x.id===project.id));
- console.log('Original pages, real Worker HTTP adapter, PostgreSQL login/settings, durable Studio threads and Manga projects passed.');
-}catch(error){console.error(logs);throw error;}finally{if(child.exitCode===null){const done=once(child,'exit');child.kill('SIGTERM');await Promise.race([done,sleep(5000)]);}}
+
+ // Fake Bridge; real HTTP adapter, PostgreSQL checkpoints and request boundaries.
+ const gpu={id:'ci-fake-gpu',name:'CI fake GPU Bridge',type:'openai',baseUrl:fixture.baseUrl,model:fixture.imageModel,gpuEndpoint:true,apiKey:fixture.key};
+ const coding={id:'ci-fake-coding',name:'CI fake Coding',type:'openai',baseUrl:fixture.baseUrl,model:fixture.codingModel,chatOnly:true,apiKey:fixture.key,maxTokens:128};
+ await jsonCall('/api/settings','PUT',{cur:0,sys:'',amode:'auto',providers:[gpu,coding]},cookie);
+ const saved=await jsonCall('/api/settings','GET',undefined,cookie);
+ assert.ok(saved.providers.some(provider=>provider.id===gpu.id&&provider.gpuEndpoint));
+ assert.equal(JSON.stringify(saved).includes(fixture.key),false,'Saved provider keys must stay private.');
+ const imageBody={kind:'image',model:gpu.model,prompt:'A garden from the fake CI provider',provider:{id:gpu.id,type:gpu.type,baseUrl:gpu.baseUrl},threadId:thread.id,requestId:randomUUID()};
+ const generated=await jsonCall('/api/studio/generate','POST',imageBody,cookie,5000);
+ const generatedDiagnostic=JSON.stringify({item:generated.item,fixtureCalls:fixture.calls.slice(-12),fixtureErrors:fixture.errors.slice(-5)}).slice(0,8000);
+ assert.equal(generated.item.status,'running',generatedDiagnostic);assert.equal(generated.item.stage,'processing',generatedDiagnostic);assert.equal(generated.item.progress,37,generatedDiagnostic);assert.equal(generated.item.finishedAt,null,generatedDiagnostic);
+ assert.match(generated.item.statusText,/37%/);
+ assert.equal(fixture.jobs.size,1);
+ fixture.complete([...fixture.jobs.keys()][0]);
+ const recovered=await jsonCall('/api/studio/items','GET',undefined,cookie,5000);
+ const done=recovered.items.find(item=>item.id===generated.item.id);
+ assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
+ const media=await call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie);
+ assert.equal(media.status,200);assert.deepEqual(Buffer.from(await media.arrayBuffer()),fixture.png);
+ assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,1,'Recovery must not submit another GPU job.');
+ const second=await jsonCall('/api/studio/generate','POST',{...imageBody,requestId:randomUUID()},cookie,5000);
+ assert.equal(second.item.status,'running');
+ const cancelled=await jsonCall('/api/studio/items/'+second.item.id+'/cancel','POST',{},cookie,5000);
+ assert.equal(cancelled.item.status,'cancelled');assert.equal(cancelled.item.outputs.length,0);
+ const afterCancel=await jsonCall('/api/studio/items','GET',undefined,cookie);
+ assert.equal(afterCancel.items.find(item=>item.id===second.item.id)?.status,'cancelled');
+ assert.equal(fixture.calls.filter(call=>call.path.endsWith('/cancel')).length,1);
+ assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,2);
+
+ // Fake OpenAI stream exercises the real Coding tool write/syntax/snapshot path.
+ const codeProject=(await jsonCall('/api/projects','POST',{name:'CI fake Coding project'},cookie)).project;
+ const chat=await call('/api/chat','POST',{agent:'local',projectId:codeProject.id,provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model:coding.model},messages:[{role:'user',text:'Create the small JavaScript fixture file.'}]},cookie);
+ const chatText=await chat.text();assert.equal(chat.status,200,chatText);
+ const events=chatText.trim().split('\n').map(line=>JSON.parse(line));
+ assert.equal(events.some(event=>event.error),false,chatText);
+ const toolResult=events.find(event=>event.res?.id==='ci-write-file')?.res;
+ assert.equal(toolResult?.ok,true,chatText);assert.doesNotMatch(toolResult.out,/✗|not implemented/i);
+ assert.equal(events.find(event=>event.done)?.wrote,true,chatText);
+ const snapshot=events.find(event=>event.projectSnapshot)?.projectSnapshot;
+ assert.ok(snapshot?.version?.id,chatText);
+ const restoredFile=await jsonCall('/api/projects/'+codeProject.id+'/file?version='+encodeURIComponent(snapshot.version.id)+'&path='+encodeURIComponent(fixture.codingFile.path),'GET',undefined,cookie);
+ assert.equal(restoredFile.content,fixture.codingFile.content);
+ assert.deepEqual(fixture.errors,[]);
+}catch(error){console.error(logs);if(fixture)console.error('Fake provider diagnostics:',JSON.stringify({calls:fixture.calls.slice(-20),errors:fixture.errors.slice(-5)}).slice(0,8000));throw error;}finally{
+ const results=await Promise.allSettled([worker?.stop(),fixture?.close()]);
+ const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);
+ if(errors.length)throw new AggregateError(errors,'Worker integration fixture cleanup failed.');
+}
+console.log('Original pages, real Worker HTTP adapter, PostgreSQL login/settings, Studio/Manga persistence, fake GPU progress/recovery/cancellation, and fake Coding tool/snapshot passed; all fixtures closed.');

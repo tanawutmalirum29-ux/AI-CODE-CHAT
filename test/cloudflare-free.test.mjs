@@ -18,6 +18,7 @@ test('free deployment has assets and no container bindings; TLS cannot be disabl
  assert.equal(options.ssl.rejectUnauthorized,true);
  assert.equal(options.enableChannelBinding,false);
  assert.ok(config.compatibility_flags.includes('nodejs_compat'));
+ assert.ok(config.compatibility_flags.includes('fetch_redirect_error'));
  assert.equal(new URL(options.connectionString).search,'');
  assert.throws(()=>pgOptions('https://example.com'));
 });

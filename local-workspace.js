@@ -9,6 +9,10 @@ import { redactSensitiveText } from './data-crypto.js';
 import { createUnifiedDiff } from './activity-diff.mjs';
 import { reviewWrittenFile } from './code-analysis.mjs';
 
+// Workers cannot spawn Node for syntax checks. Parse without executing user code;
+// the original node --check path stays in place for Node/AWS deployments.
+const workerSyntax = isWorker ? await import('acorn') : null;
+
 function removePath(file,options={}) { if(isWorker) { if(!fs.existsSync(file)) return; const {force,...rest}=options; return fs.rmSync(file,rest); } return fs.rmSync(file,options); }
 const ROOT = path.resolve(process.env.LOCAL_WORKSPACE_DIR || path.join(process.env.DATA_DIR || './data', 'workspaces'));
 const mb = (name, fallback) => Math.max(0, Number(process.env[name]) || fallback) * 1024 * 1024;
@@ -401,7 +405,45 @@ function readMany(login, files) {
   }
   return chunks.join('\n\n');
 }
-// ตรวจ syntax ไฟล์ที่เพิ่งเขียนบนเซิร์ฟเวอร์เอง (ไม่เรียกโมเดล): .js/.mjs/.cjs ด้วย node --check, .json ด้วย JSON.parse
+function workerFileSourceType(root, out, esmSource) {
+  if (/\.mjs$/i.test(out) || esmSource !== null) return 'module';
+  if (/\.cjs$/i.test(out)) return 'commonjs';
+  for (let dir = path.dirname(out); within(root, dir); dir = path.dirname(dir)) {
+    const packagePath = resolve(root, path.relative(root, path.join(dir, 'package.json')));
+    if (fs.existsSync(packagePath)) {
+      const type = JSON.parse(fs.readFileSync(packagePath, 'utf8')).type;
+      return type === 'module' || type === 'commonjs' ? type : null;
+    }
+    if (dir === root) break;
+  }
+  return null;
+}
+function checkWorkerSyntax(source, sourceType) {
+  const parse = type => {
+    const ast = workerSyntax.parse(source, { ecmaVersion: 'latest', sourceType: type, allowHashBang: true });
+    if (type !== 'commonjs') return;
+    // Acorn models the function scope but does not supply Node's five wrapper
+    // parameters. Lexical bindings may not redeclare them; var/function may.
+    const parameters = new Set(['exports', 'require', 'module', '__filename', '__dirname']);
+    const checkBinding = pattern => {
+      if (!pattern) return;
+      if (pattern.type === 'Identifier' && parameters.has(pattern.name)) throw new SyntaxError(`Identifier '${pattern.name}' has already been declared`);
+      if (pattern.type === 'ObjectPattern') for (const property of pattern.properties) checkBinding(property.type === 'RestElement' ? property.argument : property.value);
+      else if (pattern.type === 'ArrayPattern') for (const element of pattern.elements) checkBinding(element);
+      else if (pattern.type === 'AssignmentPattern') checkBinding(pattern.left);
+      else if (pattern.type === 'RestElement') checkBinding(pattern.argument);
+    };
+    for (const statement of ast.body) {
+      if (statement.type === 'VariableDeclaration' && statement.kind !== 'var') for (const declaration of statement.declarations) checkBinding(declaration.id);
+      else if (statement.type === 'ClassDeclaration') checkBinding(statement.id);
+    }
+  };
+  if (sourceType) { parse(sourceType); return; }
+  // Like Node's ambiguous .js detection, accept a CommonJS file or an ES module.
+  // Inline classic scripts and explicit .cjs files never take this fallback.
+  try { parse('commonjs'); } catch { parse('module'); }
+}
+// ตรวจ syntax โดยไม่รันโค้ด: Node ใช้ node --check, Workers ใช้ Acorn, JSON ใช้ JSON.parse
 function checkFiles(login, files) {
   const root = ensureRoot(login), res = []; let bad = 0, warned = 0;
   for (const f of (Array.isArray(files) ? files : [])) {
@@ -416,7 +458,8 @@ function checkFiles(login, files) {
       let esmSource = null, syntaxOk = false;
       if (/\.js$/i.test(rel)) { try { const src = fs.readFileSync(out, 'utf8'); if (/^[ \t]*(?:import[ \t]+[\w{*'"]|export[ \t]+(?:default|const|let|var|function|class|async|\{|\*))/m.test(src)) esmSource = src; } catch { /* fall back to file check */ } }
       try {
-        if (esmSource !== null) execFileSync(process.execPath, ['--check', '--input-type=module'], { input: esmSource, cwd: root, timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
+        if (isWorker) checkWorkerSyntax(esmSource ?? fs.readFileSync(out, 'utf8'), workerFileSourceType(root, out, esmSource));
+        else if (esmSource !== null) execFileSync(process.execPath, ['--check', '--input-type=module'], { input: esmSource, cwd: root, timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
         else execFileSync(process.execPath, ['--check', rel], { cwd: root, timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
         res.push('✓ ' + rel);
         syntaxOk = true;
@@ -430,9 +473,11 @@ function checkFiles(login, files) {
         .filter(match => !/\bsrc\s*=/.test(match[1]) && !/\btype\s*=\s*[\"']?(?:application\/(?:ld\+)?json|importmap)/i.test(match[1]));
       let checked = 0;
       for (const match of scripts) {
-        const moduleScript = /\btype\s*=\s*[\"']module[\"']/i.test(match[1]);
+        const scriptType = (match[1].match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find(value => value !== undefined);
+        const moduleScript = String(scriptType || '').trim().toLowerCase() === 'module';
         try {
-          execFileSync(process.execPath, moduleScript ? ['--check', '--input-type=module'] : ['--check'], {
+          if (isWorker) checkWorkerSyntax(match[2], moduleScript ? 'module' : 'script');
+          else execFileSync(process.execPath, moduleScript ? ['--check', '--input-type=module'] : ['--check'], {
             input: match[2], timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' }
           });
           checked++;

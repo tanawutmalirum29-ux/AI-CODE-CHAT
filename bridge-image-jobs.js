@@ -94,7 +94,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
     const remember = async job => {
       if (!ID.test(String(job?.id || ''))) throw bridgeError('GPU Bridge ไม่ส่งรหัสงานที่ถูกต้อง', 502);
       if (state.id && state.id !== job.id) throw bridgeError('GPU Bridge ส่งรหัสงานไม่ตรงกับงานเดิม', 502);
-      state.id = job.id; state.lastContactAt = Date.now(); delete state.lastNetworkError;
+      state.id = job.id; state.lastContactAt = Date.now(); delete state.lastNetworkError; delete state.nextResumeAt;
       state.remoteStatus = String(job.status || '').slice(0, 40);
       const safe = safeBridgeStatus(job);
       progress(safe.text, safe); await context.persist();
@@ -145,6 +145,10 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
         progress('การเชื่อมต่อ GPU ขัดข้อง — ระบบจะติดตามงานเดิมต่อเมื่อเชื่อมต่อได้', { stage: state.remoteStatus || 'queued', progress: null, elapsedSeconds: null, metrics: {} });
         await context.persist();
       }
+      // Workers keep their durable media lock only for this poll. A normal
+      // pending result is not a network failure; retain the reported progress
+      // and let the next browser poll resume the same persisted remote job.
+      if (context.pollOnce) throw bridgeError('รอตรวจสถานะงาน GPU รอบถัดไป', 202, 'BRIDGE_JOB_PENDING');
       await pause(pollMs ?? Math.min(30_000, 2500 * (1 + failures)), context.signal);
     }
   }

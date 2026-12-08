@@ -13,7 +13,8 @@
     "enabled": true
   },
   "compatibility_flags": [
-    "nodejs_compat"
+    "nodejs_compat",
+    "fetch_redirect_error"
   ],
   "vars": {
     "CLOUDFLARE_WORKER": "1",

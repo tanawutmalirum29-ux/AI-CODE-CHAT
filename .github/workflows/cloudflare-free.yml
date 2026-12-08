@@ -9,6 +9,7 @@ permissions:
 jobs:
   free-worker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -39,4 +40,5 @@ jobs:
       - name: Bundle Workers Free without credentials or Docker
         run: npx --yes wrangler@4.171.1 deploy --dry-run --outdir /tmp/ai-code-chat-worker
       - name: Exercise original application in local Workers runtime
+        timeout-minutes: 5
         run: node scripts/check-cloudflare-original.mjs
