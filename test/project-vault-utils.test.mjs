@@ -39,7 +39,7 @@ test('Project Vault: refuses to mark a corrupt/missing version exported', async 
 test('Project Vault: PostgreSQL migration adds chat project columns before creating the dependent index', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
-  const ddl = source.match(/await pool\.query\(`([\s\S]*?)`\);/);
+  const ddl = source.match(/const schema = `([\s\S]*?)`;/);
   assert.ok(ddl, 'server startup migration SQL must exist');
   const sql = ddl[1];
   const addProjectId = sql.indexOf('alter table chats add column if not exists project_id');

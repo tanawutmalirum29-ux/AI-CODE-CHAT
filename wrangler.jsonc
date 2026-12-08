@@ -27,5 +27,9 @@
     "LOCAL_WORKSPACE_MAX_TOTAL_MB": "16",
     "LOCAL_WORKSPACE_MAX_FILE_MB": "8",
     "PROJECT_VAULT_MAX_MB": "8"
+  },
+  "build": {
+    "command": "node scripts/prepare-cloudflare.mjs",
+    "watch_dir": "cloudflare"
   }
 }
