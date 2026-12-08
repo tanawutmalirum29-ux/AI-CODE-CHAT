@@ -1,11 +1,13 @@
-# Deploy AI-CODE-CHAT บน Cloudflare และ NVIDIA NIM
+# Deploy AI-CODE-CHAT บน Cloudflare Containers (Workers Paid)
+
+**ใช้ Free Plan ให้ไปที่ [คู่มือ Workers Free + PostgreSQL](CLOUDFLARE_FREE_TH.md)**. คู่มือนี้สำหรับรุ่น Containers เท่านั้น.
 
 ## ขอบเขต
 ใช้ Workers + Containers (Workers Paid) เพื่อคง Node.js/Express, SSE, admin password และ API เดิม ไม่ใช่ Cloudflare Pages แบบ static และไม่ใช่ GPU host. NVIDIA NIM ใช้สำหรับ chat/coding; คีย์ไม่ได้เปิดใช้ Qwen image checkpoint หรือ FaceFusion โดยอัตโนมัติ. สำหรับ Studio ภาพ/วิดีโอ ใช้ GPU Bridge เดิมหรือ API ที่ Studio รองรับ. Containers เป็น CPU/RAM host และมีค่าใช้จ่ายตามการใช้งาน.
 
 ## ตั้งค่าครั้งแรก (GitHub → Cloudflare)
 1. ใน Cloudflare เปิด Workers & Pages → Create application → Worker เชื่อม GitHub repo นี้ เลือก production branch main หลัง merge PR.
-2. Root directory: repository root (ว่างหรือ /). Build command: เว้นว่าง. Deploy command: `npx --yes wrangler@latest deploy`.
+2. Root directory: repository root (ว่างหรือ /). Build command: เว้นว่าง. Deploy command: `npx --yes wrangler@latest deploy --config wrangler.containers.jsonc`.
 3. ใน Worker Settings → Variables and Secrets ตั้งเพียง 3 secrets ที่จำเป็น (ADMIN_PASSWORD, SESSION_SECRET, DATABASE_URL); ค่าที่เหลือเป็น optional:
    - ADMIN_PASSWORD: รหัสผ่านแอดมิน
    - SESSION_SECRET: ค่าสุ่มอย่างน้อย 32 ตัวอักษร เก็บค่าเดิมเสมอ
@@ -20,11 +22,11 @@
 ต้องมี Docker และ Node.js 22+.
 ```sh
 npx --yes wrangler@latest login
-npx --yes wrangler@latest deploy
-npx --yes wrangler@latest secret put ADMIN_PASSWORD
-npx --yes wrangler@latest secret put SESSION_SECRET
-npx --yes wrangler@latest secret put DATABASE_URL
-npx --yes wrangler@latest deploy
+npx --yes wrangler@latest deploy --config wrangler.containers.jsonc
+npx --yes wrangler@latest secret put --config wrangler.containers.jsonc ADMIN_PASSWORD
+npx --yes wrangler@latest secret put --config wrangler.containers.jsonc SESSION_SECRET
+npx --yes wrangler@latest secret put --config wrangler.containers.jsonc DATABASE_URL
+npx --yes wrangler@latest deploy --config wrangler.containers.jsonc
 ```
 ห้าม commit secret/.dev.vars หรือใส่คีย์จริงใน wrangler.jsonc. หลังเปลี่ยน secrets ให้ restart/redeploy container และตรวจว่า provider ใหม่ใช้ได้.
 
