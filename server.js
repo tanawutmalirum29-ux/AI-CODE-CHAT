@@ -1,4 +1,5 @@
 import express from 'express';
+import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle } from './cloudflare/worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -40,11 +41,11 @@ console.error = (...args) => {
 };
 const serverStartedAtMs = Date.now();
 // กันโปรเซสล้มทั้งตัวเมื่อมี async handler ที่ลืมดัก error (Node ≥15 จะ crash)
-process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
+if (!isWorker) process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
 
 const app = express();
 const cloudflareContainer = process.env.CLOUDFLARE_CONTAINER === '1';
-if (cloudflareContainer) {
+if (cloudflareContainer || isWorker) {
   if (!process.env.DATABASE_URL || process.env.STORAGE_DRIVER === 'file') throw new Error('Cloudflare requires DATABASE_URL for durable state');
   if (String(process.env.SESSION_SECRET || '').length < 32) throw new Error('Cloudflare requires a stable SESSION_SECRET (32+ characters)');
   if (!String(process.env.ADMIN_PASSWORD || '').trim() || process.env.ADMIN_PASSWORD.length > 256) throw new Error('Cloudflare requires ADMIN_PASSWORD (1–256 characters)');
@@ -62,7 +63,7 @@ app.use((req, res, next) => {
   if (privateApi) {
     const origin = req.get('origin');
     const site = req.get('sec-fetch-site');
-    if (site === 'cross-site' || (origin && origin !== `${req.protocol}://${cloudflareContainer ? req.get('x-forwarded-host') : req.get('host')}`)) return res.status(403).json({error:'ไม่อนุญาตคำขอจากเว็บไซต์อื่น'});
+    if (site === 'cross-site' || (origin && origin !== `${req.protocol}://${(cloudflareContainer || isWorker) ? req.get('x-forwarded-host') : req.get('host')}`)) return res.status(403).json({error:'ไม่อนุญาตคำขอจากเว็บไซต์อื่น'});
   }
   next();
 });
@@ -70,12 +71,12 @@ app.use((req, res, next) => {
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '768mb' }));
-const PUBLIC_HOME_FILE = fileURLToPath(new URL('./public/home.html', import.meta.url));
-const ADMIN_PAGE_FILE = fileURLToPath(new URL('./public/admin.html', import.meta.url));
-const ADMIN_CODING_FILE = fileURLToPath(new URL('./public/index.html', import.meta.url));
-const ADMIN_MANGA_FILE = fileURLToPath(new URL('./public/manga.html', import.meta.url));
+const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
+const ADMIN_PAGE_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/admin.html', import.meta.url));
+const ADMIN_CODING_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/index.html', import.meta.url));
+const ADMIN_MANGA_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/manga.html', import.meta.url));
 app.get('/index.html', (_req, res) => res.redirect(302, '/'));
-app.use(express.static('public', { index: false }));
+if (!isWorker) app.use(express.static('public', { index: false }));
 app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
@@ -191,8 +192,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
 async function pgStore(url) {
   const { default: pg } = await import('pg');
   try { const u = new URL(url); u.searchParams.delete('sslmode'); url = u.toString(); } catch { /* ใช้ตามเดิม */ }
-  const pool = new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
-  await pool.query(`create table if not exists settings(login text primary key, data text not null);
+  const schema = `create table if not exists settings(login text primary key, data text not null);
     create table if not exists public_access_state(id text primary key, data jsonb not null);
     insert into public_access_state(id,data) values('main','{"version":1,"invites":{},"visitors":{}}'::jsonb) on conflict(id) do nothing;
     create table if not exists saved_prompts(login text not null, id text not null, title text not null, prompt text not null, negative_prompt text not null default '', created_at bigint not null, updated_at bigint not null, primary key(login,id));
@@ -207,7 +207,9 @@ async function pgStore(url) {
     alter table run_resume_claims add column if not exists expires_at bigint;
     alter table chats add column if not exists project_id text;
     alter table chats add column if not exists project_version_id text;
-    create index if not exists chats_project_idx on chats(login,project_id,updated desc) where project_id is not null;`);
+    create index if not exists chats_project_idx on chats(login,project_id,updated desc) where project_id is not null;`;
+  const pool = isWorker ? workerPool(process.env.DATABASE_URL, schema) : new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
+  if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
     async getSettings(l) { return (await q('select data from settings where login=$1', [l]))[0]?.data || null; },
@@ -229,7 +231,7 @@ async function pgStore(url) {
       } catch (error) {
         await client.query('rollback').catch(() => {});
         throw error;
-      } finally { client.release(); }
+      } finally { await client.release(); }
     },
     async listPrompts(l) {
       return (await q('select id,title,prompt,negative_prompt,created_at,updated_at from saved_prompts where login=$1 order by updated_at desc', [l]))
@@ -270,7 +272,7 @@ async function pgStore(url) {
         await client.query('insert into settings(login,data) values($1,$2) on conflict(login) do update set data=excluded.data', [l, settings]);
         await client.query('commit');
       } catch (error) { await client.query('rollback'); throw error; }
-      finally { client.release(); }
+      finally { await client.release(); }
     },
     async copyProjectContext(l, fromPid, toPid, { memory = false, chats = false } = {}) {
       const client=await pool.connect(); let copiedChats=0, memoryCopied=false;
@@ -280,18 +282,18 @@ async function pgStore(url) {
         if(chats){const r=await client.query('select id,title,updated,data from chats where login=$1 and project_id=$2',[l,fromPid]);for(const row of r.rows){const data=JSON.parse(row.data);data.projectId=toPid;data.projectVersionId=null;await client.query('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,null)',[l,crypto.randomUUID(),row.title,row.updated,JSON.stringify(data),toPid]);copiedChats++;}}
         await client.query('commit');
       } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
-      finally { client.release(); }
+      finally { await client.release(); }
       return {memoryCopied,chatsCopied:copiedChats};
     },
     async deleteProject(l, pid) {
       const client=await pool.connect();
       try { await client.query('begin'); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
-      catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { client.release(); }
+      catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
     async deleteProjectVersion(l, pid, vid, project) {
       const client=await pool.connect();
       try { await client.query('begin'); const r=await client.query('delete from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]); if(!r.rowCount)throw new Error('ไม่พบ Snapshot '+vid); await client.query('update project_registry set updated=$3,data=$4 where login=$1 and id=$2',[l,pid,project.updated,JSON.stringify(project)]); await client.query('commit'); return true; }
-      catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { client.release(); }
+      catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
     async renameChat(l, id, title) { return (await pool.query('update chats set title=$3 where login=$1 and id=$2', [l, id, title])).rowCount > 0; },
     async listLinkedChats(l,pid) { return (await q('select id,title,updated,project_version_id from chats where login=$1 and project_id=$2 order by updated desc',[l,pid])).map(r=>({id:r.id,title:r.title,updated:Number(r.updated),projectVersionId:r.project_version_id||null})); },
@@ -310,7 +312,7 @@ async function pgStore(url) {
         await client.query('insert into project_registry(login,id,created,updated,data) values($1,$2,$3,$4,$5) on conflict(login,id) do update set updated=excluded.updated,data=excluded.data',[l,p.id,p.created,p.updated,JSON.stringify(p)]);
         await client.query('commit');
       } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
-      finally { client.release(); }
+      finally { await client.release(); }
     },
     async markProjectVersionExported(l,pid,vid) {
       const client=await pool.connect();
@@ -327,7 +329,7 @@ async function pgStore(url) {
         await client.query('commit');
         return {project,version};
       } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
-      finally { client.release(); }
+      finally { await client.release(); }
     },
     async getProjectMemory(l,pid) { return (await q('select data from project_memory where login=$1 and project_id=$2',[l,pid]))[0]?.data || ''; },
     async putProjectMemory(l,pid,value) { await q('insert into project_memory(login,project_id,data,updated) values($1,$2,$3,$4) on conflict(login,project_id) do update set data=excluded.data,updated=excluded.updated',[l,pid,String(value),Date.now()]); },
@@ -390,7 +392,7 @@ async function assertVaultQuota(login, incomingBytes) {
 const safeProjectId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : null;
 const safeRunId = id => isSafeRunId(id) ? id : null;
 const workspaceLogin = (login, projectId) => !projectId || projectId === 'default' ? login : `${login}::project::${projectId}`;
-const loadedProjectVersions = new Map(), projectLocks = new Map(), activeProjectAgents = new Set();
+const loadedProjectVersions = scopedMap(), projectLocks = scopedMap(), activeProjectAgents = scopedSet();
 const projectKey = (login, pid) => `${String(login).toLowerCase()}::${pid}`;
 const RESUME_CLAIM_TTL_MS = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Number(process.env.RESUME_CLAIM_TTL_MS) || 2 * 60 * 1000));
 function monitorResumeClaim(login, sourceRunId, targetRunId, ttl, onLost = () => {}) {
@@ -653,6 +655,17 @@ app.use('/api', (req, res, next) => {
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
+// Authentication and public visitor cookies are established by the existing middleware above.
+if (isWorker) app.use('/api', async (req,res,next) => {
+  const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
+  if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
+  try {
+    const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
+    if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
+    await prepareMedia(login);
+    next();
+  }catch(e){res.status(e.status||503).json({error:e.message});}
+});
 app.use('/api', (req, res, next) => {
   res.on('finish', () => {
     if (res.statusCode >= 500) diagnostics.recordServerError({ route: req.path, status: res.statusCode, code: `HTTP_${res.statusCode}`, message: 'คำขอฝั่งเซิร์ฟเวอร์ไม่สำเร็จ' });
@@ -670,8 +683,11 @@ const authThrottle = (req, res) => {
   if (wait) { res.set('Retry-After', String(wait)); res.status(429).json({ error: `ลองใส่รหัสถี่เกินไป — รอ ${wait} วินาที` }); return true; }
   return false;
 };
-const adminLogin = (req, res) => {
-  if (authThrottle(req, res)) return;
+const adminLogin = async (req, res) => {
+  if (isWorker) {
+    try { if (!await durableLoginThrottle(process.env.DATABASE_URL, privacySafeIpKey(req))) return res.set('Retry-After','60').status(429).json({error:'ลองรหัสผ่านถี่เกินไป กรุณารอ 1 นาที'}); }
+    catch(e) { return res.status(503).json({error:e.message}); }
+  } else if (authThrottle(req, res)) return;
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   // A username is optional for older clients, but an explicitly wrong one is rejected.
   const username = req.body?.username;
@@ -697,7 +713,7 @@ function takeHeavySlot(key, limit, now) {
   if (hits.length >= limit) { heavyHits.set(key, hits); return Math.max(1, Math.ceil((60000 - (now - hits[0])) / 1000)); }
   hits.push(now); heavyHits.set(key, hits); return 0;
 }
-setInterval(() => {
+if (!isWorker) setInterval(() => {
   const cutoff = Date.now() - 60000;
   for (const [key, hits] of heavyHits) { const keep = hits.filter(t => t > cutoff); if (keep.length) heavyHits.set(key, keep); else heavyHits.delete(key); }
 }, 60000).unref();
@@ -711,7 +727,7 @@ function takePublicRateSlot(req, name, limit, windowMs) {
   }
   hits.push(now); publicRateHits.set(key, hits); return 0;
 }
-setInterval(() => {
+if (!isWorker) setInterval(() => {
   const cutoff = Date.now() - 60 * 60 * 1000;
   for (const [key, hits] of publicRateHits) { const keep = hits.filter(t => t > cutoff); if (keep.length) publicRateHits.set(key, keep); else publicRateHits.delete(key); }
 }, 60000).unref();
@@ -2660,6 +2676,6 @@ app.post('/api/chat', async (req, res) => {
 });
 
 export { app, runAgent };
-if (process.env.NODE_ENV !== 'test') {
+if (!isWorker && process.env.NODE_ENV !== 'test') {
   app.listen(Number(process.env.PORT) || 3000, () => console.log('AI Code Chat server ready'));
 }

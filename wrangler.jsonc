@@ -1,21 +1,31 @@
 {
   "name": "ai-code-chat",
-  "main": "cloudflare/free-worker.mjs",
+  "main": "cloudflare/full-worker.mjs",
   "compatibility_date": "2026-12-03",
   "assets": {
-    "directory": "./cloudflare/free-ui",
+    "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": [
-      "/api/*",
-      "/admin",
-      "/admin/*"
-    ],
-    "not_found_handling": "single-page-application"
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
   },
   "observability": {
     "enabled": true
   },
   "compatibility_flags": [
     "nodejs_compat"
-  ]
+  ],
+  "vars": {
+    "CLOUDFLARE_WORKER": "1",
+    "STORAGE_DRIVER": "postgres",
+    "DATA_DIR": "/tmp/ai-code-chat",
+    "LOCAL_WORKSPACE_DIR": "/tmp/ai-code-chat/workspaces",
+    "LOCAL_RUN_ENABLED": "0",
+    "ALLOW_PRIVATE_URLS": "0",
+    "JSON_BODY_LIMIT": "24mb",
+    "LOCAL_WORKSPACE_MAX_ZIP_MB": "8",
+    "LOCAL_WORKSPACE_MAX_TOTAL_MB": "16",
+    "LOCAL_WORKSPACE_MAX_FILE_MB": "8",
+    "PROJECT_VAULT_MAX_MB": "8"
+  }
 }

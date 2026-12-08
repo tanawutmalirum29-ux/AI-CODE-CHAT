@@ -1,5 +1,6 @@
 // Manga Studio: private, durable project/asset/scene storage layered over the existing Studio image service.
 import fs from 'node:fs';
+import { scopedMap } from './cloudflare/worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, classifyMediaModel } from './public/studio-utils.mjs';
@@ -49,7 +50,7 @@ function atomicWrite(file, data) {
 
 export function createMangaStore({ dataDir }) {
   const root = path.join(dataDir, 'manga');
-  const owners = new Map();
+  const owners = scopedMap();
   const ownerDir = login => path.join(root, crypto.createHash('sha256').update(String(login)).digest('hex').slice(0, 32));
   const mediaDir = (entry, projectId) => path.join(entry.dir, 'projects', ensureId(projectId, 'รหัสโปรเจกต์'), 'media');
 

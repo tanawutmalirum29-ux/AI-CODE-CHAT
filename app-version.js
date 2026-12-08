@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
-
-const packageInfo = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+import packageInfo from './package.json' with { type: 'json' };
 const rawBuildId = process.env.APP_BUILD_ID
   || process.env.GITHUB_SHA
   || process.env.CODEBUILD_RESOLVED_SOURCE_VERSION

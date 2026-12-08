@@ -86,18 +86,18 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
       const supported = await capabilities(provider);
       if (!supported) return null;
       state.protocol = BRIDGE_IMAGE_PROTOCOL;
-      context.persist(); // durable intent exists before a single remote submission
+      await context.persist(); // durable intent exists before a single remote submission
     }
     if (!state.key || !state.owner) throw bridgeError('ไม่มีข้อมูลกู้คืนงาน GPU', 500);
     const headers = { authorization: `Bearer ${provider.key}`, 'X-Bridge-Owner': state.owner };
     const request = async (suffix, init = {}, what = 'ตรวจสถานะงานภาพ') => readJson(await http.request(provider.base + suffix, { ...init, headers: { ...headers, ...init.headers } }, { what, timeoutMs: 30_000 }));
-    const remember = job => {
+    const remember = async job => {
       if (!ID.test(String(job?.id || ''))) throw bridgeError('GPU Bridge ไม่ส่งรหัสงานที่ถูกต้อง', 502);
       if (state.id && state.id !== job.id) throw bridgeError('GPU Bridge ส่งรหัสงานไม่ตรงกับงานเดิม', 502);
       state.id = job.id; state.lastContactAt = Date.now(); delete state.lastNetworkError;
       state.remoteStatus = String(job.status || '').slice(0, 40);
       const safe = safeBridgeStatus(job);
-      progress(safe.text, safe); context.persist();
+      progress(safe.text, safe); await context.persist();
       return job;
     };
     let failures = 0;
@@ -112,15 +112,15 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
           }
           if (!job) {
             if (state.cancelRequested && !state.submissionStartedAt) throw bridgeError('ยกเลิกงานแล้ว', 409, 'BRIDGE_CANCELLED');
-            state.submissionStartedAt ||= Date.now(); context.persist();
+            state.submissionStartedAt ||= Date.now(); await context.persist();
             const payload = bodyFor(provider, options);
             job = await request('/images/jobs', { method: 'POST', body: payload.body, headers: { ...payload.headers, 'Idempotency-Key': state.key } }, 'ส่งงานภาพเข้า GPU');
           }
-          remember(job); // persist remote ID before any polling or download
+          await remember(job); // persist remote ID before any polling or download
         }
         if (state.cancelRequested) {
-          job = remember(await request(`/images/jobs/${encodeURIComponent(state.id)}/cancel`, { method: 'POST' }, 'ยกเลิกงานภาพ'));
-        } else job = remember(await request(`/images/jobs/${encodeURIComponent(state.id)}`));
+          job = await remember(await request(`/images/jobs/${encodeURIComponent(state.id)}/cancel`, { method: 'POST' }, 'ยกเลิกงานภาพ'));
+        } else job = await remember(await request(`/images/jobs/${encodeURIComponent(state.id)}`));
         failures = 0;
         if (job.status === 'cancelled') throw bridgeError('ยกเลิกงานแล้ว', 409, 'BRIDGE_CANCELLED');
         if (job.status === 'failed') throw bridgeError(String(job.error?.message || 'GPU ประมวลผลไม่สำเร็จ').slice(0, 700), 422, String(job.error?.code || 'BRIDGE_FAILED'));
@@ -143,7 +143,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
         failures++;
         state.lastNetworkError = http.scrub(String(error.message || 'เชื่อมต่อไม่ได้')).slice(0, 500);
         progress('การเชื่อมต่อ GPU ขัดข้อง — ระบบจะติดตามงานเดิมต่อเมื่อเชื่อมต่อได้', { stage: state.remoteStatus || 'queued', progress: null, elapsedSeconds: null, metrics: {} });
-        context.persist();
+        await context.persist();
       }
       await pause(pollMs ?? Math.min(30_000, 2500 * (1 + failures)), context.signal);
     }

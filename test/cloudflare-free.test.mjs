@@ -9,7 +9,7 @@ const origin='https://app.example';
 const request=(path,method='GET',body,cookie='',extra={})=>new Request(origin+path,{method,headers:{origin,'content-type':'application/json',cookie,...extra},body:body===undefined?undefined:JSON.stringify(body)});
 
 test('free deployment has assets and no container bindings; TLS cannot be disabled by URL',async()=>{
- const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
+ const config=JSON.parse(await readFile(new URL('../wrangler.lite.jsonc',import.meta.url),'utf8'));
  assert.equal(config.main,'cloudflare/free-worker.mjs');
  assert.equal(config.assets.binding,'ASSETS');
  assert.equal(config.containers,undefined);

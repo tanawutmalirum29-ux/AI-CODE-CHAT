@@ -1,0 +1,21 @@
+{
+  "name": "ai-code-chat",
+  "main": "cloudflare/free-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "assets": {
+    "directory": "./cloudflare/free-ui",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/admin",
+      "/admin/*"
+    ],
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "compatibility_flags": [
+    "nodejs_compat"
+  ]
+}
