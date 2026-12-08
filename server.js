@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadSessionSecret } from './runtime-secrets.js';
 import { passwordMatches, SHARED_LOGIN } from './password-auth.js';
-import { decodeTotpSecret, matchTotpCounter, createTotpReplayGuard } from './admin-totp.mjs';
 import { workspace } from './local-workspace.js';
 import { isPrivateHost, assertPublic, prepHistory, compactAgentHistory, messageChars, shouldRetry, dropKey, dropAllKeys, dropProvider, normalizeProviderCreditSettings } from './guards.js';
 import { createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE } from './agent-runtime.js';
@@ -48,7 +47,7 @@ const cloudflareContainer = process.env.CLOUDFLARE_CONTAINER === '1';
 if (cloudflareContainer) {
   if (!process.env.DATABASE_URL || process.env.STORAGE_DRIVER === 'file') throw new Error('Cloudflare requires DATABASE_URL for durable state');
   if (String(process.env.SESSION_SECRET || '').length < 32) throw new Error('Cloudflare requires a stable SESSION_SECRET (32+ characters)');
-  if (!process.env.ADMIN_PASSWORD || !decodeTotpSecret(process.env.ADMIN_TOTP_SECRET)) throw new Error('Cloudflare requires ADMIN_PASSWORD and valid ADMIN_TOTP_SECRET');
+  if (!String(process.env.ADMIN_PASSWORD || '').trim() || process.env.ADMIN_PASSWORD.length > 256) throw new Error('Cloudflare requires ADMIN_PASSWORD (1–256 characters)');
   if (process.env.LOCAL_RUN_ENABLED === '1') throw new Error('Local shell execution is disabled in Cloudflare deployment');
 }
 app.set('trust proxy', 1);
@@ -194,7 +193,6 @@ async function pgStore(url) {
   try { const u = new URL(url); u.searchParams.delete('sslmode'); url = u.toString(); } catch { /* ใช้ตามเดิม */ }
   const pool = new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
   await pool.query(`create table if not exists settings(login text primary key, data text not null);
-    create table if not exists admin_totp_replay(credential_id text primary key, counter bigint not null);
     create table if not exists public_access_state(id text primary key, data jsonb not null);
     insert into public_access_state(id,data) values('main','{"version":1,"invites":{},"visitors":{}}'::jsonb) on conflict(id) do nothing;
     create table if not exists saved_prompts(login text not null, id text not null, title text not null, prompt text not null, negative_prompt text not null default '', created_at bigint not null, updated_at bigint not null, primary key(login,id));
@@ -212,10 +210,6 @@ async function pgStore(url) {
     create index if not exists chats_project_idx on chats(login,project_id,updated desc) where project_id is not null;`);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
-    async consumeAdminTotp(credentialId, counter) {
-      const result = await pool.query('insert into admin_totp_replay(credential_id,counter) values($1,$2) on conflict(credential_id) do update set counter=excluded.counter where admin_totp_replay.counter < excluded.counter returning counter', [credentialId, counter]);
-      return result.rowCount === 1;
-    },
     async getSettings(l) { return (await q('select data from settings where login=$1', [l]))[0]?.data || null; },
     async putSettings(l, v) { await q('insert into settings(login,data) values($1,$2) on conflict(login) do update set data=excluded.data', [l, v]); },
     async getPublicAccess() {
@@ -612,25 +606,17 @@ const publicSettings = st => ({ ...st, providers: (st.providers || []).map(({ ap
 
 // รหัสผ่านเป็นค่าจาก environment เท่านั้น; ทุก session ใช้ข้อมูล namespace เดียวกัน
 const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || 'admin').trim().slice(0, 80);
-const ADMIN_USERNAME_CONFIGURED = !!String(process.env.ADMIN_USERNAME || '').trim();
-const LEGACY_PASSWORD_LOGIN = !process.env.ADMIN_PASSWORD && !!process.env.APP_PASSWORD && !ADMIN_USERNAME_CONFIGURED;
 // APP_PASSWORD remains a migration fallback so an existing admin can sign in and set the new variables.
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD || '');
 if (!ADMIN_PASSWORD) console.warn('⚠ ยังไม่ได้ตั้ง ADMIN_PASSWORD (หรือ APP_PASSWORD เดิม) — เฉพาะหน้าแอดมินจะเข้าไม่ได้');
-// Production fails closed until a dedicated authenticator key is configured.
-const ADMIN_TOTP_REQUIRED = process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_TOTP_SECRET);
-const ADMIN_TOTP_KEY = decodeTotpSecret(process.env.ADMIN_TOTP_SECRET);
-const adminConfigured = Boolean(ADMIN_PASSWORD && (!ADMIN_TOTP_REQUIRED || ADMIN_TOTP_KEY));
-if (ADMIN_TOTP_REQUIRED && !ADMIN_TOTP_KEY) console.warn('Admin login disabled: configure ADMIN_TOTP_SECRET');
+// Fail closed when the admin password is absent or unusable.
+const adminConfigured = Boolean(ADMIN_PASSWORD.trim() && ADMIN_PASSWORD.length <= 256);
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const cookieOf = (req, n) => { for (const c of (req.get('cookie') || '').split(/;\s*/)) { const i = c.indexOf('='); if (i > 0 && c.slice(0, i) === n) return c.slice(i + 1); } return ''; };
 const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
-const adminCredentialVersion = () => ADMIN_TOTP_REQUIRED
-  ? hmac(JSON.stringify(['admin-credentials-totp-v1', ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_TOTP_KEY?.toString('hex') || '']))
-  : hmac(`admin-credentials:${ADMIN_USERNAME}:${ADMIN_PASSWORD}`);
-const totpCredentialId = hmac('admin-totp-replay:' + (ADMIN_TOTP_KEY?.toString('hex') || ''));
-const consumeTotp = cloudflareContainer ? counter => store.consumeAdminTotp(totpCredentialId, counter) : createTotpReplayGuard(process.env.DATA_DIR || './data', totpCredentialId);
-const adminConfigurationError = () => !ADMIN_PASSWORD ? 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ใน environment ของเซิร์ฟเวอร์' : 'ยังไม่ได้ตั้ง ADMIN_TOTP_SECRET หรือคีย์ไม่ถูกต้อง กรุณาตั้งค่าใน Hosting Secrets ก่อน';
+// New credential version invalidates older sessions after the login policy change.
+const adminCredentialVersion = () => hmac(JSON.stringify(['admin-password-v2', ADMIN_USERNAME, ADMIN_PASSWORD]));
+const adminConfigurationError = () => 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ที่ใช้งานได้ใน Hosting Secrets';
 const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
 const readSession = req => {
   if (!adminConfigured) return null;
@@ -640,7 +626,7 @@ const readSession = req => {
   if (!p || !sg || extra || !safeEq(sg, hmac(p))) return null;
   try {
     const o = JSON.parse(Buffer.from(p, 'base64url'));
-    const currentCredentials = o.a ? safeEq(o.a, adminCredentialVersion()) : !ADMIN_TOTP_REQUIRED && LEGACY_PASSWORD_LOGIN;
+    const currentCredentials = typeof o.a === 'string' && safeEq(o.a, adminCredentialVersion());
     return Number.isSafeInteger(o.i) && Number.isSafeInteger(o.e) && o.i <= Date.now() + 5000 && o.e - o.i === ADMIN_SESSION_MS && o.e > Date.now() && o.u === SHARED_LOGIN && o.r === 'admin' && currentCredentials
       ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin' } : null;
   } catch { return null; }
@@ -676,36 +662,27 @@ app.use('/api', (req, res, next) => {
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin' });
-  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: ADMIN_TOTP_REQUIRED, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
+  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
-  const wait = takeHeavySlot('auth:' + privacySafeIpKey(req), 10, Date.now());
+  const now = Date.now();
+  const wait = Math.max(takeHeavySlot('auth:' + privacySafeIpKey(req), 10, now), takeHeavySlot('auth:admin-global', 40, now));
   if (wait) { res.set('Retry-After', String(wait)); res.status(429).json({ error: `ลองใส่รหัสถี่เกินไป — รอ ${wait} วินาที` }); return true; }
   return false;
 };
-const adminLogin = async (req, res, { legacy = false } = {}) => {
+const adminLogin = (req, res) => {
   if (authThrottle(req, res)) return;
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
-  const usernameOmitted = req.body?.username === undefined || req.body?.username === '';
-  const usernameOptional = (ADMIN_TOTP_REQUIRED || (legacy && LEGACY_PASSWORD_LOGIN)) && usernameOmitted;
-  if ((!usernameOptional && !passwordMatches(req.body?.username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
-    return res.set('Cache-Control', 'no-store').status(401).json({ error: ADMIN_TOTP_REQUIRED ? 'รหัสผ่านหรือรหัสยืนยันไม่ถูกต้อง' : 'ชื่อแอดมินหรือรหัสผ่านไม่ถูกต้อง' });
-  }
-  if (ADMIN_TOTP_REQUIRED) {
-    const wait = takeHeavySlot('auth:admin-totp', 10, Date.now());
-    if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ลองรหัสยืนยันถี่เกินไป กรุณารอสักครู่' });
-    const counter = matchTotpCounter(ADMIN_TOTP_KEY, req.body?.otp);
-    try {
-      if (counter === null || !(await consumeTotp(counter))) return res.status(401).json({ error: 'รหัสยืนยันไม่ถูกต้อง หมดอายุ หรือถูกใช้แล้ว กรุณารอรหัสใหม่' });
-    } catch {
-      return res.status(503).json({ error: 'ไม่สามารถบันทึกสถานะการยืนยันได้ กรุณาตรวจสอบที่เก็บข้อมูลบนเซิร์ฟเวอร์' });
-    }
+  // A username is optional for older clients, but an explicitly wrong one is rejected.
+  const username = req.body?.username;
+  if ((username !== undefined && username !== '' && !passwordMatches(username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
+    return res.set('Cache-Control', 'no-store').status(401).json({ error: 'รหัสผ่านแอดมินไม่ถูกต้อง' });
   }
   setCookie(req, res, 'sid', mkSession(SHARED_LOGIN, ADMIN_USERNAME), ADMIN_SESSION_MS / 1000);
   res.set('Cache-Control', 'no-store').json({ ok: true, login: ADMIN_USERNAME, role: 'admin' });
 };
 app.post('/api/auth/admin/login', adminLogin);
-app.post('/api/auth/password', (req, res) => adminLogin(req, res, { legacy: true }));
+app.post('/api/auth/password', adminLogin);
 app.post('/api/auth/logout', (req, res) => { setCookie(req, res, 'sid', '', 0); res.json({ ok: true }); });
 
 // ---------- Rate limit ของงานหนัก (นำเข้า/ส่งออก/Snapshot/Restore/สร้างโปรเจกต์) ----------

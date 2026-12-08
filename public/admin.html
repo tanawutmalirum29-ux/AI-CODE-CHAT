@@ -14,10 +14,7 @@
     <form id="loginForm" class="login-card">
       <span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span>
       <h1>เข้าสู่ระบบแอดมิน</h1><p class="muted">จัดการพื้นที่สร้างงาน โมเดล และสิทธิ์ผู้ใช้</p>
-      <label id="usernameLabel" hidden>ชื่อแอดมิน<input id="username" autocomplete="username" disabled></label>
-      <label>รหัสผ่าน<input id="password" type="password" autocomplete="current-password" required></label>
-      <label id="otpLabel">รหัส Google Authenticator<input id="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></label>
-      <p id="otpHint" class="muted">เปิด Google Authenticator แล้วกรอกรหัส 6 หลักของ AI-CODE-CHAT</p>
+      <label>รหัสผ่าน<input id="password" type="password" autocomplete="current-password" maxlength="256" required></label>
       <button id="loginSubmit" class="primary">เข้าสู่ศูนย์ควบคุม <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
       <p id="loginError" class="error" role="alert"></p><a class="return-link" href="/">กลับไป Studio</a>
     </form>

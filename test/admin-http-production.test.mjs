@@ -8,7 +8,6 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { randomBytes, createHmac } from 'node:crypto';
-import { encodeBase32, totpAtCounter } from '../admin-totp.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,14 +15,14 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 test('production HTTP admin pages and authenticated API work without weakening authorization', { timeout: 25000 }, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'admin-http-production-'));
   const password = randomBytes(24).toString('hex');
-  const key = randomBytes(20), sessionSecret = randomBytes(32).toString('hex');
+  const sessionSecret = randomBytes(32).toString('hex');
   const socket = createServer();
   await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const child = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, NODE_ENV: 'production', PORT: String(port), STORAGE_DRIVER: 'file', DATABASE_URL: '', DATA_DIR: dir, LOCAL_WORKSPACE_DIR: path.join(dir, 'workspaces'), SESSION_SECRET: sessionSecret, DATA_KEY: '', ADMIN_USERNAME: 'test-admin', ADMIN_PASSWORD: password, ADMIN_TOTP_SECRET: encodeBase32(key), APP_PASSWORD: '' },
+    env: { ...process.env, NODE_ENV: 'production', PORT: String(port), STORAGE_DRIVER: 'file', DATABASE_URL: '', DATA_DIR: dir, LOCAL_WORKSPACE_DIR: path.join(dir, 'workspaces'), SESSION_SECRET: sessionSecret, DATA_KEY: '', ADMIN_USERNAME: 'test-admin', ADMIN_PASSWORD: password, ADMIN_TOTP_SECRET: '', APP_PASSWORD: '' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let logs = '';
@@ -48,19 +47,20 @@ test('production HTTP admin pages and authenticated API work without weakening a
     await r.text();
   }
   const get = (route, headers = {}) => fetch(base + route, { headers });
-  const login = (pw, headers = {}, otp, route = '/api/auth/admin/login') => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ password: pw, otp }) });
+  const login = (pw, headers = {}, route = '/api/auth/admin/login', extra = {}) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ password: pw, ...extra }) });
   assert.equal((await get('/api/settings')).status, 401);
   assert.equal((await login('wrong')).status, 401);
   assert.equal((await login(password, { origin: 'https://other.example' })).status, 403);
-  assert.equal((await login(password)).status, 401);
-  assert.equal((await login(password, {}, undefined, '/api/auth/password')).status, 401);
-  const counter = Math.floor(Date.now()/30000);
-  const firstOtp = totpAtCounter(key, counter);
+  const me = await (await get('/api/me')).json();
+  assert.equal(me.configured, true);
+  assert.equal(me.totpRequired, false);
+  assert.equal((await login(password, {}, '/api/auth/password')).status, 200);
+  assert.equal((await login(password, {}, '/api/auth/admin/login', {username:'wrong'})).status, 401);
   const now = Date.now();
   const hmac = value => createHmac('sha256', sessionSecret).update(value).digest('base64url');
   const oldPayload = Buffer.from(JSON.stringify({u:'shared', n:'test-admin', r:'admin', a:hmac('admin-credentials:test-admin:'+password), i:now, e:now+28800000})).toString('base64url');
   assert.equal((await get('/api/settings', {cookie:'sid='+oldPayload+'.'+hmac(oldPayload)})).status, 401);
-  const signedIn = await login(password, { origin: base }, firstOtp);
+  const signedIn = await login(password, { origin: base });
   assert.equal(signedIn.status, 200, await signedIn.clone().text());
   const cookie = signedIn.headers.get('set-cookie');
   assert.match(cookie, /HttpOnly/);
@@ -73,8 +73,7 @@ test('production HTTP admin pages and authenticated API work without weakening a
   assert.equal((await get('/api/settings', { cookie: sid + 'tampered' })).status, 401);
   assert.equal((await get('/api/settings', { cookie: sid, 'sec-fetch-site': 'cross-site' })).status, 403);
   // Simulate a trusted HTTPS-terminating proxy; verify cookie flags, not TLS itself.
-  assert.equal((await login(password, {}, firstOtp)).status, 401);
-  const secure = await login(password, { 'x-forwarded-proto': 'https' }, totpAtCounter(key, counter+1));
+  const secure = await login(password, { 'x-forwarded-proto': 'https' });
   assert.equal(secure.status, 200);
   assert.match(secure.headers.get('set-cookie'), /; Secure(?:;|$)/);
   const logout = await fetch(base + '/api/auth/logout', { method: 'POST', headers: { cookie: sid, origin: base } });

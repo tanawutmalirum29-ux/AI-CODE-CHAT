@@ -28,8 +28,13 @@ test('configured server key creates a keyless NVIDIA provider without duplicatin
 });
 test('Cloudflare fails closed without database and stable session secret',()=>{
   assert.throws(()=>containerEnvironment({}),/DATABASE_URL/);
-  const bindings={ADMIN_PASSWORD:'example',ADMIN_TOTP_SECRET:'example',SESSION_SECRET:'s'.repeat(40),DATABASE_URL:'postgres://example',NVIDIA_API_KEY:'nvapi-example',LOCAL_RUN_ENABLED:'1',UNRELATED_SECRET:'no'};
+  const bindings={ADMIN_PASSWORD:'example',SESSION_SECRET:'s'.repeat(40),DATABASE_URL:'postgres://example',NVIDIA_API_KEY:'nvapi-example',LOCAL_RUN_ENABLED:'1',UNRELATED_SECRET:'no'};
   const env=containerEnvironment(bindings);
+  const minimal=containerEnvironment({ADMIN_PASSWORD:'example',SESSION_SECRET:'s'.repeat(40),DATABASE_URL:'postgres://example'});
+  assert.equal(minimal.ADMIN_PASSWORD,'example');
+  assert.equal(minimal.NVIDIA_API_KEY,undefined);
+  assert.equal(minimal.ADMIN_TOTP_SECRET,undefined);
+  assert.equal(minimal.NVIDIA_MODEL,undefined);
   assert.equal(env.NVIDIA_API_KEY,'nvapi-example');
   assert.equal(env.LOCAL_RUN_ENABLED,'0');
   assert.equal(env.STORAGE_DRIVER,'postgres');
