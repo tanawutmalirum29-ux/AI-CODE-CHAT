@@ -15,7 +15,8 @@
 | Baseline Node ก่อนแก้ | 414 ผ่าน, ข้าม 1, ล้มเหลว 0 |
 | Baseline Python ก่อนแก้ | 90 ผ่าน |
 | Node regression หลังแก้ | 433 ผ่าน, ข้าม 1, ล้มเหลว 0 (434 tests) |
-| Python Bridge + RunPod assets regression รอบสุดท้าย | 189 ผ่าน และ 9 subtests ผ่าน, ล้มเหลว 0; 45.77 วินาที |
+| Python Bridge + RunPod assets regression | 189 ผ่าน และ 9 subtests ผ่าน, ล้มเหลว 0; 45.77 วินาที ก่อนเพิ่มกรณี Windows console signal อีก 1 รายการ |
+| Local Worker หลังแก้ Windows console scope | 9 ผ่านบน Linux; CI รันชุดนี้บน Windows แยก รวมตรวจ PowerShell parser |
 | Cost aggregation หลังแก้ missing-duration/first-load | 6 ผ่าน; ไม่ใช้เวลาที่ขาดไปคำนวณต้นทุนต่อภาพเป็นเลขต่ำกว่าจริง |
 | Benchmark runner/comparison/cost รอบสุดท้าย | 21 ผ่าน รวม resume workload/hardware identity, quality validation และ billing persistence |
 | Syntax/undeclared-name QA | ผ่าน รวม inline scripts และ version metadata |
@@ -58,6 +59,8 @@ Browser smoke ใช้ `node scripts/check-gpu-ui.mjs` หลังติดต
 - Responsive advanced settings: saved GPU provider จริง, Auto default, 4 memory options, tiling ปิด และไม่มี browser JavaScript error
 
 ตัวจำลอง executor ใช้เพื่อพิสูจน์ API/concurrency/persistence/error handling เท่านั้น ไม่พิสูจน์คุณภาพภาพ ความเร็ว หรือปริมาณหน่วยความจำของ Qwen จริง
+
+Windows CI รอบแรกพบว่า console event ของ child ที่ไม่ได้สร้าง process group อาจไปรบกวน shell ที่ใช้ console ร่วมกัน แก้ให้บันทึก group ID เฉพาะ `_spawn` ที่สร้าง group เองและใช้ `CTRL_BREAK_EVENT` เฉพาะ record ที่ยืนยัน PID/เวลาเริ่ม/script/group ตรงกัน ส่วน record เก่าหรือไม่มี group ใช้การหยุดเฉพาะ PID มี regression ที่ทำให้การส่ง console event ไปยัง child แบบเดิมเป็น test failure ไม่ปิดหรือข้ามกรณีนี้เพื่อให้ CI ผ่าน
 
 ## ยังไม่ได้ทดสอบกับฮาร์ดแวร์/บริการจริง
 

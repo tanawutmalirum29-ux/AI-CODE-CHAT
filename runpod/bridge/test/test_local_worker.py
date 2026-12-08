@@ -70,20 +70,46 @@ class LocalWorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "sleep.py"
             path.write_text("import time\ntime.sleep(30)\n")
-            process = subprocess.Popen([sys.executable, str(path)])
+            valid = worker._spawn(Path(temp), "ownership-test", sys.executable, path, [], worker.clean_env())
+            process = psutil.Process(valid["pid"])
             try:
-                real = psutil.Process(process.pid)
-                valid = {"pid": process.pid, "created": real.create_time(), "script": str(path)}
+                if os.name == "nt":
+                    self.assertEqual(valid["windows_process_group"], process.pid)
+                else:
+                    self.assertNotIn("windows_process_group", valid)
                 self.assertIsNotNone(worker.identity_process(valid))
-                wrong_time = {**valid, "created": real.create_time() - 20}
+                wrong_time = {**valid, "created": process.create_time() - 20}
                 wrong_script = {**valid, "script": str(path.parent / "unrelated.py")}
                 self.assertIsNone(worker.identity_process(wrong_time))
                 self.assertIsNone(worker.identity_process(wrong_script))
                 worker._stop_record(wrong_time)
                 worker._stop_record(wrong_script)
-                self.assertIsNone(process.poll())
+                self.assertTrue(process.is_running())
                 worker._stop_record(valid)
                 process.wait(timeout=5)
+            finally:
+                if process.is_running():
+                    process.terminate()
+                    process.wait(timeout=5)
+
+    def test_legacy_process_without_owned_group_never_receives_console_event(self):
+        try:
+            import psutil
+        except ImportError:
+            self.skipTest("local process verification dependency psutil not installed")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy.py"
+            path.write_text("import time\ntime.sleep(30)\n")
+            # Reproduce a pre-marker/inherited-console process, without a new group.
+            process = subprocess.Popen([sys.executable, str(path)], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                real = psutil.Process(process.pid)
+                record = {"pid": process.pid, "created": real.create_time(), "script": str(path)}
+                with patch.object(psutil.Process, "send_signal", side_effect=AssertionError("Console event is unsafe without an owned group")):
+                    worker._stop_record(record)
+                process.wait(timeout=5)
+                self.assertIsNotNone(process.poll())
             finally:
                 if process.poll() is None:
                     process.terminate()

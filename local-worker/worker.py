@@ -274,7 +274,11 @@ def _spawn(storage, name, python, script, args, env):
         child = subprocess.Popen([str(python), str(script), *args], cwd=str(Path(script).parent), env=env,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, **kwargs)
     process = _psutil().Process(child.pid)
-    return {"pid": child.pid, "created": process.create_time(), "script": str(Path(script).resolve())}
+    record = {"pid": child.pid, "created": process.create_time(), "script": str(Path(script).resolve())}
+    if os.name == "nt":
+        # This marker is recorded only after creating an isolated Windows group.
+        record["windows_process_group"] = child.pid
+    return record
 
 
 def _stop_record(record):
@@ -282,12 +286,16 @@ def _stop_record(record):
     if process is None:
         return
     try:
-        if os.name == "nt":
+        group_id = record.get("windows_process_group")
+        if os.name == "nt" and type(group_id) is int and group_id > 0 and group_id == process.pid:
             try:
                 process.send_signal(signal.CTRL_BREAK_EVENT)
             except (OSError, ValueError):
                 process.terminate()
         else:
+            # Legacy/unmarked records cannot prove CREATE_NEW_PROCESS_GROUP.
+            # Sending a console event to them can interrupt the caller's shell.
+            # Windows terminate() targets this verified PID via TerminateProcess.
             process.terminate()
         process.wait(timeout=30)
     except _psutil().TimeoutExpired:
