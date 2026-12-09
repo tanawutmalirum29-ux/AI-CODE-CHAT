@@ -1,5 +1,6 @@
 const TOKEN_PATTERNS = [
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_-]{8,}|rpa_[A-Za-z0-9_-]{8,}|kob_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,})\b/gi,
+  /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*/gi,
+  /\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_-]{8,}|rpa_[A-Za-z0-9_-]{8,}|kob_[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,})\b/gi,
   /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi,
   /\bAuthorization\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^,\r\n]+)/gi,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
@@ -8,7 +9,7 @@ const TOKEN_PATTERNS = [
 ];
 export function redactBrowserText(value) {
   let text = String(value ?? '');
-  for (const rx of TOKEN_PATTERNS) text = text.replace(rx, (match, prefix) => prefix ? `${prefix}?[REDACTED]` : '[REDACTED]');
+  for (const rx of TOKEN_PATTERNS) text = text.replace(rx, (match, prefix) => typeof prefix === 'string' ? `${prefix}?[REDACTED]` : '[REDACTED]');
   return text.slice(0, 1200);
 }
 

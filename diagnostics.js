@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 export const DIAGNOSTIC_ENV_KEYS = Object.freeze([
   'NODE_ENV','PORT','TZ','APP_BUILD_ID','GITHUB_SHA','CODEBUILD_RESOLVED_SOURCE_VERSION','SOURCE_VERSION','COMMIT_SHA',
-  'SESSION_SECRET','DATA_KEY','ADMIN_TOTP_SECRET','APP_PASSWORD','EXTRA_ALLOWED_HOSTS','EXTRA_ENV_KEYS',
+  'SESSION_SECRET','DATA_KEY','ADMIN_TOTP_SECRET','APP_PASSWORD','GITHUB_TOKEN','EXTRA_ALLOWED_HOSTS','EXTRA_ENV_KEYS',
   'OPENAI_API_KEY','ANTHROPIC_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY','KOB_AI_API_KEY','OPENROUTER_API_KEY',
   'GROQ_API_KEY','XAI_API_KEY','DEEPSEEK_API_KEY','MISTRAL_API_KEY','NVIDIA_API_KEY','HUGGINGFACE_API_KEY',
   'TOGETHER_API_KEY','FIREWORKS_API_KEY','CEREBRAS_API_KEY','SAMBANOVA_API_KEY','SILICONFLOW_API_KEY',
@@ -12,8 +12,10 @@ export const DIAGNOSTIC_ENV_KEYS = Object.freeze([
   'PROVIDER_STREAM_WARNING_MS','RESUME_CLAIM_TTL_MS'
 ]);
 
+// Also mask shortened/truncated token payloads; token prefixes are not useful diagnostics.
+const GITHUB_TOKEN_PATTERN = /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*/gi;
 const TOKEN_PATTERNS = [
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_-]{8,}|rpa_[A-Za-z0-9_-]{8,}|kob_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|r8_[A-Za-z0-9_-]{12,})\b/gi,
+  /\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_-]{8,}|rpa_[A-Za-z0-9_-]{8,}|kob_[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|r8_[A-Za-z0-9_-]{12,})\b/gi,
   /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi,
   /\bAuthorization\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^,\r\n]+)/gi,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
@@ -30,6 +32,12 @@ const MAX_TAIL_INPUT = 40000;    // log tail: ดูเฉพาะท้าย�
 export function redactDiagnosticText(value, secrets = [], opts = {}) {
   const max = Number.isFinite(opts.max) ? opts.max : 2400;
   let text = String(value ?? '');
+  const exact = [...new Set((secrets || []).filter(s => typeof s === 'string' && s.length > 0))]
+    .sort((a, b) => b.length - a.length);
+  // Exact replacements and this linear token matcher run before slicing so a
+  // log-window boundary cannot remove a prefix and expose the credential tail.
+  for (const secret of exact) text = text.split(secret).join('[REDACTED]');
+  text = text.replace(GITHUB_TOKEN_PATTERN, '[REDACTED]');
   if (opts.tail) {
     if (text.length > MAX_TAIL_INPUT) {
       text = text.slice(-MAX_TAIL_INPUT);
@@ -39,10 +47,7 @@ export function redactDiagnosticText(value, secrets = [], opts = {}) {
   } else if (text.length > MAX_REGEX_INPUT) {
     text = text.slice(0, MAX_REGEX_INPUT);
   }
-  const exact = [...new Set((secrets || []).filter(s => typeof s === 'string' && s.length > 0))]
-    .sort((a, b) => b.length - a.length);
-  for (const secret of exact) text = text.split(secret).join('[REDACTED]');
-  for (const pattern of TOKEN_PATTERNS) text = text.replace(pattern, (match, prefix) => prefix ? `${prefix}[REDACTED]` : '[REDACTED]');
+  for (const pattern of TOKEN_PATTERNS) text = text.replace(pattern, (match, prefix) => typeof prefix === 'string' ? `${prefix}[REDACTED]` : '[REDACTED]');
   text = text.replace(PRIVATE_KEY_VALUE, '$1[REDACTED]');
   return opts.tail ? text.slice(-max) : text.slice(0, max);
 }

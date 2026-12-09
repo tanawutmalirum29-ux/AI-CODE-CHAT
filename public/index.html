@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141514">
 <title>AI Code Chat</title>
-<meta name="app-version" content="1.56.0">
+<meta name="app-version" content="1.57.0">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -524,6 +524,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <link rel="stylesheet" href="/studio-system.css">
 <link rel="stylesheet" href="/studio-renovation.css">
 <link rel="stylesheet" href="/coding-workspace.css">
+<link rel="stylesheet" href="/github-workspace.css">
 </head>
 <body data-workspace-view="chat">
 <div id="ov"></div>
@@ -539,7 +540,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <a href="/">กลับไป Studio</a>
 </div></div>
 <aside id="codingNav" aria-label="โปรเจกต์และเครื่องมือ">
-  <div class="brand"><img class="coding-mark" src="/studio-mark.svg" width="36" height="36" alt=""><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">ZIP workspace · AI coding</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span><button id="codingNavClose" class="g" type="button" aria-label="ปิดเมนู">×</button></div>
+  <div class="brand"><img class="coding-mark" src="/studio-mark.svg" width="36" height="36" alt=""><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">GitHub &amp; ZIP · AI coding</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span><button id="codingNavClose" class="g" type="button" aria-label="ปิดเมนู">×</button></div>
   <div id="sharedUser"><span id="sharedName"></span><button class="g" id="lockApp" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg> ล็อก</button></div>
   <div class="workspace-links"><a href="/admin">ศูนย์ควบคุม</a><a href="/admin/studio">Studio ภาพและวิดีโอ</a></div>
   <div class="side-actions"><button id="sideNew" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg> แชทใหม่</button><button class="g" id="stOpenSide" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg> Studio ในแชท</button></div>
@@ -559,7 +560,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     </div>
   </details>
 
-  <details class="sec" data-sec="project" open>
+  <div id="githubWorkspace"></div>
+  <details class="sec" id="zipProjectSection" data-sec="project" open>
     <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg></span><span class="sec-t">โปรเจกต์</span><span class="sec-s" id="secProjSum"></span></summary>
     <div class="sec-body">
       <div class="row"><select id="projectSelect" aria-label="เลือกโปรเจกต์" style="flex:1;min-width:0"><option value="">ยังไม่มีโปรเจกต์</option></select><button class="g" id="projectCreateBtn" title="สร้างโปรเจกต์ใหม่" type="button">＋</button><button class="danger" id="projectDeleteBtn" title="ลบโปรเจกต์นี้" aria-label="ลบโปรเจกต์" type="button">🗑</button></div>
@@ -647,8 +649,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div class="code-intro">
       <span class="code-glyph"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg></span>
       <h1 id="codeWelcome">เริ่มแชทกับโปรเจกต์</h1>
-      <p>อัปโหลดไฟล์ ZIP เพื่อให้ AI อ่านโค้ด วิเคราะห์ปัญหา และแก้ไขไฟล์ในโปรเจกต์ของคุณ</p>
+      <p>เชื่อม GitHub หรืออัปโหลด ZIP ให้ AI อ่านโค้ด แก้ไขไฟล์ และติดตามผลการทำงานไปกับคุณ</p>
     </div>
+    <button type="button" id="emptyGithub"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg><span><strong>เปิดโปรเจกต์จาก GitHub</strong><small>เลือก Repository และ Branch แล้วสั่งให้ AI ลงมือทำ</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
     <button type="button" id="emptyUpload"><svg class="icon" aria-hidden="true"><use href="/icons.svg#upload"></use></svg><span><strong>อัปโหลดโปรเจกต์ ZIP</strong><small>เลือกไฟล์หรือลากมาวางที่นี่</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
     <div class="qp" role="group" aria-label="พรอมต์เริ่มต้น">
       <button class="g" type="button" data-q="วิเคราะห์โครงสร้างโปรเจกต์นี้และอธิบายส่วนสำคัญ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>วิเคราะห์โครงสร้าง</button>
@@ -658,8 +661,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </section>
   <div id="log"></div>
   <div id="in">
+    <div id="workspaceTarget"></div>
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
-      <option value="local">AI Agent · แก้ไขโปรเจกต์ ZIP</option>
+      <option value="local">AI Agent · ทำงานกับโปรเจกต์</option>
       <option value="off">แชทธรรมดา · ไม่แก้ไฟล์</option>
     </select>
     <div id="chips"></div>
@@ -828,8 +832,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <script src="/vault-picker.js"></script>
 <script type="module">
 import { isResumeIntent, findPendingResume, buildResumeInstruction } from "/resume-utils.mjs"
+import { createGithubWorkspace } from "/github-workspace.mjs";
 import { normalizeAgentMode, getAgentModeUi } from "/mode-utils.mjs";
-import { classifyToolActivity, explainProviderFailure, formatActivityDuration, getActivitySilenceSeconds, isTerminalRequestFailure, recoverOpenRunStatus } from "/activity-utils.mjs";
+import { appendAssistantDelta, classifyToolActivity, explainProviderFailure, finishToolActivities, formatActivityDuration, getActivitySilenceSeconds, isActivityActive, isTerminalRequestFailure, recoverOpenRunStatus, toolDisplayState } from "/activity-utils.mjs";
 import { codeBlockHtml, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
 import { settlePendingRequests, createTransportFailure } from "/run-safety-utils.mjs";
 import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, cropMoveRect, cropFitAspect, cropDefaultRect } from "/studio-image-utils.mjs";
@@ -1099,6 +1104,14 @@ const DEFAULT_PROVIDERS = [];
 let providers = [];
 let cur = 0, history = [], chatRuns = [], files = [], images = [], blocks = [];
 let selectedProjectId = null, projectVersionRows = [], chatProjectVersionId = null;
+const githubWorkspace = createGithubWorkspace({
+  api, mount: $('#githubWorkspace'), targetMount: $('#workspaceTarget'), zipSection: $('#zipProjectSection'),
+  initialSource: ls('codeSource', ls('selectedProjectId', null) ? 'zip' : 'github'),
+  getZipLabel: () => selectedProjectId ? $('#projectSelect').selectedOptions[0]?.textContent || selectedProjectId : '',
+  beforeChange: async () => { if (history.length || chatRuns.length) { if (!await persist()) throw new Error('บันทึกแชทเดิมไม่สำเร็จ กรุณาลองใหม่ก่อนเปลี่ยนโปรเจกต์'); newChat(); } },
+  onChange: ({ source }) => { save('codeSource', source); githubWorkspace.refreshBadge(); },
+  reveal: () => openNav()
+});
 // ---- Persistent Project Memory & Version Vault ----
 const projectApi = (id, suffix='') => `projects/${encodeURIComponent(id)}${suffix}`;
 async function refreshProjects(preferId = undefined) {
@@ -1118,6 +1131,7 @@ async function refreshProjects(preferId = undefined) {
     $('#projectVersionInfo').textContent=selectedProjectId?'กำลังโหลดเวอร์ชัน…':'สร้างโปรเจกต์หรือนำเข้า ZIP เพื่อเริ่มใช้ Version Vault';
     if(selectedProjectId) await refreshProjectDetails(); else { projectVersionRows=[]; $('#projectVersionSelect').innerHTML='<option value="">ยังไม่มีเวอร์ชัน</option>'; $('#projectMemory').value=''; }
   } catch(e) { $('#localStat').textContent='โหลดรายการโปรเจกต์ไม่ได้: '+e.message; }
+  githubWorkspace.refreshBadge();
 }
 async function refreshProjectDetails() {
   if(!selectedProjectId)return;
@@ -1159,7 +1173,7 @@ $('#projectSelect').onchange=async e=>{
   }else{
     selectedProjectId=nextProjectId;save('selectedProjectId',selectedProjectId);chatProjectVersionId=null;
   }
-  await refreshLocal();await refreshProjectDetails();
+  await refreshLocal();await refreshProjectDetails();githubWorkspace.refreshBadge();
 };
 $('#projectCreateBtn').onclick=async()=>{
   const name=await askPrompt('ตั้งชื่อโปรเจกต์ใหม่','โปรเจกต์ใหม่'); if(name===null||!String(name).trim())return;
@@ -1191,10 +1205,12 @@ for (const zone of [$('#zipDrop'), $('#emptyUpload')]) {
   });
 }
 $('#emptyUpload').onclick = () => $('#localZip').click();
+$('#emptyGithub').onclick = () => githubWorkspace.openGithub().catch(error => toast(error.message));
 $('#localZip').onchange = async e => {
   const f = e.target.files?.[0]; if (!f) return;
   if (f.size > 512 * 1024 * 1024) { toast('ZIP ต้องมีขนาดไม่เกิน 512 MB'); e.target.value=''; return; }
   try {
+    await githubWorkspace.useZip();
     const sourceProjectId=selectedProjectId;
     let makeNew=!sourceProjectId, copyContext=false;
     if(sourceProjectId){
@@ -1283,6 +1299,7 @@ const setMode = v => {
 const applyMode = () => {
   document.body.dataset.mode = normalizeAgentMode($('#aMode').value, ls('amode', 'local'));
   syncModeToggle();
+  githubWorkspace.setMode($('#aMode').value);
 };
 $('#modeToggle').onclick = async () => {
   if (ctl) return;
@@ -1676,55 +1693,65 @@ const toolDiffHtml = change => {
   const key = `f:${change._k || change.path}`;
   return `<details class="tool-file-change ${kindClass}" data-k="${esc(key)}"${openAttr(key, !!change._open)}><summary class="tool-file-head"><div><b>${esc(change.path || 'ไฟล์')}</b><small>${kind} · ${stats}</small></div><span>${change.kind === 'added' ? '+' : change.kind === 'deleted' ? '−' : '±'}</span></summary>${bodyHtml}</details>`;
 };
-const toolHtml = s => {
+const toolHtml = (s, live = true) => {
   const uid = uidOf(s), meta = toolMeta(s.name), key = `t:${uid}`;
-  const status = s.st === 'ok' ? 'สำเร็จ' : s.st === 'err' ? 'ผิดพลาด' : 'กำลังทำงาน';
+  const display = toolDisplayState(s, live), status = display.label;
   const changes = Array.isArray(s.changes) ? s.changes : [];
   const added = changes.filter(x => x.kind === 'added').length;
   const modified = changes.filter(x => x.kind === 'modified').length;
   const deleted = changes.filter(x => x.kind === 'deleted').length;
-  const changeSummary = changes.length ? `<div class="tool-change-summary"><b>การเปลี่ยนแปลงจริง</b><span class="added">+ ${added} เพิ่ม</span><span class="modified">± ${modified} แก้</span><span class="deleted">− ${deleted} ลบ</span></div><div class="tool-file-changes">${changes.map((c, n) => toolDiffHtml({ ...c, _k: `${uid}:${c.path}`, _open: n < 2 })).join('')}</div>` : '';
+  const changeSummary = changes.length ? `<div class="tool-change-summary"><b>${changes.length} ไฟล์เปลี่ยนแปลง</b><span class="added">+ ${added} เพิ่ม</span><span class="modified">± ${modified} แก้</span><span class="deleted">− ${deleted} ลบ</span></div><div class="tool-file-changes">${changes.map(c => toolDiffHtml({ ...c, _k: `${uid}:${c.path}`, _open: false })).join('')}</div>` : '';
   const action = s.inputSummary || s.sum || '';
   const target = String(action).split('\n')[0].slice(0, 160);
-  const duration = s.t0 && s.t1 ? formatToolDuration(s.t1 - s.t0) : '';
-  const state = s.st === 'ok' ? '<span class="tool-st ok" aria-label="สำเร็จ">✓</span>' : s.st === 'err' ? '<span class="tool-st err" aria-label="ผิดพลาด">!</span>' : '<span class="tool-spin" role="status" aria-label="กำลังทำงาน"></span>';
-  const output = s.out ? `<details class="tool-output" data-k="o:${uid}"${openAttr(`o:${uid}`, false)}><summary>ผลลัพธ์จากเครื่องมือ</summary><pre>${esc(s.out)}</pre></details>` : s.st === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
-  return `<details class="tool ${s.st}" data-kind="${meta.kind}" data-k="${key}"${openAttr(key, changes.length > 0 || s.st === 'err')}><summary class="tool-row"><span class="tool-ic">${meta.icon}</span><span class="tool-verb">${esc(meta.verb)}</span><span class="tool-target">${esc(target)}</span><span class="tool-time">${esc(duration)}</span>${state}</summary><div class="tool-body"><small class="tool-meta">${esc(s.name || 'tool')} · ${s.callNumber ? `Tool Call #${s.callNumber} · ` : ''}${esc(status)}</small>${action ? `<div class="tool-call-action">${esc(action)}</div>` : ''}${changeSummary}${output}</div></details>`;
+  const duration = s.t0 && (s.t1 || live) ? formatToolDuration((s.t1 || Date.now()) - s.t0) : '';
+  const state = display.tone === 'run' ? '<span class="tool-spin" aria-label="กำลังทำงาน"></span>' : `<span class="tool-st ${display.tone}" aria-label="${status}">${display.marker}</span>`;
+  const output = s.out ? `<details class="tool-output" data-k="o:${uid}"${openAttr(`o:${uid}`, display.tone === 'run' || display.tone === 'err')}><summary>${display.tone === 'run' ? 'ผลลัพธ์สด' : 'ผลลัพธ์จากเครื่องมือ'}${Number.isInteger(s.exitCode) ? ` · Exit ${s.exitCode}` : ''}</summary><pre>${esc(s.out)}</pre></details>` : display.tone === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
+  return `<details class="tool ${display.tone}" data-kind="${meta.kind}" data-k="${key}"${openAttr(key, changes.length > 0 || display.tone === 'err' || (display.tone === 'run' && s.name === 'local_run'))}><summary class="tool-row"><span class="tool-ic">${meta.icon}</span><span class="tool-verb">${esc(meta.verb)}</span><span class="tool-target">${esc(target)}</span><span class="tool-time"${display.tone === 'run' ? ` data-tool-start="${Number(s.t0) || Date.now()}"` : ''}>${esc(duration)}</span>${state}</summary><div class="tool-body"><small class="tool-meta">${esc(s.name || 'tool')} · ${s.callNumber ? `Tool Call #${s.callNumber} · ` : ''}${esc(status)}</small>${action ? `<div class="tool-call-action">${esc(action)}</div>` : ''}${changeSummary}${output}</div></details>`;
 };
 const toolGroupHtml = (tools, live) => {
-  if (tools.length === 1) return `<div class="tool-group single"><div class="tool-group-body">${toolHtml(tools[0])}</div></div>`;
-  const sum = summarizeToolGroup(tools), key = `g:${uidOf(tools[0])}`;
-  const state = sum.running ? '<span class="tool-spin" role="status" aria-label="กำลังทำงาน"></span>' : sum.failed ? '<span class="tool-st err">!</span>' : '<span class="tool-st ok">✓</span>';
-  return `<details class="tool-group${sum.running ? ' running' : ''}" data-k="${key}"${openAttr(key, live || tools.length <= 8 || sum.failed > 0)}><summary><b>ใช้เครื่องมือ ${sum.total} รายการ</b><span class="tg-meta">${esc(sum.text)}${sum.failed ? ` · ผิดพลาด ${sum.failed}` : ''}</span>${state}</summary><div class="tool-group-body">${tools.map(toolHtml).join('')}</div></details>`;
+  if (tools.length === 1) return `<div class="tool-group single"><div class="tool-group-body">${toolHtml(tools[0], live)}</div></div>`;
+  const sum = summarizeToolGroup(tools, live), key = `g:${uidOf(tools[0])}`;
+  const state = sum.running ? '<span class="tool-spin" aria-label="กำลังทำงาน"></span>' : sum.failed ? '<span class="tool-st err" aria-label="มีข้อผิดพลาด">!</span>' : sum.unresolved ? '<span class="tool-st unknown" aria-label="มีงานที่ยังไม่ยืนยันผล">?</span>' : '<span class="tool-st ok" aria-label="สำเร็จ">✓</span>';
+  return `<details class="tool-group${sum.running ? ' running' : ''}" data-k="${key}"${openAttr(key, live || tools.length <= 5 || sum.failed > 0)}><summary><b>${sum.running ? 'กำลังทำงาน' : 'ใช้เครื่องมือ'} ${sum.total} รายการ</b><span class="tg-meta">${esc(sum.text)}${sum.failed ? ` · ผิดพลาด ${sum.failed}` : ''}${sum.unresolved ? ` · ยังไม่ยืนยันผล ${sum.unresolved}` : ''}</span>${state}</summary><div class="tool-group-body">${tools.map(tool => toolHtml(tool, live)).join('')}</div></details>`;
 };
 const activityStatusText = state => ({
   preparing: 'กำลังเตรียมบริบท', waiting: 'กำลังรอโมเดลตอบกลับ', reasoning: 'โมเดลกำลังประมวลผล', planning: 'กำลังรับคำตอบจากโมเดล', streaming: 'กำลังรับคำตอบ',
-  tool: 'กำลังใช้เครื่องมือ', retrying: 'กำลังลองเชื่อมต่อใหม่', completed: 'เสร็จสิ้น', no_action: 'จบแล้ว · ยังไม่มีการใช้เครื่องมือ', failed: 'เกิดข้อผิดพลาด', aborted: 'หยุดการทำงาน', incomplete: 'การเชื่อมต่อสิ้นสุดก่อนจบ'
+  tool: 'กำลังใช้เครื่องมือ', retrying: 'กำลังลองเชื่อมต่อใหม่', completed: 'จบการทำงานรอบนี้', no_action: 'ตอบกลับแล้ว · ไม่มีการใช้เครื่องมือ', failed: 'เกิดข้อผิดพลาด', aborted: 'หยุดตามคำสั่งแล้ว', incomplete: 'การเชื่อมต่อสิ้นสุดก่อนจบ', interrupted: 'งานหยุดก่อนยืนยันผล', truncated: 'คำตอบยังไม่จบ'
 }[state] || 'กำลังดำเนินงาน');
 const activityHtml = (a, live) => {
+  let legacy = '';
   if (!live) {
     const legacyPlan = Array.isArray(a.planSteps) ? a.planSteps.filter(step => String(step || '').trim()) : [];
-    return legacyPlan.length ? render(legacyPlan.map((step, index) => `${index + 1}. ${step}`).join('\n'), false) : '';
+    legacy = legacyPlan.length ? render(legacyPlan.map((step, index) => `${index + 1}. ${step}`).join('\n'), false) : '';
   }
-  const now = Date.now(), elapsed = formatActivityDuration(now - a.startedAt);
+  const active = isActivityActive(a, live), now = Date.now();
+  const terminalAt = a.finishedAt || a.entries?.at(-1)?.at || a.startedAt;
+  const elapsed = formatActivityDuration((active ? now : terminalAt) - a.startedAt);
   const stale = getActivitySilenceSeconds(now, a.lastProviderAt);
   const current = a.entries?.at(-1), attempted = Number(a.requestMeter?.attempted || 0);
-  const detail = current?.detail || current?.label || '';
+  const state = !live && isActivityActive(a, true) ? 'interrupted' : a.state;
+  const detail = active ? current?.detail || '' : '';
   const toolCount = a.agentMode === 'local' ? ` · ${Number(a.toolCalls || 0)} เครื่องมือ` : '';
-  const silenceText = stale != null && stale >= 30
+  const silenceText = active && state !== 'tool' && stale != null && stale >= 30
     ? `ยังไม่มีข้อมูลใหม่จาก Provider ${stale.toLocaleString('th-TH')} วินาที${a.lastHeartbeatAt && now - a.lastHeartbeatAt < 45000 ? ' · เซิร์ฟเวอร์ยังทำงาน แต่ยังไม่มีคำตอบจากโมเดล' : ' · ไม่มี Heartbeat ล่าสุด อาจมีปัญหาการเชื่อมต่อ'}` : '';
   const silence = `<small class="run-status-warning" data-activity-silence${silenceText ? '' : ' hidden'}>${esc(silenceText)}</small>`;
-  return `<div class="run-status" role="status" aria-live="polite"><span class="run-status-dot" aria-hidden="true"></span><div class="run-status-main"><b>${esc(activityStatusText(a.state))}</b><small class="run-status-meta">${esc(a.model || a.provider || 'AI')} · <span data-activity-elapsed>${elapsed}</span>${attempted ? ` · ${attempted} API Request` : ''}${toolCount}</small>${detail ? `<small class="run-status-detail">${esc(detail)}</small>` : ''}</div></div>${silence}`;
+  const key = `a:${uidOf(a)}`;
+  const entries = (a.entries || []).map(entry => {
+    const status = entry.status === 'active' && !active ? 'seen' : entry.status;
+    const marker = status === 'done' ? '✓' : status === 'failed' ? '!' : '·';
+    return `<li class="agent-event ${status === 'done' ? 'done' : status === 'failed' ? 'failed' : 'seen'}"><span aria-hidden="true">${marker}</span><div><b>${esc(entry.label)}</b>${entry.detail ? `<small>${esc(entry.detail)}</small>` : ''}</div><time>+${formatActivityDuration(entry.at - a.startedAt)}</time></li>`;
+  }).join('');
+  return legacy + `<details class="agent-run${active ? ' active' : ''}" data-state="${esc(state)}" data-k="${key}"${openAttr(key, false)}><summary class="run-status"><span class="run-status-dot" aria-hidden="true">${active ? '' : ['failed','incomplete','interrupted','truncated'].includes(state) ? '!' : state === 'aborted' ? '■' : '✓'}</span><div class="run-status-main"><b${active ? ' role="status" aria-live="polite"' : ''}>${esc(active && current?.label ? current.label : activityStatusText(state))}</b><small class="run-status-meta">${esc(a.model || a.provider || 'AI')} · <span data-activity-elapsed>${elapsed}</span>${attempted ? ` · ${attempted} API Request` : ''}${toolCount}</small>${detail ? `<small class="run-status-detail">${esc(detail)}</small>` : ''}</div><span class="agent-run-chevron" aria-hidden="true">›</span></summary><ol class="agent-events" aria-label="เหตุการณ์การทำงานที่ได้รับจริง">${entries}</ol></details>${silence}`;
 };
 const segHtml = (segs, live) => {
-  let out = '';
+  let out = '', liveStatus = '';
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
     if (s.k === 'tool') { const group = [s]; while (segs[i + 1]?.k === 'tool') group.push(segs[++i]); out += toolGroupHtml(group, live); }
-    else if (s.k === 'activity') out += activityHtml(s, live);
+    else if (s.k === 'activity') { if (live) liveStatus += activityHtml(s, true); else out += activityHtml(s, false); }
     else out += live ? renderLive(s.text) : render(s.text);
   }
-  return out;
+  return out + liveStatus;
 };
 
 function pendingResumeState() {
@@ -1792,6 +1819,7 @@ $('#log').onclick = async e => {
   const code = blocks[+b.dataset.i];
   if (b.dataset.a === 'copy') { try { await copyChatText(code || ''); b.textContent = 'คัดลอกแล้ว ✓'; setTimeout(() => { if (b.isConnected) b.textContent = 'คัดลอก'; }, 1600); } catch { toast('คัดลอกไม่สำเร็จ'); } return; }
   if (b.dataset.a === 'save') {
+    if (githubWorkspace.source === 'github') return toast('ส่งคำสั่งให้ AI บันทึกไฟล์ลง Repository ที่เลือกผ่านเครื่องมือ GitHub');
     if (!selectedProjectId) return toast('อัปโหลด ZIP หรือเลือกโปรเจกต์ก่อน');
     const path = ((await askPrompt('บันทึกลงโปรเจกต์ ZIP · พาธไฟล์:', '')) || '').trim(); if (!path) return;
     try { const saved=await api('local/save', { method: 'POST', body: JSON.stringify({ path, content: code, projectId: selectedProjectId }) }); chatProjectVersionId=saved.version?.id||chatProjectVersionId; if(history.length||chatRuns.length)await persist(); b.textContent = 'บันทึกแล้ว ✓'; toast('บันทึกลงโปรเจกต์และ Version Vault แล้ว'); refreshLocal(); }
@@ -1803,16 +1831,23 @@ $('#log').addEventListener('toggle', e => { const d = e.target; if (d instanceof
 
 let ctl = null;
 const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','aMode','modeToggle'];
-function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } }
+function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 async function send() {
   if (ctl) { ctl.abort(); return; }
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
   const wantsResume = !files.length && !images.length && isResumeIntent(text);
   const resume = wantsResume ? pendingResumeState() : null;
   const runMode = resume ? resume.agentMode : $('#aMode').value;
-  const runProjectId = resume?.projectId || selectedProjectId;
+  const runGithub = runMode === 'local' ? (resume ? resume.github : githubWorkspace.target) : null;
+  const githubSelected = runMode === 'local' && (resume ? resume.source === 'github' : githubWorkspace.source === 'github');
+  const runProjectId = runGithub || (!resume && githubWorkspace.source === 'github') ? null : resume ? resume.projectId : selectedProjectId;
+  if (githubWorkspace.pending) return toast('รอตรวจการเชื่อมต่อ GitHub ให้เสร็จก่อน');
+  if (githubSelected && (!runGithub || !githubWorkspace.connected)) return add('err', 'เชื่อมบัญชี GitHub และเลือก Repository / Branch ในแผงโปรเจกต์ก่อนเริ่มงาน');
   if (resume) {
     if (runMode === 'local') {
+      if (runGithub) {
+        try { await githubWorkspace.ensureTarget(runGithub); } catch (error) { return add('err', error.message); }
+      } else {
       if (!runProjectId) return toast('งานที่หยุดไว้ไม่พบ Project เดิม จึงยัง Resume แบบ Agent ไม่ได้');
       // Always refresh the original Project before resuming. After reopening a chat,
       // the selected id may already match while the version rows still belong to the
@@ -1820,11 +1855,13 @@ async function send() {
       await refreshProjects(runProjectId);
       if (selectedProjectId !== runProjectId) return toast('ไม่พบโปรเจกต์เดิมของงานที่หยุดไว้ กรุณาตรวจสอบ Project ก่อนทำต่อ');
       if (!projectVersionRows.length) return toast('ยังไม่พบ Workspace/Snapshot ของโปรเจกต์เดิม จึงไม่เริ่มงานเพื่อป้องกันการแก้ผิดโปรเจกต์');
+      githubWorkspace.restore(null);
+      }
     }
     // Resume restores the original run mode in both the visible switch and saved settings.
     setMode(runMode); applyMode(); await saveSettings();
   }
-  if (runMode === 'local' && (!runProjectId || !projectVersionRows.length)) return add('err', 'อัปโหลด ZIP โปรเจกต์ก่อน แล้วจึงสั่งให้ AI แก้ไฟล์ได้');
+  if (runMode === 'local' && !runGithub && (!runProjectId || !projectVersionRows.length)) return add('err', 'เลือก Repository บน GitHub หรืออัปโหลด ZIP โปรเจกต์ก่อน แล้วจึงสั่งให้ AI แก้ไฟล์ได้');
   let full = text;
   for (const f of files) full += `\n\n--- ${f.name} ---\n\`\`\`\n${f.text}\n\`\`\``;
   const keep = { files: files.slice(), images: images.slice() };
@@ -1847,7 +1884,7 @@ async function send() {
   const run = {
     id: uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
     provider: runProvider.name || runProvider.type || '', providerType: runProvider.type || '',
-    model: runModel, agentMode: runMode, projectId: runProjectId || null,
+    model: runModel, agentMode: runMode, projectId: runProjectId || null, github: runGithub,
     userMessageIndex: resume?.userMessageIndex ?? (history.length - 1),
     userHadImages: resume ? resume.hadOriginalImages : images.length > 0,
     resumedFromRunId: resume?.run.id || null,
@@ -1870,8 +1907,10 @@ async function send() {
     run.events.push({ at: Date.now(), type, ...fields });
     scheduleRunPersist();
   };
-  const activity = { k: 'activity', startedAt: run.startedAt, model: run.model, provider: run.provider, agentMode: run.agentMode, lastProviderAt: null, lastHeartbeatAt: null, state: 'preparing', hidden: document.hidden, requestMeter: { ...requestMeter }, toolCalls: 0, entries: [{ at: run.startedAt, label: 'รับคำสั่งและเริ่ม Run', detail: 'ระบบรับคำสั่งแล้ว · เตรียมบริบทและส่งงานตามคำขอเดิม', status: 'done' }] };
+  const activity = { k: 'activity', runId: run.id, startedAt: run.startedAt, finishedAt: null, model: run.model, provider: run.provider, agentMode: run.agentMode, lastProviderAt: null, lastHeartbeatAt: null, state: 'preparing', hidden: document.hidden, requestMeter: { ...requestMeter }, toolCalls: 0, entries: [{ at: run.startedAt, label: 'รับคำสั่งและเริ่ม Run', detail: 'ระบบรับคำสั่งแล้ว · เตรียมบริบทและส่งงานตามคำขอเดิม', status: 'done' }] };
   segs.push(activity);
+  const responseView = { r: 'a', at: run.startedAt, runId: run.id, segs };
+  view.push(responseView);
   const setActivity = (state, label, detail, status = 'active', providerSignal = true) => {
     const at = Date.now(), current = activity.entries.at(-1);
     const changed = activity.state !== state || current?.label !== label || current?.status !== status;
@@ -1899,20 +1938,21 @@ async function send() {
     sched();
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
-  runEvent('run_started', { model: run.model, provider: run.provider, agentMode: run.agentMode, projectId: run.projectId, resumedFromRunId: run.resumedFromRunId });
+  runEvent('run_started', { model: run.model, provider: run.provider, agentMode: run.agentMode, projectId: run.projectId, github: run.github, resumedFromRunId: run.resumedFromRunId });
   if (resume) runEvent('run_resumed', { fromRunId: resume.run.id, originalUserMessageIndex: resume.userMessageIndex, recoveredLegacyNoop: !!resume.legacyNoopContinuation });
   const txt = () => segs.filter(s => s.k === 't').map(s => s.text).join('\n\n');
   const clearReasoningStatus = () => { if (reasoningStatusSegment) { const i = segs.indexOf(reasoningStatusSegment); if (i >= 0) segs.splice(i, 1); reasoningStatusSegment = null; } };
   const log = $('#log');
-  const paint = () => { tm = 0; const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120; wait.innerHTML = (segHtml(segs, true) || DOTS) + (requestMeter.attempted ? small(info({ requests: requestMeter })) : ''); if (near) log.scrollTop = 1e9; };
+  const paint = () => { tm = 0; const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120; wait.innerHTML = segHtml(segs, true) || DOTS; if (near) log.scrollTop = 1e9; };
   const sched = () => { if (!tm) tm = setTimeout(paint, 80); };
   activityTimer = setInterval(() => {
     const elapsed = wait.querySelector('[data-activity-elapsed]');
-    if (elapsed) elapsed.textContent = formatActivityDuration(Date.now() - activity.startedAt);
+    if (elapsed && isActivityActive(activity)) elapsed.textContent = formatActivityDuration(Date.now() - activity.startedAt);
+    for (const time of wait.querySelectorAll('[data-tool-start]')) time.textContent = formatToolDuration(Date.now() - Number(time.dataset.toolStart));
     const silence = wait.querySelector('[data-activity-silence]');
     if (silence) {
       const seconds = getActivitySilenceSeconds(Date.now(), activity.lastProviderAt);
-      const active = !['completed','no_action','failed','aborted','incomplete'].includes(activity.state);
+      const active = isActivityActive(activity) && activity.state !== 'tool';
       if (active && seconds != null && seconds >= 30) {
         silence.hidden = false;
         silence.textContent = `ไม่มีข้อมูลใหม่จาก Provider ${seconds.toLocaleString('th-TH')} วินาที${activity.lastHeartbeatAt && Date.now() - activity.lastHeartbeatAt < 45000 ? ' · เซิร์ฟเวอร์ยังส่ง Heartbeat แต่ไม่ใช่หลักฐานว่า Provider ยังประมวลผลอยู่' : ' · ไม่พบ Heartbeat จากเซิร์ฟเวอร์ อาจมีปัญหาการเชื่อมต่อ'}`;
@@ -1940,12 +1980,15 @@ async function send() {
   const finish = note => {
     clearReasoningStatus();
     clearTimeout(tm); liveSegs = livePaint = null;
-    for (const s of segs) if (s.k === 'tool' && s.st === 'run') { s.st = 'err'; s.ap = ''; }
-    wait.classList.add('assistant'); wait.innerHTML = segHtml(segs, false) + note; addMessageCopyAction(wait, txt()); log.scrollTop = 1e9; view.push({ r: 'a', at: Date.now(), segs, text: txt(), note });
+    activity.finishedAt = run.finishedAt || Date.now();
+    activity.requestMeter = { ...requestMeter };
+    finishToolActivities(segs, run.status, activity.finishedAt);
+    Object.assign(responseView, { at: activity.finishedAt, text: txt(), note });
+    wait.classList.add('assistant'); wait.innerHTML = segHtml(segs, false) + note; addMessageCopyAction(wait, txt()); log.scrollTop = 1e9;
   };
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: providers[cur], system: $('#sys').value, messages: history, agent: run.agentMode, projectId: run.projectId, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: providers[cur], system: $('#sys').value, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
@@ -1997,7 +2040,6 @@ async function send() {
         if (o.accepted) setActivity('waiting', 'Provider รับคำขอแล้ว', 'ได้รับการตอบรับจาก Provider · รอสัญญาณข้อมูลจาก Stream');
         if (o.activity === 'reasoning') {
           setActivity('reasoning', 'กำลังวิเคราะห์คำสั่งและวางแนวทาง', 'ได้รับสัญญาณ Reasoning จาก Stream · ไม่แสดงเนื้อหาความคิดภายใน');
-          if (!reasoningStatusSegment) { reasoningStatusSegment = { k: 'status', text: '\n\n⌛ โมเดลกำลังประมวลผล...' }; segs.push(reasoningStatusSegment); sched(); }
         }
         if (o.requestFailure) {
           last.requestFailure = o.requestFailure;
@@ -2028,7 +2070,7 @@ async function send() {
         if (o.t) {
           assistantStreamText += o.t;
           setActivity('streaming', 'กำลังรับคำตอบจากโมเดล', 'ได้รับข้อความจาก Stream');
-          clearReasoningStatus(); const l = segs[segs.length - 1]; l && l.k === 't' ? l.text = assistantStreamText : segs.push({ k: 't', text: assistantStreamText }); sched();
+          clearReasoningStatus(); appendAssistantDelta(segs, o.t); sched();
         }
         if (o.tool) {
           clearReasoningStatus();
@@ -2039,17 +2081,27 @@ async function send() {
           runEvent('tool_started', { id: o.tool.id, name: o.tool.name, summary: o.tool.sum });
           segs.push({ k: 'tool', id: o.tool.id, name: o.tool.name, sum: o.tool.sum, inputSummary: o.tool.inputSummary || o.tool.sum || '', callNumber: run.toolCalls, st: 'run', t0: Date.now() }); sched();
         }
+        if (o.toolProgress) {
+          const s = segs.find(x => x.k === 'tool' && x.id === o.toolProgress.id && x.st === 'run');
+          if (s) {
+            s.out = String(s.out || '') + String(o.toolProgress.output || '');
+            s.lastOutputAt = Date.now();
+            scheduleRunPersist();
+            sched();
+          }
+        }
         if (o.res) {
           const s = segs.find(x => x.k === 'tool' && x.id === o.res.id && x.st === 'run');
           if (s) {
-            s.st = o.res.ok ? 'ok' : 'err'; s.out = o.res.out; s.ap = ''; s.t1 = Date.now();
+            s.st = o.res.status === 'cancelled' ? 'cancelled' : o.res.status === 'unknown' ? 'unknown' : o.res.ok ? 'ok' : 'err'; s.out = o.res.out ?? s.out; s.ap = ''; s.t1 = Date.now();
+            if (Number.isInteger(o.res.exitCode)) s.exitCode = o.res.exitCode;
             s.changes = Array.isArray(o.res.changes) ? o.res.changes : [];
             const changeStats = s.changes.length ? ` · ไฟล์เปลี่ยน ${s.changes.length} รายการ (+${s.changes.reduce((n,x)=>n+Number(x.additions||0),0)} / −${s.changes.reduce((n,x)=>n+Number(x.deletions||0),0)} บรรทัด)` : '';
-            runEvent('tool_finished', { id: o.res.id, name: s.name, ok: !!o.res.ok, output: o.res.out, changes: s.changes.map(x => ({ path: x.path, kind: x.kind, binary: !!x.binary, additions: Number(x.additions || 0), deletions: Number(x.deletions || 0), beforeBytes: Number(x.beforeBytes || 0), afterBytes: Number(x.afterBytes || 0) })) });
+            runEvent('tool_finished', { id: o.res.id, name: s.name, ok: !!o.res.ok, status: s.st, exitCode: s.exitCode, output: s.out, changes: s.changes.map(x => ({ path: x.path, kind: x.kind, binary: !!x.binary, additions: Number(x.additions || 0), deletions: Number(x.deletions || 0), beforeBytes: Number(x.beforeBytes || 0), afterBytes: Number(x.afterBytes || 0) })) });
             const current = activity.entries.at(-1);
             if (current && current.status === 'active') {
-              current.status = o.res.ok ? 'done' : 'failed';
-              current.detail = `${s.inputSummary || s.sum || s.name} · ${o.res.ok ? 'ทำงานเสร็จแล้ว' : 'เครื่องมือรายงานข้อผิดพลาด'}${changeStats}`;
+              current.status = s.st === 'ok' ? 'done' : s.st === 'err' ? 'failed' : 'seen';
+              current.detail = `${s.inputSummary || s.sum || s.name} · ${toolDisplayState(s).label}${changeStats}`;
               current.at = Date.now();
             }
             activity.lastProviderAt = Date.now();
@@ -2063,7 +2115,9 @@ async function send() {
         }
         if (o.projectSnapshot) { chatProjectVersionId=o.projectSnapshot.version?.id||chatProjectVersionId; refreshProjects(selectedProjectId); }
         if (o.done) {
-          if (run.agentMode === 'local' && run.toolCalls === 0) {
+          if (o.truncated) {
+            setActivity('truncated', 'คำตอบถึงขีดจำกัดของโมเดล', 'Run จบแล้ว แต่คำตอบอาจยังไม่ครบ สามารถสั่งทำต่อได้', 'seen', false);
+          } else if (run.agentMode === 'local' && run.toolCalls === 0) {
             setActivity('no_action', 'AI ตอบกลับแล้ว แต่ยังไม่มีการเรียกใช้เครื่องมือ', 'Run จบแล้ว · Tool Calls 0 · ยังไม่มีหลักฐานว่ามีการอ่านหรือแก้ไขไฟล์ในโปรเจกต์', 'seen', false);
           } else {
             setActivity('completed', 'สรุปผลการดำเนินงาน', `งานจบจาก Run นี้ · Model API ${Number(o.requests?.attempted || requestMeter.attempted)} Request · Tool ${run.toolCalls} Calls`, 'done');
@@ -2103,9 +2157,9 @@ async function send() {
       runEvent('run_incomplete', { requests: { ...requestMeter } });
     }
     hist();
-    const zipBtn = last.wrote && run.agentMode === 'local' ? '\n<div style="margin-top:8px"><button class="g" data-a="zip">⬇ ดาวน์โหลด ZIP ที่แก้แล้ว</button></div>' : '';
+    const zipBtn = last.wrote && run.agentMode === 'local' && !run.github ? '\n<div style="margin-top:8px"><button class="g" data-a="zip">⬇ ดาวน์โหลด ZIP ที่แก้แล้ว</button></div>' : '';
     finish(zipBtn + (last.truncated ? small('⚠ ถูกตัดเพราะชนขีดจำกัดความยาว — พิมพ์ "ต่อ" ให้ตอบต่อ', '#ffb86b') : '') + (last.estimatedCredits != null ? small('ประมาณเครดิตเป็นการกันงบโดยนับทุก Request ที่พยายามส่ง ไม่ใช่ยอดเรียกเก็บจริง') : '') + small(info(last)));
-    if (last.wrote && run.agentMode === 'local') await exportZip(true); // ส่ง ZIP เต็มกลับให้เองเมื่อแก้เสร็จ
+    if (last.wrote && run.agentMode === 'local' && !run.github) await exportZip(true); // ส่ง ZIP เต็มกลับให้เองเมื่อแก้เสร็จ
   } catch (e) {
     const aborted = e.name === 'AbortError';
     if (aborted) {
@@ -2143,7 +2197,7 @@ async function send() {
     if (activityTimer) { clearInterval(activityTimer); activityTimer = null; }
     document.removeEventListener('visibilitychange', onVisibilityChange);
     run.finishedAt = run.finishedAt || Date.now(); run.requestMeter = { ...requestMeter };
-    ctl = null; setProjectControlsBusy(false); $('#send').textContent = 'ส่ง'; $('#send').classList.remove('stop'); log.scrollTop = 1e9; paintUsageStats(); await persist(); if (run.agentMode === 'local') refreshLocal();
+    ctl = null; setProjectControlsBusy(false); $('#send').textContent = 'ส่ง'; $('#send').classList.remove('stop'); log.scrollTop = 1e9; paintUsageStats(); await persist(); if (run.agentMode === 'local' && !run.github) refreshLocal();
   }
 }
 window.addEventListener('beforeunload', e => { if (!ctl) return; e.preventDefault(); e.returnValue = ''; });
@@ -2168,7 +2222,8 @@ async function persist(refresh = true) {
   if (!history.length && !chatRuns.length) return true;
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
   save('lastChat', chatId);
-  const snapshot = { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, projectId: selectedProjectId || null, projectVersionId: chatProjectVersionId || null };
+  const github = githubWorkspace.snapshot();
+  const snapshot = { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
   // serialize writes so a delayed autosave cannot overwrite a newer final snapshot
   persistChain = persistChain.catch(() => false).then(() => chatPut(snapshot));
   const ok = await persistChain;
@@ -2188,12 +2243,13 @@ function paintChat() {
   $('#log').scrollTop = 1e9;
 }
 async function openChat(id) {
-  if (ctl) return drawChats();
+  if (ctl || githubWorkspace.pending) return drawChats();
   const c = await chatGet(id); if (!c) return;
   chatId = c.id; chatTitle = c.title; selectedProjectId = c.projectId || null; chatProjectVersionId = c.projectVersionId || null; save('selectedProjectId',selectedProjectId); history = Array.isArray(c.history) ? c.history : []; view = Array.isArray(c.view) ? c.view : []; chatRuns = Array.isArray(c.runs) ? c.runs : [];
+  githubWorkspace.restore(c.github || null);
   let recoveredRun=false;
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
-  save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); refreshProjects(selectedProjectId).then(refreshLocal);
+  save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github) refreshProjects(selectedProjectId).then(refreshLocal);
 }
 function newChat() { if (ctl) return; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
@@ -2279,7 +2335,7 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
     save('chatsMigrated', true);
   }
   try { navigator.storage?.persist?.(); } catch {}
-  await refreshProjects(); await refreshMetas(); await refreshLocal(); const last = ls('lastChat', ''); if (last && metas.some(m => m.id === last)) openChat(last);
+  await githubWorkspace.init(); await refreshProjects(); await refreshMetas(); await refreshLocal(); const last = ls('lastChat', ''); if (last && metas.some(m => m.id === last)) openChat(last);
 })();
 
 // ---- UX เสริม ----
@@ -2327,6 +2383,7 @@ const setWorkspaceView = view => {
 $('#mobileChatView').onclick = () => { closeNav(); setWorkspaceView('chat'); };
 $('#mobileFilesView').onclick = () => {
   setWorkspaceView('files'); openNav();
+  if (githubWorkspace.source === 'github') { $('#githubWorkspace .github-panel').open = true; $('#githubWorkspace [data-repository]').focus({ preventScroll: true }); return; }
   const project = document.querySelector('[data-sec="project"]'); if (project) project.open = true;
   const fileDetails = $('#fileBrowserDetails'); if (fileDetails) fileDetails.open = true;
   $('#localImportBtn').focus({ preventScroll: true });

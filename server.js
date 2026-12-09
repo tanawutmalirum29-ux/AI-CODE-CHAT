@@ -17,6 +17,8 @@ import { buildHistoryArchive } from './history-export.mjs';
 import { getAppVersionInfo } from './app-version.js';
 import { isSafeRunId } from './public/run-safety-utils.mjs';
 import { sseData } from './provider-stream.mjs';
+import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
+import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { registerStudioRoutes } from './studio.js';
 import { registerMangaRoutes } from './manga-studio.mjs';
 import {
@@ -252,7 +254,7 @@ async function pgStore(url) {
     async listChats(l) { return (await q('select id,title,updated,project_id,project_version_id from chats where login=$1', [l])).map(r => ({ id:r.id,title:r.title,updated:Number(r.updated),projectId:r.project_id||null,projectVersionId:r.project_version_id||null })); },
     async listChatsFull(l) { return (await q('select id,title,updated,data from chats where login=$1 order by updated asc', [l])).map(r => ({ id:r.id, title:r.title, updated:Number(r.updated), ...JSON.parse(r.data) })); },
     async getChat(l, id) { const r = (await q('select id,title,updated,data from chats where login=$1 and id=$2', [l, id]))[0]; return r && { id: r.id, title: r.title, updated: Number(r.updated), ...JSON.parse(r.data) }; },
-    async putChat(l, c) { await q('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,$7) on conflict(login,id) do update set title=excluded.title, updated=excluded.updated, data=excluded.data, project_id=excluded.project_id, project_version_id=excluded.project_version_id', [l, c.id, c.title, c.updated, JSON.stringify({ history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null }), c.projectId || null, c.projectVersionId || null]); },
+    async putChat(l, c) { await q('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,$7) on conflict(login,id) do update set title=excluded.title, updated=excluded.updated, data=excluded.data, project_id=excluded.project_id, project_version_id=excluded.project_version_id', [l, c.id, c.title, c.updated, JSON.stringify({ history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null }), c.projectId || null, c.projectVersionId || null]); },
     async delChat(l, id) { await q('delete from chats where login=$1 and id=$2', [l, id]); },
     async applyChatPurge(l, plans, settings) {
       const client = await pool.connect();
@@ -268,7 +270,7 @@ async function pgStore(url) {
           else {
             const c = plan.chat;
             await client.query('update chats set title=$3, data=$4 where login=$1 and id=$2', [l, chat.id, c.title, JSON.stringify({
-              history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null
+              history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null
             })]);
           }
         }
@@ -602,7 +604,7 @@ const loadSettings = async login => {
     throw new Error('ถอดรหัสการตั้งค่าที่บันทึกไว้ไม่ได้ — SESSION_SECRET/DATA_KEY บนเซิร์ฟเวอร์ถูกเปลี่ยนหรือไม่? ใส่ค่าเดิมกลับ หรือตั้ง env ALLOW_SETTINGS_RESET=1 เพื่อยอมล้างค่าเดิมแล้วตั้งใหม่');
   }
 };
-const publicSettings = st => ({ ...st, providers: (st.providers || []).map(({ apiKey, ...p }) => ({
+const publicSettings = st => ({ ...st, github: publicGithubSettings(st, runtimeEnv, { localRunEnabled, isWorker }), providers: (st.providers || []).map(({ apiKey, ...p }) => ({
   ...p,
   hasKey: !!apiKey,
   hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && runtimeEnv[p.envKey]),
@@ -1334,6 +1336,7 @@ app.put('/api/settings', async (req, res) => {
       return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model || o?.model || '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt || o?.studioModelsFetchedAt) || 0 };
     });
     const st = { providers, cur: Math.max(0, Math.min(Number(b.cur) | 0, providers.length - 1)), sys: String(b.sys ?? ''), amode: ['off', 'read', 'ask', 'auto', 'local'].includes(b.amode) ? b.amode : 'auto',
+      ...(previousSettings.github ? { github: previousSettings.github } : {}),
       ...(previousSettings.qwenChatRetired ? { qwenChatRetired: true } : {}) };
     await store.putSettings(req.login, seal(JSON.stringify(st)));
     res.json(publicSettings(st));
@@ -1462,6 +1465,7 @@ function normalizeStoredRuns(input) {
       provider: boundedText(run?.provider, 120), providerType: boundedText(run?.providerType, 40),
       model: boundedText(run?.model, 160), agentMode: boundedText(run?.agentMode, 40),
       ...(run?.projectId ? { projectId: safeProjectId(String(run.projectId)) } : {}),
+      ...(run?.github ? { github: githubContext(run.github) } : {}),
       ...(Number.isInteger(Number(run?.userMessageIndex)) && Number(run.userMessageIndex) >= 0 ? { userMessageIndex: Math.floor(Number(run.userMessageIndex)) } : {}),
       ...(run?.userHadImages === true ? { userHadImages: true } : {}),
       ...(run?.resumedFromRunId ? { resumedFromRunId: boundedText(run.resumedFromRunId, 100) } : {}),
@@ -1595,7 +1599,8 @@ app.put('/api/chats/:id', async (req, res) => {
     }
     await store.putChat(req.login, {
       id, title: String(title || 'แชทใหม่').slice(0, 200), updated: Number(updated) || Date.now(),
-      history: cleanHistory, view: cleanView, runs: cleanRuns, projectId, projectVersionId
+      history: cleanHistory, view: cleanView, runs: cleanRuns, projectId, projectVersionId,
+      github: githubContext(req.body?.github)
     });
     res.json({ ok: true, storedRuns: cleanRuns.length });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1814,7 +1819,7 @@ app.post('/api/diagnostics/report', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);
     // สะสมเท่านั้น ไม่ล้างค่าเดิม: คำขอของผู้ใช้อื่นที่ทำงานพร้อมกันจะไม่ทำให้ Key หลุดจากตัวกรอง
-    diagnosticSecrets.add([...envSecretValues(), ...(settings.providers || []).map(p => p.apiKey)]);
+    diagnosticSecrets.add([...envSecretValues(), githubToken(settings, runtimeEnv), ...(settings.providers || []).map(p => p.apiKey)]);
     const opts = { includePrompts: req.body?.options?.includePrompts === true,
       includeMediaMetadata: req.body?.options?.includeMediaMetadata === true };
     const providers = (settings.providers || []).slice(0, 200).map(p => safeProviderSummary({ ...p, hasKey: !!(p.apiKey || (p.envKey && runtimeEnv[p.envKey])) }, diagnosticSecretValues));
@@ -2187,9 +2192,9 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     if (delta.tool_calls?.length) send({ streamed: true, toolDelta: true });
     for (const tc of delta.tool_calls || []) {
       let i = tc.index ?? Math.max(0, calls.length - 1);
-      if (tc.id && calls[i]?.id && calls[i].id !== tc.id) i = calls.length; // บางเจ้าไม่ส่ง index
-      const x = calls[i] || (calls[i] = { id: tc.id || 'call_' + i, name: '', json: '' });
-      if (tc.id) x.id = tc.id;
+      if (tc.id && calls[i]?.providerId && calls[i].id !== tc.id) i = calls.length; // บางเจ้าไม่ส่ง index
+      const x = calls[i] || (calls[i] = { id: tc.id || 'call_' + crypto.randomUUID(), providerId: !!tc.id, name: '', json: '' });
+      if (tc.id) { x.id = tc.id; x.providerId = true; }
       if (tc.function?.name) x.name += tc.function.name;
       if (tc.function?.arguments) x.json += tc.function.arguments;
     }
@@ -2247,7 +2252,7 @@ async function streamGemini(p, system, messages, tools, signal, send) {
     if (e.error) throw providerStreamError(e);
     const c = e.candidates?.[0];
     for (const part of c?.content?.parts || []) {
-      if (part.functionCall) { send({ streamed: true, toolDelta: true }); calls.push({ id: 'call_' + calls.length, name: part.functionCall.name, json: JSON.stringify(part.functionCall.args || {}), sig: part.thoughtSignature }); }
+      if (part.functionCall) { send({ streamed: true, toolDelta: true }); calls.push({ id: 'call_' + crypto.randomUUID(), name: part.functionCall.name, json: JSON.stringify(part.functionCall.args || {}), sig: part.thoughtSignature }); }
       else if (part.text && !part.thought) { text += part.text; send({ t: part.text }); }
     }
     if (c?.finishReason) { fin = c.finishReason; terminal = true; }
@@ -2316,6 +2321,10 @@ const LOCAL_TOOLS = [
 ];
 const WRITE = new Set(['local_write_files', 'local_run', 'project_memory_append', 'project_restore_version']);
 const localRunEnabled = E.LOCAL_RUN_ENABLED === '1'; // ปิดเป็นค่าเริ่มต้นทุก environment: AI แก้ไฟล์อย่างเดียว ไม่รันเทสต์/คำสั่ง
+registerGithubRoutes(app, {
+  loadSettings, saveSettings: (login, settings) => store.putSettings(login, seal(JSON.stringify(settings))),
+  env: runtimeEnv, localRunEnabled, isWorker, onSecret: token => diagnosticSecrets.add([token])
+});
 const isWrite = tc => WRITE.has(tc.name);
 const formatRunDiff = diff => {
   if (!diff || !diff.total) return '[Run Diff] ไม่มีไฟล์ในโปรเจกต์ที่เปลี่ยนจากจุดเริ่ม Run';
@@ -2352,8 +2361,10 @@ const IMPL = {
     const chk = workspace.check(wk, a.files); // ตรวจ syntax บนเซิร์ฟเวอร์ ไม่เสีย Request
     if (chk) out += '\n' + chk;
     if (Array.isArray(c.initialManifest)) out += '\n' + formatRunDiff(summarizeManifestChanges(c.initialManifest, afterToolManifest));
+    let commandResult = null;
     if (a.then_run && localRunEnabled && !chk.includes('✗')) {
-      out += '\n\n[then_run] $ ' + String(a.then_run).slice(0, 200) + '\n' + await workspace.run(wk, a.then_run, a.timeout_sec, c.signal).catch(e => 'ERROR: ' + workspace.scrub(e.message));
+      commandResult = await workspace.runDetailed(wk, a.then_run, a.timeout_sec, c.signal, { onOutput: c.onToolOutput, secretValues: diagnosticSecretValues });
+      out += '\n\n[then_run] $ ' + String(a.then_run).slice(0, 200) + '\n' + commandResult.content;
     } else if (a.then_run && chk.includes('✗')) out += '\n[ข้าม then_run เพราะ syntax ผิด — แก้ก่อน]';
     else if (a.then_run) out += '\n[then_run ไม่ทำงาน: ระบบนี้ปิด local_run จึงรันคำสั่ง/เทสต์ไม่ได้ และจะไม่มีไฟล์ผลลัพธ์ — ห้ามอ่านไฟล์ output; ตรวจโค้ดเทียบ test ด้วยตัวเองแล้วจบงาน]';
     if(c.projectId) {
@@ -2366,18 +2377,22 @@ const IMPL = {
         catch(e) { out += `\n[Project Vault WARNING] เขียนไฟล์แล้ว แต่บันทึก Snapshot ไม่สำเร็จ: ${e.message}`; }
       } else out += '\n[Project Vault] ไม่มีการเปลี่ยนแปลงไฟล์จริง จึงไม่สร้าง Snapshot ซ้ำ';
     }
-    return { content: out, activityChanges: Array.isArray(writeResult.changes) ? writeResult.changes : [] };
+    return { content: out, activityChanges: Array.isArray(writeResult.changes) ? writeResult.changes : [],
+      isError: chk.includes('✗') || Boolean(commandResult && !commandResult.ok),
+      ...(commandResult ? { exitCode: commandResult.exitCode, status: commandResult.cancelled ? 'cancelled' : commandResult.ok ? 'done' : 'failed' } : {}) };
   },
   async local_run(a,c) {
-    if (!localRunEnabled) throw new Error('local_run ถูกปิดใน production เพื่อความปลอดภัย');
-    let out=await workspace.run(c.workspaceLogin||c.login, a.command, a.timeout_sec, c.signal);
-    const changed=out.includes('ไฟล์ใน workspace ที่เปลี่ยนจากการรัน');
+    if (!localRunEnabled) throw new Error('Environment นี้ไม่ได้เปิด local_run; ใช้ GitHub Actions สำหรับการรันตรวจสอบระยะไกลได้เมื่อเชื่อมต่อ GitHub');
+    const result = await workspace.runDetailed(c.workspaceLogin||c.login, a.command, a.timeout_sec, c.signal, { onOutput: c.onToolOutput, secretValues: diagnosticSecretValues });
+    let out = result.content;
+    const changed = result.changedPaths.length > 0;
     if(c.projectId && workspace.status(c.workspaceLogin||c.login).some(f=>f.path==='.agent/PROGRESS.md')) {
       try { await syncAgentProgress(c.login,c.projectId,c.workspaceLogin||c.login); }
       catch(e) { out+=`\n[Project Memory WARNING] สำรองบันทึกความคืบหน้าไม่สำเร็จ: ${e.message}`; }
     }
     if(c.projectId && changed){try{const snap=await saveProjectSnapshot(c.login,c.projectId,'หลังรันคำสั่งใน Workspace','local_run');out+=`\n[Project Vault] มีการเปลี่ยนไฟล์และบันทึก Snapshot ${snap.version.id} แล้ว`;}catch(e){out+=`\n[Project Vault WARNING] มีการเปลี่ยนไฟล์ แต่ Snapshot ไม่สำเร็จ: ${e.message}`;}}
-    return out;
+    return { content: out, isError: !result.ok, wrote: changed, exitCode: result.exitCode,
+      status: result.cancelled ? 'cancelled' : result.ok ? 'done' : 'failed' };
   },
   async project_versions(a,c) {
     const p=await getOwnedProject(c.login,c.projectId); const vs=await store.listProjectVersions(c.login,p.id);
@@ -2447,14 +2462,15 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   let sys = typeof system === 'function' ? await system() : system;
   // Always expose all Agent tools supported by this environment. The model
   // autonomously chooses their use; only host-disabled shell execution is hidden.
-  const allTools = mode === 'off' ? null : LOCAL_TOOLS.filter(t => t.name !== 'local_run' || localRunEnabled);
+  const localTools = ctx.github && !ctx.projectId ? [] : LOCAL_TOOLS.filter(t => t.name !== 'local_run' || localRunEnabled);
+  const allTools = mode === 'off' ? null : [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
   const tools = allTools ? stripRunOptions(allTools, localRunEnabled) : null;
-  if (mode !== 'off' && !localRunEnabled) sys += RUN_DISABLED_NOTE;
+  if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
   const stream = streamerOf(p);
   const conv = [...messages], tot = { in: null, out: null, cached: null }, meter = createRequestMeter();
   const c = { ...ctx, mode, signal };
-  let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false;
+  let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false, githubMutations = 0;
   const hasCreditRate = creditRate !== null && creditRate !== undefined && Number.isFinite(Number(creditRate)) && Number(creditRate) >= 0;
   const rate = hasCreditRate ? Number(creditRate) : null;
 
@@ -2537,17 +2553,29 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     for (const tc of r.toolCalls) {
       if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       send({ tool: { id: tc.id, name: tc.name, sum: describe(tc, c), inputSummary: describeToolInputForActivity(tc) } });
-      let content, isError = false, activityChanges = null;
+      let content, isError = false, activityChanges = null, toolStatus = null, exitCode;
       try {
         if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         if (isWrite(tc) && typeof c.assertProjectLock === 'function') await c.assertProjectLock();
         if (tc.bad) throw new Error('arguments ไม่ใช่ JSON ที่ถูกต้อง — แบ่งข้อมูลให้เหมาะสมหรือใช้ edits แล้วเรียกใหม่');
-        if (!IMPL[tc.name]) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
+        const githubTool = tc.name.startsWith('github_') && c.github;
+        if (!IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
         const beforeToolManifest = tc.name === 'local_write_files' ? workspace.manifest(c.workspaceLogin || c.login) : null;
-        const toolOutput = await IMPL[tc.name](tc.input, c);
+        c.onToolOutput = event => send({ toolProgress: { id: tc.id, output: event.text, stream: event.stream } });
+        let toolOutput;
+        if (githubTool) {
+          const value = await executeGithubTool(tc.name, tc.input, c.github);
+          const { activityChanges: changes, ...data } = value || {};
+          toolOutput = { content: JSON.stringify(data, null, 2), activityChanges: changes };
+          if ((tc.name === 'github_commit_files' && !data.unchanged) || (tc.name === 'github_request' && !['GET', 'HEAD'].includes(String(tc.input?.method || 'GET').toUpperCase()))) githubMutations++;
+        } else toolOutput = await IMPL[tc.name](tc.input, c);
         if (toolOutput && typeof toolOutput === 'object' && !Array.isArray(toolOutput) && Object.hasOwn(toolOutput, 'content')) {
           content = String(toolOutput.content ?? '');
           activityChanges = Array.isArray(toolOutput.activityChanges) ? toolOutput.activityChanges : null;
+          isError = toolOutput.isError === true;
+          toolStatus = toolOutput.status || null;
+          exitCode = toolOutput.exitCode;
+          if (toolOutput.wrote) wrote = true;
         } else content = String(toolOutput);
         if (tc.name === 'local_write_files' && Array.isArray(beforeToolManifest)) {
           const afterToolManifest = workspace.manifest(c.workspaceLogin || c.login);
@@ -2556,7 +2584,8 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         if (tc.name === 'project_restore_version' || (tc.name === 'local_run' && content.includes('มีการเปลี่ยนไฟล์'))) wrote = true;
       } catch (e) {
         isError = true;
-        content = 'ERROR: ' + workspace.scrub(e.message);
+        toolStatus = e.outcome === 'unknown' ? 'unknown' : e.name === 'AbortError' || signal.aborted ? 'cancelled' : 'failed';
+        content = 'ERROR: ' + redactDiagnosticText(workspace.scrub(e.message), diagnosticSecretValues, { max: 20000 });
         if (!signal.aborted && c.projectId && (tc.name === 'local_write_files' || tc.name === 'local_run')) {
           try {
             const before = (await getOwnedProject(c.login, c.projectId)).activeVersion;
@@ -2565,11 +2594,11 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
           } catch (snapshotError) { content += `\n[Project Vault WARNING] สำรองสถานะหลังข้อผิดพลาดไม่ได้: ${snapshotError.message}`; }
         }
       }
-      send({ res: { id: tc.id, ok: !isError, out: content, ...(activityChanges ? { changes: activityChanges } : {}) } });
+      send({ res: { id: tc.id, ok: !isError, out: content, ...(toolStatus ? { status: toolStatus } : {}), ...(exitCode !== undefined ? { exitCode } : {}), ...(activityChanges ? { changes: activityChanges } : {}) } });
       results.push({ id: tc.id, content, isError });
     }
     conv.push({ role: 'tool', results });
-    if (AUTO_FINISH && canAutoFinish(r.toolCalls, results)) {
+    if (AUTO_FINISH && !ctx.github && canAutoFinish(r.toolCalls, results)) {
       const files = results.map(x => String(x.content || '')).join('\n');
       send({ t: `${r.text?.trim() ? '\n\n' : '\n'}✅ แก้ไฟล์เสร็จแล้ว (จบงานโดยไม่เรียก API เพิ่ม)\n${files}\n` });
       autoFinished = true; ended = true;
@@ -2582,8 +2611,8 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   const usageAvailable = Object.values(tot).some(v => v !== null);
   const projectChanges = Array.isArray(ctx.initialManifest) && ctx.workspaceLogin
     ? summarizeManifestChanges(ctx.initialManifest, workspace.manifest(ctx.workspaceLogin)) : null;
-  send({ done: true, truncated, model: p.model, usage: usageAvailable ? tot : null, usageAvailable, steps: step, requests, estimatedCredits, creditRate: rate, wrote, autoFinished, projectChanges });
-  return { wrote, projectChanges };
+  send({ done: true, truncated, model: p.model, usage: usageAvailable ? tot : null, usageAvailable, steps: step, requests, estimatedCredits, creditRate: rate, wrote, autoFinished, projectChanges, githubMutations });
+  return { wrote, projectChanges, githubMutations };
 }
 
 app.post('/api/chat', async (req, res) => {
@@ -2603,8 +2632,21 @@ app.post('/api/chat', async (req, res) => {
     resumeFromRunId = req.body?.resumeFromRunId ? safeRunId(req.body.resumeFromRunId) : null;
     if (req.body?.resumeFromRunId && (!resumeFromRunId || !runId)) throw Object.assign(new Error('ข้อมูล Run สำหรับ Resume ไม่ถูกต้อง กรุณาโหลดแชทใหม่'), { status: 400 });
     const { messages } = prepHistory(req.body.messages);
+    const settings = await loadSettings(req.login);
+    const selectedGithub = mode === 'off' ? null : githubContext(req.body?.github);
+    let github = null, githubRepository = null;
+    if (selectedGithub) {
+      const token = githubToken(settings, runtimeEnv);
+      if (!token) throw Object.assign(new Error('เชื่อมต่อ GitHub ในแผง GitHub ก่อนเริ่มงาน'), { status: 409 });
+      diagnosticSecrets.add([token]);
+      const client = createGithubClient({ token, signal: ac.signal });
+      const target = await verifyGithubTarget(client, selectedGithub.repository, selectedGithub.branch);
+      githubRepository = target.metadata;
+      github = { client, repository: target.repository, branch: target.branch, empty: target.empty, signal: ac.signal };
+    }
     let projectId = safeProjectId(String(req.body?.projectId || ''));
-    if (mode === 'local') {
+    if (github) projectId = null;
+    if (mode === 'local' && !github) {
       if (!projectId) throw Object.assign(new Error('อัปโหลด ZIP หรือเลือกโปรเจกต์ก่อนเริ่มให้ AI แก้ไฟล์'), { status: 400 });
       let project = await store.getProject(req.login, projectId);
       if (!project && projectId === 'default') project = await ensureLegacyProject(req.login);
@@ -2613,7 +2655,6 @@ app.post('/api/chat', async (req, res) => {
       activeProjectAgents.add(projectKey(req.login, projectId));
       await ensureProjectWorkspace(req.login, projectId);
     }
-    const settings = await loadSettings(req.login);
     const p = resolveProvider(provider, settings.providers);
     const savedProvider = (settings.providers || []).find(x => x.id === provider?.id && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
@@ -2630,42 +2671,44 @@ app.post('/api/chat', async (req, res) => {
     res.flushHeaders();
     if (resumeClaimed) send({ resumeClaimed: { sourceRunId: resumeFromRunId, targetRunId: runId } });
     hb = setInterval(() => send({ ping: 1 }), 15000);
-    send({ activity: 'preparing_context', detail: mode === 'local' ? 'กำลังเตรียม Workspace และข้อมูลโปรเจกต์' : 'กำลังเตรียมบริบทบทสนทนา' });
-    const wk = mode === 'local' ? workspaceLogin(req.login, projectId) : req.login;
-    const projectContext = mode === 'local' ? await localBrief(req.login, projectId, req.body?.chatId, lastUserText(messages)) : null;
-    send({ activity: 'context_ready', detail: mode === 'local' ? 'โหลดข้อมูลโปรเจกต์ที่พร้อมใช้แล้ว' : 'เตรียมประวัติแชทแล้ว' });
-    const initialManifest = mode === 'local' ? workspace.manifest(wk) : null;
+    send({ activity: 'preparing_context', detail: github ? `กำลังเตรียม GitHub · ${github.repository} · ${github.branch || 'empty repository'}` : mode === 'local' ? 'กำลังเตรียม Workspace และข้อมูลโปรเจกต์' : 'กำลังเตรียมบริบทบทสนทนา' });
+    const wk = mode === 'local' && !github ? workspaceLogin(req.login, projectId) : req.login;
+    const projectContext = mode === 'local' && !github ? await localBrief(req.login, projectId, req.body?.chatId, lastUserText(messages)) : null;
+    send({ activity: 'context_ready', detail: github ? `พร้อมทำงานบน ${github.repository} · ${github.branch || 'empty repository'}` : mode === 'local' ? 'โหลดข้อมูลโปรเจกต์ที่พร้อมใช้แล้ว' : 'เตรียมประวัติแชทแล้ว' });
+    const initialManifest = mode === 'local' && !github ? workspace.manifest(wk) : null;
     const agentCtx = {
       login: req.login, chatId: req.body?.chatId || null,
       projectId: mode === 'local' ? projectId : null, workspaceLogin: wk,
+      github,
       preloadComplete: projectContext?.preloadComplete === true,
       hasLinkedChats: projectContext?.hasLinkedChats === true,
       hasMemory: projectContext?.hasMemory === true,
       initialManifest,
-      assertProjectLock: mode === 'local' ? async () => {
+      assertProjectLock: mode === 'local' && !github ? async () => {
         if (ac.signal.aborted) throw Object.assign(new Error('งานถูกหยุดแล้ว ระบบจึงไม่เขียนไฟล์ต่อ'), { name: 'AbortError' });
       } : null
     };
     const buildSystem = async () => (system || '')
-      + (mode === 'off' ? '' : agentNote())
-      + (mode === 'local' ? projectContext.text : '')
+      + (mode === 'off' ? '' : github ? GITHUB_AGENT_NOTE : agentNote())
+      + (projectContext ? projectContext.text : '')
+      + (github ? `\n[Selected GitHub repository]\n${JSON.stringify({ repository: github.repository, branch: github.branch, defaultBranch: githubRepository.default_branch, permissions: githubRepository.permissions, runtime: isWorker ? 'Cloudflare Worker: no local shell; use GitHub Actions for execution and inspect actual run/job results' : 'GitHub API workspace: use GitHub Actions for remote execution. Local shell tools apply only to a separately selected local ZIP workspace.' })}` : '')
       + (mode === 'off' ? '' : autonomy())
       + (mode === 'off' ? '' : MODEL_AUTONOMY_NOTE)
-      + (mode === 'local' ? '\n\n[Project Vault] Active/Latest/Last Exported, Memory และดัชนีแชทอาจมีข้อมูลอยู่ใน Project Context แล้ว แต่เครื่องมือ Vault ทั้งหมดที่แสดงให้คุณยังเรียกใช้ได้ตามการตัดสินใจของคุณ. ห้าม Restore เว้นแต่ผู้ใช้สั่งหรืออนุญาตอย่างชัดเจน.' : '');
+      + (mode === 'local' && !github ? '\n\n[Project Vault] Active/Latest/Last Exported, Memory และดัชนีแชทอาจมีข้อมูลอยู่ใน Project Context แล้ว แต่เครื่องมือ Vault ทั้งหมดที่แสดงให้คุณยังเรียกใช้ได้ตามการตัดสินใจของคุณ. ห้าม Restore เว้นแต่ผู้ใช้สั่งหรืออนุญาตอย่างชัดเจน.' : '');
     const result = await runAgent({ p, system: buildSystem, messages, mode, ctx: agentCtx, signal: ac.signal, send, creditRate,
       beforeRequestAttempt: resumeClaimed ? async () => {
         if (resumeClaimLost || resumeClaimMonitor?.lost || ac.signal.aborted) throw Object.assign(new Error('Resume Claim ไม่พร้อมใช้งาน จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
         if (!requestAttempted && !(await resumeClaimMonitor.finalize())) throw Object.assign(new Error('ไม่สามารถยืนยัน Resume Claim ได้ จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
       } : undefined
     });
-    if (mode === 'local' && result?.wrote) {
+    if (mode === 'local' && !github && result?.wrote) {
       try { const snap = await saveProjectSnapshot(req.login, projectId, 'AI ทำงานเสร็จ', 'agent_completed'); send({ projectSnapshot: { project: snap.project, version: snap.version } }); }
       catch (e) { send({ t: `\n\n⚠ บันทึก Snapshot หลังงานเสร็จไม่สำเร็จ: ${e.message} — ไฟล์ใน workspace ยังอยู่ แต่ควรบันทึก Snapshot เอง\n` }); }
     }
     res.end();
   } catch (e) {
     if (res.destroyed) return;
-    const msg = e.name === 'AbortError' ? 'งานถูกหยุดโดยผู้ใช้หรือการเชื่อมต่อถูกยกเลิก' : e.message;
+    const msg = e.name === 'AbortError' ? 'งานถูกหยุดโดยผู้ใช้หรือการเชื่อมต่อถูกยกเลิก' : redactDiagnosticText(e.message, diagnosticSecretValues, { max: 3000 });
     if (!res.headersSent) res.status(e.status || 500).json({ error: msg, ...(e.resumeClaimedByRunId ? { resumeClaimedByRunId: e.resumeClaimedByRunId } : {}) });
     else { send({ error: msg }); res.end(); }
   } finally {

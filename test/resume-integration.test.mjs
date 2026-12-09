@@ -13,7 +13,9 @@ test('resume helper is loaded by the browser app module', () => {
 
 test('resume restores the previous Agent mode and Project before sending', () => {
   assert.match(html, /const runMode = resume \? resume\.agentMode : \$\('#aMode'\)\.value/);
-  assert.match(html, /const runProjectId = resume\?\.projectId \|\| selectedProjectId/);
+  assert.ok(html.includes("const runGithub = runMode === 'local' ? (resume ? resume.github : githubWorkspace.target) : null;"), 'resume must use the original run GitHub target');
+  assert.ok(html.includes('await githubWorkspace.ensureTarget(runGithub)'), 'the original repository and branch must be verified before a GitHub resume');
+  assert.ok(html.includes('resume ? resume.projectId : selectedProjectId'), 'a local resume must restore its original ZIP project');
   assert.match(html, /await refreshProjects\(runProjectId\)/);
   assert.match(html, /agent: run\.agentMode, projectId: run\.projectId/);
 });

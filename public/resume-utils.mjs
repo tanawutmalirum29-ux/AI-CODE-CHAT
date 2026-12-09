@@ -1,3 +1,5 @@
+import { normalizeGithubTarget } from './github-workspace.mjs';
+
 const RESUMABLE_STATUSES = new Set(['aborted', 'interrupted', 'incomplete', 'failed', 'truncated']);
 const normalizeIntent = value => String(value || '').trim().toLowerCase().replace(/[.!?。！？]+$/g, '').replace(/\s+/g, ' ');
 
@@ -69,7 +71,9 @@ export function findPendingResume({ runs, history, view, selectedProjectId = nul
     run,
     userMessageIndex: original?.index ?? null,
     originalText,
-    projectId: run.projectId || selectedProjectId || null,
+    projectId: run.github ? null : run.projectId || selectedProjectId || null,
+    github: run.github ? normalizeGithubTarget(run.github) : null,
+    source: run.github ? 'github' : 'zip',
     agentMode: run.agentMode === 'off' ? 'off' : 'local',
     originalImagesAvailable: !!original?.message?.images?.length,
     hadOriginalImages: run.userHadImages === true,
@@ -88,7 +92,8 @@ export function buildResumeInstruction(resume) {
 
   for (const event of finishes.slice(-8)) {
     const output = String(event.output || '').trim();
-    summary.push(`- ${event.name || 'tool'}: ${event.ok ? 'เสร็จแล้ว' : 'เกิดข้อผิดพลาด'}${output ? ` · ผลล่าสุด: ${output.slice(0, 700)}` : ''}`);
+    const result = event.status === 'unknown' || event.status === 'cancelled' ? 'ยังไม่ยืนยันผล (ตรวจสถานะจริงก่อนทำซ้ำ)' : event.ok ? 'เสร็จแล้ว' : 'เกิดข้อผิดพลาด';
+    summary.push(`- ${event.name || 'tool'}: ${result}${output ? ` · ผลล่าสุด: ${output.slice(0, 700)}` : ''}`);
   }
   for (const event of pending.slice(-4)) summary.push(`- ${event.name || 'tool'}: เริ่มแล้วแต่ไม่มีผลลัพธ์ยืนยัน (ตรวจสถานะจริงก่อนทำซ้ำ)`);
 
@@ -103,6 +108,7 @@ export function buildResumeInstruction(resume) {
     `[AICC_RESUME_TASK] ต่อจากงานเดิมที่ถูกหยุด`,
     `Run เดิม: ${String(run.id || 'ไม่ทราบ ID')}`,
     `สถานะเดิม: ${String(run.status || 'interrupted')}`,
+    ...(resume?.github ? [`GitHub เดิม: ${resume.github.repository} · Branch: ${resume.github.branch} ให้ทำต่อใน Repository และ Branch เดิมนี้`] : []),
     'คำสั่งต้นฉบับของผู้ใช้ยังอยู่ในประวัติด้านบนและเป็นข้อกำหนดหลัก ห้ามตีความข้อความสั้นว่า “ต่อ” เป็นงานใหม่ และไม่ต้องถามให้ผู้ใช้พิมพ์คำสั่งเดิมซ้ำ',
     'ให้ดำเนินงานเดิมต่อจากสถานะ Workspace ปัจจุบัน ตรวจไฟล์/ผลลัพธ์ที่มีอยู่ก่อนเพื่อไม่ทำซ้ำสิ่งที่สำเร็จแล้ว จากนั้นทำเฉพาะขั้นตอนที่ยังไม่เสร็จและตรวจสอบตามความจำเป็น',
     workStatus,

@@ -1,0 +1,49 @@
+.workspace-source { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; margin: 5px 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--field); }
+.workspace-source button { min-height: 37px; padding: 6px; background: transparent; color: var(--quiet); font-size: 12px; font-weight: 500; }
+.workspace-source button[aria-pressed="true"] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0003; }
+#githubWorkspace [hidden], #zipProjectSection[hidden] { display: none !important; }
+.github-panel .sec-body { padding-top: 11px; }
+.github-connection { color: var(--quiet); font-size: 11px; line-height: 1.6; margin-bottom: 12px; }
+.github-connection.connected { color: var(--positive); }
+.github-form { display: grid; gap: 10px; }
+.github-form label { display: grid; gap: 4px; font-size: 11px; color: var(--quiet); }
+.github-form input, .github-form select { margin: 0; min-width: 0; width: 100%; min-height: 40px; font-size: 13px; font-family: var(--interface); }
+.github-form input::placeholder { font-size: 11px; opacity: .7; }
+.github-form > button { width: 100%; font-size: 12px; font-weight: 550; }
+.github-picker-actions { display: flex; gap: 5px; }
+.github-picker-actions button { padding: 5px 8px; font-size: 10px; min-height: 32px; }
+.github-branch-row { display: flex; gap: 5px; }
+.github-branch-row input { flex: 1; }
+.github-branch-row button { flex: none; width: 40px; padding: 5px; }
+.github-credentials { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 3px 0; }
+.github-credentials > summary { font-size: 11px; min-height: 34px; padding-block: 7px; }
+.github-credentials label { margin: 4px 0 6px; }
+.github-credentials small, .github-credentials a { display: block; font-size: 10px; color: var(--quiet); line-height: 1.7; margin-block: 5px; }
+.github-credentials a { color: var(--lime); text-decoration: underline; text-underline-offset: 3px; }
+.github-capabilities { font-size: 10px; color: var(--quiet); line-height: 1.75; margin: 12px 0 7px; }
+.github-message { font-size: 11px; color: var(--positive); line-height: 1.6; overflow-wrap: anywhere; margin: 8px 0; }
+.github-message:empty { display: none; }
+.github-message.error { color: var(--negative); }
+.github-disconnect { padding: 4px 0 !important; min-height: 32px !important; border: 0 !important; background: transparent !important; color: var(--quiet) !important; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
+#workspaceTarget { min-width: 0; }
+.workspace-target { display: flex; align-items: center; gap: 7px; width: auto; max-width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--field); color: var(--quiet); font-weight: 450; text-align: left; font-size: 10.5px; line-height: 1.5; }
+.workspace-target:hover { background: var(--raised); }
+.workspace-target [data-target-label] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-target-source { flex: none; color: var(--ink); font-size: 10px; border-left: 1px solid var(--border); padding-left: 7px; }
+.workspace-target-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--quiet); }
+.workspace-target[data-ready="true"] .workspace-target-dot { background: var(--positive); }
+body[data-code-source="github"] [data-a="save"] { display: none !important; }
+#emptyGithub { display: flex; align-items: center; gap: 15px; padding: 19px 21px; border: 1px solid #63724e; border-radius: 13px; background: linear-gradient(115deg, #2a3321, var(--surface)); color: var(--ink); text-align: left; }
+#emptyGithub > .icon { color: var(--lime); }
+#emptyGithub > .icon:last-child { margin-left: auto; width: 16px; }
+#emptyGithub span > * { display: block; }
+#emptyGithub strong { font-size: 16px; }
+#emptyGithub small { color: var(--quiet); font-size: 12px; font-weight: 430; }
+#empty #emptyUpload { background: var(--surface); border-color: var(--border); padding: 15px 21px; }
+@media (max-width: 650px) {
+  .workspace-target { width: 100%; font-size: 10px; min-height: 34px; }
+  .workspace-target [data-target-label] { flex: 1; }
+  .workspace-target-source { font-size: 9px; }
+  .github-form input, .github-form select { font-size: 16px; }
+  #emptyGithub, #empty #emptyUpload { padding: 14px; }
+}

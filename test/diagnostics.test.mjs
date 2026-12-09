@@ -38,11 +38,32 @@ test('Provider serializer returns host only and never keyTail, apiKey or base pa
 });
 
 test('ENV report contains booleans only, never values', () => {
-  const out = makeEnvStatus({ SESSION_SECRET: key, OPENAI_API_KEY: 'x', NODE_ENV: 'production' });
+  const out = makeEnvStatus({ SESSION_SECRET: key, OPENAI_API_KEY: 'x', GITHUB_TOKEN: key, NODE_ENV: 'production' });
   assert.equal(out.SESSION_SECRET, true);
   assert.equal(out.OPENAI_API_KEY, true);
   assert.equal(out.NODE_ENV, true);
+  assert.equal(out.GITHUB_TOKEN, true);
+  assert.equal(makeEnvStatus({}).GITHUB_TOKEN, false);
   assert.equal(JSON.stringify(out).includes(key), false);
+});
+
+test('server and browser diagnostics redact every GitHub credential family including shortened payloads', async () => {
+  const { redactBrowserText } = await import('../public/diagnostics-utils.mjs');
+  for (const prefix of ['github_pat_', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_']) {
+    for (const payload of ['Ab12_', 'Ab12_'.repeat(20)]) {
+      const token = prefix + payload;
+      for (const redact of [redactDiagnosticText, redactBrowserText]) assert.equal(redact(`before ${token} after`), 'before [REDACTED] after');
+    }
+  }
+});
+
+test('diagnostic head and tail limits do not expose a token fragment at a truncation boundary', () => {
+  const token = 'github_pat_' + 'Payload9_'.repeat(7000);
+  for (const options of [{ max: 20000 }, { max: 12000, tail: true }]) {
+    assert.equal(redactDiagnosticText(`before ${token} after`, [], options), 'before [REDACTED] after');
+  }
+  const raw = 'x'.repeat(19990) + ' ' + key + ' end';
+  assert.ok(!redactDiagnosticText(raw, [key], { max: 20000 }).includes(key.slice(0, 6)));
 });
 
 test('browser error serializer is allow-listed and redacts private query strings', () => {

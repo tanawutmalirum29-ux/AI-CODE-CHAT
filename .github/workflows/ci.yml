@@ -44,6 +44,8 @@ jobs:
           npx playwright install --with-deps chromium --only-shell
       - name: Verify mobile and tablet memory settings in Chromium
         run: node scripts/check-gpu-ui.mjs
+      - name: Verify GitHub agent workflow and activity on mobile, tablet, and desktop
+        run: node scripts/check-agent-ui.mjs
 
   gpu-worker-tests:
     # Functional tests use a labelled fake ComfyUI; these are not GPU benchmarks.

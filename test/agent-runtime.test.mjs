@@ -200,7 +200,8 @@ test('safeRequestError: เก็บรหัส/ระยะข้อผิด�
 test('server injects autonomous agent policy and exposes the complete tool catalog', () => {
   const source = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(source, /MODEL_AUTONOMY_NOTE/);
-  assert.match(source, /const allTools = mode === 'off' \? null : LOCAL_TOOLS\.filter/);
+  assert.match(source, /const allTools = mode === 'off' \? null : \[\.\.\.localTools, \.\.\.\(ctx\.github \? GITHUB_TOOLS : \[\]\)\]/);
+  assert.match(source, /LOCAL_TOOLS\.filter\(t => t\.name !== 'local_run' \|\| localRunEnabled\)/);
   assert.doesNotMatch(source, /BATCH_EXECUTION_NOTE|ONE local_write_files call|MAX_BLOCK_REPAIRS|chooseAgentStyle/);
   assert.match(source, /const describe = describeToolCall/);
 });
