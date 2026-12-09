@@ -1,5 +1,6 @@
 // Pure display helpers for the chat UI (no DOM, no network). Output is HTML strings built
 // from escaped text only, so it is safe to assign to innerHTML.
+import { toolDisplayState } from './activity-utils.mjs';
 
 export const escHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -160,7 +161,14 @@ const TOOL_META = {
   local_save: ['edit', 'บันทึกไฟล์', 'edit'],
   local_run: ['run', 'รันคำสั่ง', 'verify'],
   project_diff: ['diff', 'เปรียบเทียบการเปลี่ยนแปลง', 'verify'],
-  project_restore_version: ['history', 'ย้อนเวอร์ชันโปรเจกต์', 'edit']
+  project_restore_version: ['history', 'ย้อนเวอร์ชันโปรเจกต์', 'edit'],
+  github_repositories: ['tree', 'ดูโปรเจกต์บน GitHub', 'inspect'],
+  github_repo: ['tree', 'ตรวจข้อมูล GitHub', 'inspect'],
+  github_tree: ['tree', 'ดูโครงสร้างบน GitHub', 'inspect'],
+  github_read_file: ['read', 'อ่านไฟล์จาก GitHub', 'inspect'],
+  github_search: ['search', 'ค้นหาใน GitHub', 'inspect'],
+  github_commit_files: ['edit', 'บันทึก Commit บน GitHub', 'edit'],
+  github_request: ['diff', 'จัดการ GitHub', 'tool']
 };
 export function toolMeta(name) {
   const tool = String(name || 'tool');
@@ -178,18 +186,20 @@ export function formatToolDuration(ms) {
 }
 
 /** Summary line for a run of consecutive tool calls, e.g. "อ่าน 3 · แก้ 2 · รัน 1". */
-export function summarizeToolGroup(tools) {
+export function summarizeToolGroup(tools, live = true) {
   const count = { inspect: 0, edit: 0, verify: 0, tool: 0 };
-  let failed = 0, running = 0;
+  let failed = 0, running = 0, unresolved = 0;
   for (const t of tools) {
     count[toolMeta(t.name).kind]++;
-    if (t.st === 'err') failed++;
-    if (t.st === 'run') running++;
+    const state = toolDisplayState(t, live).tone;
+    if (state === 'err') failed++;
+    if (state === 'run' || state === 'queued') running++;
+    if (state === 'cancelled' || state === 'unknown') unresolved++;
   }
   const parts = [];
   if (count.inspect) parts.push(`ตรวจสอบ ${count.inspect}`);
   if (count.edit) parts.push(`แก้ไข ${count.edit}`);
   if (count.verify) parts.push(`รัน/ตรวจ ${count.verify}`);
   if (count.tool) parts.push(`อื่นๆ ${count.tool}`);
-  return { text: parts.join(' · '), failed, running, total: tools.length };
+  return { text: parts.join(' · '), failed, running, unresolved, total: tools.length };
 }

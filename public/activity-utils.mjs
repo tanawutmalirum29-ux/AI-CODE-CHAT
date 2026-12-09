@@ -1,10 +1,56 @@
 const TOOL_READ = new Set(['local_tree', 'local_read', 'local_read_many', 'local_search']);
 const TOOL_WRITE = new Set(['local_write_files', 'local_save', 'project_restore_version']);
 const TOOL_VERIFY = new Set(['local_run', 'project_diff']);
+const RUN_TERMINAL_STATES = new Set(['completed', 'no_action', 'failed', 'aborted', 'incomplete', 'interrupted', 'truncated']);
+
+/** Display only outcomes backed by an event. Reopened tools cannot keep spinning. */
+export function toolDisplayState(tool = {}, live = true) {
+  const states = {
+    ok: { label: 'สำเร็จ', marker: '✓', tone: 'ok' },
+    err: { label: 'ผิดพลาด', marker: '!', tone: 'err' },
+    cancelled: { label: 'หยุดรอผล', marker: '■', tone: 'cancelled' },
+    unknown: { label: 'ยังไม่ทราบผล', marker: '?', tone: 'unknown' },
+    queued: { label: 'รอทำงาน', marker: '·', tone: 'queued' },
+    run: { label: 'กำลังทำงาน', marker: '', tone: 'run' }
+  };
+  const status = !live && ['run', 'queued'].includes(tool.st) ? 'unknown' : tool.st;
+  return states[status] || states.unknown;
+}
+
+export function isActivityActive(activity = {}, live = true) {
+  return live && !RUN_TERMINAL_STATES.has(activity.state);
+}
+
+/** A client cancellation ends observation; it does not prove a remote write was undone. */
+export function finishToolActivities(segments, outcome, at = Date.now()) {
+  for (const tool of segments || []) {
+    if (tool?.k !== 'tool' || !['run', 'queued'].includes(tool.st)) continue;
+    tool.st = outcome === 'aborted' ? 'cancelled' : 'unknown';
+    tool.t1 = at;
+    tool.out = [tool.out, outcome === 'aborted'
+      ? 'หยุดรอผลตามคำสั่งผู้ใช้ ยังไม่ได้รับผลยืนยันจากเครื่องมือ โปรดตรวจสถานะจริงก่อนทำรายการเดิมซ้ำ'
+      : 'การเชื่อมต่อสิ้นสุดก่อนรับผลยืนยันจากเครื่องมือ ยังสรุปว่าสำเร็จหรือล้มเหลวไม่ได้'].filter(Boolean).join('\n');
+  }
+  return segments;
+}
+
+/** Provider deltas belong to the current prose segment, not to every prior segment. */
+export function appendAssistantDelta(segments, delta) {
+  const text = String(delta || '');
+  if (!text) return;
+  const last = segments.at(-1);
+  if (last?.k === 't') last.text += text;
+  else segments.push({ k: 't', text });
+}
 
 export function classifyToolActivity(name, summary = '') {
   const tool = String(name || 'tool');
   const detail = String(summary || '').trim();
+  if (tool.startsWith('github_')) {
+    const writes = /(?:write|commit|push|create|update|delete|merge|dispatch|rerun|cancel|close|reopen|comment)/.test(tool) || (tool === 'github_request' && /\b(?:POST|PATCH|PUT|DELETE)\b/.test(detail));
+    const runs = /(?:workflow|checks|status)/.test(tool);
+    return { label: writes ? 'กำลังจัดการงานบน GitHub' : runs ? 'กำลังตรวจสถานะบน GitHub' : 'กำลังตรวจสอบข้อมูลจาก GitHub', detail: detail || `เครื่องมือ ${tool}`, kind: writes ? 'edit' : runs ? 'verify' : 'inspect' };
+  }
   if (TOOL_READ.has(tool)) {
     return { label: 'กำลังตรวจสอบไฟล์และข้อมูลโปรเจกต์', detail: detail || `เครื่องมือ ${tool}`, kind: 'inspect' };
   }

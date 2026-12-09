@@ -5,6 +5,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { redactSensitiveText } from './data-crypto.js';
 import { createUnifiedDiff } from './activity-diff.mjs';
 import { reviewWrittenFile } from './code-analysis.mjs';
@@ -238,9 +239,65 @@ const DATA_ABS = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : '';
 const blockedCommand = c => /\/proc\/(?:\d+|self|thread-self|\$|\*)/i.test(c) ? 'ถูกบล็อก: ห้ามอ่าน /proc ของโปรเซสอื่น'
   : c.includes(ROOT) ? 'ถูกบล็อก: ห้ามอ้างพาธ workspace ของระบบ/บัญชีอื่น'
   : (DATA_ABS && c.includes(DATA_ABS)) ? 'ถูกบล็อก: ห้ามแตะโฟลเดอร์ข้อมูลของแอป' : '';
-const snapshot = root => new Map(listFiles(root).filter(f => !f.path.startsWith('.agent/')).map(f => [f.path, f.size + ':' + Math.round(f.mtime || 0)]));
-function run(login, command, timeoutSec, signal) {
+// Content hashes also catch commands that preserve timestamps or replace a file
+// with another file of the same size. Keep secret filenames out of activity data.
+const snapshot = root => new Map(listFiles(root).filter(f => !f.path.startsWith('.agent/') && !sensitivePath(f.path)).map(f => [f.path, crypto.createHash('sha256').update(fs.readFileSync(resolve(root, f.path))).digest('hex') + ':' + (f.mode & 0o111)]));
+
+function commandOutputStream(stream, emit, secretValues = []) {
+  const decoder = new StringDecoder('utf8');
+  let pending = [], privateKey = false, pendingCredential = false;
+  const scrub = value => {
+    let text = String(value).split(ROOT).join('<workspace>');
+    for (const secret of secretValues) if (typeof secret === 'string' && secret) text = text.split(secret).join('[REDACTED_SECRET]');
+    return redactSensitiveText(text)
+      .replace(/\b(?:sk-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|nvapi-[A-Za-z0-9_-]+|hf_[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g, '[REDACTED_SECRET]')
+      .replace(/((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|token)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1[REDACTED_SECRET]')
+      .replace(/([?&](?:access_token|api_key|token|key)=)[^&\s]+/gi, '$1[REDACTED_SECRET]')
+      .replace(/(https?:\/\/[^:/\s]+:)[^@\s]+(@)/gi, '$1[REDACTED_SECRET]$2');
+  };
+  const line = raw => {
+    // Never emit half a token: incomplete lines stay here across stdout chunks.
+    // PEM bodies also stay redacted when the header and footer arrive separately.
+    let rest = raw, output = '';
+    if (pendingCredential && rest.trim()) {
+      rest = rest.replace(/^(\s*["']?)[^\s"',;]+/, '$1[REDACTED_SECRET]');
+      pendingCredential = false;
+    }
+    for (;;) {
+      if (privateKey) {
+        const end = /-----END [A-Z ]*PRIVATE KEY-----/.exec(rest);
+        if (!end) break;
+        rest = rest.slice(end.index + end[0].length);
+        privateKey = false;
+      }
+      const begin = /-----BEGIN [A-Z ]*PRIVATE KEY-----/.exec(rest);
+      if (!begin) { output += scrub(rest); break; }
+      output += scrub(rest.slice(0, begin.index)) + '[REDACTED_PRIVATE_KEY]';
+      rest = rest.slice(begin.index + begin[0].length);
+      privateKey = true;
+    }
+    if (!privateKey && /(?:\bBearer|(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|token)["']?\s*[:=])\s*$/i.test(raw)) pendingCredential = true;
+    if (output) emit({ stream, text: output });
+  };
+  const take = text => {
+    let start = 0, end;
+    while ((end = text.indexOf('\n', start)) >= 0) {
+      pending.push(text.slice(start, end + 1));
+      line(pending.join('')); pending = []; start = end + 1;
+    }
+    if (start < text.length) pending.push(text.slice(start));
+  };
+  return {
+    write(chunk) { take(decoder.write(chunk)); },
+    end() { take(decoder.end()); if (pending.length) line(pending.join('')); pending = []; }
+  };
+}
+
+/** Run a command with verified status and redacted live output. Legacy run() returns content only. */
+function runDetailed(login, command, timeoutSec, signal, options = {}) {
+  options = options && typeof options === 'object' ? options : {};
   return new Promise((resolveRun, rejectRun) => {
+    if (signal?.aborted) return rejectRun(Object.assign(new Error('งานถูกยกเลิกก่อนเริ่มคำสั่ง'), { name: 'AbortError' }));
     command = String(command || '').trim();
     if (!command) return rejectRun(new Error('ต้องระบุคำสั่ง'));
     const root = ensureRoot(login);
@@ -260,31 +317,54 @@ function run(login, command, timeoutSec, signal) {
     try { child = spawn(iso ? '/usr/bin/unshare' : shell, iso ? ['-r', '--pid', '--fork', '--mount-proc', shell, '-c', command] : ['-c', command], { cwd: root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (e) { return rejectRun(e); }
     running.add(root);
-    const t0 = Date.now(); let buf = '', dropped = 0, timedOut = false, aborted = false, finished = false;
+    const t0 = Date.now(); let buf = '', capturedBytes = 0, dropped = 0, timedOut = false, aborted = false, finished = false, drainTimer = null;
     const killGroup = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } };
-    const take = d => { const s = d.toString('utf8'); const remaining = Math.max(0, Math.floor(RUN_OUTPUT_MAX - Buffer.byteLength(buf))); if (remaining > 0) buf += Buffer.from(s).subarray(0, remaining).toString('utf8'); if (Buffer.byteLength(s) > remaining) dropped += s.length - remaining; };
-    child.stdout.on('data', take); child.stderr.on('data', take);
+    const emit = event => {
+      const bytes = Buffer.from(event.text), remaining = Math.max(0, Math.floor(RUN_OUTPUT_MAX - capturedBytes));
+      let text = bytes.subarray(0, remaining).toString('utf8');
+      if (bytes.length > remaining && text.endsWith('\uFFFD')) text = text.slice(0, -1);
+      capturedBytes += Buffer.byteLength(text); dropped += Math.max(0, bytes.length - Buffer.byteLength(text));
+      if (!text) return;
+      buf += text;
+      // A display callback must never change command completion or fail the run.
+      try { const callback = options.onOutput?.({ stream: event.stream, text }); callback?.catch?.(() => {}); } catch { /* disconnected display */ }
+    };
+    const secretValues = Array.isArray(options.secretValues) ? options.secretValues : [];
+    const stdout = commandOutputStream('stdout', emit, secretValues), stderr = commandOutputStream('stderr', emit, secretValues);
+    child.stdout.on('data', chunk => stdout.write(chunk)); child.stderr.on('data', chunk => stderr.write(chunk));
     const timer = secs > 0 ? setTimeout(() => { timedOut = true; killGroup(); }, secs * 1000) : null;
     const onAbort = () => { aborted = true; killGroup(); };
     if (signal) { if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); }
     const done = (code, sig, err) => {
       if (finished) return; finished = true;
-      if (timer) clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort);
+      if (timer) clearTimeout(timer); if (drainTimer) clearTimeout(drainTimer); signal?.removeEventListener?.('abort', onAbort);
       killGroup(); child.stdout.destroy(); child.stderr.destroy(); // เก็บกวาดโปรเซสลูกที่ค้าง (เช่น node server.js & ที่ลืม kill)
+      stdout.end(); stderr.end();
       running.delete(root);
       let out = buf;
       if (dropped) out += `\n…[ผลลัพธ์คำสั่งถูกตัดตาม LOCAL_RUN_MAX_OUTPUT_MB=${process.env.LOCAL_RUN_MAX_OUTPUT_MB}]`;
-      const after = snapshot(root), changed = [];
-      for (const [k, v] of after) if (before.get(k) !== v) changed.push((before.has(k) ? '✎ ' : '+ ') + k);
-      for (const k of before.keys()) if (!after.has(k)) changed.push('− ' + k);
-      const status = err ? 'เริ่มรันไม่ได้: ' + err.message : timedOut ? `หมดเวลา ${secs} วินาที (ถูกฆ่าแล้ว)` : aborted ? 'ถูกยกเลิก' : sig ? 'ถูกสัญญาณ ' + sig : 'exit code ' + code;
-      resolveRun(`[${status} · ${((Date.now() - t0) / 1000).toFixed(1)}s · cwd=workspace]\n` + (out.trim() || '(ไม่มีผลลัพธ์)') + (changed.length ? '\n\nไฟล์ใน workspace ที่เปลี่ยนจากการรัน (node_modules ไม่นับ):\n' + changed.join('\n') : ''));
+      const changes = [];
+      let inspectionError = null;
+      try {
+        const after = snapshot(root);
+        for (const [filePath, hash] of after) if (before.get(filePath) !== hash) changes.push({ path: filePath, kind: before.has(filePath) ? 'modified' : 'added' });
+        for (const filePath of before.keys()) if (!after.has(filePath)) changes.push({ path: filePath, kind: 'deleted' });
+      } catch (error) { inspectionError = redactSensitiveText(String(error.message)).split(ROOT).join('<workspace>'); }
+      const error = err ? redactSensitiveText(String(err.message)).split(ROOT).join('<workspace>') : inspectionError;
+      const durationMs = Math.max(0, Date.now() - t0);
+      const status = err ? 'เริ่มรันไม่ได้: ' + error : timedOut ? `หมดเวลา ${secs} วินาที (ถูกฆ่าแล้ว)` : aborted ? 'ถูกยกเลิก' : sig ? 'ถูกสัญญาณ ' + sig : 'exit code ' + code;
+      const changed = changes.map(change => ({ added: '+ ', modified: '✎ ', deleted: '− ' }[change.kind]) + change.path);
+      const content = `[${status} · ${(durationMs / 1000).toFixed(1)}s · cwd=workspace]\n` + (out.trim() || '(ไม่มีผลลัพธ์)') + (changed.length ? '\n\nไฟล์ใน workspace ที่เปลี่ยนจากการรัน (node_modules ไม่นับ):\n' + changed.join('\n') : '') + (inspectionError ? '\nERROR: ตรวจสอบไฟล์หลังคำสั่งไม่สำเร็จ: ' + inspectionError : '');
+      resolveRun({ content, ok: code === 0 && !sig && !timedOut && !aborted && !error, exitCode: Number.isInteger(code) ? code : null, signal: sig || null, timedOut, cancelled: aborted, changedPaths: changes.map(change => change.path), changes, durationMs, error });
     };
     child.on('error', e => done(null, null, e));
-    // ใช้ 'exit' ไม่ใช่ 'close': โปรเซสลูกที่ค้างเบื้องหลังถือ pipe ไว้ ทำให้ 'close' ไม่มา จนหมดเวลาโดยไม่จำเป็น
-    child.on('exit', (code, sig) => setTimeout(() => done(code, sig), 80));
+    child.on('close', (code, sig) => done(code, sig));
+    // Kill background children on shell exit, then let stdout/stderr drain. A
+    // fallback covers inherited pipe handles without losing ordinary final output.
+    child.on('exit', (code, sig) => { if (timer) clearTimeout(timer); killGroup(); if (!finished) drainTimer = setTimeout(() => done(code, sig), 500); });
   });
 }
+async function run(login, command, timeoutSec, signal, options) { return (await runDetailed(login, command, timeoutSec, signal, options)).content; }
 
 function summary(login){
   const root=ensureRoot(login),files=listFiles(root).filter(f=>!sensitivePath(f.path));
@@ -556,7 +636,8 @@ export const workspace = {
   write(login, files, opts) { return writeFiles(login, files, opts); },
   search(login, q) { const root = ensureRoot(login), needle = String(q || '').toLowerCase(); if (!needle) throw new Error('ต้องระบุคำค้น'); const hits = []; for (const f of listFiles(root)) { if (sensitivePath(f.path)) continue; const b = fs.readFileSync(resolve(root, f.path)); if (b.includes(0)) continue; const lines = b.toString('utf8').split('\n'); lines.forEach((line, i) => { if (line.toLowerCase().includes(needle)) hits.push(`${f.path}:${i + 1}: ${(f.path === '.agent/PROGRESS.md' ? redactSensitiveText(line) : line).trim()}`); }); } return hits.join('\n') || '(ไม่พบข้อความ)'; },
   zip(login) { return makeZip(login); }, summary(login) { return summary(login); },
-  run(login, command, timeoutSec, signal) { return run(login, command, timeoutSec, signal); },
+  run(login, command, timeoutSec, signal, options) { return run(login, command, timeoutSec, signal, options); },
+  runDetailed(login, command, timeoutSec, signal, options) { return runDetailed(login, command, timeoutSec, signal, options); },
   preload(login, maxChars, hint) { return preload(login, maxChars, hint); },
   preloadBundle(login, hint) { return preloadBundle(login, hint); },
   readMany(login, files) { return readMany(login, files); },

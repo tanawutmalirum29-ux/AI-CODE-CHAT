@@ -188,6 +188,14 @@ export function describeToolCall(toolCall) {
     case 'local_read_many': return arrayInput(input.files).map(file => String(objectInput(file).path || '(ไม่มี path)')).join(', ');
     case 'local_search': return String(input.query || '');
     case 'local_run': return '$ ' + String(input.command || '').slice(0, 240);
+    case 'github_repositories': return 'GitHub repositories';
+    case 'github_repo': return String(input.repository || 'Selected repository');
+    case 'github_tree': return `${input.repository || 'Repository'} · ${input.ref || input.branch || 'selected branch'}`;
+    case 'github_read_file': return `${input.path || ''}${input.ref ? ' @ ' + input.ref : ''}`;
+    case 'github_search': return String(input.query || '');
+    case 'github_commit_files': return `${input.branch || 'Selected branch'} · ${arrayInput(input.files).map(file => String(objectInput(file).path || '')).filter(Boolean).join(', ')}`;
+    case 'github_job_logs': return `GitHub Actions · job ${input.job_id || ''}`;
+    case 'github_request': return `${String(input.method || 'GET').toUpperCase()} ${input.repository || ''}/${String(input.path || '').replace(/^\//, '')}`;
     case 'local_write_files': return arrayInput(input.files).map(file => {
       const item = objectInput(file);
       return (item.delete ? '−' : item.edits ? '✎' : '+') + String(item.path || '(ไม่มี path)');

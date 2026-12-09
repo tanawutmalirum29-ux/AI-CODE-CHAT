@@ -2,6 +2,12 @@
 
 # AI Code Chat
 
+## GitHub Coding Agent และกิจกรรมแบบ Codex
+
+หน้า AI Code Chat รองรับพื้นที่ทำงาน GitHub โดยตรง: เชื่อมบัญชี เลือก repository/branch อ่านและค้นโค้ด แก้หลายไฟล์เป็น commit เดียว เปิดและจัดการ PR/issues พร้อมดู GitHub Actions และ log ได้โดยไม่ต้องอัปโหลด ZIP ก่อน AI เลือกใช้เครื่องมือต่อเนื่องตามงาน และแสดงขั้นตอน ผลลัพธ์ diff และสถานะจริงในแชท
+
+ดู [คู่มือเชื่อมต่อ GitHub และใช้งาน Agent](GITHUB_AGENT_TH.md) สำหรับสิทธิ์ Token วิธีเริ่มงาน การรันเทสต์บน Cloudflare ผ่าน GitHub Actions และการทำงานต่อจากแชทเดิม
+
 ## Cloudflare deployment + NVIDIA NIM
 
 ดู [คู่มือตั้งค่า Cloudflare และ NVIDIA](CLOUDFLARE_DEPLOY_TH.md) — ใช้ Workers + Containers (Workers Paid), PostgreSQL ถาวร และ Secrets; รองรับ AI Chat ผ่าน NVIDIA NIM โดยไม่ต้องมี GPU สำหรับแชท โปรเจกต์ Studio GPU ยังคงใช้ GPU Bridge แยกต่างหาก

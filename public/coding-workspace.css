@@ -84,6 +84,75 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 .run-status { border-color: var(--border); border-left-color: var(--lime); background: var(--surface); }
 .tool-group-body .tool { background: transparent; }
 .tool-ic { background: var(--tint); }
+/* Agent activity follows the conversation: concise live state, expandable evidence. */
+.agent-run { margin: 14px 0 8px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); white-space: normal; }
+.agent-run > .run-status { margin: 0; padding: 11px 13px; border: 0; border-radius: inherit; background: transparent; list-style: none; cursor: pointer; gap: 11px; align-items: flex-start; }
+.agent-run > summary::-webkit-details-marker { display: none; }
+.agent-run.active > .run-status { background: linear-gradient(105deg, #c5e08e07, transparent 65%); }
+.agent-run .run-status-dot { display: grid; place-items: center; width: 17px; height: 17px; margin-top: 3px; border: 0; border-radius: 50%; background: transparent; color: var(--quiet); font-size: 12px; line-height: 1; animation: none; }
+.agent-run.active .run-status-dot { width: 12px; height: 12px; margin: 5px 3px 0 2px; background: var(--lime); box-shadow: 0 0 0 4px #c5e08e0c; animation: agentPulse 1.8s ease-in-out infinite; }
+.agent-run[data-state="completed"] .run-status-dot { color: var(--positive); }
+.agent-run[data-state="failed"] .run-status-dot, .agent-run[data-state="incomplete"] .run-status-dot { color: var(--negative); }
+.agent-run[data-state="interrupted"] .run-status-dot, .agent-run[data-state="truncated"] .run-status-dot { color: var(--warning); }
+.agent-run .run-status-main b { font-size: 12px; font-weight: 560; line-height: 1.6; color: var(--ink); }
+.agent-run .run-status-meta { margin-top: 3px; color: var(--quiet); font-size: 10.5px; }
+.agent-run .run-status-detail { margin-top: 5px; font-size: 11px; line-height: 1.6; color: var(--quiet); }
+.agent-run-chevron { flex: none; color: var(--quiet); font-size: 18px; line-height: 1.4; transform: rotate(0deg); transition: transform .15s; }
+.agent-run[open] .agent-run-chevron { transform: rotate(90deg); }
+.agent-events { display: grid; gap: 0; max-height: 330px; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 9px 14px 12px; border-top: 1px solid var(--border); }
+.agent-event { position: relative; display: grid; grid-template-columns: 17px minmax(0, 1fr) auto; gap: 10px; padding: 8px 0; align-items: start; }
+.agent-event:not(:last-child)::after { content: ''; position: absolute; top: 28px; bottom: -7px; left: 8px; border-left: 1px solid var(--border); }
+.agent-event > span { position: relative; z-index: 1; display: grid; place-items: center; height: 19px; color: var(--quiet); font-size: 12px; background: var(--surface); }
+.agent-event.done > span { color: var(--positive); }
+.agent-event.failed > span { color: var(--negative); }
+.agent-event b { display: block; font-size: 11px; font-weight: 540; color: var(--ink); }
+.agent-event small { display: block; margin-top: 2px; color: var(--quiet); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-event time { padding-top: 2px; color: var(--quiet); font: 10px/1.6 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.tool-group { border-radius: 10px; background: transparent; margin: 12px 0; }
+.tool-group.single { border-color: var(--border); background: transparent; }
+.tool-group > summary { padding: 10px 12px; background: transparent; }
+.tool-group > summary b { font-size: 11.5px; font-weight: 540; }
+.tool-group > summary .tg-meta { font-size: 10.5px; }
+.tool-group-body { padding: 0; }
+.tool + .tool, .tool-group[open] > .tool-group-body { border-top: 1px solid var(--border); }
+.tool-row { min-height: 44px; padding: 9px 12px; gap: 8px; }
+.tool-ic { background: transparent; color: var(--quiet); }
+.tool-verb { font-size: 11.5px; font-weight: 530; }
+.tool-target { color: var(--quiet); font-size: 11px; }
+.tool-time { font-size: 10px; font-variant-numeric: tabular-nums; }
+.tool[data-kind="edit"] .tool-ic { color: var(--warning); background: transparent; }
+.tool[data-kind="verify"] .tool-ic { color: var(--positive); background: transparent; }
+.tool-st.ok { color: var(--positive); background: transparent; }
+.tool-st.err { color: var(--negative); background: transparent; }
+.tool-st.cancelled, .tool-st.unknown, .tool-st.queued { color: var(--quiet); background: transparent; }
+.tool.unknown .tool-meta, .tool.cancelled .tool-meta { color: var(--warning); }
+.tool-body { padding-bottom: 12px; }
+.tool-call-action { font-size: 11px; background: var(--field); border: 1px solid var(--border); }
+.tool-output { border-color: var(--border); background: var(--field); }
+.tool-output > summary { color: var(--quiet); min-height: 34px; display: flex; align-items: center; gap: 6px; }
+.tool-output pre { color: var(--ink); border-top: 1px solid var(--border); font-size: 11px; max-height: 300px; }
+.tool-file-head small, .tool-diff-binary { color: var(--quiet); }
+.tool-change-summary { gap: 5px; }
+.tool-change-summary b { font-weight: 540; }
+.tool-change-summary span { background: transparent; padding: 1px 4px; }
+.tool-file-change, .tool-file-change[open] > .tool-file-head { border-color: var(--border); }
+.tool-file-head { min-height: 44px; }
+.tool-file-head b { font-weight: 530; }
+.tool-file-head > span { font-size: 14px; }
+.tool-diff-line > i { color: #7a8873; }
+@keyframes agentPulse { 50% { opacity: .35; } }
+@media (max-width: 560px) {
+  .agent-run > .run-status { padding: 10px; gap: 8px; }
+  .agent-events { padding-inline: 10px; }
+  .agent-event { gap: 7px; grid-template-columns: 17px minmax(0, 1fr); }
+  .agent-event time { grid-column: 2; padding: 0; }
+  .agent-event:not(:last-child)::after { bottom: -12px; }
+  .tool-group > summary { flex-wrap: wrap; gap: 6px; }
+  .tool-group > summary .tg-meta { min-width: 60px; font-size: 10px; }
+  .tool-row { gap: 4px 7px; padding: 9px; }
+  .tool-target { font-size: 10.5px; }
+  .tool-body { padding-inline: 9px; }
+}
 #cfg .box, #dlg .dbox, .prompt-dialog, .st-editor-dialog, #toast { background: var(--surface); border-color: var(--border); }
 .prompt-library-list, .prompt-editor, .prompt-list-item, #gpuBox, .gpu-endpoint { background: var(--field); border-color: var(--border); }
 #studio .st-top, #studio #stThreads, #studio #stSetup > summary, #studio #stComposer { background: var(--surface); border-color: var(--border); }
