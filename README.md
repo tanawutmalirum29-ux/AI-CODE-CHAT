@@ -1,4 +1,4 @@
-> **Cloudflare Free:** [ตั้งค่า Workers Free + PostgreSQL](CLOUDFLARE_FREE_TH.md) — ใช้ config เริ่มต้น ไม่ต้องใช้ Docker. รุ่นเต็ม AWS/Containers ยังคงอยู่ แต่ Free รองรับเฉพาะแชท/ช่วยเขียนโค้ดข้อความและจัดการโมเดล.
+ > **Cloudflare Free:** [คู่มือ Worker + PostgreSQL](CLOUDFLARE_FREE_TH.md) — ใช้ UI และ API เดิมผ่าน Node HTTP adapter; ข้อจำกัดและสถานะการทดสอบอยู่ในคู่มือ.
 
 # AI Code Chat
 

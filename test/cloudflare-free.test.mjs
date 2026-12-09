@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { createFreeWorker, pgOptions, classifyDatabaseError } from '../cloudflare/free-worker.mjs';
+import { workerConfigurationError } from '../worker-runtime.mjs';
 
 const env={ADMIN_PASSWORD:'a-long-unique-test-password',SESSION_SECRET:'s'.repeat(48),DATABASE_URL:'postgresql://user:pass@public.example/db?sslmode=require'};
 const origin='https://app.example';
 const request=(path,method='GET',body,cookie='',extra={})=>new Request(origin+path,{method,headers:{origin,'content-type':'application/json',cookie,...extra},body:body===undefined?undefined:JSON.stringify(body)});
 
 test('free deployment has assets and no container bindings; TLS cannot be disabled by URL',async()=>{
- const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
+ const config=JSON.parse(await readFile(new URL('../wrangler.lite.jsonc',import.meta.url),'utf8'));
  assert.equal(config.main,'cloudflare/free-worker.mjs');
  assert.equal(config.assets.binding,'ASSETS');
  assert.equal(config.containers,undefined);
@@ -18,8 +19,37 @@ test('free deployment has assets and no container bindings; TLS cannot be disabl
  assert.equal(options.ssl.rejectUnauthorized,true);
  assert.equal(options.enableChannelBinding,false);
  assert.ok(config.compatibility_flags.includes('nodejs_compat'));
+ assert.ok(config.compatibility_flags.includes('fetch_redirect_error'));
+ assert.ok(config.previews&&typeof config.previews==='object','Lite also needs an explicit previews block');
  assert.equal(new URL(options.connectionString).search,'');
  assert.throws(()=>pgOptions('https://example.com'));
+});
+test('original Worker preview declares its runtime variables without production secrets',async()=>{
+ const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
+ const vars=config.previews?.vars;
+ assert.ok(vars,'wrangler preview requires an explicit previews block');
+ for(const name of Object.keys(config.vars))assert.ok(Object.hasOwn(vars,name),'Preview must explicitly declare '+name);
+ assert.equal(vars.CLOUDFLARE_WORKER,'1');
+ assert.equal(vars.STORAGE_DRIVER,'postgres');
+ assert.equal(vars.LOCAL_RUN_ENABLED,'0');
+ assert.equal(vars.ALLOW_PRIVATE_URLS,'0');
+ for(const [name,value] of Object.entries(vars)){
+  assert.equal(typeof value,'string',name);
+  assert.ok(value&&!value.includes('<REPLACE_ME>'),name+' needs a usable preview value');
+ }
+ for(const name of ['ADMIN_PASSWORD','SESSION_SECRET','DATABASE_URL','DATA_KEY'])assert.equal(vars[name],undefined,name+' must be a separately configured Preview secret');
+});
+test('original Worker validates runtime bindings without leaking secrets or allowing file fallback',()=>{
+ const valid={...env,CLOUDFLARE_WORKER:'1',STORAGE_DRIVER:'postgres',LOCAL_RUN_ENABLED:'0'};
+ assert.equal(workerConfigurationError(valid),null);
+ for(const name of ['DATABASE_URL','SESSION_SECRET','ADMIN_PASSWORD','CLOUDFLARE_WORKER','STORAGE_DRIVER','LOCAL_RUN_ENABLED']){
+  const invalid={...valid};delete invalid[name];
+  assert.ok(workerConfigurationError(invalid).includes(name));
+ }
+ for(const invalid of [{DATABASE_URL:'https://secret.example/credential'}, {SESSION_SECRET:' '.repeat(40)}, {ADMIN_PASSWORD:'x'.repeat(257)}, {STORAGE_DRIVER:'file'}, {LOCAL_RUN_ENABLED:'1'}]){
+  const error=workerConfigurationError({...valid,...invalid});
+  assert.ok(error);assert.doesNotMatch(error,/secret\.example|credential|postgresql:\/\//);
+ }
 });
 test('auth and config fail closed before accessing database',async()=>{
  const worker=createFreeWorker({withDb:()=>{throw Error('unexpected DB');}});

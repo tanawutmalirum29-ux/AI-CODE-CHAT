@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isWorker, scopedMap } from './worker-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
@@ -8,6 +9,11 @@ import { redactSensitiveText } from './data-crypto.js';
 import { createUnifiedDiff } from './activity-diff.mjs';
 import { reviewWrittenFile } from './code-analysis.mjs';
 
+// Workers cannot spawn Node for syntax checks. Parse without executing user code;
+// the original node --check path stays in place for Node/AWS deployments.
+const workerSyntax = isWorker ? await import('acorn') : null;
+
+function removePath(file,options={}) { if(isWorker) { if(!fs.existsSync(file)) return; const {force,...rest}=options; return fs.rmSync(file,rest); } return fs.rmSync(file,options); }
 const ROOT = path.resolve(process.env.LOCAL_WORKSPACE_DIR || path.join(process.env.DATA_DIR || './data', 'workspaces'));
 const mb = (name, fallback) => Math.max(0, Number(process.env[name]) || fallback) * 1024 * 1024;
 // Import/workspace capacity is raised substantially. ZIP32's 65,535-entry
@@ -86,7 +92,7 @@ function realPathSensitive(root, out) {
 //  เฟส 2 commit โดยย้ายไฟล์เดิมไปเป็น .bak ก่อน หากขั้นใดล้มเหลวจะย้อนกลับทั้งชุด
 // opts.blockSensitive=true: ปฏิเสธการสร้าง/แก้/ลบไฟล์ที่อาจมี secret (ใช้กับ AI และการบันทึกจากหน้าเว็บ)
 // ข้อความก่อนเขียนทับของไฟล์โค้ด (ใช้ครั้งเดียวโดย checkFiles) — จำกัดจำนวนและขนาดเพื่อไม่กินหน่วยความจำ
-const PREVIOUS_TEXT = new Map();
+const PREVIOUS_TEXT = scopedMap();
 const PREVIOUS_MAX_ENTRIES = 200, PREVIOUS_MAX_BYTES = 2 * 1024 * 1024;
 function rememberPrevious(out) {
   PREVIOUS_TEXT.delete(out);
@@ -185,14 +191,14 @@ function writeFiles(login, files, opts = {}) {
       if (content !== null) { fs.renameSync(tmp, out); tmp = null; }
     }
   } catch (error) {
-    if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } }
+    if (tmp) { try { removePath(tmp, { force: true }); } catch { /* ignore */ } }
     let rollbackFailed = false;
     for (const { out, bak } of done.reverse()) {
-      try { fs.rmSync(out, { force: true }); if (bak) fs.renameSync(bak, out); } catch { rollbackFailed = true; }
+      try { removePath(out, { force: true }); if (bak) fs.renameSync(bak, out); } catch { rollbackFailed = true; }
     }
     throw new Error(`${error.message} — ${rollbackFailed ? 'พยายามย้อนการเปลี่ยนแปลงของชุดนี้แล้วแต่ย้อนไม่ครบ ควรตรวจ Snapshot ล่าสุด' : 'ระบบย้อนการเปลี่ยนแปลงของชุดนี้กลับแล้ว ไม่มีไฟล์ใดถูกเปลี่ยน'}`);
   }
-  for (const { bak } of done) { if (bak) { try { fs.rmSync(bak, { force: true }); } catch { /* ignore */ } } }
+  for (const { bak } of done) { if (bak) { try { removePath(bak, { force: true }); } catch { /* ignore */ } } }
   const message = `บันทึกการเปลี่ยนแปลง ${files.length} รายการแล้ว`;
   if (!activityBefore) return message;
   const changes = [];
@@ -399,7 +405,45 @@ function readMany(login, files) {
   }
   return chunks.join('\n\n');
 }
-// ตรวจ syntax ไฟล์ที่เพิ่งเขียนบนเซิร์ฟเวอร์เอง (ไม่เรียกโมเดล): .js/.mjs/.cjs ด้วย node --check, .json ด้วย JSON.parse
+function workerFileSourceType(root, out, esmSource) {
+  if (/\.mjs$/i.test(out) || esmSource !== null) return 'module';
+  if (/\.cjs$/i.test(out)) return 'commonjs';
+  for (let dir = path.dirname(out); within(root, dir); dir = path.dirname(dir)) {
+    const packagePath = resolve(root, path.relative(root, path.join(dir, 'package.json')));
+    if (fs.existsSync(packagePath)) {
+      const type = JSON.parse(fs.readFileSync(packagePath, 'utf8')).type;
+      return type === 'module' || type === 'commonjs' ? type : null;
+    }
+    if (dir === root) break;
+  }
+  return null;
+}
+function checkWorkerSyntax(source, sourceType) {
+  const parse = type => {
+    const ast = workerSyntax.parse(source, { ecmaVersion: 'latest', sourceType: type, allowHashBang: true });
+    if (type !== 'commonjs') return;
+    // Acorn models the function scope but does not supply Node's five wrapper
+    // parameters. Lexical bindings may not redeclare them; var/function may.
+    const parameters = new Set(['exports', 'require', 'module', '__filename', '__dirname']);
+    const checkBinding = pattern => {
+      if (!pattern) return;
+      if (pattern.type === 'Identifier' && parameters.has(pattern.name)) throw new SyntaxError(`Identifier '${pattern.name}' has already been declared`);
+      if (pattern.type === 'ObjectPattern') for (const property of pattern.properties) checkBinding(property.type === 'RestElement' ? property.argument : property.value);
+      else if (pattern.type === 'ArrayPattern') for (const element of pattern.elements) checkBinding(element);
+      else if (pattern.type === 'AssignmentPattern') checkBinding(pattern.left);
+      else if (pattern.type === 'RestElement') checkBinding(pattern.argument);
+    };
+    for (const statement of ast.body) {
+      if (statement.type === 'VariableDeclaration' && statement.kind !== 'var') for (const declaration of statement.declarations) checkBinding(declaration.id);
+      else if (statement.type === 'ClassDeclaration') checkBinding(statement.id);
+    }
+  };
+  if (sourceType) { parse(sourceType); return; }
+  // Like Node's ambiguous .js detection, accept a CommonJS file or an ES module.
+  // Inline classic scripts and explicit .cjs files never take this fallback.
+  try { parse('commonjs'); } catch { parse('module'); }
+}
+// ตรวจ syntax โดยไม่รันโค้ด: Node ใช้ node --check, Workers ใช้ Acorn, JSON ใช้ JSON.parse
 function checkFiles(login, files) {
   const root = ensureRoot(login), res = []; let bad = 0, warned = 0;
   for (const f of (Array.isArray(files) ? files : [])) {
@@ -414,7 +458,8 @@ function checkFiles(login, files) {
       let esmSource = null, syntaxOk = false;
       if (/\.js$/i.test(rel)) { try { const src = fs.readFileSync(out, 'utf8'); if (/^[ \t]*(?:import[ \t]+[\w{*'"]|export[ \t]+(?:default|const|let|var|function|class|async|\{|\*))/m.test(src)) esmSource = src; } catch { /* fall back to file check */ } }
       try {
-        if (esmSource !== null) execFileSync(process.execPath, ['--check', '--input-type=module'], { input: esmSource, cwd: root, timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
+        if (isWorker) checkWorkerSyntax(esmSource ?? fs.readFileSync(out, 'utf8'), workerFileSourceType(root, out, esmSource));
+        else if (esmSource !== null) execFileSync(process.execPath, ['--check', '--input-type=module'], { input: esmSource, cwd: root, timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
         else execFileSync(process.execPath, ['--check', rel], { cwd: root, timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' } });
         res.push('✓ ' + rel);
         syntaxOk = true;
@@ -428,9 +473,11 @@ function checkFiles(login, files) {
         .filter(match => !/\bsrc\s*=/.test(match[1]) && !/\btype\s*=\s*[\"']?(?:application\/(?:ld\+)?json|importmap)/i.test(match[1]));
       let checked = 0;
       for (const match of scripts) {
-        const moduleScript = /\btype\s*=\s*[\"']module[\"']/i.test(match[1]);
+        const scriptType = (match[1].match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find(value => value !== undefined);
+        const moduleScript = String(scriptType || '').trim().toLowerCase() === 'module';
         try {
-          execFileSync(process.execPath, moduleScript ? ['--check', '--input-type=module'] : ['--check'], {
+          if (isWorker) checkWorkerSyntax(match[2], moduleScript ? 'module' : 'script');
+          else execFileSync(process.execPath, moduleScript ? ['--check', '--input-type=module'] : ['--check'], {
             input: match[2], timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '' }
           });
           checked++;
@@ -476,7 +523,7 @@ function readArchiveFile(buffer, requestedPath, maxZip = 120 * 1024 * 1024) {
     if (b.length > MAX_FILE) throw new Error('ไฟล์ใน Snapshot ใหญ่เกินขีดจำกัดการอ่าน');
     if (b.includes(0)) return `ไฟล์ไบนารี ${b.length} bytes`;
     return b.toString('utf8');
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { removePath(tmp, { recursive: true, force: true }); }
 }
 function replaceWorkspaceFromZip(login, buffer, maxZip = MAX_ZIP, allowEmpty = false) {
   const root = userDir(login), parent = path.dirname(root);
@@ -502,7 +549,7 @@ export const workspace = {
   importZip(login, b64, maxZip = MAX_ZIP, allowEmpty = false) { return replaceWorkspaceFromZip(login, Buffer.from(b64, 'base64'), maxZip, allowEmpty); },
   importZipBuffer(login, buffer, maxZip = MAX_ZIP, allowEmpty = false) { return replaceWorkspaceFromZip(login, buffer, maxZip, allowEmpty); },
   status(login) { return listFiles(ensureRoot(login)); },
-  deleteWorkspace(login) { const root=userDir(login); if(running.has(root))throw new Error('มีคำสั่งกำลังรันอยู่ใน workspace — หยุดงานก่อนลบโปรเจกต์'); fs.rmSync(root,{recursive:true,force:true}); return true; },
+  deleteWorkspace(login) { const root=userDir(login); if(running.has(root))throw new Error('มีคำสั่งกำลังรันอยู่ใน workspace — หยุดงานก่อนลบโปรเจกต์'); removePath(root,{recursive:true,force:true}); return true; },
   manifest(login) { return manifest(login); },
   tree(login, prefix = '') { const l = listFiles(ensureRoot(login)).filter(x => !sensitivePath(x.path) && x.path.startsWith(prefix)); return l.map(x => `${x.path} ${x.size}`).join('\n') || '(ไม่พบไฟล์)'; },
   read(login, p, start, end) { return readText(login, p, start, end); },

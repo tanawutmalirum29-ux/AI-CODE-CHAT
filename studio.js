@@ -2,6 +2,7 @@
 // รองรับ OpenAI-compatible (images/generations, images/edits, videos), Google Gemini/Imagen/Veo
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
+import { isWorker, scopedMap, scopedSet, checkpointMedia, afterMediaResponse } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -413,7 +414,7 @@ export function createAdapters(http, { pollMs } = {}) {
 // ---------- Storage ----------
 export function createStudioStore({ dataDir }) {
   const root = path.join(dataDir, 'studio');
-  const users = new Map();
+  const users = scopedMap();
   const dirOf = login => path.join(root, crypto.createHash('sha256').update(String(login)).digest('hex').slice(0, 32));
   function load(login) {
     if (users.has(login)) return users.get(login);
@@ -427,6 +428,7 @@ export function createStudioStore({ dataDir }) {
     state.ownerLogin = String(login);
     const entry = { dir, file, state };
     users.set(login, entry);
+    if(isWorker)persist(entry); // stable default thread and recovered status across requests
     return entry;
   }
   function persist(entry) {
@@ -435,9 +437,9 @@ export function createStudioStore({ dataDir }) {
       fs.mkdirSync(entry.dir, { recursive: true, mode: 0o700 });
       descriptor = fs.openSync(entry.file + '.tmp', 'w', 0o600);
       fs.writeFileSync(descriptor, JSON.stringify(entry.state));
-      fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
+      if (!isWorker) fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
       fs.renameSync(entry.file + '.tmp', entry.file);
-      if (process.platform !== 'win32') {
+      if (!isWorker && process.platform !== 'win32') {
         descriptor = fs.openSync(entry.dir, 'r'); fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
       }
     } catch (error) {
@@ -575,20 +577,20 @@ export function createStudioStore({ dataDir }) {
 // ---------- Service ----------
 export function createStudio({ dataDir, resolveProvider, loadSettings, assertPublic, allowPrivate = false, fetchImpl = fetch, pollMs, publicAccessStore, moderatePublicOutput, imageVaultUrl, imageVaultToken, bridgeOwnerNamespace = '' }) {
   const store = createStudioStore({ dataDir });
-  const keysSeen = new Set();
+  const keysSeen = scopedSet();
   const http = createHttp({ fetchImpl, assertPublic, allowPrivate, secrets: () => [...keysSeen] });
   const adapters = createAdapters(http, { pollMs });
   const bridgeImages = createBridgeImageClient(http, { pollMs });
-  const activeJobs = new Map(), submitting = new Map(), recovering = new Set(), admissions = new Map();
+  const activeJobs = scopedMap(), submitting = scopedMap(), recovering = scopedSet(), admissions = scopedMap();
   let closed = false;
-  const running = new Map(); // login -> จำนวนงานที่กำลังรัน
-  store.sweepExpiredPublicItems(Date.now(), true);
-  const sweepTimer = setInterval(() => store.sweepExpiredPublicItems(Date.now(), true), 60_000); sweepTimer.unref();
+  const running = scopedMap(); // login -> จำนวนงานที่กำลังรัน
+  if (!isWorker) store.sweepExpiredPublicItems(Date.now(), true);
+  const sweepTimer = isWorker ? null : setInterval(() => store.sweepExpiredPublicItems(Date.now(), true), 60_000); sweepTimer?.unref();
   const publicItem = it => ({ id: it.id, kind: it.kind, prompt: it.prompt, model: it.model, provider: it.provider, aspect: it.aspect, n: it.n, seconds: it.seconds, size: it.size || '', params: it.params || {}, threadId: it.threadId, maskId: it.maskId || '', preserve: !!it.preserve, refIds: it.refIds, refMimes: it.refMimes || [], note: it.note || '', swapVerification: it.swapVerification || '', status: it.status, statusText: it.statusText || '', stage: it.jobStage || '', progress: it.jobProgress ?? null, elapsedSeconds: it.jobElapsedSeconds ?? null, canCancel: it.status === 'running' && it.bridgeJob?.protocol === BRIDGE_IMAGE_PROTOCOL, cancelRequested: it.bridgeJob?.cancelRequested === true, errorCode: it.errorCode || '', error: it.error || '', outputs: it.outputs || [], createdAt: it.createdAt, finishedAt: it.finishedAt || null, expiresAt: it.isPublic ? (it.expiresAt || null) : null });
 
   function list(login) {
     const entry = store.load(login);
-    resumePending(login, entry);
+    if (!isWorker) resumePending(login, entry);
     store.pruneExpiredPublic(entry);
     return entry.state.items.filter(item => item.mangaJob !== true && !(item.isPublic && item.status !== 'running' && item.expiresAt && item.expiresAt <= Date.now())).map(publicItem);
   }
@@ -714,7 +716,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const existing = entry.state.items.find(item => item.clientRequestId === key);
     if (existing) {
       if (existing.clientFingerprint !== fingerprint) throw new StudioError('รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว', 409);
-      resumePending(login, entry);
+      if (isWorker) await resumePending(login, entry); else resumePending(login, entry);
       return publicItem(existing);
     }
     const slot = String(login) + '\0' + key, inflight = submitting.get(slot);
@@ -877,13 +879,24 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     if (access.ephemeral === true) item.mangaJob = true;
     entry.state.items.push(item); thread.updatedAt = Date.now();
     store.pruneItems(entry);
-    try { store.persist(entry); }
+    try {
+      store.persist(entry);
+      if (isWorker) {
+        if (item.bridgeJob) await markWorkerPollAttempt(entry, item);
+        else await checkpointMedia();
+      }
+    }
     catch (error) {
       entry.state.items = entry.state.items.filter(row => row !== item);
+      // No remote submission exists before this checkpoint. Remove the unsent
+      // intent before returning an error so a later poll cannot submit it after
+      // its public credit reservation has been released.
+      try { store.persist(entry); if (isWorker) await checkpointMedia(); } catch { /* retain the initial persistence error */ }
       if (item.isPublic) await publicAccessStore.updatePublicAccess(state => releasePublicReservation(state, { visitorId: item.publicVisitorId, jobId: item.id })).catch(() => {});
       throw error;
     }
-    executeItem(login, entry, item, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed });
+    const execution = executeItem(login, entry, item, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed });
+    if (isWorker) { await execution; await checkpointMedia(); }
     return publicItem(item);
   }
 
@@ -895,7 +908,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const { kind, model, prompt } = item, { refs } = options;
     const nsfwAllowed = item.isPublic ? item.nsfwRestricted === true : access.nsfwAllowed;
     const moderationProvider = access.moderationProvider;
-    (async () => {
+    return (async () => {
       const generatedOutputs = [];
       let paused = false;
       try {
@@ -918,7 +931,17 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
         }
         let buffers = null;
         if (item.bridgeJob) {
-          buffers = await bridgeImages.run(p, options, { state: item.bridgeJob, persist: () => store.persist(entry), signal: controller.signal }, progress);
+          buffers = await bridgeImages.run(p, options, {
+            state: item.bridgeJob, pollOnce: isWorker && !item.mangaJob,
+            persist: async () => {
+              store.persist(entry);
+              if (isWorker) {
+                try { await checkpointMedia(); }
+                catch (error) { throw Object.assign(error, { code: 'STUDIO_PERSISTENCE_FAILED' }); }
+              }
+            },
+            signal: controller.signal
+          }, progress);
           if (buffers === null) { delete item.bridgeJob; store.persist(entry); }
         }
         if (buffers === null) buffers = await adapters.run(kind, p, options, progress);
@@ -958,6 +981,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
         item.outputs = generatedOutputs; delete item.stagedOutputs;
         item.status = 'done'; item.statusText = ''; item.error = ''; item.jobStage = 'completed';
       } catch (error) {
+        if (error.code === 'BRIDGE_JOB_PENDING') { paused = true; return; }
         if (error.code === 'BRIDGE_POLL_PAUSED' || error.code === 'BRIDGE_DISCOVERY_PENDING' || (item.bridgeJob && error.code === 'STUDIO_PERSISTENCE_FAILED')) { paused = true; item.statusText = error.code === 'STUDIO_PERSISTENCE_FAILED' ? error.message : 'รอติดต่อ GPU Bridge — ยังไม่ส่งคำขอซ้ำ'; if (item.bridgeJob && error.code !== 'BRIDGE_POLL_PAUSED') item.bridgeJob.nextResumeAt = Date.now() + 30_000; return; }
         for (const output of [...generatedOutputs, ...(item.outputs || []), ...(item.stagedOutputs || [])]) store.removeMedia(entry, output.id, output.mime);
         item.outputs = []; delete item.stagedOutputs;
@@ -981,14 +1005,41 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     })();
   }
 
-  function resumePending(login, entry = store.load(login)) {
+  async function markWorkerPollAttempt(entry, item) {
+    if (!isWorker) return;
+    const previous = entry.state.items.reduce((last, row) => Math.max(last, Number(row.bridgeJob?.lastPollAttemptAt) || 0), 0);
+    item.bridgeJob.lastPollAttemptAt = Math.max(Date.now(), previous + 1);
+    store.persist(entry);
+    await checkpointMedia();
+  }
+  function resumePending(login, entry = store.load(login), { itemId } = {}) {
     if (closed) return;
-    for (const item of entry.state.items) {
-      if (item.status !== 'running' || !item.bridgeJob || Number(item.bridgeJob.nextResumeAt) > Date.now() || activeJobs.has(item.id) || recovering.has(item.id)) continue;
+    const pending=[];
+    const candidates = isWorker ? [...entry.state.items].sort((a, b) => (Number(a.bridgeJob?.lastPollAttemptAt) || 0) - (Number(b.bridgeJob?.lastPollAttemptAt) || 0)) : entry.state.items;
+    for (const item of candidates) {
+      if ((itemId && item.id !== itemId) || item.status !== 'running' || !item.bridgeJob || (!item.bridgeJob.cancelRequested && Number(item.bridgeJob.nextResumeAt) > Date.now()) || activeJobs.has(item.id) || recovering.has(item.id)) continue;
       recovering.add(item.id);
-      (async () => {
+      const task = (async () => {
         try {
-          const job = item.bridgeJob, settings = await loadSettings(job.settingsLogin || login);
+          // Persist before provider lookup/network I/O so even an unavailable
+          // first job cannot monopolize every subsequent Worker poll.
+          await markWorkerPollAttempt(entry, item);
+          const job = item.bridgeJob;
+          if (isWorker && item.isPublic && !job.submissionStartedAt) {
+            // A failed initial checkpoint may have committed before its reply
+            // was lost. Never submit that stale unsent intent after cleanup has
+            // released its credits. Already-submitted work must be reconciled.
+            const accessState = await publicAccessStore.getPublicAccess();
+            publicEntitlements(accessState, item.publicVisitorId);
+            if (!accessState.visitors?.[item.publicVisitorId]?.credits?.reservations?.[item.id]) {
+              item.status = 'error'; item.errorCode = 'PUBLIC_RESERVATION_MISSING';
+              item.error = 'ไม่พบเครดิตที่จองไว้สำหรับงานนี้ — ไม่ส่งงาน GPU';
+              item.statusText = ''; item.jobStage = 'failed'; item.jobProgress = null; item.finishedAt = Date.now();
+              store.persist(entry); await checkpointMedia();
+              return;
+            }
+          }
+          const settings = await loadSettings(job.settingsLogin || login);
           const saved = (settings.providers || []).find(provider => provider.id === job.provider?.id);
           const input = saved || job.provider;
           if (!input) throw new StudioError('ไม่พบ Provider เดิมสำหรับกู้คืนงาน', 503);
@@ -1000,24 +1051,28 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           const moderationProvider = item.isPublic && !item.nsfwRestricted ? resolveProvider({ ...moderationInput, model: moderationInput.model || item.model }, settings.providers || []) : null;
           const refs = loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true }), mask = item.maskId ? loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true })[0] : null;
           const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!mask }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
-          executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted });
+          const execution=executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted });
+          if (isWorker) await execution;
         } catch (error) {
           item.statusText = 'รอเชื่อมต่อเพื่อกู้คืนงานเดิม: ' + http.scrub(clip(error?.message || 'การตั้งค่าไม่พร้อม', 240));
           try { store.persist(entry); } catch { /* retry on next poll */ }
         } finally { recovering.delete(item.id); }
       })();
+      if(isWorker){pending.push(task);break;}
     }
+    if(isWorker)return Promise.all(pending);
   }
   function recoverAll() { if (!closed) for (const [login, entry] of store.recoverableEntries()) resumePending(login, entry); }
-  const recoveryTimer = setInterval(recoverAll, 30_000); recoveryTimer.unref();
-  const startupTimer = setTimeout(recoverAll, 0); startupTimer.unref();
+  const recoveryTimer = isWorker ? null : setInterval(recoverAll, 30_000); recoveryTimer?.unref();
+  const startupTimer = isWorker ? null : setTimeout(recoverAll, 0); startupTimer?.unref();
   async function cancel(login, id) {
     const entry = store.load(login), item = entry.state.items.find(row => row.id === id);
     if (!item || item.mangaJob) throw new StudioError('ไม่พบงานภาพนี้', 404);
     if (item.status !== 'running') return publicItem(item);
     if (!item.bridgeJob || item.bridgeJob.protocol !== BRIDGE_IMAGE_PROTOCOL) throw new StudioError('Provider นี้ไม่รองรับการยกเลิกงานภาพแบบปลอดภัย', 409);
     item.bridgeJob.cancelRequested = true; item.statusText = 'ส่งคำขอยกเลิกงานเดิมแล้ว — กำลังรอ GPU ยืนยัน';
-    store.persist(entry); resumePending(login, entry);
+    delete item.bridgeJob.nextResumeAt;
+    store.persist(entry); if(isWorker) { await checkpointMedia(); await resumePending(login, entry, { itemId: id }); } else resumePending(login, entry, { itemId: id });
     return publicItem(item);
   }
   function close() {
@@ -1299,7 +1354,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     });
   }
 
-  return { list, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------
@@ -1320,7 +1375,7 @@ export function registerStudioRoutes(app, deps) {
       model: source.model || config.model || config.modes?.image?.model || 'gpt-image-1'
     }, providers);
   };
-  app.get('/api/studio/items', (req, res) => { try { res.set('Cache-Control', 'no-store').json({ items: studio.list(req.login), threads: studio.threads(req.login), ...(req.admin===true?{archives:studio.archiveStatus(req.login)}:{}) }); } catch (e) { fail(res, e); } });
+  app.get('/api/studio/items', async (req, res) => { try { if(isWorker)await studio.recover(req.login); res.set('Cache-Control', 'no-store').json({ items: studio.list(req.login), threads: studio.threads(req.login), ...(req.admin===true?{archives:studio.archiveStatus(req.login)}:{}) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads', (req, res) => { try { res.json({ thread: studio.createThread(req.login, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads/:id/rename', (req, res) => { try { res.json({ thread: studio.renameThread(req.login, req.params.id, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/threads/:id', (req, res) => { try { studio.removeThread(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });
@@ -1364,8 +1419,8 @@ export function registerStudioRoutes(app, deps) {
       res.sendFile(path.resolve(m.file), { dotfiles: 'allow', headers: {} });
     } catch (e) { fail(res, e); }
   });
-  app.get('/api/public/studio/items', (req, res) => {
-    try { res.set('Cache-Control', 'no-store').json({ items: studio.list(visitorLogin(req)) }); }
+  app.get('/api/public/studio/items', async (req, res) => {
+    try { if(isWorker)await studio.recover(visitorLogin(req)); res.set('Cache-Control', 'no-store').json({ items: studio.list(visitorLogin(req)) }); }
     catch (e) { fail(res, e); }
   });
   app.delete('/api/public/studio/items', (req, res) => {
@@ -1433,7 +1488,8 @@ export function registerStudioRoutes(app, deps) {
         'Content-Type': media.mime, 'Cache-Control': 'private, no-store, max-age=0',
         'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox"
       });
-      res.once('finish', () => {
+      if(isWorker) afterMediaResponse(()=>studio.mediaDelivered(login, req.publicVisitorId, req.params.id));
+      else res.once('finish', () => {
         if (res.statusCode < 400) studio.mediaDelivered(login, req.publicVisitorId, req.params.id).catch(() => {});
       });
       if (req.query.download === '1') res.attachment(`studio-${req.params.id.slice(0, 8)}.${MEDIA_EXT[media.mime]}`);
