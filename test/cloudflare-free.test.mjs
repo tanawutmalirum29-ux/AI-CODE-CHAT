@@ -19,8 +19,24 @@ test('free deployment has assets and no container bindings; TLS cannot be disabl
  assert.equal(options.enableChannelBinding,false);
  assert.ok(config.compatibility_flags.includes('nodejs_compat'));
  assert.ok(config.compatibility_flags.includes('fetch_redirect_error'));
+ assert.ok(config.previews&&typeof config.previews==='object','Lite also needs an explicit previews block');
  assert.equal(new URL(options.connectionString).search,'');
  assert.throws(()=>pgOptions('https://example.com'));
+});
+test('original Worker preview declares its runtime variables without production secrets',async()=>{
+ const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
+ const vars=config.previews?.vars;
+ assert.ok(vars,'wrangler preview requires an explicit previews block');
+ for(const name of Object.keys(config.vars))assert.ok(Object.hasOwn(vars,name),'Preview must explicitly declare '+name);
+ assert.equal(vars.CLOUDFLARE_WORKER,'1');
+ assert.equal(vars.STORAGE_DRIVER,'postgres');
+ assert.equal(vars.LOCAL_RUN_ENABLED,'0');
+ assert.equal(vars.ALLOW_PRIVATE_URLS,'0');
+ for(const [name,value] of Object.entries(vars)){
+  assert.equal(typeof value,'string',name);
+  assert.ok(value&&!value.includes('<REPLACE_ME>'),name+' needs a usable preview value');
+ }
+ for(const name of ['ADMIN_PASSWORD','SESSION_SECRET','DATABASE_URL','DATA_KEY'])assert.equal(vars[name],undefined,name+' must be a separately configured Preview secret');
 });
 test('auth and config fail closed before accessing database',async()=>{
  const worker=createFreeWorker({withDb:()=>{throw Error('unexpected DB');}});

@@ -4,11 +4,35 @@
 
 ## การตั้งค่า
 
-- Cloudflare Builds: branch `main`, root `/`, build command ว่าง, deploy command `npx --yes wrangler@4.171.1 deploy`
+- Cloudflare Builds: production branch `main`, root `/`, build command ว่างได้ เพราะ Wrangler เรียก `scripts/prepare-cloudflare.mjs` ตาม `build.command` อยู่แล้ว ส่วน `npm run build` สร้าง bundle สำหรับ AWS Amplify และไม่ใช่ขั้น build ของ Worker
+- Production deploy command: `npx --yes wrangler@4.172.0 deploy`
+- Non-production branch deploy command: `npx --yes wrangler@4.172.0 preview`
 - ใช้ Secrets `ADMIN_PASSWORD`, `SESSION_SECRET` และ `DATABASE_URL` ค่าเดิม โดย `SESSION_SECRET` ต้องยาวอย่างน้อย 32 ตัวอักษรและต้องคงเดิมเพื่ออ่านข้อมูลที่เข้ารหัสไว้
 - เข้าสู่ระบบด้วยรหัสผ่านอย่างเดียว ตั้ง API keys และเลือกโมเดลจากหน้าเว็บเดิม
 - PostgreSQL ต้องให้สิทธิ์สร้างตาราง การเชื่อมต่อใช้ TLS ที่ตรวจสอบ certificate และปิดเฉพาะ SCRAM channel binding ที่ Cloudflare socket ไม่รองรับ
 - คง `fetch_redirect_error` ใน `compatibility_flags` ของทั้ง `wrangler.jsonc` และ `wrangler.lite.jsonc` เพราะวันที่ compatibility ปัจจุบันยังต้องเปิดความสามารถนี้เอง มิฉะนั้นคำขอ AI ที่ใช้ `redirect: 'error'` จะถูกปฏิเสธก่อนถึง provider การเปิด flag นี้ยังคงป้องกันการส่งคีย์ต่อไปตาม redirect ([เอกสาร Cloudflare](https://developers.cloudflare.com/changelog/post/2026-11-28-fetch-redirect-error/))
+
+## Preview ของ branch และ pull request
+
+ถ้า build ผ่านแต่ deploy แสดง `Your Wrangler configuration is missing a previews block` แปลว่า Cloudflare เรียก `wrangler preview` แต่ยังไม่มีการตั้งค่า Preview ใน branch นั้น ไฟล์ `wrangler.jsonc` ปัจจุบันมี `previews.vars` ครบทุกตัวที่ Worker ต้องใช้แล้ว รวมโหมด PostgreSQL ข้อจำกัดขนาดไฟล์ และการปิด shell/private URLs ส่วน `wrangler.lite.jsonc` ใช้ `previews: {}` เพราะไม่มีตัวแปรระดับบนสุด
+
+Preview ไม่สืบทอด `vars` หรือ Secrets ของ production โดยอัตโนมัติ คง `assets`, `compatibility_date` และ `compatibility_flags` ไว้ระดับบนสุด และตั้ง Secrets สำหรับ Preview แยกตาม [เอกสาร Cloudflare Preview configuration](https://developers.cloudflare.com/workers/previews/configuration/)
+
+ก่อน deploy Preview ครั้งแรก ให้ตั้ง **runtime Secrets** ทั้งสามตัวใน Workers & Pages → Worker → Settings → Variables and secrets → **Previews Base** หรือใช้คำสั่งต่อไปนี้แล้วกรอกค่าผ่าน prompt:
+
+```sh
+npx --yes wrangler@4.172.0 preview base-config secret put ADMIN_PASSWORD
+npx --yes wrangler@4.172.0 preview base-config secret put SESSION_SECRET
+npx --yes wrangler@4.172.0 preview base-config secret put DATABASE_URL
+```
+
+- `ADMIN_PASSWORD`: รหัสผ่านของแอป Preview
+- `SESSION_SECRET`: อย่างน้อย 32 ตัวอักษร และใช้ค่าเดิมต่อเนื่องกับฐานข้อมูล Preview นั้นเพื่ออ่านข้อมูลที่เข้ารหัสไว้
+- `DATABASE_URL`: PostgreSQL สำหรับทดสอบที่แยกจากฐานข้อมูล production โดยใช้ชื่อฐานข้อมูลหรือ endpoint และสิทธิ์เข้าถึงของชุดทดสอบ
+
+ไม่ใส่ Secrets จริงหรือ `<REPLACE_ME>` ลง `previews.vars` และไม่ตั้งเฉพาะ Build variables/secrets เพราะแอปต้องใช้ค่าเหล่านี้ขณะทำงาน การเปลี่ยน Base secrets มีผลกับ Preview ที่สร้างใหม่ ถ้ามี Preview อยู่แล้ว ให้เลือก Preview นั้นใน Dashboard แล้วตั้ง Secrets ของมัน หรือรัน `wrangler preview secret put <ชื่อ Secret>` จาก branch ของ Preview นั้น
+
+Preview หลาย branch ที่ใช้ `DATABASE_URL` เดียวกันจะใช้ข้อมูลทดสอบร่วมกัน หากต้องแยกข้อมูลแต่ละ branch ให้ตั้ง `DATABASE_URL` และ `SESSION_SECRET` สำหรับ Preview แต่ละตัว การแก้ `previews` ไม่ต้องเปลี่ยน Secrets เดิมของ production
 
 ## ข้อมูลและการทำงาน
 
