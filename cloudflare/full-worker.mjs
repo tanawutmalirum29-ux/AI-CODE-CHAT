@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { httpServerHandler } from 'cloudflare:node';
-import { app } from '../server.js';
-import { workerRequest } from '../worker-runtime.mjs';
+import { app, initializeWorkerApplication } from '../server.js';
+import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
 
-const server=createServer(app);
+// The HTTP adapter can be loaded without initializing secret-dependent routes.
+const server=createServer((req,res)=>app(req,res));
 const node=httpServerHandler(server);
 const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
@@ -19,11 +20,15 @@ export default {
       }
       return response;
     }
-    if(!env.ADMIN_PASSWORD||String(env.SESSION_SECRET||'').trim().length<32||!env.DATABASE_URL)return Response.json({error:'ตั้ง ADMIN_PASSWORD, SESSION_SECRET และ DATABASE_URL ก่อน'},{status:503});
+    const configurationError=workerConfigurationError(env);
+    if(configurationError)return Response.json({error:configurationError,configurationRequired:true},{status:503,headers:{'Cache-Control':'no-store'}});
     const headers=new Headers(request.headers);
     for(const name of ['forwarded','x-forwarded-host','x-forwarded-proto','x-forwarded-port','x-forwarded-for','x-real-ip'])headers.delete(name);
     headers.set('x-forwarded-host',url.host);headers.set('x-forwarded-proto',url.protocol.slice(0,-1));
     if(request.headers.get('cf-connecting-ip'))headers.set('x-forwarded-for',request.headers.get('cf-connecting-ip'));
-    return workerRequest(()=>node.fetch(new Request(request,{headers}),env,ctx));
+    return workerRequest(async()=>{
+      await initializeWorkerApplication(env);
+      return node.fetch(new Request(request,{headers}),env,ctx);
+    },env);
   }
 };

@@ -38,7 +38,10 @@ jobs:
           CF_FREE_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/aicodechat
       - run: node --check cloudflare/free-ui/app.js
       - name: Bundle Workers Free without credentials or Docker
-        run: npx --yes wrangler@4.172.0 deploy --dry-run --outdir /tmp/ai-code-chat-worker
+        run: npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/ai-code-chat-worker
+      - name: Boot Worker without runtime secrets (regression for deploy 10021)
+        timeout-minutes: 5
+        run: node scripts/check-cloudflare-unconfigured.mjs
       - name: Exercise original application in local Workers runtime
         timeout-minutes: 5
         run: node scripts/check-cloudflare-original.mjs

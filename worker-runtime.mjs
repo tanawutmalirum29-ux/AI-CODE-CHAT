@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-export const isWorker = process.env.CLOUDFLARE_WORKER === '1';
+export const isWorker = process.env.CLOUDFLARE_WORKER === '1' || globalThis.navigator?.userAgent === 'Cloudflare-Workers';
 const requests = new AsyncLocalStorage();
 const current = () => {
   const scope = requests.getStore();
@@ -32,6 +32,18 @@ export function workerPgOptions(raw) {
   const local=process.env.CF_LOCAL_TEST==='1'&&['127.0.0.1','localhost'].includes(url.hostname)&&url.searchParams.get('sslmode')==='disable';
   url.search='';url.hash='';
   return {connectionString:url.toString(),ssl:local?false:{rejectUnauthorized:true},enableChannelBinding:false,connectionTimeoutMillis:15000,query_timeout:30000};
+}
+// Return names only; never include secret contents or connection URLs.
+export function workerConfigurationError(env) {
+  const invalid = [];
+  if (typeof env?.DATABASE_URL !== 'string' || !env.DATABASE_URL.trim()) invalid.push('DATABASE_URL');
+  else { try { workerPgOptions(env.DATABASE_URL); } catch { invalid.push('DATABASE_URL'); } }
+  if (typeof env?.SESSION_SECRET !== 'string' || env.SESSION_SECRET.trim().length < 32) invalid.push('SESSION_SECRET');
+  if (typeof env?.ADMIN_PASSWORD !== 'string' || !env.ADMIN_PASSWORD.trim() || env.ADMIN_PASSWORD.length > 256) invalid.push('ADMIN_PASSWORD');
+  if (env?.CLOUDFLARE_WORKER !== '1') invalid.push('CLOUDFLARE_WORKER');
+  if (env?.STORAGE_DRIVER !== 'postgres') invalid.push('STORAGE_DRIVER');
+  if (env?.LOCAL_RUN_ENABLED !== '0') invalid.push('LOCAL_RUN_ENABLED');
+  return invalid.length ? 'ตรวจการตั้งค่า Worker: ' + invalid.join(', ') : null;
 }
 function safeDbError(error){
   if(Number.isInteger(error?.status))return error;
@@ -104,7 +116,7 @@ export async function prepareMedia(login){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
-  const client=await connect(process.env.DATABASE_URL);
+  const client=await connect(scope.env.DATABASE_URL);
   const session={client,owner,baseline:new Map()};
   scope.media=session;
   try{
@@ -140,8 +152,8 @@ export async function checkpointMedia(){
     await client.query('commit');session.baseline=next;
   }catch(error){await client.query('rollback').catch(()=>{});throw safeDbError(error);}
 }
-export async function workerRequest(run){
-  const scope={collections:new Map()};
+export async function workerRequest(run,env=process.env){
+  const scope={collections:new Map(),env};
   return requests.run(scope,async()=>{
     let response,streaming=false;
     try{

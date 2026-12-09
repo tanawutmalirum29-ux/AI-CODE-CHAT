@@ -18,7 +18,7 @@ async function jsonCall(path,method,data,cookie,timeout=25000){
 try{
  fixture=await createWorkerTestProvider();
  // This isolated local test alone permits its loopback fake provider.
- worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.0','dev','--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
+ worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.1','dev','--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
  const {child}=worker;
  for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-25000);});
  let ready=false;

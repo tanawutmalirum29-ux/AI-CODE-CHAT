@@ -29,8 +29,11 @@ import {
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './diagnostics.js';
 import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor } from './public/studio-utils.mjs';
 
+// Runtime-dependent state is deliberately constructed after binding validation
+// in Workers; uploading a Worker must not require database or auth secrets.
+async function createApplication(runtimeEnv) {
 // Diagnostics: ring buffer อยู่ใน RAM เท่านั้น; redaction ทำก่อนบันทึกและก่อนส่งออก
-const envSecretValues = () => Object.keys(process.env).filter(k => /(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)/i.test(k)).map(k => process.env[k]);
+const envSecretValues = () => Object.keys(runtimeEnv).filter(k => /(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)/i.test(k)).map(k => runtimeEnv[k]);
 const diagnosticSecrets = createSecretRegistry(envSecretValues());
 const diagnosticSecretValues = diagnosticSecrets.values;
 const diagnostics = createDiagnosticsCollector({ getSecrets: () => diagnosticSecretValues });
@@ -44,12 +47,12 @@ const serverStartedAtMs = Date.now();
 if (!isWorker) process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
 
 const app = express();
-const cloudflareContainer = process.env.CLOUDFLARE_CONTAINER === '1';
+const cloudflareContainer = runtimeEnv.CLOUDFLARE_CONTAINER === '1';
 if (cloudflareContainer || isWorker) {
-  if (!process.env.DATABASE_URL || process.env.STORAGE_DRIVER === 'file') throw new Error('Cloudflare requires DATABASE_URL for durable state');
-  if (String(process.env.SESSION_SECRET || '').length < 32) throw new Error('Cloudflare requires a stable SESSION_SECRET (32+ characters)');
-  if (!String(process.env.ADMIN_PASSWORD || '').trim() || process.env.ADMIN_PASSWORD.length > 256) throw new Error('Cloudflare requires ADMIN_PASSWORD (1–256 characters)');
-  if (process.env.LOCAL_RUN_ENABLED === '1') throw new Error('Local shell execution is disabled in Cloudflare deployment');
+  if (!runtimeEnv.DATABASE_URL || runtimeEnv.STORAGE_DRIVER === 'file') throw new Error('Cloudflare requires DATABASE_URL for durable state');
+  if (String(runtimeEnv.SESSION_SECRET || '').length < 32) throw new Error('Cloudflare requires a stable SESSION_SECRET (32+ characters)');
+  if (!String(runtimeEnv.ADMIN_PASSWORD || '').trim() || runtimeEnv.ADMIN_PASSWORD.length > 256) throw new Error('Cloudflare requires ADMIN_PASSWORD (1–256 characters)');
+  if (runtimeEnv.LOCAL_RUN_ENABLED === '1') throw new Error('Local shell execution is disabled in Cloudflare deployment');
 }
 app.set('trust proxy', 1);
 // HTTP remains supported for existing deployments. Prefer HTTPS at a trusted
@@ -70,7 +73,7 @@ app.use((req, res, next) => {
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
 app.use('/api/auth', express.json({ limit: '32kb' }));
-app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '768mb' }));
+app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
 const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
 const ADMIN_PAGE_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/admin.html', import.meta.url));
 const ADMIN_CODING_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/index.html', import.meta.url));
@@ -96,12 +99,12 @@ app.get('/api/meta/version', (_req, res) => {
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // สร้าง SESSION_SECRET ให้อัตโนมัติและเก็บไว้นอกโฟลเดอร์แอป เพื่อให้คงเดิมระหว่างการ Deploy บน Instance เดิม
-const SECRET = loadSessionSecret({ env: process.env, dataDir: process.env.DATA_DIR || './data' });
+const SECRET = isWorker ? runtimeEnv.SESSION_SECRET.trim() : loadSessionSecret({ env: runtimeEnv, dataDir: runtimeEnv.DATA_DIR || './data' });
 
 // AES-256-GCM: ใช้ DATA_KEY ใหม่ได้โดยยังถอดรหัสข้อมูล v1.19 ที่ผูกกับ SESSION_SECRET เดิมได้
-const { seal, unseal } = createDataCrypto({ dataKey: process.env.DATA_KEY || '', sessionSecret: SECRET });
+const { seal, unseal } = createDataCrypto({ dataKey: runtimeEnv.DATA_KEY || '', sessionSecret: SECRET });
 function fileStore() { // โหมดติดตั้งง่าย: ไม่ต้องมี PostgreSQL; ใช้ไฟล์ใน DATA_DIR และควรใช้ EB แบบ Instance เดียว
-  const dir = process.env.DATA_DIR || './data', f = dir + '/db.json';
+  const dir = runtimeEnv.DATA_DIR || './data', f = dir + '/db.json';
   let d = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createPublicAccessState() }, t = null;
   try { d = { ...d, ...JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch { /* ยังไม่มีไฟล์ */ }
   const flush = () => { t = null; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(d), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); try { fs.chmodSync(f, 0o600); } catch {} };
@@ -190,8 +193,8 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   };
 }
 async function pgStore(url) {
-  const { default: pg } = await import('pg');
-  try { const u = new URL(url); u.searchParams.delete('sslmode'); url = u.toString(); } catch { /* ใช้ตามเดิม */ }
+  const { default: pg } = isWorker ? {} : await import('pg');
+  if (!isWorker) try { const u = new URL(url); u.searchParams.delete('sslmode'); url = u.toString(); } catch { /* ใช้ตามเดิม */ }
   const schema = `create table if not exists settings(login text primary key, data text not null);
     create table if not exists public_access_state(id text primary key, data jsonb not null);
     insert into public_access_state(id,data) values('main','{"version":1,"invites":{},"visitors":{}}'::jsonb) on conflict(id) do nothing;
@@ -208,7 +211,7 @@ async function pgStore(url) {
     alter table chats add column if not exists project_id text;
     alter table chats add column if not exists project_version_id text;
     create index if not exists chats_project_idx on chats(login,project_id,updated desc) where project_id is not null;`;
-  const pool = isWorker ? workerPool(process.env.DATABASE_URL, schema) : new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
+  const pool = isWorker ? workerPool(url, schema) : new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
@@ -348,10 +351,10 @@ async function pgStore(url) {
     async releaseResumeClaim(l,sourceRunId,targetRunId) { return (await pool.query('delete from run_resume_claims where login=$1 and source_run_id=$2 and target_run_id=$3',[l,sourceRunId,targetRunId])).rowCount>0; }
   };
 }
-const E = process.env;
-const DB_URL = E.DATABASE_URL || (E.RDS_HOSTNAME ? `postgres://${encodeURIComponent(E.RDS_USERNAME)}:${encodeURIComponent(E.RDS_PASSWORD)}@${E.RDS_HOSTNAME}:${E.RDS_PORT || 5432}/${E.RDS_DB_NAME}` : '');
+const E = runtimeEnv;
+const DB_URL = isWorker ? E.DATABASE_URL : (E.DATABASE_URL || (E.RDS_HOSTNAME ? `postgres://${encodeURIComponent(E.RDS_USERNAME)}:${encodeURIComponent(E.RDS_PASSWORD)}@${E.RDS_HOSTNAME}:${E.RDS_PORT || 5432}/${E.RDS_DB_NAME}` : ''));
 // DATABASE_URL เป็นตัวเลือกเสริมเท่านั้น; ถ้าไม่ได้ตั้งจะเริ่มด้วย File Store โดยไม่ต้องกรอกรหัสฐานข้อมูล
-const store = E.STORAGE_DRIVER === 'file' ? fileStore() : (DB_URL ? await pgStore(DB_URL) : fileStore());
+const store = isWorker ? await pgStore(DB_URL) : (E.STORAGE_DRIVER === 'file' ? fileStore() : (DB_URL ? await pgStore(DB_URL) : fileStore()));
 const readProjectMemory = async (login,pid) => { const value=await store.getProjectMemory(login,pid); if(!value)return ''; try{return redactSensitiveText(unseal(value));}catch{throw new Error('ถอดรหัส Project Memory ไม่สำเร็จ — ตรวจ DATA_KEY/SESSION_SECRET เดิมก่อนบันทึกทับ');} };
 const writeProjectMemory = async (login,pid,value) => store.putProjectMemory(login,pid,seal(redactSensitiveText(String(value||''))));
 const syncAgentProgress = async (login,pid,wlogin) => {
@@ -364,13 +367,13 @@ const syncAgentProgress = async (login,pid,wlogin) => {
   return !!progress;
 };
 
-const VAULT_MAX_BYTES = Math.max(8, Number(process.env.PROJECT_VAULT_MAX_MB) || 512) * 1024 * 1024;
+const VAULT_MAX_BYTES = Math.max(8, Number(runtimeEnv.PROJECT_VAULT_MAX_MB) || 512) * 1024 * 1024;
 // Keep ZIP API validation aligned with local-workspace.js (same 512 MB default);
 // base64 expands the payload by roughly 4/3, so never use a separate magic 700 MB cap.
 const WORKSPACE_IMPORT_MAX_BYTES = workspace.maxZipBytes;
 const WORKSPACE_IMPORT_MAX_BASE64_CHARS = Math.ceil(WORKSPACE_IMPORT_MAX_BYTES / 3) * 4 + 16;
 // ---------- Host-capacity guards: ปรับได้ด้วย env; ตั้งเป็น 0 เพื่อปิด ----------
-const envInt = (name, fallback) => { const raw = process.env[name]; if (raw === undefined || raw === '') return fallback; const n = Number(raw); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback; };
+const envInt = (name, fallback) => { const raw = runtimeEnv[name]; if (raw === undefined || raw === '') return fallback; const n = Number(raw); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback; };
 const MAX_PROJECTS_PER_USER = envInt('MAX_PROJECTS_PER_USER', 100);
 const USER_VAULT_MAX_BYTES = envInt('USER_VAULT_MAX_MB', 0) * 1024 * 1024;
 const HEAVY_OPS_PER_MINUTE = envInt('HEAVY_OPS_PER_MINUTE', 30);
@@ -394,7 +397,7 @@ const safeRunId = id => isSafeRunId(id) ? id : null;
 const workspaceLogin = (login, projectId) => !projectId || projectId === 'default' ? login : `${login}::project::${projectId}`;
 const loadedProjectVersions = scopedMap(), projectLocks = scopedMap(), activeProjectAgents = scopedSet();
 const projectKey = (login, pid) => `${String(login).toLowerCase()}::${pid}`;
-const RESUME_CLAIM_TTL_MS = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Number(process.env.RESUME_CLAIM_TTL_MS) || 2 * 60 * 1000));
+const RESUME_CLAIM_TTL_MS = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Number(runtimeEnv.RESUME_CLAIM_TTL_MS) || 2 * 60 * 1000));
 function monitorResumeClaim(login, sourceRunId, targetRunId, ttl, onLost = () => {}) {
   let stopped=false, lost=false, finalized=false, finalizing=false, renewing=null;
   const timer=setInterval(() => {
@@ -565,7 +568,7 @@ function withRunpodEnvironmentProvider(settings = {}) {
   const previousEnvironmentProvider = (settings.providers || []).find(provider => provider.id === RUNPOD_ENV_PROVIDER_ID);
   let providers = (Array.isArray(settings.providers) ? settings.providers : [])
     .filter(provider => provider.id !== RUNPOD_ENV_PROVIDER_ID);
-  const baseUrl = String(process.env.RUNPOD_IMAGE_BASE_URL || '').trim().slice(0, 300);
+  const baseUrl = String(runtimeEnv.RUNPOD_IMAGE_BASE_URL || '').trim().slice(0, 300);
   if (!baseUrl) return { ...settings, providers };
   let linked = false;
   providers = providers.map(provider => {
@@ -595,21 +598,21 @@ const loadSettings = async login => {
   const v = await store.getSettings(login); if (!v) return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider({}));
   try { return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider(JSON.parse(unseal(v)))); }
   catch {
-    if (process.env.ALLOW_SETTINGS_RESET === '1') return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider({})); // ยอมทิ้งค่าเดิมเมื่อตั้งใจรีเซ็ตเท่านั้น
+    if (runtimeEnv.ALLOW_SETTINGS_RESET === '1') return withNvidiaEnvironmentProvider(withRunpodEnvironmentProvider({})); // ยอมทิ้งค่าเดิมเมื่อตั้งใจรีเซ็ตเท่านั้น
     throw new Error('ถอดรหัสการตั้งค่าที่บันทึกไว้ไม่ได้ — SESSION_SECRET/DATA_KEY บนเซิร์ฟเวอร์ถูกเปลี่ยนหรือไม่? ใส่ค่าเดิมกลับ หรือตั้ง env ALLOW_SETTINGS_RESET=1 เพื่อยอมล้างค่าเดิมแล้วตั้งใหม่');
   }
 };
 const publicSettings = st => ({ ...st, providers: (st.providers || []).map(({ apiKey, ...p }) => ({
   ...p,
   hasKey: !!apiKey,
-  hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && process.env[p.envKey]),
+  hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && runtimeEnv[p.envKey]),
   keyTail: apiKey ? String(apiKey).slice(-4) : ''
 })) }); // ไม่ส่ง key กลับไปที่เบราว์เซอร์
 
 // รหัสผ่านเป็นค่าจาก environment เท่านั้น; ทุก session ใช้ข้อมูล namespace เดียวกัน
-const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || 'admin').trim().slice(0, 80);
+const ADMIN_USERNAME = String(runtimeEnv.ADMIN_USERNAME || 'admin').trim().slice(0, 80);
 // APP_PASSWORD remains a migration fallback so an existing admin can sign in and set the new variables.
-const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD || '');
+const ADMIN_PASSWORD = String(runtimeEnv.ADMIN_PASSWORD || runtimeEnv.APP_PASSWORD || '');
 if (!ADMIN_PASSWORD) console.warn('⚠ ยังไม่ได้ตั้ง ADMIN_PASSWORD (หรือ APP_PASSWORD เดิม) — เฉพาะหน้าแอดมินจะเข้าไม่ได้');
 // Fail closed when the admin password is absent or unusable.
 const adminConfigured = Boolean(ADMIN_PASSWORD.trim() && ADMIN_PASSWORD.length <= 256);
@@ -685,7 +688,7 @@ const authThrottle = (req, res) => {
 };
 const adminLogin = async (req, res) => {
   if (isWorker) {
-    try { if (!await durableLoginThrottle(process.env.DATABASE_URL, privacySafeIpKey(req))) return res.set('Retry-After','60').status(429).json({error:'ลองรหัสผ่านถี่เกินไป กรุณารอ 1 นาที'}); }
+    try { if (!await durableLoginThrottle(runtimeEnv.DATABASE_URL, privacySafeIpKey(req))) return res.set('Retry-After','60').status(429).json({error:'ลองรหัสผ่านถี่เกินไป กรุณารอ 1 นาที'}); }
     catch(e) { return res.status(503).json({error:e.message}); }
   } else if (authThrottle(req, res)) return;
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
@@ -896,9 +899,9 @@ app.get('/api/admin/system-status', async (_req, res) => {
       version: getAppVersionInfo(),
       server: {
         uptimeSeconds: Math.floor(process.uptime()),
-        nodeEnv: process.env.NODE_ENV || 'production',
-        storageDriver: process.env.STORAGE_DRIVER || 'file',
-        databaseConfigured: !!process.env.DATABASE_URL,
+        nodeEnv: runtimeEnv.NODE_ENV || 'production',
+        storageDriver: runtimeEnv.STORAGE_DRIVER || 'file',
+        databaseConfigured: !!runtimeEnv.DATABASE_URL,
         adminCredentialsConfigured: adminConfigured
       },
       publicStudio: {
@@ -1236,7 +1239,7 @@ const kindOf = p => (['anthropic', 'gemini', 'replicate', 'fal', 'facefusion'].i
 const DEF_BASE = { anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com/v1beta', openai: 'https://api.openai.com/v1', replicate: 'https://api.replicate.com/v1', fal: 'https://queue.fal.run', facefusion: '' };
 const baseOf = p => String(p.baseUrl || DEF_BASE[kindOf(p)] || '').trim().replace(/\/+$/, '');
 function isEmptyUnconfiguredProvider(provider) {
-  const hasEnvKey = !!(provider?.envKey && ENV_OK.has(provider.envKey) && process.env[provider.envKey]);
+  const hasEnvKey = !!(provider?.envKey && ENV_OK.has(provider.envKey) && runtimeEnv[provider.envKey]);
   const base = String(provider?.baseUrl || '').trim().replace(/\/+$/, '');
   const defaultBase = DEF_BASE[kindOf(provider)] || '';
   return !provider?.apiKey && !hasEnvKey
@@ -1696,7 +1699,7 @@ async function diagnosticFetch(url, options = {}, timeoutMs = 9000) {
   return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
 }
 async function probeProviderForDiagnostics(saved, settings) {
-  const summary = safeProviderSummary({ ...saved, hasKey: !!(saved.apiKey || (saved.envKey && process.env[saved.envKey])) }, diagnosticSecretValues);
+  const summary = safeProviderSummary({ ...saved, hasKey: !!(saved.apiKey || (saved.envKey && runtimeEnv[saved.envKey])) }, diagnosticSecretValues);
   const started = Date.now();
   try {
     const p = resolveProvider(saved, settings.providers || []);
@@ -1814,7 +1817,7 @@ app.post('/api/diagnostics/report', async (req, res) => {
     diagnosticSecrets.add([...envSecretValues(), ...(settings.providers || []).map(p => p.apiKey)]);
     const opts = { includePrompts: req.body?.options?.includePrompts === true,
       includeMediaMetadata: req.body?.options?.includeMediaMetadata === true };
-    const providers = (settings.providers || []).slice(0, 200).map(p => safeProviderSummary({ ...p, hasKey: !!(p.apiKey || (p.envKey && process.env[p.envKey])) }, diagnosticSecretValues));
+    const providers = (settings.providers || []).slice(0, 200).map(p => safeProviderSummary({ ...p, hasKey: !!(p.apiKey || (p.envKey && runtimeEnv[p.envKey])) }, diagnosticSecretValues));
     const [providerTests, runpodRows] = await Promise.all([
       Promise.all((settings.providers || []).slice(0, 200).map(p => probeProviderForDiagnostics(p, settings))),
       Promise.all((settings.providers || []).slice(0, 200).map(p => runpodDiagnosticForProvider(p, settings)))
@@ -1834,7 +1837,7 @@ app.post('/api/diagnostics/report', async (req, res) => {
       generatedAt: new Date(now).toISOString(), clock: { serverTime: now, uiTime: Number.isFinite(uiTime) ? uiTime : null,
         uiServerDeltaMs: Number.isFinite(uiTime) ? now - uiTime : null, serverStartedAt: new Date(serverStartedAtMs).toISOString() },
       server: { node: process.version, uptimeSeconds: Math.floor(process.uptime()), platform: process.platform, arch: process.arch },
-      envStatus: makeEnvStatus(process.env, DIAGNOSTIC_ENV_KEYS), providers, providerTests,
+      envStatus: makeEnvStatus(runtimeEnv, DIAGNOSTIC_ENV_KEYS), providers, providerTests,
       recentStudioJobs: studioDiagnostics.diagnosticItems(req.login, opts).map(item => ({ ...item,
         provider: redactDiagnosticText(item.provider, diagnosticSecretValues), model: redactDiagnosticText(item.model, diagnosticSecretValues),
         aspect: redactDiagnosticText(item.aspect, diagnosticSecretValues), size: redactDiagnosticText(item.size, diagnosticSecretValues),
@@ -1876,10 +1879,10 @@ const KNOWN_HOSTS = new Set([
   'api.cerebras.ai', 'api.sambanova.ai', 'integrate.api.nvidia.com', 'router.huggingface.co', 'api.siliconflow.com', 'api.moonshot.ai',
   'api.z.ai', 'dashscope-intl.aliyuncs.com', 'api.perplexity.ai', 'api.cohere.ai', 'api.deepinfra.com', 'api.novita.ai', 'api.hyperbolic.xyz',
   'api.tokenfactory.nebius.com', 'ai-gateway.vercel.sh', 'ollama.com', 'api.replicate.com', 'queue.fal.run',
-  ...(process.env.EXTRA_ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean)
+  ...(runtimeEnv.EXTRA_ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean)
 ]);
-const ENV_OK = new Set([...CAND.map(c => c.env), 'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'CEREBRAS_API_KEY', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY', 'HUGGINGFACE_API_KEY', 'SILICONFLOW_API_KEY', 'MOONSHOT_API_KEY', 'ZAI_API_KEY', 'DASHSCOPE_API_KEY', 'PERPLEXITY_API_KEY', 'COHERE_API_KEY', 'DEEPINFRA_API_KEY', 'NOVITA_API_KEY', 'HYPERBOLIC_API_KEY', 'NEBIUS_API_KEY', 'AI_GATEWAY_API_KEY', 'OLLAMA_API_KEY', 'REPLICATE_API_KEY', 'FAL_API_KEY', 'FACEFUSION_API_KEY', 'RUNPOD_IMAGE_API_KEY', ...(process.env.EXTRA_ENV_KEYS || '').split(',').map(x => x.trim()).filter(Boolean)]);
-const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE_URLS === '1'; // เปิดเมื่อจะต่อ Ollama / เซิร์ฟเวอร์ในเครือข่ายเดียวกัน
+const ENV_OK = new Set([...CAND.map(c => c.env), 'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'CEREBRAS_API_KEY', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY', 'HUGGINGFACE_API_KEY', 'SILICONFLOW_API_KEY', 'MOONSHOT_API_KEY', 'ZAI_API_KEY', 'DASHSCOPE_API_KEY', 'PERPLEXITY_API_KEY', 'COHERE_API_KEY', 'DEEPINFRA_API_KEY', 'NOVITA_API_KEY', 'HYPERBOLIC_API_KEY', 'NEBIUS_API_KEY', 'AI_GATEWAY_API_KEY', 'OLLAMA_API_KEY', 'REPLICATE_API_KEY', 'FAL_API_KEY', 'FACEFUSION_API_KEY', 'RUNPOD_IMAGE_API_KEY', ...(runtimeEnv.EXTRA_ENV_KEYS || '').split(',').map(x => x.trim()).filter(Boolean)]);
+const ALLOW_PRIVATE = runtimeEnv.ALLOW_PRIVATE_URLS === '1'; // เปิดเมื่อจะต่อ Ollama / เซิร์ฟเวอร์ในเครือข่ายเดียวกัน
 
 function resolveProvider(p = {}, saved = []) {
   const savedEnvironmentProvider = saved.find(provider => provider.id === p.id && provider.envKey === 'RUNPOD_IMAGE_API_KEY');
@@ -1901,7 +1904,7 @@ function resolveProvider(p = {}, saved = []) {
       if (!ENV_OK.has(name)) throw new Error(`ไม่อนุญาตชื่อ env ${name} — ใช้ได้เฉพาะ ${[...ENV_OK].join(', ')} (เพิ่มด้วย env EXTRA_ENV_KEYS)`);
       const isRunPodImageHost = name === 'RUNPOD_IMAGE_API_KEY' && /-8001\.proxy\.runpod\.net$/i.test(u.hostname);
       if (!KNOWN_HOSTS.has(u.hostname) && !isRunPodImageHost) throw new Error(`ใช้ key จาก env กับ ${u.hostname} ไม่ได้ — ใส่ API Key ในช่อง หรือเพิ่มโฮสต์นี้ใน env EXTRA_ALLOWED_HOSTS`);
-      key = process.env[name] || '';
+      key = runtimeEnv[name] || '';
       if (!key) throw new Error(`บนเซิร์ฟเวอร์ยังไม่ได้ตั้ง env ${name}`);
     }
   }
@@ -1930,7 +1933,7 @@ function defaultPublicImageMode(settings) {
   for (const provider of ordered) {
     const candidates = [
       provider.model,
-      provider.envKey === 'RUNPOD_IMAGE_API_KEY' ? (process.env.RUNPOD_IMAGE_MODEL || '') : '',
+      provider.envKey === 'RUNPOD_IMAGE_API_KEY' ? (runtimeEnv.RUNPOD_IMAGE_MODEL || '') : '',
       ...(Array.isArray(provider.models) ? provider.models.map(model => typeof model === 'string' ? model : model?.id) : []),
       ...(Array.isArray(provider.studioModelMetadata) ? provider.studioModelMetadata.map(model => model?.id) : [])
     ].map(model => String(model || '').trim()).filter(Boolean);
@@ -1992,12 +1995,12 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
   return { allowed: result.safe === true, probability: Number(result.nsfw_probability), threshold: Number(result.threshold) || null };
 }
 const studioDiagnostics = registerStudioRoutes(app, {
-  dataDir: process.env.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
+  dataDir: runtimeEnv.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
   allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,
-  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultUrl: process.env.IMAGE_VAULT_URL, imageVaultToken: process.env.IMAGE_VAULT_TOKEN
+  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
 });
 registerMangaRoutes(app, {
-  dataDir: process.env.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
+  dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
 });
 
 const sig = () => ({});
@@ -2006,8 +2009,8 @@ async function fetchProvider(url, options) {
   try { return await fetch(url, options); }
   catch (error) { if (!error.phase) error.phase = 'connection'; throw error; }
 }
-const PROVIDER_STREAM_WARNING_MS = Math.max(30_000, Number(process.env.PROVIDER_STREAM_WARNING_MS) || 90_000);
-const PROVIDER_STREAM_IDLE_TIMEOUT_MS = Math.max(PROVIDER_STREAM_WARNING_MS + 30_000, Number(process.env.PROVIDER_STREAM_IDLE_TIMEOUT_MS) || 8 * 60_000);
+const PROVIDER_STREAM_WARNING_MS = Math.max(30_000, Number(runtimeEnv.PROVIDER_STREAM_WARNING_MS) || 90_000);
+const PROVIDER_STREAM_IDLE_TIMEOUT_MS = Math.max(PROVIDER_STREAM_WARNING_MS + 30_000, Number(runtimeEnv.PROVIDER_STREAM_IDLE_TIMEOUT_MS) || 8 * 60_000);
 const providerEvents = (response, send) => sseData(response, {
   warningAfterMs: PROVIDER_STREAM_WARNING_MS,
   idleTimeoutMs: PROVIDER_STREAM_IDLE_TIMEOUT_MS,
@@ -2675,7 +2678,26 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
+return { app, runAgent };
+}
+
+// Keep the regular Node/AWS startup contract. Workers initialize only after
+// their fetch handler has validated the actual runtime bindings.
+let app, runAgent, workerInitialization;
 export { app, runAgent };
-if (!isWorker && process.env.NODE_ENV !== 'test') {
-  app.listen(Number(process.env.PORT) || 3000, () => console.log('AI Code Chat server ready'));
+export async function initializeWorkerApplication(runtimeEnv) {
+  if (!isWorker) throw new Error('Worker initialization is only available in Workers');
+  if (app) return;
+  if (!workerInitialization) {
+    // Worker application construction does not connect to PostgreSQL or start
+    // timers. Only pure initialization is shared; request I/O remains scoped.
+    workerInitialization = createApplication(runtimeEnv).then(result => {
+      ({ app, runAgent } = result);
+    }).finally(() => { workerInitialization = undefined; });
+  }
+  await workerInitialization;
+}
+if (!isWorker) {
+  ({ app, runAgent } = await createApplication(process.env));
+  if (process.env.NODE_ENV !== 'test') app.listen(Number(process.env.PORT) || 3000, () => console.log('AI Code Chat server ready'));
 }

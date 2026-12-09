@@ -5,8 +5,8 @@
 ## การตั้งค่า
 
 - Cloudflare Builds: production branch `main`, root `/`, build command ว่างได้ เพราะ Wrangler เรียก `scripts/prepare-cloudflare.mjs` ตาม `build.command` อยู่แล้ว ส่วน `npm run build` สร้าง bundle สำหรับ AWS Amplify และไม่ใช่ขั้น build ของ Worker
-- Production deploy command: `npx --yes wrangler@4.172.0 deploy`
-- Non-production branch deploy command: `npx --yes wrangler@4.172.0 preview`
+- Production deploy command: `npx --yes wrangler@4.172.1 deploy`
+- Non-production branch deploy command: `npx --yes wrangler@4.172.1 preview`
 - ใช้ Secrets `ADMIN_PASSWORD`, `SESSION_SECRET` และ `DATABASE_URL` ค่าเดิม โดย `SESSION_SECRET` ต้องยาวอย่างน้อย 32 ตัวอักษรและต้องคงเดิมเพื่ออ่านข้อมูลที่เข้ารหัสไว้
 - เข้าสู่ระบบด้วยรหัสผ่านอย่างเดียว ตั้ง API keys และเลือกโมเดลจากหน้าเว็บเดิม
 - PostgreSQL ต้องให้สิทธิ์สร้างตาราง การเชื่อมต่อใช้ TLS ที่ตรวจสอบ certificate และปิดเฉพาะ SCRAM channel binding ที่ Cloudflare socket ไม่รองรับ
@@ -21,9 +21,9 @@ Preview ไม่สืบทอด `vars` หรือ Secrets ของ produc
 ก่อน deploy Preview ครั้งแรก ให้ตั้ง **runtime Secrets** ทั้งสามตัวใน Workers & Pages → Worker → Settings → Variables and secrets → **Previews Base** หรือใช้คำสั่งต่อไปนี้แล้วกรอกค่าผ่าน prompt:
 
 ```sh
-npx --yes wrangler@4.172.0 preview base-config secret put ADMIN_PASSWORD
-npx --yes wrangler@4.172.0 preview base-config secret put SESSION_SECRET
-npx --yes wrangler@4.172.0 preview base-config secret put DATABASE_URL
+npx --yes wrangler@4.172.1 preview base-config secret put ADMIN_PASSWORD
+npx --yes wrangler@4.172.1 preview base-config secret put SESSION_SECRET
+npx --yes wrangler@4.172.1 preview base-config secret put DATABASE_URL
 ```
 
 - `ADMIN_PASSWORD`: รหัสผ่านของแอป Preview
@@ -33,6 +33,12 @@ npx --yes wrangler@4.172.0 preview base-config secret put DATABASE_URL
 ไม่ใส่ Secrets จริงหรือ `<REPLACE_ME>` ลง `previews.vars` และไม่ตั้งเฉพาะ Build variables/secrets เพราะแอปต้องใช้ค่าเหล่านี้ขณะทำงาน การเปลี่ยน Base secrets มีผลกับ Preview ที่สร้างใหม่ ถ้ามี Preview อยู่แล้ว ให้เลือก Preview นั้นใน Dashboard แล้วตั้ง Secrets ของมัน หรือรัน `wrangler preview secret put <ชื่อ Secret>` จาก branch ของ Preview นั้น
 
 Preview หลาย branch ที่ใช้ `DATABASE_URL` เดียวกันจะใช้ข้อมูลทดสอบร่วมกัน หากต้องแยกข้อมูลแต่ละ branch ให้ตั้ง `DATABASE_URL` และ `SESSION_SECRET` สำหรับ Preview แต่ละตัว การแก้ `previews` ไม่ต้องเปลี่ยน Secrets เดิมของ production
+
+## การแก้ Validation Error 10021 ตอน Deploy
+
+ถ้า Deploy รายงาน `Uncaught Error: Cloudflare requires DATABASE_URL for durable state` หลังอัปโหลด assets แล้ว แสดงว่า Worker รุ่นเก่าตรวจ Secrets ตอนโหลดโมดูลก่อนรับ request. รุ่นนี้เลื่อนการสร้าง Express application, session crypto และ PostgreSQL store ไปหลังการตรวจ runtime bindings ของ API request แรก; assets ยังเปิดได้โดยไม่ต้องมี Secrets. API ทุกเส้นทางคืน HTTP 503 พร้อมชื่อการตั้งค่าที่ขาดหรือไม่ถูกต้อง โดยไม่ใช้ File Store, ไม่สร้าง SESSION_SECRET ชั่วคราว และไม่เปิด shell. Cloudflare Container/Node/AWS ยังเริ่มระบบตามเดิม.
+
+Preview ยังต้องตั้ง `ADMIN_PASSWORD`, `SESSION_SECRET` และ `DATABASE_URL` ของ Preview เองก่อนใช้งาน API จริง แม้ Deploy จะสำเร็จแล้ว. อย่าใช้ฐานข้อมูล production กับ Preview. หลังเปลี่ยน Secrets ให้ Deploy เวอร์ชันใหม่เพื่อใช้ค่าชุดใหม่กับ application ที่สร้างใน isolate.
 
 ## ข้อมูลและการทำงาน
 
