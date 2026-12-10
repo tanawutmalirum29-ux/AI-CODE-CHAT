@@ -93,3 +93,18 @@ export function describeFileChange(change) {
   if (change.binary) return `${labels[change.kind] || 'เปลี่ยนไฟล์'} · ไฟล์ไบนารี · ${Number(change.beforeBytes || 0).toLocaleString('th-TH')} → ${Number(change.afterBytes || 0).toLocaleString('th-TH')} bytes`;
   return `${labels[change.kind] || 'เปลี่ยนไฟล์'} · +${Number(change.additions || 0)} บรรทัด · −${Number(change.deletions || 0)} บรรทัด`;
 }
+
+
+// Display-only thumbnails of verified raster file writes. Keep preview payload bounded;
+// never include SVG/HTML or arbitrary URLs, and do not send these to the coding model.
+export const ACTIVITY_IMAGE_BUDGET = 192 * 1024;
+export function createImageActivityPreview(filePath, bytes, remaining = ACTIVITY_IMAGE_BUDGET) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > Math.min(96 * 1024, remaining)) return null;
+  const path = String(filePath || '').toLowerCase();
+  let mime = '';
+  if (path.endsWith('.png') && bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) mime = 'image/png';
+  else if (/\.(jpe?g)$/.test(path) && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) mime = 'image/jpeg';
+  else if (path.endsWith('.gif') && ['GIF87a','GIF89a'].includes(bytes.subarray(0,6).toString('ascii'))) mime = 'image/gif';
+  else if (path.endsWith('.webp') && bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP') mime = 'image/webp';
+  return mime ? { mime, base64: bytes.toString('base64') } : null;
+}

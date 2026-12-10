@@ -7,7 +7,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { redactSensitiveText } from './data-crypto.js';
-import { createUnifiedDiff } from './activity-diff.mjs';
+import { createUnifiedDiff, createImageActivityPreview, ACTIVITY_IMAGE_BUDGET } from './activity-diff.mjs';
 import { reviewWrittenFile } from './code-analysis.mjs';
 
 // Workers cannot spawn Node for syntax checks. Parse without executing user code;
@@ -203,6 +203,7 @@ function writeFiles(login, files, opts = {}) {
   const message = `บันทึกการเปลี่ยนแปลง ${files.length} รายการแล้ว`;
   if (!activityBefore) return message;
   const changes = [];
+  let remainingImageBytes = ACTIVITY_IMAGE_BUDGET;
   for (const [out, after] of plan) {
     const before = activityBefore.get(out) ?? null;
     if ((!before && !after) || (before && after && before.equals(after))) continue;
@@ -220,6 +221,10 @@ function writeFiles(login, files, opts = {}) {
       change.patch = diff.patch;
       change.additions = diff.additions;
       change.deletions = diff.deletions;
+    }
+    if (binary && after) {
+      const preview = createImageActivityPreview(filePath, after, remainingImageBytes);
+      if (preview) { change.imagePreview = preview; remainingImageBytes -= after.length; }
     }
     changes.push(change);
   }

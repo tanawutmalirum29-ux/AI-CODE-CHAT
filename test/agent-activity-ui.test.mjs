@@ -109,3 +109,42 @@ test('GitHub calls are labeled by their actual task family', () => {
   assert.equal(toolMeta('github_request').verb, 'จัดการ GitHub');
   assert.equal(classifyToolActivity('github_request', 'PATCH /repos/o/r/pulls/1').kind, 'edit');
 });
+
+
+test('compact tool rows expose exact line counts and the run summary groups repeated paths', () => {
+  const change = (path, additions, deletions) => ({ path, kind: 'modified', additions, deletions, patch: '@@ -1 +1 @@\n-old\n+new' });
+  const rendered = renderSegments([
+    { k: 'tool', uid: 'one', name: 'local_write_files', st: 'ok', changes: [change('src/a.js', 7, 2)] },
+    { k: 'tool', uid: 'two', name: 'github_commit_files', st: 'ok', changes: [change('src/a.js', 3, 1), change('src/b.js', 4, 0)] }
+  ], false);
+  assert.match(rendered, /class="tool-row"[^]*?class="activity-plus"[^>]*>\+7/);
+  assert.match(rendered, /2 ไฟล์มีการเปลี่ยนแปลง/);
+  assert.match(rendered, /class="activity-plus"[^>]*>\+14/);
+  assert.match(rendered, /class="activity-minus"[^>]*>−3/);
+  assert.match(rendered, /data-tool-key="f:two:src\/a.js"/);
+  assert.match(rendered, /ไม่ใช่ Diff สุทธิ/);
+});
+
+test('large omitted patches do not falsely report zero line changes', () => {
+  const rendered = renderSegments([{ k: 'tool', uid: 'big', name: 'github_commit_files', st: 'ok', changes: [
+    { path: 'big.js', kind: 'modified', statsKnown: false, additions: 0, deletions: 0, previewOmitted: 'Large diff' }
+  ] }], false);
+  assert.match(rendered, /±\?/);
+  assert.match(rendered, /Large diff/);
+  assert.doesNotMatch(rendered, /class="activity-plus"[^>]*>\+0/);
+});
+
+test('shell output and actual safe raster previews can be expanded without executing HTML', () => {
+  const rendered = renderSegments([
+    { k: 'tool', uid: 'shell', name: 'local_run', st: 'ok', sum: 'npm test', out: '', exitCode: 0 },
+    { k: 'tool', uid: 'pic', name: 'local_write_files', st: 'ok', changes: [
+      { path: 'art.png', kind: 'added', binary: true, imagePreview: { mime: 'image/png', base64: 'aGVsbG8=' } },
+      { path: 'unsafe.svg', kind: 'added', binary: true, imagePreview: { mime: 'image/svg+xml', base64: 'aGVsbG8=' } }
+    ] }
+  ], false);
+  assert.match(rendered, /Shell · Exit 0/);
+  assert.match(rendered, /ไม่มีเอาต์พุต/);
+  assert.match(rendered, /data:image\/png;base64,aGVsbG8=/);
+  assert.doesNotMatch(rendered, /data:image\/svg\+xml/);
+  assert.match(rendered, /activity-image-preview/);
+});
