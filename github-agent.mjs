@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { createUnifiedDiff } from './activity-diff.mjs';
+import { createUnifiedDiff, createImageActivityPreview, ACTIVITY_IMAGE_BUDGET } from './activity-diff.mjs';
 
 const API = 'https://api.github.com';
 const API_VERSION = '2026-03-10';
@@ -411,9 +411,10 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     }
     if (updatedRef.data?.object?.sha !== commitSha) throw new GithubError('GitHub did not confirm the expected branch head after the write. Inspect the branch before retrying.', { code: 'REF_UPDATE_NOT_CONFIRMED', status: 502, mutationUncertain: true, preparedCommit: commitSha });
     let remainingPreviewChars = MAX_TOOL_CHARS;
+    let remainingImageBytes = ACTIVITY_IMAGE_BUDGET;
     const activityChanges = prepared.map(file => {
       const binary = (file.before && !validUtf8(file.before)) || (file.after && !validUtf8(file.after));
-      const change = { path: file.path, kind: !file.before ? 'added' : file.after === null ? 'deleted' : 'modified', binary: !!binary, beforeBytes: file.before?.length || 0, afterBytes: file.after?.length || 0, additions: 0, deletions: 0, patch: '', mode: file.mode };
+      const change = { path: file.path, kind: !file.before ? 'added' : file.after === null ? 'deleted' : 'modified', binary: !!binary, beforeBytes: file.before?.length || 0, afterBytes: file.after?.length || 0, additions: 0, deletions: 0, patch: '', statsKnown: false, mode: file.mode };
       // The UI diff algorithm uses a full edit trace. Bound its divergent line
       // count (not only bytes) to avoid quadratic memory on complete rewrites.
       // This affects the optional preview only, never committed file content.
@@ -427,11 +428,16 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
         if (change.beforeBytes + change.afterBytes < 60000 && divergentLines <= 300 && remainingPreviewChars > 0) {
           try {
             Object.assign(change, createUnifiedDiff(oldText, newText, file.path));
+            change.statsKnown = true;
             if (change.patch.length > remainingPreviewChars) { change.patch = ''; change.previewOmitted = 'Diff preview budget reached; inspect the linked GitHub commit for the complete diff.'; }
             else remainingPreviewChars -= change.patch.length;
           }
           catch { change.previewOmitted = 'Diff preview could not be generated; inspect the linked GitHub commit.'; }
         } else change.previewOmitted = 'Large change: inspect the linked GitHub commit for the complete diff.';
+      }
+      if (binary && file.after) {
+        const preview = createImageActivityPreview(file.path, file.after, remainingImageBytes);
+        if (preview) { change.imagePreview = preview; remainingImageBytes -= file.after.length; }
       }
       return change;
     });

@@ -1671,12 +1671,13 @@ const renderLive = t => render((t.match(/```/g) || []).length % 2 ? t + '\n```' 
 const toolDiffHtml = change => {
   const kind = change.kind === 'added' ? 'เพิ่มไฟล์' : change.kind === 'deleted' ? 'ลบไฟล์' : 'แก้ไขไฟล์';
   const kindClass = change.kind === 'added' ? 'added' : change.kind === 'deleted' ? 'deleted' : 'modified';
-  const stats = change.binary ? `${Number(change.beforeBytes || 0).toLocaleString('th-TH')} → ${Number(change.afterBytes || 0).toLocaleString('th-TH')} bytes` : `+${Number(change.additions || 0)} · −${Number(change.deletions || 0)} บรรทัด`;
+  const stats = change.binary ? `${Number(change.beforeBytes || 0).toLocaleString('th-TH')} → ${Number(change.afterBytes || 0).toLocaleString('th-TH')} bytes` : activityStatsHtml([change], true);
   const patch = String(change.patch || '');
   const lang = langOfPath(change.path).toLowerCase();
   let oldNo = 0, newNo = 0;
   const diffLines = patch ? patch.split('\n').map((line, n) => {
     if (n < 2 && (line.startsWith('--- a/') || line.startsWith('+++ b/'))) return '';
+    if (line.startsWith('\\ No newline')) return `<div class="tool-diff-line meta"><i></i><i></i><span>·</span><code>${esc(line)}</code></div>`;
     if (line.startsWith('@@ ')) {
       const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
       if (hunk) { oldNo = +hunk[1]; newNo = +hunk[2]; }
@@ -1689,9 +1690,62 @@ const toolDiffHtml = change => {
     const codeHtml = lang && body.length < 400 ? (highlightToLines(body, lang)[0] ?? '') : esc(body);
     return `<div class="tool-diff-line ${type}"><i>${oldLabel || ''}</i><i>${newLabel || ''}</i><span>${marker}</span><code>${codeHtml}</code></div>`;
   }).join('') : '';
-  const bodyHtml = diffLines ? `<div class="tool-diff">${diffLines}</div>` : change.binary ? '<small class="tool-diff-binary">ไฟล์ไบนารี · ไม่สามารถแสดงเป็นบรรทัดโค้ดได้</small>' : '<small class="tool-diff-binary">ไม่มีบรรทัดข้อความที่ต่างกัน</small>';
+  const bodyHtml = diffLines ? `<div class="tool-diff">${diffLines}</div>` : change.binary ? '<small class="tool-diff-binary">ไฟล์ไบนารี · ไม่สามารถแสดงเป็นบรรทัดโค้ดได้</small>' : change.previewOmitted ? `<small class="tool-diff-binary">${esc(change.previewOmitted)}</small>` : !activityStatsKnown(change) ? '<small class="tool-diff-binary">ยังไม่มีข้อมูล Diff ที่ยืนยันได้</small>' : '<small class="tool-diff-binary">ไม่มีบรรทัดข้อความที่ต่างกัน</small>';
   const key = `f:${change._k || change.path}`;
-  return `<details class="tool-file-change ${kindClass}" data-k="${esc(key)}"${openAttr(key, !!change._open)}><summary class="tool-file-head"><div><b>${esc(change.path || 'ไฟล์')}</b><small>${kind} · ${stats}</small></div><span>${change.kind === 'added' ? '+' : change.kind === 'deleted' ? '−' : '±'}</span></summary>${bodyHtml}</details>`;
+  return `<details class="tool-file-change ${kindClass}" data-k="${esc(key)}"${openAttr(key, !!change._open)}><summary class="tool-file-head"><div><b>${esc(change.path || 'ไฟล์')}</b><small>${kind} · ${stats}</small></div><span>${change.kind === 'added' ? '+' : change.kind === 'deleted' ? '−' : '±'}</span></summary>${bodyHtml}${activityImageHtml(change, key)}</details>`;
+};
+// The timeline is based on confirmed tool results. Omitted diffs are not zero edits.
+const activityStatsKnown = c => !c.binary && c.statsKnown !== false &&
+  (c.statsKnown === true || !c.previewOmitted || Boolean(c.patch) || Number(c.additions) > 0 || Number(c.deletions) > 0);
+const activityLineCount = n => Number.isFinite(Number(n)) ? Math.max(0, Math.floor(Number(n))) : 0;
+const activityStats = changes => {
+  const stats = { additions: 0, deletions: 0, known: 0, unknown: 0, binary: 0 };
+  for (const c of changes) {
+    if (c.binary) { stats.binary++; continue; }
+    if (!activityStatsKnown(c)) { stats.unknown++; continue; }
+    stats.known++;
+    stats.additions += activityLineCount(c.additions);
+    stats.deletions += activityLineCount(c.deletions);
+  }
+  return stats;
+};
+const activityStatsHtml = (changes, verbose = false) => {
+  const n = activityStats(changes);
+  return '<span class="activity-line-stats">' +
+    (n.known ? '<span class="activity-plus" title="เพิ่มบรรทัด">+' + n.additions + '</span><span class="activity-minus" title="ลบบรรทัด">−' + n.deletions + '</span>' : '') +
+    (n.unknown ? '<span class="activity-unknown" title="บางไฟล์ไม่มีจำนวนบรรทัดที่ยืนยันได้">' + (verbose ? 'ไม่ทราบจำนวนบรรทัด ' + n.unknown + ' ไฟล์' : '±?') + '</span>' : '') +
+    (n.binary ? '<span class="activity-binary" title="ไฟล์ไบนารี">' + (verbose ? 'ไบนารี ' : '▧ ') + n.binary + '</span>' : '') + '</span>';
+};
+const activityImageHtml = (change, key) => {
+  const preview = change.imagePreview;
+  if (!preview || !['image/png','image/jpeg','image/webp','image/gif'].includes(preview.mime)) return '';
+  if (typeof preview.base64 !== 'string' || preview.base64.length > 131072 || !/^[A-Za-z0-9+/]+={0,2}$/.test(preview.base64)) return '';
+  const imageKey = 'p:' + key;
+  return '<details class="activity-image-preview" data-k="' + esc(imageKey) + '"' + openAttr(imageKey, false) +
+    '><summary><img loading="lazy" decoding="async" alt="' + esc('ภาพจากไฟล์ ' + (change.path || '')) + '" src="data:' +
+    preview.mime + ';base64,' + preview.base64 + '"><span>ภาพจากไฟล์ที่บันทึกจริง · กดเพื่อย่อ/ขยาย</span></summary></details>';
+};
+const activityRunChangesHtml = (segments, live) => {
+  const changes = new Map();
+  const tools = segments.filter(s => s.k === 'tool' && Array.isArray(s.changes) && s.changes.length);
+  if (!tools.length) return '';
+  for (const tool of tools) for (const c of tool.changes) {
+    const path = String(c.path || 'ไฟล์');
+    if (!changes.has(path)) changes.set(path, { path, events: [], key: '' });
+    const item = changes.get(path);
+    item.events.push(c);
+    item.key = 'f:' + uidOf(tool) + ':' + c.path;
+  }
+  const all = tools.flatMap(t => t.changes), key = 'changes:' + uidOf(tools[0]);
+  const rows = [...changes.values()].map(item =>
+    '<button type="button" class="activity-change-link" data-a="activity-jump" data-tool-key="' + esc(item.key) + '">' +
+    '<span class="activity-change-path">' + esc(item.path) + (item.events.length > 1 ? '<small> · ' + item.events.length + ' ครั้ง</small>' : '') + '</span>' +
+    activityStatsHtml(item.events) + '<span aria-hidden="true">›</span></button>').join('');
+  return '<details class="activity-changes" data-k="' + esc(key) + '"' + openAttr(key, false) + '><summary>' +
+    '<span><b>' + changes.size + ' ไฟล์มีการเปลี่ยนแปลง</b>' + activityStatsHtml(all) + '</span>' +
+    '<span class="activity-changes-action">ดูการเปลี่ยนแปลง <span aria-hidden="true">›</span></span></summary>' +
+    '<div class="activity-change-list"><small>' + (live ? 'สะสมจากผลเครื่องมือที่ได้รับแล้ว' : 'สะสมจากผลเครื่องมือของรอบนี้') +
+    ' · ไม่ใช่ Diff สุทธิ · เลือกไฟล์เพื่อดูรายละเอียดการแก้ครั้งล่าสุด</small>' + rows + '</div></details>';
 };
 const toolHtml = (s, live = true) => {
   const uid = uidOf(s), meta = toolMeta(s.name), key = `t:${uid}`;
@@ -1700,19 +1754,21 @@ const toolHtml = (s, live = true) => {
   const added = changes.filter(x => x.kind === 'added').length;
   const modified = changes.filter(x => x.kind === 'modified').length;
   const deleted = changes.filter(x => x.kind === 'deleted').length;
-  const changeSummary = changes.length ? `<div class="tool-change-summary"><b>${changes.length} ไฟล์เปลี่ยนแปลง</b><span class="added">+ ${added} เพิ่ม</span><span class="modified">± ${modified} แก้</span><span class="deleted">− ${deleted} ลบ</span></div><div class="tool-file-changes">${changes.map(c => toolDiffHtml({ ...c, _k: `${uid}:${c.path}`, _open: false })).join('')}</div>` : '';
+  const changeSummary = changes.length ? `<div class="tool-change-summary"><b>${changes.length} ไฟล์เปลี่ยนแปลง</b>${activityStatsHtml(changes, true)}<span class="added">${added} ไฟล์เพิ่ม</span><span class="modified">${modified} ไฟล์แก้</span><span class="deleted">${deleted} ไฟล์ลบ</span></div><div class="tool-file-changes">${changes.map(c => toolDiffHtml({ ...c, _k: `${uid}:${c.path}`, _open: false })).join('')}</div>` : '';
   const action = s.inputSummary || s.sum || '';
-  const target = String(action).split('\n')[0].slice(0, 160);
+  const target = String(s.sum || action).split('\n')[0].slice(0, 240);
   const duration = s.t0 && (s.t1 || live) ? formatToolDuration((s.t1 || Date.now()) - s.t0) : '';
   const state = display.tone === 'run' ? '<span class="tool-spin" aria-label="กำลังทำงาน"></span>' : `<span class="tool-st ${display.tone}" aria-label="${status}">${display.marker}</span>`;
-  const output = s.out ? `<details class="tool-output" data-k="o:${uid}"${openAttr(`o:${uid}`, display.tone === 'run' || display.tone === 'err')}><summary>${display.tone === 'run' ? 'ผลลัพธ์สด' : 'ผลลัพธ์จากเครื่องมือ'}${Number.isInteger(s.exitCode) ? ` · Exit ${s.exitCode}` : ''}</summary><pre>${esc(s.out)}</pre></details>` : display.tone === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
-  return `<details class="tool ${display.tone}" data-kind="${meta.kind}" data-k="${key}"${openAttr(key, changes.length > 0 || display.tone === 'err' || (display.tone === 'run' && s.name === 'local_run'))}><summary class="tool-row"><span class="tool-ic">${meta.icon}</span><span class="tool-verb">${esc(meta.verb)}</span><span class="tool-target">${esc(target)}</span><span class="tool-time"${display.tone === 'run' ? ` data-tool-start="${Number(s.t0) || Date.now()}"` : ''}>${esc(duration)}</span>${state}</summary><div class="tool-body"><small class="tool-meta">${esc(s.name || 'tool')} · ${s.callNumber ? `Tool Call #${s.callNumber} · ` : ''}${esc(status)}</small>${action ? `<div class="tool-call-action">${esc(action)}</div>` : ''}${changeSummary}${output}</div></details>`;
+  const shell = s.name === 'local_run' || Number.isInteger(s.exitCode);
+  const hasOutput = typeof s.out === 'string';
+  const output = hasOutput ? `<details class="tool-output" data-k="o:${esc(uid)}"${openAttr(`o:${uid}`, shell || display.tone === 'run' || display.tone === 'err')}><summary>${shell ? 'Shell' : display.tone === 'run' ? 'ผลลัพธ์สด' : 'ผลลัพธ์จากเครื่องมือ'}${Number.isInteger(s.exitCode) ? ` · Exit ${s.exitCode}` : ''}<span class="activity-output-status ${display.tone}">${esc(status)}</span></summary>${shell && action ? `<div class="activity-shell-command"><span>$ </span>${esc(s.sum || action)}</div>` : ''}<pre>${s.out ? esc(s.out) : '<span class="activity-no-output">ไม่มีเอาต์พุต</span>'}</pre></details>` : display.tone === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
+  return `<details class="tool ${display.tone}" data-kind="${meta.kind}" data-k="${key}"${openAttr(key, changes.length > 0 || display.tone === 'err' || (display.tone === 'run' && s.name === 'local_run'))}><summary class="tool-row"><span class="tool-ic">${meta.icon}</span><span class="tool-label"><span class="tool-verb">${esc(meta.verb)}</span><span class="tool-target" title="${esc(target)}">${esc(target)}</span></span>${activityStatsHtml(changes)}<span class="tool-time"${display.tone === 'run' ? ` data-tool-start="${Number(s.t0) || Date.now()}"` : ''}>${esc(duration)}</span>${state}<span class="tool-chevron" aria-hidden="true">›</span></summary><div class="tool-body"><small class="tool-meta">${esc(s.name || 'tool')} · ${s.callNumber ? `Tool Call #${s.callNumber} · ` : ''}${esc(status)}</small>${action ? `<div class="tool-call-action">${esc(action)}</div>` : ''}${changeSummary}${output}</div></details>`;
 };
 const toolGroupHtml = (tools, live) => {
   if (tools.length === 1) return `<div class="tool-group single"><div class="tool-group-body">${toolHtml(tools[0], live)}</div></div>`;
   const sum = summarizeToolGroup(tools, live), key = `g:${uidOf(tools[0])}`;
   const state = sum.running ? '<span class="tool-spin" aria-label="กำลังทำงาน"></span>' : sum.failed ? '<span class="tool-st err" aria-label="มีข้อผิดพลาด">!</span>' : sum.unresolved ? '<span class="tool-st unknown" aria-label="มีงานที่ยังไม่ยืนยันผล">?</span>' : '<span class="tool-st ok" aria-label="สำเร็จ">✓</span>';
-  return `<details class="tool-group${sum.running ? ' running' : ''}" data-k="${key}"${openAttr(key, live || tools.length <= 5 || sum.failed > 0)}><summary><b>${sum.running ? 'กำลังทำงาน' : 'ใช้เครื่องมือ'} ${sum.total} รายการ</b><span class="tg-meta">${esc(sum.text)}${sum.failed ? ` · ผิดพลาด ${sum.failed}` : ''}${sum.unresolved ? ` · ยังไม่ยืนยันผล ${sum.unresolved}` : ''}</span>${state}</summary><div class="tool-group-body">${tools.map(tool => toolHtml(tool, live)).join('')}</div></details>`;
+  return `<details class="tool-group${sum.running ? ' running' : ''}" data-k="${key}"${openAttr(key, live || tools.length <= 5 || sum.failed > 0)}><summary><b>${sum.running ? 'กำลังทำงาน' : 'ใช้เครื่องมือ'} ${sum.total} รายการ</b><span class="tg-meta">${esc(sum.text)}${sum.failed ? ` · ผิดพลาด ${sum.failed}` : ''}${sum.unresolved ? ` · ยังไม่ยืนยันผล ${sum.unresolved}` : ''}</span>${activityStatsHtml(tools.flatMap(t => Array.isArray(t.changes) ? t.changes : []))}${state}</summary><div class="tool-group-body">${tools.map(tool => toolHtml(tool, live)).join('')}</div></details>`;
 };
 const activityStatusText = state => ({
   preparing: 'กำลังเตรียมบริบท', waiting: 'กำลังรอโมเดลตอบกลับ', reasoning: 'โมเดลกำลังประมวลผล', planning: 'กำลังรับคำตอบจากโมเดล', streaming: 'กำลังรับคำตอบ',
@@ -1751,7 +1807,7 @@ const segHtml = (segs, live) => {
     else if (s.k === 'activity') { if (live) liveStatus += activityHtml(s, true); else out += activityHtml(s, false); }
     else out += live ? renderLive(s.text) : render(s.text);
   }
-  return out + liveStatus;
+  return out + activityRunChangesHtml(segs, live) + liveStatus;
 };
 
 function pendingResumeState() {
@@ -1801,6 +1857,15 @@ async function copyChatText(text) {
 
 $('#log').onclick = async e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
+  if (b.dataset.a === 'activity-jump') {
+    const file = [...$('#log').querySelectorAll('details.tool-file-change[data-k]')].find(d => d.dataset.k === b.dataset.toolKey);
+    if (!file) return;
+    const group = file.closest('details.tool-group'), tool = file.closest('details.tool');
+    for (const d of [group, tool, file]) if (d) { d.open = true; uiOpen.set(d.dataset.k, true); }
+    file.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    file.querySelector('summary')?.focus({ preventScroll: true });
+    return;
+  }
   if (b.dataset.a === 'copy-message') {
     try {
       await copyChatText(b.copyText || '');
@@ -1943,7 +2008,21 @@ async function send() {
   const txt = () => segs.filter(s => s.k === 't').map(s => s.text).join('\n\n');
   const clearReasoningStatus = () => { if (reasoningStatusSegment) { const i = segs.indexOf(reasoningStatusSegment); if (i >= 0) segs.splice(i, 1); reasoningStatusSegment = null; } };
   const log = $('#log');
-  const paint = () => { tm = 0; const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120; wait.innerHTML = segHtml(segs, true) || DOTS; if (near) log.scrollTop = 1e9; };
+  const paint = () => {
+    tm = 0;
+    const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+    const scrolls = new Map();
+    for (const el of wait.querySelectorAll('.tool-output pre,.tool-diff')) {
+      const owner = el.closest('details[data-k]');
+      if (owner) scrolls.set(owner.dataset.k, { top: el.scrollTop, left: el.scrollLeft, bottom: el.scrollHeight - el.clientHeight - el.scrollTop < 12 });
+    }
+    wait.innerHTML = segHtml(segs, true) || DOTS;
+    for (const el of wait.querySelectorAll('.tool-output pre,.tool-diff')) {
+      const old = scrolls.get(el.closest('details[data-k]')?.dataset.k);
+      if (old) { el.scrollTop = old.bottom ? el.scrollHeight : old.top; el.scrollLeft = old.left; }
+    }
+    if (near) log.scrollTop = 1e9;
+  };
   const sched = () => { if (!tm) tm = setTimeout(paint, 80); };
   activityTimer = setInterval(() => {
     const elapsed = wait.querySelector('[data-activity-elapsed]');
