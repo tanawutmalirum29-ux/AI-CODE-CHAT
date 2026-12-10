@@ -294,3 +294,6 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
   .tool-body { padding: 3px 2px 8px 12px; }
   .activity-changes > summary { padding: 10px 8px; }
 }
+
+/* Keep the status/time columns aligned even when a read has no diff. */
+.tool-row > .activity-line-stats:empty { display: inline-flex; visibility: hidden; }
