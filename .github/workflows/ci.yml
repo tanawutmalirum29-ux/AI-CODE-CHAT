@@ -24,7 +24,7 @@ jobs:
         with:
           repository: tanawutmalirum29-ux/image-save
           # Reviewed Worker revision for reproducible integration tests.
-          ref: 2b76f718e6fd9d275434c333d1baf194996f18ef
+          ref: c92b06f1c1b6cc7b2d8f667bdd1f4c52fdfc7550
           path: image-save
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -42,6 +42,8 @@ jobs:
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
           npx playwright install --with-deps chromium --only-shell
+      - name: Verify admin quick lock and private media picker in Chromium
+        run: node scripts/check-admin-lock.mjs
       - name: Verify mobile and tablet memory settings in Chromium
         run: node scripts/check-gpu-ui.mjs
       - name: Verify GitHub agent workflow and activity on mobile, tablet, and desktop

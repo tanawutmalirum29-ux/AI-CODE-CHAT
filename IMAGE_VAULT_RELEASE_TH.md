@@ -1,3 +1,5 @@
+> เอกสารนี้บันทึกการออกรุ่นก่อนหน้า สำหรับวิธีติดตั้งปัจจุบันดู [Image Vault และปุ่มล็อกด่วน](IMAGE_VAULT_INTEGRATION_TH.md)
+
 # AI-CODE-CHAT v1.55.8 — Image Vault
 
 ฐานซอร์ส: `AI-CODE-CHAT-v1_55_7-http413-fix.zip` (ไฟล์ที่แนบจริง) ไม่ใช่ v1.55.6 จึงคงการแก้ HTTP 413 และ deployment config ของ v1.55.7 ไว้

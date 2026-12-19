@@ -685,11 +685,14 @@ app.use('/api', async (req, res, next) => {
 // Authentication and public visitor cookies are established by the existing middleware above.
 if (isWorker) app.use('/api', async (req,res,next) => {
   const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
+  // Vault browsing/streaming needs only the admin session. Avoid locking or buffering the local Studio library.
+  if (req.path.startsWith('/studio/vault/') && !req.path.endsWith('/import')) return next();
   if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
   try {
     const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
-    await prepareMedia(login);
+    const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
+    await prepareMedia(login,mediaId);
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });
@@ -1335,7 +1338,7 @@ app.put('/api/settings', async (req, res) => {
       try { const host = new URL(baseUrl).hostname; legacyRunPod = /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
       const modelKinds = Object.fromEntries(Object.entries(p.studioModelKinds || o?.studioModelKinds || {}).filter(([id, kind]) => /^[^\s]{1,160}$/.test(id) && ['image','video','chat'].includes(kind)).slice(0, 1000));
       const studioModelMetadata = (Array.isArray(p.studioModelMetadata) ? p.studioModelMetadata : (o?.studioModelMetadata || [])).slice(0, 1500).filter(m => m && typeof m === 'object' && String(m.id || '').length <= 160).map(m => {
-        const row = { id: String(m.id || '') };
+        const row = { id: String(m.id || ''), ...modelInputCapabilities(m) };
         for (const k of ['kind','type','task','modality','modalities','capabilities']) {
           if (typeof m[k] === 'string') row[k] = m[k].slice(0, 80);
           else if (Array.isArray(m[k])) row[k] = m[k].slice(0, 20).map(v => typeof v === 'string' ? v.slice(0, 80) : '').filter(Boolean);
@@ -2054,7 +2057,7 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
 const studioDiagnostics = registerStudioRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
   allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,
-  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
+  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultService: runtimeEnv.IMAGE_VAULT, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
 });
 registerMangaRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
@@ -2324,6 +2327,16 @@ async function streamGemini(p, system, messages, tools, signal, send) {
 }
 const streamerOf = p => ({ anthropic: streamAnthropic, gemini: streamGemini }[p.type] || streamOpenAI);
 
+// Preserve only bounded input capabilities from provider catalogs, both in settings and on refresh.
+function modelInputCapabilities(model) {
+  const out={};
+  const modalities=model.input_modalities ?? model.architecture?.input_modalities;
+  if (Array.isArray(modalities)) out.input_modalities=modalities.filter(m=>typeof m==='string').slice(0,12).map(m=>m.slice(0,32).toLowerCase());
+  for (const key of ['vision','supports_vision','supports_image_input']) if (typeof model[key]==='boolean') out[key]=model[key];
+  const cap=model.max_images ?? model.maxImages;
+  if (Number.isSafeInteger(cap) && cap>=0) out.max_images=cap;
+  return out;
+}
 app.post('/api/models', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);
@@ -2336,7 +2349,7 @@ app.post('/api/models', async (req, res) => {
     }
     const saved = (settings.providers || []).find(x => x.id === req.body?.provider?.id && baseOf(x) === rp.base);
     const details = modelDetails.slice(0, 1500).map(m => {
-      const out = { id: String(m.id).slice(0, 160) };
+      const out = { id: String(m.id).slice(0, 160), ...modelInputCapabilities(m) };
       for (const k of ['kind','type','task','modality','modalities','capabilities']) if (m[k] !== undefined) out[k] = m[k];
       const d = m.defaults;
       if (d && typeof d === 'object' && !Array.isArray(d)) {
@@ -2723,6 +2736,7 @@ app.post('/api/chat', async (req, res) => {
     await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
     await ensureModel(p);
+    await studioDiagnostics.vaultChatImages(req.login,messages,ac.signal,p,savedProvider?.studioModelMetadata?.find(m=>m.id===p.model));
     if (resumeFromRunId) {
       const claim = await store.claimResume(req.login, resumeFromRunId, runId, RESUME_CLAIM_TTL_MS);
       if (!claim.ok) throw Object.assign(new Error(`Run ${resumeFromRunId} ถูกทำงานต่อไปแล้วโดย Run ${claim.targetRunId || 'อื่น'} เพื่อป้องกันการทำงานซ้ำ กรุณาเปิด Run ล่าสุด`), { status: 409, resumeClaimedByRunId: claim.targetRunId || null });

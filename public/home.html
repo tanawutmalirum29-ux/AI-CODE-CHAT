@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/studio-system.css">
   <link rel="stylesheet" href="/ui-refresh.css">
   <link rel="stylesheet" href="/studio-renovation.css">
+<link rel="stylesheet" href="/vault-picker.css">
 <script src="/admin-lock.js"></script>
 </head>
 <body>
@@ -78,7 +79,7 @@
           <details id="homeSettings">
             <summary aria-label="แนบภาพและตั้งค่าการสร้าง"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg><span id="homeSettingsLabel">แนบภาพและตั้งค่า</span></summary>
             <div class="home-settings-panel">
-              <div class="home-settings-head"><strong>แนบภาพและตั้งค่า</strong><button type="button" id="homeSettingsDone">เสร็จ ✓</button></div><div id="homeVaultTools" class="vault-tools hidden"><button id="homeVaultOpen" type="button">☁ คลังภาพ</button><span id="homeVaultSpace" role="status"></span></div>
+              <div class="home-settings-head"><strong>แนบภาพและตั้งค่า</strong><button type="button" id="homeSettingsDone">เสร็จ ✓</button></div><div id="homeVaultTools" class="vault-tools hidden"><button id="homeVaultOpen" type="button">☁ Image Vault</button><span id="homeVaultSpace" role="status"></span></div>
         <div id="referenceUpload" class="hidden" style="margin-top:13px">
           <div class="upload-card"><div class="upload-title">แนบภาพอ้างอิง (ไม่บังคับ)</div>
             <label class="upload-control" id="referencePreview" for="referenceFile"><span class="empty-upload">แตะเพื่อเลือกภาพอ้างอิง</span></label>
@@ -254,7 +255,8 @@
       if (!state.admin || archiveBusy.has(id)) return;
       archiveBusy.add(id); syncArchiveButtons(id);
       try {
-        const result = await request(`/api/studio/media/${encodeURIComponent(id)}/archive`, { method: 'POST' });
+        const result = await homeVault.archive(id);
+        if (!result) return;
         if (!result.ok || result.id !== id) throw new Error('คลังภาพยังไม่ยืนยันผล');
         archiveDone.add(id); say('เก็บบนคลาวด์สำเร็จ · ไฟล์เดิมยังใช้งานได้', 'ok');
       } catch (error) { say(error.message, 'error'); }
@@ -389,8 +391,8 @@
     $('availability').style.color = authorized && configured ? 'var(--green)' : 'var(--amber)';
     $('cost').textContent = `${estimatedCost()} เครดิต`;
     $('homeCostMini').textContent = $('cost').textContent;
-    const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id);
-    $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ 1' : 'แนบภาพและตั้งค่า';
+    const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id)+(state.uploads.reference?.others?.length || 0);
+    $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ '+attached : 'แนบภาพและตั้งค่า';
     $('generate').disabled = !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
       : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
@@ -500,7 +502,19 @@
           link.href = `${studioPath('/media/' + encodeURIComponent(output.id))}?download=1`;
           link.setAttribute('download', '');
           right.append(link);
-          if (state.admin && archiveMime(output.mime)) right.append(archiveButton(output.id));
+          if (state.admin && archiveMime(output.mime)) {
+            right.append(archiveButton(output.id));
+            if (item.vaultSaving) left.textContent='กำลังบันทึกเข้า Image Vault…';
+            else if (output.vaultError) left.textContent=output.vaultError;
+            if (output.mime.startsWith('image/')) {
+              const reuse=document.createElement('button');reuse.type='button';reuse.className='download';
+              reuse.textContent='ใช้อ้างอิง';reuse.onclick=()=>{
+                setGalleryView(false); if (state.mode==='swap') setMode('image');
+                useReferences([{id:output.id,mime:output.mime}]);homeSettings.open=true;
+              };
+              right.append(reuse);
+            }
+          }
           tools.append(left, right);
           figure.append(tools);
           grid.append(figure);
@@ -580,7 +594,9 @@
     const status = $(`${prefix}Status`);
     preview.replaceChildren();
     if (data?.preview) {
-      const image = document.createElement('img'); image.src = data.preview; image.alt = title; preview.append(image);
+      const image = document.createElement(data.mime?.startsWith('video/')?'video':'img');
+      if (image.tagName==='VIDEO') { image.playsInline=true; image.muted=true; image.preload='metadata'; image.style.maxWidth='100%'; }
+      image.src = data.preview; image.alt = title; preview.append(image);
       status.textContent = data.uploading ? 'กำลังอัปโหลด…' : data.id ? 'อัปโหลดแล้ว · พร้อมใช้' : 'อัปโหลดไม่สำเร็จ';
     } else {
       const empty = document.createElement('span'); empty.className = 'empty-upload';
@@ -592,6 +608,17 @@
     }
     if (slot === 'reference') $('removeReference').classList.toggle('hidden', !data?.id && !data?.uploading);
     const card = preview.closest('.upload-card');
+    card.querySelector('.iv-refs')?.remove();
+    if (slot==='reference' && data?.others?.length) {
+      const refs=[data,...data.others];
+      const strip=document.createElement('div'); strip.className='iv-refs';
+      refs.forEach((r,i)=>{
+        const remove=document.createElement('button'),img=document.createElement('img'),x=document.createElement('span');
+        remove.type='button';remove.title='นำภาพที่ '+(i+1)+' ออก';img.alt=remove.title;img.src=r.preview;x.textContent=(i+1)+' ×';
+        remove.append(img,x);remove.onclick=()=>useReferences(refs.filter((_,n)=>n!==i));strip.append(remove);
+      });
+      card.append(strip);
+    }
     card.querySelector('[data-archive-id]')?.remove();
     if (state.admin && data?.id && !data.uploading && archiveMime(data.mime)) card.append(archiveButton(data.id));
   }
@@ -632,6 +659,8 @@
     else if (state.uploads.reference?.id) body.refIds = [state.uploads.reference.id];
     if (state.admin) {
       body.threadId = jobThreadId;
+      body.vaultSave=homeVault.autoSave();
+      if (mode!=='swap' && state.uploads.reference?.others) body.refIds.push(...state.uploads.reference.others.map(row=>row.id));
       const config = state.adminConfig?.modes?.[mode] || {};
       const provider = state.adminProviders.find(item => item.id === config.providerId);
       body.model = config.model;
@@ -650,7 +679,8 @@
       for (let attempt = 0; attempt < 180; attempt++) {
         await delay(2000);
         await loadData();
-        if (state.items.find(item => item.id === started.item.id)?.status !== 'running') break;
+        const work = state.items.find(item => item.id === started.item.id);
+        if (work?.status !== 'running' && !work?.vaultSaving) break;
       }
       const result = state.items.find(item => item.id === started.item.id);
       if (result?.status === 'done') {
@@ -757,13 +787,40 @@
     } catch (error) { say(error.message, 'error'); }
     finally { $('clearAll').disabled = false; await refresh(); }
   });
-  const homeVault=window.VaultPicker.create({button:$('homeVaultOpen'),space:$('homeVaultSpace'),request:(p,o)=>request('/api/studio/vault/'+p,o),onImport:async row=>{
-    if(!state.admin||!state.threadId)throw new Error('เลือกแชทก่อน');
-    if(state.mode==='swap')throw new Error('เลือกโหมดภาพหรือวิดีโอก่อน');
-    const thread=state.threadId;const j=await request('/api/studio/vault/'+encodeURIComponent(row.id)+'/import',{method:'POST'});
-    if(state.threadId!==thread)throw new Error('เปลี่ยนแชทแล้ว กรุณาเลือกภาพอีกครั้ง');
-    state.uploads.reference={id:j.id,mime:j.mime,preview:'/api/studio/media/'+encodeURIComponent(j.id),uploading:false};renderUpload('reference',state.uploads.reference);updateControls();say('นำภาพจาก Cloud มาใช้แล้ว','ok');
+  function homeProvider(mode) {
+    const config=state.adminConfig?.modes?.[mode] || {};
+    return state.adminProviders.find(p=>p.id===config.providerId);
+  }
+  function useReferences(rows) {
+    const refs=rows.map(row=>({...row, preview:row.preview || '/api/studio/media/'+encodeURIComponent(row.id),uploading:false}));
+    state.uploads.reference=refs.length ? {...refs[0],others:refs.slice(1)} : null;
+    if (state.mode==='video' && refs.length===2) $('seconds').value='8';
+    renderUpload('reference',state.uploads.reference); updateControls();
+  }
+  const homeVault=adminRoute && window.VaultPicker.create({button:$('homeVaultOpen'),space:$('homeVaultSpace'),context(slot){
+    if (!slot) return {slot:state.mode==='swap'?'swap':'reference'};
+    if (!state.admin || !state.threadId) { say('เลือกแชทก่อน','error'); return null; }
+    const thread=state.threadId, kind=state.mode, provider=homeProvider(kind);
+    const model=state.adminConfig?.modes?.[kind]?.model;
+    const meta=provider?.studioModelMetadata?.find(m=>m.id===model);
+    return {kind,provider,model,meta,onUse(rows){
+      if (state.threadId!==thread || state.mode!==kind) throw Error('เปลี่ยนแชทแล้ว กรุณาเลือกไฟล์อีกครั้ง');
+      if (slot==='reference') useReferences(rows);
+      else {
+        const [row]=rows;
+        state.uploads[slot]={...row,preview:'/api/studio/media/'+encodeURIComponent(row.id),uploading:false};
+        renderUpload(slot,state.uploads[slot]); updateControls();
+      }
+      say('พร้อมใช้งาน · '+rows.length+' ไฟล์','ok');
+    }};
   }});
+  for (const slot of ['reference','face','target']) {
+    $(slot+'Preview').addEventListener('click',event=>{
+      if (!state.admin) return;
+      event.preventDefault();
+      homeVault.source(slot,$(slot+'File'));
+    });
+  }
   async function start() {
     if (adminRoute) {
       const me = await request('/api/me');

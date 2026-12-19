@@ -37,7 +37,11 @@ try {
   const context = await browser.newContext({hasTouch:true, viewport:{width:768,height:1024}});
   const login = await context.request.post(base + '/api/auth/admin/login', { data: { username: 'ui-test', password } });
   assert.equal(login.status(), 200);
-  context.setDefaultTimeout(6000);
+  context.setDefaultTimeout(10000);
+  const settings=await context.request.put(base+'/api/settings',{headers:{origin:base},data:{
+    providers:[{id:'fixture',name:'Test',type:'openai',baseUrl:'https://api.example.test/v1',model:'gpt-4o',models:['gpt-4o']}],cur:0,amode:'off'
+  }});
+  assert.equal(settings.status(),200);
   const pages = [];
   const errors = [];
   for (const path of ['/admin', '/admin/studio', '/admin/manga', '/admin/coding', '/']) {
@@ -60,7 +64,52 @@ try {
   await coding.reload();
   assert.ok(Math.abs((await button.boundingBox()).x - 116) < 2);
   await coding.setViewportSize({width:1024,height:768});
-  await coding.evaluate(() => document.body.appendChild(document.createElement('dialog')).showModal());
+  // Exercise the real picker with two local catalog pages and an interrupted request.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  const items=Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),mime:'image/png',sizeBytes:png.length,
+    name:'fixture-'+i+'.png',createdAt:Date.now()-i*1000}));
+  let requests=0, originals=0;
+  await coding.route('**/api/studio/vault/**',route=>{
+    const url=new URL(route.request().url());
+    if (url.pathname.endsWith('/storage')) return route.fulfill({json:{remainingBytes:5000,limitBytes:10000}});
+    if (url.pathname.endsWith('/items')) {
+      if (!requests++) return route.abort('internetdisconnected');
+      const next=url.searchParams.get('cursor')==='second';
+      return route.fulfill({json:{items:next?items.slice(50):items.slice(0,50),cursor:next?null:'second'}});
+    }
+    if (url.pathname.endsWith('/file')) originals++;
+    return route.fulfill({body:png,contentType:'image/png'});
+  });
+  const openVault=async()=>{
+    await coding.locator('#attach').click();
+    await coding.getByText('จาก Image Vault',{exact:true}).click();
+  };
+  await openVault();
+  await coding.locator('.iv-msg button').click();
+  await coding.locator('.iv-tile').first().waitFor();
+  await coding.locator('.iv-scroll').evaluate(el=>{el.scrollTop=680;});
+  await coding.waitForTimeout(100);
+  await coding.locator('.iv-head button').click();
+  await coding.locator('dialog.iv-browser').waitFor({state:'detached'});
+  await openVault();
+  await coding.waitForFunction(()=>document.querySelector('.iv-scroll')?.scrollTop>500);
+  await coding.locator('.iv-controls input').fill('fixture-59');
+  await coding.getByText('fixture-59.png',{exact:true}).waitFor();
+  assert.equal(originals,0);
+  await coding.locator('.iv-star').click();
+  await coding.locator('.iv-pick').click();
+  await coding.locator('.iv-foot .iv-main').click();
+  await coding.locator('#chips b').first().waitFor();
+  await coding.locator('#chips .chip-remove').click();
+  assert.equal(await coding.locator('#chips b').count(),0);
+  await openVault();
+  await coding.locator('[data-tab=favorites]').click();
+  await coding.getByText('fixture-59.png',{exact:true}).waitFor();
+  await coding.locator('.iv-see').click();
+  await coding.locator('dialog.iv-preview[open] #adminQuickLock').waitFor();
+  await coding.waitForFunction(()=>document.querySelector('.iv-preview img')?.naturalWidth===1);
+  assert.equal(originals,1);
+  console.log('Picker passed: retry, scroll position, multi-page search, favorites, chat, preview and lazy loading.');
   await coding.locator('dialog[open] #adminQuickLock').waitFor();
   await coding.route('**/api/auth/logout', route => route.abort());
   await button.tap();

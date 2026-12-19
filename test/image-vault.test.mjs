@@ -14,7 +14,7 @@ const URL = 'https://vault.example.test';
 const OWNER = crypto.createHash('sha256').update('shared').digest('hex').slice(0,32);
 const json = (value,status=200) => Response.json(value,{status});
 function memoryBucket() {
-  const entries = new Map();
+  const entries = new Map(), uploads = new Map();
   return {
     entries,
     async put(key, value, opts = {}) {
@@ -23,7 +23,31 @@ function memoryBucket() {
       entries.set(key,{key,bytes,size:bytes.length,uploaded:new Date(),customMetadata:opts.customMetadata,httpMetadata:opts.httpMetadata,httpEtag:'"test"',writeHttpMetadata(headers){headers.set('content-type',opts.httpMetadata.contentType);}});
     },
     async head(key) { return entries.get(key) || null; },
-    async get(key) { const o=entries.get(key);return o?{...o,body:o.bytes,json:async()=>JSON.parse(o.bytes.toString())}:null; },
+    async get(key,opts) {
+      const o=entries.get(key);
+      if (!o) return null;
+      const r=opts?.range;
+      const body=r ? o.bytes.subarray(r.offset,r.offset+r.length) : o.bytes;
+      return {...o,body,json:async()=>JSON.parse(o.bytes.toString())};
+    },
+    async createMultipartUpload(key,options) {
+      const uploadId=crypto.randomUUID();
+      uploads.set(uploadId,{key,options,parts:new Map()});
+      return {uploadId};
+    },
+    resumeMultipartUpload(key,uploadId) {
+      const row=uploads.get(uploadId), bucket=this;
+      assert.equal(row.key,key);
+      return {
+        async uploadPart(n,bytes) { row.parts.set(n,Buffer.from(bytes)); return {partNumber:n,etag:'part-'+n}; },
+        async complete(parts) {
+          await bucket.put(key,Buffer.concat(parts.map(p=>row.parts.get(p.partNumber))),row.options);
+          uploads.delete(uploadId);
+          return bucket.head(key);
+        },
+        async abort() { uploads.delete(uploadId); }
+      };
+    },
     async list({prefix="",limit=1000}) { return {objects:[...entries.values()].filter(o=>o.key.startsWith(prefix)).sort((a,b)=>a.key.localeCompare(b.key)).slice(0,limit),truncated:false}; },
     async delete(key){ entries.delete(key); }
   };
@@ -40,6 +64,12 @@ function setup(t, overrides={}) {
     loadSettings:async()=>({providers:[]}), assertPublic:async()=>{},
     fetchImpl:async(url,init)=>{
       if (!url.startsWith(URL)) return json({data:[{b64_json:PNG.toString('base64')}]});
+      if (url.endsWith('/info')) {
+        const path=url.slice(0,-5);
+        const found=[...objects.entries()].find(([key])=>key.startsWith(path+':'));
+        if (!found) return json({},404);
+        return json({id:path.split('/').at(-1),mime:'image/png',sizeBytes:found[1].length,createdAt:Number(found[0].split(':').at(-1))});
+      }
       calls.push({url,init});
       const id=url.split('/').pop(); const meta=JSON.parse(Buffer.from(init.headers['x-image-meta'],'base64url'));
       assert.equal(init.method,'PUT');assert.equal(init.redirect,'error');assert.ok(init.signal);assert.equal(init.headers.Authorization,`Bearer ${TOKEN}`);
@@ -78,6 +108,7 @@ test('Archive upload + generated image: exact bytes, shared owner, stable timest
     assert.deepEqual(first.init.body,PNG);assert.deepEqual(fs.readFileSync(h.studio.media('shared',img.id).file),PNG);
   }
   assert.equal(h.objects.size,2);
+  assert.equal(h.calls.length,2);
 });
 test('Archive retry after upstream saved bytes then timed out; concurrent duplicate request is coalesced',async t=>{
   const h=setup(t);const img=await upload(h.studio);h.setMode('lost-response');assert.equal((await h.invoke(img.id)).statusCode,502);h.setMode('ok');
@@ -186,4 +217,167 @@ test('Studio thumbnail route checks admin and validates bounded WebP responses',
   assert.equal(preview.mime,'image/webp');
   assert.equal(preview.headers['Cache-Control'],'private, no-store');
   for (payload of [PNG,Buffer.alloc(512*1024+1)]) assert.equal((await invoke(true)).statusCode,502);
+});
+
+test('Private binding resumes an interrupted large video, seeks and reuses an authorized target',{skip:!workerFile},async t=>{
+  const {studioRequest,VaultQuota}=await import(workerFile);
+  const env={IMAGE_BUCKET:memoryBucket(),VAULT_SERVICE_TOKEN:TOKEN};
+  const quota=new VaultQuota({},env);
+  env.VAULT_QUOTA={idFromName:x=>x,get:()=>quota};
+  const parts=[], progress=[];
+  let interrupt=true, reads=0;
+  const imageVaultService={async fetch(url,init) {
+    const request=new Request(url,init);
+    assert.equal(request.headers.get('authorization'),null);
+    const index=new globalThis.URL(url).searchParams.get('index');
+    if (url.endsWith('/file')) reads++;
+    if (index!=null) {
+      parts.push(+index);
+      if (index==='1' && interrupt) { interrupt=false; throw Error('offline'); }
+    }
+    return studioRequest(request,env);
+  }};
+  const {studio}=setup(t,{imageVaultService,imageVaultToken:'',imageVaultUrl:''});
+  const album=await studio.createAlbum('shared','งานตัวอย่าง');
+  const header=Buffer.concat([Buffer.from([0,0,0,24]),Buffer.from('ftypmp42'),Buffer.alloc(32)]);
+  const {id}=await studio.upload('shared',{slot:'target',name:'large.mp4',data:header.toString('base64')});
+  const size=50*1024*1024+1;
+  fs.truncateSync(studio.media('shared',id).file,size);
+  await assert.rejects(studio.archive('shared',id,album.id),{status:502});
+  assert.equal((await studio.vaultList('shared')).items.length,0);
+  const saved=await studio.archive('shared',id,album.id,undefined,(n,total)=>progress.push(n/total));
+  assert.equal(saved.sizeBytes,size);
+  assert.deepEqual(parts,[0,1,1,2,3]);
+  assert.equal(progress.at(-1),1);
+  assert.equal((await studio.vaultList('shared','',album.id)).items[0].id,id);
+  const preview=await studio.vaultPreview('shared',id,'bytes=4-11');
+  assert.equal(preview.status,206);
+  assert.equal(await preview.text(),'ftypmp42');
+  assert.equal((await studio.vaultPreview('shared',id,'bytes='+size+'-')).status,416);
+  await assert.rejects(studio.vaultImport('shared',id,'face'),{status:415});
+  await assert.rejects(studio.vaultImport('another',id,'target'),{status:502});
+  const chosen=await studio.vaultImport('shared',id,'target');
+  assert.equal(chosen.size,size);
+  const before=reads;
+  assert.deepEqual(await studio.vaultImport('shared',id,'target'),chosen);
+  assert.equal(reads,before);
+  assert.equal(fs.statSync(studio.media('shared',chosen.id).file).size,size);
+});
+
+test('Chat fetches verified Vault bytes only for an image-capable model. Invalid or aborted imports never publish',async t=>{
+  let reads=0;
+  const id=crypto.randomUUID();
+  const {studio}=setup(t,{fetchImpl:async (url,init)=>{
+    reads++;
+    assert.equal(url,URL+'/internal/v1/users/'+OWNER+'/images/'+id+'/file');
+    return new Response(PNG,{headers:{'content-type':'image/png','content-length':String(PNG.length)}});
+  }});
+  const messages=[{role:'user',images:[{vaultId:id,mime:'image/jpeg'}]}];
+  await assert.rejects(studio.vaultChatImages('shared',messages,null,{model:'text-only'}),{status:400});
+  assert.equal(reads,0);
+  await studio.vaultChatImages('shared',messages,null,{model:'gpt-4o'});
+  assert.deepEqual(messages[0].images,[{mime:'image/png',data:PNG.toString('base64')}]);
+  await assert.rejects(studio.vaultImport('shared','https://invalid.test/','face'),{status:400});
+  await assert.rejects(studio.vaultImport('shared',id,'face',AbortSignal.abort()));
+  assert.equal(reads,2);
+});
+
+test('Opt-in archive failure preserves generation and supports manual retry',async t=>{
+  const h=setup(t);
+  h.setMode('network');
+  const started=await h.studio.generate('shared',{kind:'image',model:'gpt-image-1',prompt:'test',vaultSave:{enabled:true}});
+  for (let n=0;n<100;n++) {
+    const job=h.studio.list('shared').find(i=>i.id===started.id);
+    if (job.status==='running' || job.vaultSaving) { await new Promise(r=>setTimeout(r,10)); continue; }
+    assert.equal(job.status,'done');
+    const [output]=job.outputs;
+    assert.ok(output.vaultError);
+    h.setMode('ok');
+    await h.studio.archive('shared',output.id);
+    assert.ok(output.vault?.archivedAt);
+    assert.ok(!output.vaultError);
+    assert.deepEqual(fs.readFileSync(h.studio.media('shared',output.id).file),PNG);
+    return;
+  }
+  assert.fail('generation timeout');
+});
+
+test('Vault references reach Qwen edits, Veo first/last frames and FaceFusion in the selected order',async t=>{
+  const video=Buffer.concat([Buffer.from([0,0,0,24]),Buffer.from('ftypmp42'),Buffer.alloc(32)]);
+  const fixtures=new Map([['image/png',PNG],['image/jpeg',JPEG],['video/mp4',video]].map(pair=>[crypto.randomUUID(),pair]));
+  const origin='https://provider.example.test', submitted=[];
+  const imageVaultService={async fetch(url) {
+    const [mime,bytes]=fixtures.get(url.split('/').at(-2));
+    return new Response(bytes,{headers:{'content-type':mime,'content-length':String(bytes.length)}});
+  }};
+  const {studio}=setup(t,{imageVaultService,pollMs:1,
+    resolveProvider:p=>({type:p.type,model:p.model,key:'fixture',base:origin}),
+    fetchImpl:async(url,init)=>{
+      assert.ok(url.startsWith(origin+'/'));
+      if (init.method==='POST') submitted.push(init.body);
+      if (url.endsWith('/images/edits')) return json({data:[{b64_json:PNG.toString('base64')}]});
+      if (url.endsWith(':predictLongRunning')) return json({name:'op',done:true,response:{videos:[{uri:origin+'/clip'}]}});
+      if (url.endsWith('/clip') || url.endsWith('/v1/swap')) return new Response(video,{headers:{'content-type':'video/mp4','content-length':String(video.length)}});
+      throw Error('unexpected request');
+    }
+  });
+  const [first,last,clip]=fixtures.keys();
+  const a=await studio.vaultImport('shared',first,'reference');
+  const b=await studio.vaultImport('shared',last,'reference');
+  const c=await studio.vaultImport('shared',clip,'target');
+  const submit=async (type,body)=>{
+    const job=await studio.generate('shared',{prompt:'test',provider:{type},...body});
+    for (let n=0;n<100;n++) {
+      const row=studio.list('shared').find(i=>i.id===job.id);
+      if (row.status==='running') { await new Promise(r=>setTimeout(r,10)); continue; }
+      assert.equal(row.status,'done',row.error);
+      return row;
+    }
+    assert.fail('generation timeout');
+  };
+  const edit={kind:'image',model:'qwen-rapid-aio-nsfw-v23'};
+  await assert.rejects(submit('openai',{...edit,refIds:[a.id,b.id]}),{status:400});
+  await submit('openai',{...edit,refIds:[a.id]});
+  assert.deepEqual(Buffer.from(await submitted[0].get('image').arrayBuffer()),PNG);
+  const frames={kind:'video',refIds:[a.id,b.id],seconds:5};
+  await assert.rejects(submit('gemini',{...frames,model:'veo-3.0-fast-generate-001'}),{status:400});
+  const result=await submit('gemini',{...frames,model:'veo-3.1-generate-preview'});
+  const {instances:[instance],parameters}=JSON.parse(submitted[1]);
+  assert.equal(instance.image.bytesBase64Encoded,PNG.toString('base64'));
+  assert.equal(instance.lastFrame.bytesBase64Encoded,JPEG.toString('base64'));
+  assert.equal(parameters.durationSeconds,8);
+  assert.equal(result.seconds,8);
+  await submit('facefusion',{kind:'swap',model:'inswapper_128',faceId:a.id,targetId:c.id,consent:true});
+  assert.deepEqual(Buffer.from(await submitted[2].get('source_face').arrayBuffer()),PNG);
+  assert.deepEqual(Buffer.from(await submitted[2].get('target_media').arrayBuffer()),video);
+});
+
+test('Picker limits use catalog capabilities and adapter-specific media types',async()=>{
+  const {vaultInputs}=await import('../public/studio-utils.mjs');
+  assert.equal(vaultInputs({kind:'chat',model:'gpt-4o',meta:{input_modalities:['text']}}).max,0);
+  assert.equal(vaultInputs({kind:'chat',model:'custom',meta:{input_modalities:['text','image'],max_images:3},used:1}).max,2);
+  assert.equal(vaultInputs({kind:'video',model:'veo-3.1',provider:{type:'gemini'}}).max,2);
+  assert.equal(vaultInputs({kind:'image',model:'imagen-4'}).max,0);
+  assert.equal(vaultInputs({kind:'image',provider:{gpuEndpoint:true}}).max,1);
+  assert.equal(vaultInputs({kind:'video',meta:{supports_image_input:false}}).max,0);
+  assert.equal(vaultInputs({kind:'swap',slot:'face',provider:{type:'facefusion'}}).types.includes('video/mp4'),false);
+  assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'facefusion'}}).types.includes('video/mp4'),true);
+  assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'replicate'}}).types.includes('video/mp4'),false);
+});
+
+test('Automatic archive runs once for a successful private job, off by default',async t=>{
+  const h=setup(t);
+  await generated(h.studio);
+  assert.equal(h.calls.length,0);
+  const started=await h.studio.generate('shared',{kind:'image',model:'gpt-image-1',prompt:'auto archive',vaultSave:{enabled:true}});
+  for (let n=0;n<100;n++) {
+    const row=h.studio.list('shared').find(i=>i.id===started.id);
+    if (row.status==='running' || row.vaultSaving) { await new Promise(r=>setTimeout(r,10)); continue; }
+    assert.equal(row.status,'done');
+    assert.ok(row.outputs[0].vault.archivedAt);
+    assert.equal(h.calls.length,1);
+    assert.deepEqual(h.calls[0].init.body,PNG);
+    return;
+  }
+  assert.fail('archive timeout');
 });

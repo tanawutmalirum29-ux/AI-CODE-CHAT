@@ -88,6 +88,8 @@ pre{margin:0;padding:12px;overflow:auto;font:13px/1.55 ui-monospace,monospace;wh
 #modeToggle:disabled{opacity:.48}
 #msg{resize:none;max-height:200px;margin-bottom:9px;background:#0b1424;border-color:#30415c;border-radius:14px;padding:12px 14px}
 #chips{font-size:12px;color:var(--mute)}#chips:not(:empty){margin-bottom:8px}
+#chips .chip-remove{background:none;border:0;color:inherit;padding:2px 5px;margin-left:5px}
+#chips .chip-remove::before{content:'✕'}
 #chips b{background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:2px 10px;margin:0 4px 4px 0;display:inline-block;font-weight:500}
 #toast{position:fixed;left:50%;bottom:96px;transform:translate(-50%,16px);background:#232a3b;border:1px solid var(--line);padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:90vw;font-size:14px}#toast.on{opacity:1;transform:translate(-50%,0)}
 @media(max-width:760px){
@@ -525,6 +527,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <link rel="stylesheet" href="/studio-renovation.css">
 <link rel="stylesheet" href="/coding-workspace.css">
 <link rel="stylesheet" href="/github-workspace.css">
+<link rel="stylesheet" href="/vault-picker.css">
 <script src="/admin-lock.js"></script>
 </head>
 <body data-workspace-view="chat">
@@ -713,7 +716,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="stComposer">
     <div id="stOptionsPanel" hidden aria-label="ตั้งค่าการสร้าง">
       <div class="st-options-head"><strong>ตั้งค่าการสร้าง</strong><button class="g" id="stOptionsDone" type="button">เสร็จ ✓</button></div>
-    <div id="stVaultTools" hidden class="vault-tools"><button type="button" class="g" id="stVaultOpen">☁ คลังภาพ</button><span id="stVaultSpace" role="status"></span></div>
+    <div id="stVaultTools" hidden class="vault-tools"><button type="button" class="g" id="stVaultOpen">☁ Image Vault</button><span id="stVaultSpace" role="status"></span></div>
     <div class="st-swap" id="stSwap">
       <div class="st-slot" id="stFace" data-slot="face" role="button" tabindex="0" aria-label="เลือกใบหน้าต้นทาง"></div>
       <div class="st-slot" id="stTarget" data-slot="target" role="button" tabindex="0" aria-label="เลือกภาพเป้าหมาย"></div>
@@ -1635,7 +1638,7 @@ $('#cfgList').onclick = async e => {
 $('#pDel').onclick = async () => { if (providers.length > 1) { try { await removeProvider(providers[cur]?.id); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); } } };
 $('#sys').onchange = () => saveSettings();
 // ---- แนบไฟล์ ----
-$('#attach').onclick = () => $('#file').click();
+$('#attach').onclick = () => stVault.source('chat',$('#file'));
 $('#file').onchange = async e => {
   for (const f of e.target.files) {
     if (f.type.startsWith('image/')) {
@@ -1646,7 +1649,16 @@ $('#file').onchange = async e => {
   e.target.value = ''; chips();
 };
 function chips() {
-  $('#chips').innerHTML = [...files.map(f => 'ไฟล์ · ' + f.name), ...images.map(f => 'รูป · ' + f.name)].map(t => `<b>${esc(t)}</b>`).join('');
+  const host=$('#chips');
+  host.replaceChildren();
+  for (const list of [files,images]) for (const file of list) {
+    const chip=document.createElement('b'), remove=document.createElement('button');
+    chip.textContent=(list===files?'ไฟล์ · ':'รูป · ')+file.name;
+    remove.type='button'; remove.className='chip-remove';
+    remove.setAttribute('aria-label','นำ '+file.name+' ออก');
+    remove.onclick=()=>{const index=list.indexOf(file); if(index>=0) list.splice(index,1); chips();};
+    chip.append(remove); host.append(chip);
+  }
 }
 
 // ---- แชท ----
@@ -1938,7 +1950,7 @@ async function send() {
   history.forEach((m, index) => { if (m.images?.length && (!resume || index !== sourceIndex)) m.images = []; }); // คงภาพของคำสั่งต้นฉบับไว้ระหว่าง Resume ในหน้าเดิม
   const msg = resume
     ? { role: 'user', text: buildResumeInstruction(resume), internal: true, resumeOfRunId: resume.run.id }
-    : { role: 'user', text: full, images: images.map(({ name, mime, data }) => ({ name, mime, data })) };
+    : { role: 'user', text: full, images: images.map(({ name, mime, data, vaultId, sizeBytes }) => ({ name, mime, data, vaultId, sizeBytes })) };
   // Remove stale resume actions once a new task is actually accepted.
   // A resumed/completed Run must not leave an old button that can be clicked again.
   document.querySelectorAll('#log .resume-action').forEach(panel => panel.remove());
@@ -1955,7 +1967,7 @@ async function send() {
     provider: runProvider.name || runProvider.type || '', providerType: runProvider.type || '',
     model: runModel, agentMode: runMode, projectId: runProjectId || null, github: runGithub,
     userMessageIndex: resume?.userMessageIndex ?? (history.length - 1),
-    userHadImages: resume ? resume.hadOriginalImages : images.length > 0,
+    userHadImages: resume ? resume.hadOriginalImages : keep.images.length > 0,
     resumedFromRunId: resume?.run.id || null,
     requestMeter: { ...requestMeter }, tokens: { in: null, out: null, cached: null },
     estimatedCredits: null, creditRate: Number.isFinite(runCreditRate) ? runCreditRate : null,
@@ -2547,12 +2559,13 @@ async function stArchiveImage(id) {
   if (!stArchiveAdmin || !id || stArchiveBusy.has(id)) return;
   stArchiveBusy.add(id); stArchiveStatus.delete(id); stArchiveUi();
   try {
-    const saved = await api('studio/media/' + encodeURIComponent(id) + '/archive', { method: 'POST' });
+    const saved = await stVault.archive(id);
+    if (!saved) return;
     if (!saved.ok || saved.id !== id) throw new Error('คลังภาพยังไม่ยืนยันผล');
     stArchiveDone.add(id);
     stArchiveStatus.set(id, 'เก็บบนคลาวด์สำเร็จ · ภาพเดิมยังใช้งานได้');
   } catch (err) { stArchiveStatus.set(id, err.message); }
-  finally { stArchiveBusy.delete(id); stArchiveUi(); toast(stArchiveStatus.get(id)); }
+  finally { stArchiveBusy.delete(id); stArchiveUi(); if (stArchiveStatus.has(id)) toast(stArchiveStatus.get(id)); }
 }
 function stArchiveClick(e) {
   const button = e.target.closest('[data-st-archive]');
@@ -2755,7 +2768,7 @@ function stRefsDraw() {
   const tools = '<div class="st-chip-tools"><button type="button" data-crop aria-label="ครอปภาพ" title="ครอป">✂</button><button type="button" data-paint aria-label="ระบายพื้นที่ที่จะแก้" title="ระบายพื้นที่ที่จะแก้">🖌</button></div>';
   $('#stRefs').innerHTML = st.refs.map(r => { const edit = st.kind === 'image' && !r.busy && r.id === first?.id; return `<div class="st-chip ${r.busy ? 'busy' : ''} ${edit ? 'has-tools' : ''} ${stArchiveAdmin && !r.busy ? 'has-archive' : ''}" data-id="${esc(r.id)}">${r.busy ? '' : `<img src="${stMedia(r.id)}" data-lb="${esc(r.id)}" alt="${esc(r.name)}">`}<button type="button" data-rm="${esc(r.id)}" aria-label="เอาภาพอ้างอิงออก">✕</button>${edit ? tools : ''}${r.busy ? '' : stArchiveButton(r.id, r.mime)}</div>`; }).join('');
   stChipState();
-  if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = 'วิดีโอใช้ภาพแรกเป็นเฟรมเริ่มต้นเท่านั้น';
+  if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = stProv()?.type==='gemini' && /veo-3[.]1/i.test($('#stModel').value) ? 'ภาพแรกเป็นเฟรมเริ่มต้น ภาพที่สองเป็นเฟรมสุดท้าย · 8 วินาที' : 'วิดีโอใช้ภาพแรกเป็นเฟรมเริ่มต้นเท่านั้น';
 }
 const stReadFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('อ่านไฟล์ไม่ได้')); r.readAsDataURL(f); });
 async function stAddFiles(fileList) {
@@ -3102,9 +3115,9 @@ $('#stSwap').onclick = e => {
   const lb = e.target.closest('[data-lb]'); if (lb) return stLight(lb.dataset.lb);
   const clr = e.target.closest('[data-clear]'); if (clr) { st.swap[clr.dataset.clear] = null; return stSwapDraw(); }
   const slot = e.target.closest('[data-slot]')?.dataset.slot; if (!slot) return;
-  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; $('#stSlotFile').click();
+  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; stVault.source(st.slotPick,$('#stSlotFile'));
 };
-$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; $('#stSlotFile').click(); } });
+$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; stVault.source(st.slotPick,$('#stSlotFile')); } });
 $('#stSlotFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (st.slotPick) stSetSlot(st.slotPick, f); };
 for (const el of [$('#stFace'), $('#stTarget')]) {
   ['dragenter', 'dragover'].forEach(t => el.addEventListener(t, e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); } }));
@@ -3128,7 +3141,8 @@ function stItemHtml(it) {
       ? `<figure><video controls playsinline preload="metadata" src="${stMedia(o.id)}"></video><div class="st-acts" style="margin:0"><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇ ดาวน์โหลด</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`
       : `<figure><img src="${stMedia(o.id)}" data-lb="${esc(o.id)}" alt="ผลลัพธ์"><div class="st-acts" style="margin:0"><button class="g" data-act="useref" data-mid="${esc(o.id)}" type="button">ใช้เป็นภาพอ้างอิง</button><button class="g" data-act="asface" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นใบหน้าต้นทาง">🎭 ใบหน้า</button><button class="g" data-act="astarget" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นภาพเป้าหมาย">🎯 เป้าหมาย</button><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`).join('');
     const verification = it.kind === 'swap' ? `<div class="st-hint">${it.swapVerification === 'unchanged-input' ? '⚠ ผลลัพธ์ตรงกับไฟล์ต้นทางหรือเป้าหมายทุกไบต์ — ยังไม่มีหลักฐานว่าเกิดการแก้ไข' : 'ได้รับไฟล์ผลลัพธ์แล้ว · ยังไม่ได้ยืนยันว่าใบหน้าถูกเปลี่ยนจริง'}</div>` : '';
-    body = `${verification}<div class="st-grid ${it.outputs.length === 1 ? 'one' : ''}">${outs}</div><div class="st-acts"><button class="g" data-act="reuse" type="button">↻ ใช้พรอมต์นี้</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
+    const vaultWarning=it.outputs.find(o=>o.vaultError)?.vaultError;
+    body = `${it.vaultSaving ? '<p>กำลังบันทึกเข้า Image Vault…</p>':''}${vaultWarning ? '<p>'+esc(vaultWarning)+' · กดเก็บบนคลาวด์เพื่อลองใหม่</p>':''}${verification}<div class="st-grid ${it.outputs.length === 1 ? 'one' : ''}">${outs}</div><div class="st-acts"><button class="g" data-act="reuse" type="button">↻ ใช้พรอมต์นี้</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
   }
   return `<div class="st-user">${refs}${esc(it.prompt)}<small>${esc(meta)}</small></div><div class="st-ai">${body}</div>`;
 }
@@ -3139,7 +3153,7 @@ function stRender() {
   let grew = false;
   const items = stThreadItems();
   for (const it of items) {
-    const sig = [it.status, it.outputs.length, it.statusText, it.error, it.swapVerification, it.canCancel, it.cancelRequested].join('|');
+    const sig = [it.status, it.vaultSaving, it.outputs.length, it.outputs.map(o=>o.vaultError).join(), it.statusText, it.error, it.swapVerification, it.canCancel, it.cancelRequested].join('|');
     let el = have.get(it.id);
     if (!el) { el = document.createElement('div'); el.className = 'st-turn'; el.dataset.id = it.id; feed.appendChild(el); grew = true; }
     if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = stItemHtml(it); }
@@ -3347,7 +3361,7 @@ async function stFetch() {
 function stSchedule() {
   clearTimeout(st.pollTimer);
   if (!$('#studio').classList.contains('on')) return;
-  if (st.items.some(i => i.status === 'running')) st.pollTimer = setTimeout(stFetch, 3000);
+  if (st.items.some(i => i.status === 'running' || i.vaultSaving)) st.pollTimer = setTimeout(stFetch, 3000);
 }
 setInterval(() => { if (!$('#studio').classList.contains('on')) return; document.querySelectorAll('#stFeed [data-since]').forEach(el => { el.textContent = stFmtSec(Date.now() - Number(el.dataset.since)); }); }, 1000);
 
@@ -3364,6 +3378,7 @@ function stPayload(over = {}) {
 async function stSubmit(body) {
   if (st.sending) return;
   body.threadId = body.threadId || st.threadId;
+  if (stArchiveAdmin) body.vaultSave=stVault.autoSave();
   if (!body.provider) return toast('ยังไม่มี Provider ที่เจนภาพได้ — วางคีย์ที่แถบด้านข้างก่อน');
   if (hasPodPlaceholder(body.provider.baseUrl)) return toast(POD_ID_MSG);
   if (body.kind === 'swap') {
@@ -3591,13 +3606,35 @@ $('#gpuSave').onclick = async () => {
   finally { button.disabled = false; }
 };
 
-const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#stVaultSpace'),request:(p,o)=>api('studio/vault/'+p,o),onImport:async row=>{
-  if(st.kind==='swap') throw new Error('เลือกโหมดภาพหรือวิดีโอก่อนนำภาพมาอ้างอิง');
-  if(st.refs.length>=STUDIO_LIMITS.maxRefs)throw new Error('ภาพอ้างอิงเต็มแล้ว');
-  const thread=st.threadId;const j=await api('studio/vault/'+encodeURIComponent(row.id)+'/import',{method:'POST'});
-  if(st.threadId!==thread)throw new Error('เปลี่ยนแชทแล้ว กรุณาเลือกภาพอีกครั้ง');
-  if(st.refs.length>=STUDIO_LIMITS.maxRefs)throw new Error('ภาพอ้างอิงเต็มแล้ว');
-  st.refs.push({id:j.id,mime:j.mime,name:j.name,busy:false});stRefsDraw();stSetOptions(false);toast('นำภาพจาก Cloud มาใช้แล้ว');
+const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#stVaultSpace'),context(slot){
+  if (!slot) return {slot:st.kind==='swap'?'swap':'reference'};
+  const thread=st.threadId, kind=st.kind;
+  if (slot==='chat') {
+    const provider=providers[cur] || {}, model=provider.model, chat=chatId;
+    const meta=provider.studioModelMetadata?.find(m=>m.id===model);
+    return {kind:'chat',provider,model,meta,used:images.length,onUse(rows){
+      if (chat!==chatId || providers[cur]!==provider || model!==provider.model) throw Error('เปลี่ยนแชทหรือโมเดลแล้ว กรุณาเลือกใหม่');
+      for (const {name,mime,vaultId,sizeBytes} of rows) {
+        if (!images.some(img=>img.vaultId===vaultId)) images.push({name,mime,vaultId,sizeBytes});
+      }
+      chips(); toast('แนบภาพจาก Image Vault แล้ว');
+    }};
+  }
+  const provider=stProv(), model=$('#stModel').value.trim(), meta=stModelMetadata();
+  return {kind,provider,model,meta,used:slot==='reference'?st.refs.length:0,onUse(rows){
+    if (thread!==st.threadId || kind!==st.kind || model!==$('#stModel').value.trim() || provider?.id!==stProv()?.id) throw Error('เปลี่ยนแชทหรือโมเดลแล้ว กรุณาเลือกใหม่');
+    const [first]=rows;
+    if (slot==='target'||slot==='face') {
+      st.swap[slot]=first; stSwapDraw();
+    } else if (slot==='mask') {
+      st.mask={...first,sourceId:st.refs.find(r=>!r.busy)?.id}; stAdvDraw();
+    } else {
+      st.refs.push(...rows);
+      if (kind==='video' && st.refs.length===2) $('#stSec').value='8';
+      stRefsDraw(); stSetOptions(false);
+    }
+    toast('พร้อมใช้งาน · '+rows.length+' ไฟล์');
+  }};
 }});
 async function stOpen() {
   closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); gpuDraw(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
@@ -3623,9 +3660,9 @@ $('#stKind').onclick = e => { const k = e.target.closest('button')?.dataset.k; i
 $('#stProv').onchange = () => { save('studio.prov', $('#stProv').value); stFillModel(); stSwapDraw(); const p = stProv(); if (p && Date.now() - (Number(p.studioModelsFetchedAt) || 0) > STUDIO_MODEL_CACHE_MS) stLoadModels(true, true); };
 $('#stModel').onchange = () => save(stModelKey(), $('#stModel').value.trim());
 $('#stLoad').onclick = () => stLoadModels(false, true);
-$('#stAttach').onclick = () => $('#stFile').click();
+$('#stAttach').onclick = () => stVault.source('reference',$('#stFile'));
 $('#stFile').onchange = e => { stAddFiles(e.target.files); e.target.value = ''; };
-$('#stMaskBtn').onclick = () => $('#stMaskFile').click();
+$('#stMaskBtn').onclick = () => stVault.source('mask',$('#stMaskFile'));
 $('#stDenoise').oninput = () => { $('#stDenoiseValue').textContent = Number($('#stDenoise').value).toFixed(2); };
 $('#stMaskInfo').onclick = e => { if (e.target.closest('#stMaskRm')) { st.mask = null; stAdvDraw(); } };
 $('#stMaskFile').onchange = async e => {
@@ -3721,7 +3758,6 @@ document.addEventListener('keydown', e => {
   sum(); setInterval(sum, 1200);
 })();
 </script>
-<script type="module" src="/history-export.mjs"></script>
 
 </body>
 </html>

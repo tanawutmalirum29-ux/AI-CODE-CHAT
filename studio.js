@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
 import {
-  STUDIO_LIMITS, MEDIA_EXT, sniffMedia, normalizeAspect, normalizeSeconds, normalizeCustomSize,
+  STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
   SWAP_PROFILES, swapProfileFor, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
 } from './public/studio-utils.mjs';
@@ -23,9 +23,9 @@ const SWAP_TARGET_MIMES = new Set([...REF_MIMES, 'video/mp4', 'video/webm']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clip = (s, n) => String(s ?? '').slice(0, n);
 
-class StudioError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
-}
+import { StudioError, createVault } from './studio-vault.mjs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 // ---------- HTTP helpers ----------
 export function createHttp({ fetchImpl = fetch, assertPublic, allowPrivate = false, secrets = () => [] } = {}) {
@@ -269,6 +269,10 @@ export function createAdapters(http, { pollMs } = {}) {
     if (o.refs[0]) instance.image = { bytesBase64Encoded: o.refs[0].buffer.toString('base64'), mimeType: o.refs[0].mime };
     const seconds = Number(o.params?.seconds || o.seconds) || 0;
     const parameters = { aspectRatio: geminiVideoAspect(o.aspect), ...(seconds ? { durationSeconds: seconds } : {}) };
+    if (o.refs[1] && /veo-3[.]1/i.test(p.model)) {
+      instance.lastFrame = {bytesBase64Encoded:o.refs[1].buffer.toString('base64'),mimeType:o.refs[1].mime};
+      parameters.durationSeconds = 8;
+    }
     const op = await (await jsonPost(`${p.base}/models/${gModel(p.model)}:predictLongRunning`, headers, { instances: [instance], parameters }, { what: 'ส่งงานวิดีโอ (Veo)', timeoutMs: 180_000 })).json();
     if (!op?.name) throw new StudioError('Provider ไม่ส่งชื่อ operation กลับมา', 502);
     const deadline = Date.now() + 20 * 60_000;
@@ -372,7 +376,7 @@ export function createAdapters(http, { pollMs } = {}) {
     const extOf = mime => ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' })[mime];
     const form = new FormData();
     form.set('source_face', new Blob([face.buffer], { type: face.mime }), `source.${extOf(face.mime)}`);
-    form.set('target_media', new Blob([target.buffer], { type: target.mime }), `target.${extOf(target.mime)}`);
+    form.set('target_media', target.file ? await fs.openAsBlob(target.file,{type:target.mime}) : new Blob([target.buffer], { type: target.mime }), `target.${extOf(target.mime)}`);
     form.set('face_swapper_model', model);
     form.set('face_selector_mode', 'reference');
     form.set('face_selector_order', 'large-small');
@@ -412,6 +416,18 @@ export function createAdapters(http, { pollMs } = {}) {
 }
 
 // ---------- Storage ----------
+async function sameAsReference(output,ref) {
+  if (!Buffer.isBuffer(output)) return false;
+  if (!ref.file) return output.equals(ref.buffer);
+  if (fs.statSync(ref.file,{throwIfNoEntry:false})?.size!==output.length) return false;
+  let offset=0;
+  for await (const chunk of fs.createReadStream(ref.file)) {
+    if (!chunk.equals(output.subarray(offset,offset+chunk.length))) return false;
+    offset+=chunk.length;
+  }
+  return offset===output.length;
+}
+
 export function createStudioStore({ dataDir }) {
   const root = path.join(dataDir, 'studio');
   const users = scopedMap();
@@ -575,18 +591,19 @@ export function createStudioStore({ dataDir }) {
 }
 
 // ---------- Service ----------
-export function createStudio({ dataDir, resolveProvider, loadSettings, assertPublic, allowPrivate = false, fetchImpl = fetch, pollMs, publicAccessStore, moderatePublicOutput, imageVaultUrl, imageVaultToken, bridgeOwnerNamespace = '' }) {
+export function createStudio({ dataDir, resolveProvider, loadSettings, assertPublic, allowPrivate = false, fetchImpl = fetch, pollMs, publicAccessStore, moderatePublicOutput, imageVaultUrl, imageVaultToken, imageVaultService, bridgeOwnerNamespace = '' }) {
   const store = createStudioStore({ dataDir });
   const keysSeen = scopedSet();
   const http = createHttp({ fetchImpl, assertPublic, allowPrivate, secrets: () => [...keysSeen] });
   const adapters = createAdapters(http, { pollMs });
   const bridgeImages = createBridgeImageClient(http, { pollMs });
+  const savingToVault = scopedSet();
   const activeJobs = scopedMap(), submitting = scopedMap(), recovering = scopedSet(), admissions = scopedMap();
   let closed = false;
   const running = scopedMap(); // login -> จำนวนงานที่กำลังรัน
   if (!isWorker) store.sweepExpiredPublicItems(Date.now(), true);
   const sweepTimer = isWorker ? null : setInterval(() => store.sweepExpiredPublicItems(Date.now(), true), 60_000); sweepTimer?.unref();
-  const publicItem = it => ({ id: it.id, kind: it.kind, prompt: it.prompt, model: it.model, provider: it.provider, aspect: it.aspect, n: it.n, seconds: it.seconds, size: it.size || '', params: it.params || {}, threadId: it.threadId, maskId: it.maskId || '', preserve: !!it.preserve, refIds: it.refIds, refMimes: it.refMimes || [], note: it.note || '', swapVerification: it.swapVerification || '', status: it.status, statusText: it.statusText || '', stage: it.jobStage || '', progress: it.jobProgress ?? null, elapsedSeconds: it.jobElapsedSeconds ?? null, canCancel: it.status === 'running' && it.bridgeJob?.protocol === BRIDGE_IMAGE_PROTOCOL, cancelRequested: it.bridgeJob?.cancelRequested === true, errorCode: it.errorCode || '', error: it.error || '', outputs: it.outputs || [], createdAt: it.createdAt, finishedAt: it.finishedAt || null, expiresAt: it.isPublic ? (it.expiresAt || null) : null });
+  const publicItem = it => ({ id: it.id, ...(savingToVault.has(it.id) ? {vaultSaving:true} : {}), kind: it.kind, prompt: it.prompt, model: it.model, provider: it.provider, aspect: it.aspect, n: it.n, seconds: it.seconds, size: it.size || '', params: it.params || {}, threadId: it.threadId, maskId: it.maskId || '', preserve: !!it.preserve, refIds: it.refIds, refMimes: it.refMimes || [], note: it.note || '', swapVerification: it.swapVerification || '', status: it.status, statusText: it.statusText || '', stage: it.jobStage || '', progress: it.jobProgress ?? null, elapsedSeconds: it.jobElapsedSeconds ?? null, canCancel: it.status === 'running' && it.bridgeJob?.protocol === BRIDGE_IMAGE_PROTOCOL, cancelRequested: it.bridgeJob?.cancelRequested === true, errorCode: it.errorCode || '', error: it.error || '', outputs: it.outputs || [], createdAt: it.createdAt, finishedAt: it.finishedAt || null, expiresAt: it.isPublic ? (it.expiresAt || null) : null });
 
   function list(login) {
     const entry = store.load(login);
@@ -692,7 +709,11 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       if (!ID_RE.test(id)) throw new StudioError('รหัสภาพอ้างอิงไม่ถูกต้อง', 400);
       const m = store.findMedia(entry, id);
       if (!m || (!allowExpired && m.isPublic && m.expiresAt && m.expiresAt <= Date.now()) || !allowedMimes.has(m.mime)) throw new StudioError('ไม่พบภาพอ้างอิงหรือชนิดไฟล์นี้ใช้กับ Provider ที่เลือกไม่ได้ — อัปโหลดใหม่', 404);
-      refs.push({ id, mime: m.mime, buffer: fs.readFileSync(store.mediaFile(entry, id, m.mime)) });
+      const file=store.mediaFile(entry,id,m.mime);
+      // FaceFusion is the only adapter that accepts a video target. Stream it
+      // from disk on Node rather than duplicating a large input in memory.
+      if (!isWorker && m.mime.startsWith('video/') && typeof fs.openAsBlob==='function') refs.push({ id, mime:m.mime, file });
+      else refs.push({ id, mime:m.mime, buffer:fs.readFileSync(file) });
     }
     return refs;
   }
@@ -809,12 +830,27 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       refIds = requestedRefs
         .slice(0, publicMode && !adminBypass ? 1 : STUDIO_LIMITS.maxRefs);
     }
+    // Re-check the selected provider at submit time. A switch after picking must
+    // not silently discard a second frame or send an unsupported reference.
+    if (!publicMode && kind !== 'swap') {
+      const saved=(settings.providers||[]).find(v=>v.id===providerInput.id);
+      const policy={kind,model,provider:{...p,envKey:saved?.envKey,gpuEndpoint:saved?.gpuEndpoint},meta:saved?.studioModelMetadata?.find(m=>m.id===model)};
+      const refsPolicy=vaultInputs(policy);
+      const imports=entry.state.uploads.filter(u=>u.vaultSource && refIds.includes(u.id));
+      if (imports.length && refIds.length>refsPolicy.max) throw new StudioError(refsPolicy.note || 'มีภาพอ้างอิงเกินที่โมเดลรองรับ',400);
+      if (imports.some(u=>!refsPolicy.types.includes(u.mime))) throw new StudioError('ไฟล์ไม่รองรับในโมเดลที่เลือก',415);
+      if (imports.some(u=>u.size>refsPolicy.maxBytes)) throw new StudioError('ไฟล์มีขนาดเกินที่โมเดลรองรับ',413);
+      if (b.maskId && entry.state.uploads.some(u=>u.vaultSource && u.id===b.maskId) && !vaultInputs({...policy,slot:'mask'}).max) {
+        throw new StudioError('โมเดลนี้ไม่รองรับมาสก์',400);
+      }
+    }
     const refs = kind === 'swap'
       ? [...loadRefs(entry, [refIds[0]]), ...loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
       : loadRefs(entry, refIds); // swap: refs[0] = ใบหน้าต้นทาง, refs[1] = ภาพ/วิดีโอเป้าหมาย
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);
     const params = kind !== 'swap' ? normalizeGenParams(b, { maxPixels: p.maxPixels, stepsMax: p.stepsMax, cfgMax: p.cfgMax, secondsMax: Math.min(Number(b.maxSeconds) || p.secondsMax || 180, p.secondsMax || 600) }) : {};
+    if (kind==='video' && p.type==='gemini' && /veo-3[.]1/i.test(model) && refs.length===2) params.seconds=8;
     const seconds = kind === 'video' ? normalizeSeconds(params.seconds ?? b.seconds, Math.min(Number(b.maxSeconds) || p.secondsMax || 180, p.secondsMax || 600)) : 0;
     if (publicMode && !adminBypass && kind === 'video' && seconds > 60) throw new StudioError('หน้าสาธารณะจำกัดวิดีโอไม่เกิน 60 วินาที', 400);
     if (kind !== 'video') delete params.seconds;
@@ -837,6 +873,11 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const providerName = clip(providerInput.name || b.provider?.name || p.base.replace(/^https?:\/\//, ''), 60);
     const note = kind === 'swap' ? clip(prompt, 500) : '';
     const item = { id: crypto.randomUUID(), kind, prompt: kind === 'swap' ? (note || 'สลับใบหน้า') : prompt, note, model, provider: providerName, aspect, n, seconds, size, params, preserve, threadId: thread.id, maskId: mask ? mask.id : '', refIds, refMimes: refs.map(r => r.mime), status: 'running', statusText: 'กำลังส่งงาน', outputs: [], createdAt: Date.now() };
+    if (!publicMode && !access.mangaJob && b.vaultSave?.enabled === true) {
+      const album = b.vaultSave.album || '';
+      if (album && (typeof album !== 'string' || !ID_RE.test(album))) throw new StudioError('รหัสอัลบั้มไม่ถูกต้อง',400);
+      item.vaultSave = {album};
+    }
     if (b.requestId) { item.clientRequestId = String(b.requestId); item.clientFingerprint = requestFingerprint(b); }
     if (kind === 'image' && bridgeImageCandidate(p)) {
       item.bridgeJob = { key: item.id, owner: bridgeOwner(login, bridgeOwnerNamespace), base: p.base,
@@ -951,7 +992,12 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           if (latestEntitlements[kind] !== true) throw new StudioError('สิทธิ์ใช้โหมดนี้หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
           if (nsfwAllowed && !latestEntitlements.nsfw) throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน — ไม่ส่งภาพและไม่หักเครดิต', 403);
         }
-        if (kind === 'swap' && !item.isPublic) item.swapVerification = buffers.some(buf => refs.some(ref => Buffer.isBuffer(buf) && buf.equals(ref.buffer))) ? 'unchanged-input' : 'unverified';
+        if (kind === 'swap' && !item.isPublic) {
+          item.swapVerification='unverified';
+          for (const buffer of buffers) for (const ref of refs) {
+            if (await sameAsReference(buffer,ref)) item.swapVerification='unchanged-input';
+          }
+        }
         const prepared = [];
         for (const buf of buffers) {
           const mime = sniffMedia(buf);
@@ -997,6 +1043,16 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           if (item.isPublic && !item.expiresAt) item.expiresAt = item.finishedAt + PUBLIC_CREDIT_POLICY.imageTtlMs;
         }
         try { store.persist(entry); } catch (error) { console.error('studio persist:', error.message); }
+        // Archive failures must never turn a successful generation into a failed job.
+        if (!paused && item.status === 'done' && item.vaultSave && !item.isPublic && !item.mangaJob) {
+          savingToVault.add(item.id);
+          for (const output of item.outputs) {
+            try { await vault.archive(login,output.id,item.vaultSave.album); }
+            catch (e) { output.vaultError = e instanceof StudioError ? e.message : 'บันทึกอัตโนมัติไม่สำเร็จ'; }
+          }
+          savingToVault.delete(item.id);
+          try { store.persist(entry); } catch { /* the generated output was already persisted */ }
+        }
         if (!paused && typeof access.onSettled === 'function') {
           try { await access.onSettled({ item: publicItem(item) }); }
           catch (error) { console.error('studio completion hook:', clip(error?.message || String(error), 240)); }
@@ -1153,166 +1209,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     } : null;
   }
 
-  // Vault credentials never leave this server. The Worker is the quota authority.
-  function vaultEndpoint() {
-    const token = String(imageVaultToken || '').trim();
-    let endpoint;
-    try {
-      endpoint = new URL(imageVaultUrl || '');
-      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/' || !token) throw new Error();
-    } catch { throw new StudioError('ยังไม่ได้ตั้งค่า IMAGE_VAULT_URL หรือ IMAGE_VAULT_TOKEN ให้ถูกต้อง', 503); }
-    return {endpoint, token};
-  }
-  const vaultOwner = login => crypto.createHash('sha256').update(String(login)).digest('hex').slice(0,32);
-  async function vaultJson(response, maxBytes = 2 * 1024 * 1024) {
-    if (Number(response.headers.get('content-length')) > maxBytes) {
-      await response.body?.cancel().catch(()=>{});
-      throw new StudioError('ข้อมูลตอบกลับจากคลังภาพใหญ่เกินกำหนด', 502);
-    }
-    const chunks=[]; let size=0;
-    try {
-      if (!response.body) throw new Error('empty');
-      for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > maxBytes) throw new Error('oversized');
-        chunks.push(Buffer.from(chunk));
-      }
-      return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
-    } catch { throw new StudioError('ข้อมูลตอบกลับจากคลังภาพไม่ถูกต้องหรือใหญ่เกินกำหนด',502); }
-  }
-  async function vaultGet(pathname) {
-    const {endpoint,token}=vaultEndpoint();
-    let response;
-    const target = new URL(pathname,endpoint);
-    if (target.origin !== endpoint.origin || !target.pathname.startsWith('/internal/v1/')) throw new StudioError('ปลายทางคลังภาพไม่ถูกต้อง',502);
-    try { response=await fetchImpl(target.href,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(45_000),headers:{Authorization:`Bearer ${token}`}}); }
-    catch { throw new StudioError('ติดต่อคลังภาพไม่ได้ กรุณาลองใหม่',502); }
-    if (!response.ok) { await response.body?.cancel().catch(()=>{}); throw new StudioError(response.status===404?'ไม่พบไฟล์หรือ API คลังภาพ กรุณาตรวจรุ่น Worker':response.status===401||response.status===403?'คลังภาพปฏิเสธ token':'คลังภาพตอบผิดพลาด (HTTP '+response.status+')',response.status===404?404:502); }
-    return response;
-  }
-  async function vaultStorage() {
-    const response=await vaultGet('/internal/v1/storage');
-    const j=await vaultJson(response,16*1024);
-    if (!j || !['usedBytes','limitBytes','remainingBytes'].every(k=>Number.isSafeInteger(j[k]) && j[k]>=0) || j.remainingBytes!==Math.max(0,j.limitBytes-j.usedBytes)) throw new StudioError('ข้อมูลพื้นที่คลังภาพไม่ถูกต้อง',502);
-    return {usedBytes:j.usedBytes,limitBytes:j.limitBytes,remainingBytes:j.remainingBytes};
-  }
-  function archiveStatus(login) {
-    const entry=store.load(login);
-    return Object.fromEntries([...entry.state.uploads,...entry.state.items.flatMap(i=>i.outputs||[])].filter(m=>m.vault?.archivedAt).map(m=>[m.id,m.vault]));
-  }
-  async function vaultList(login,cursor='') {
-    const q=new URLSearchParams({limit:'50',media:'all'}); if(cursor)q.set('cursor',String(cursor));
-    const j=await vaultJson(await vaultGet(`/internal/v1/users/${vaultOwner(login)}/images?${q}`));
-    if(!Array.isArray(j?.items)||j.items.length>50)throw new StudioError('รายการคลังภาพไม่ถูกต้อง',502);
-    return {items:j.items.filter(m=>m&&typeof m.id==='string'&&ID_RE.test(m.id)&&Object.hasOwn(MEDIA_EXT,m.mime)&&Number.isSafeInteger(m.sizeBytes)&&m.sizeBytes>0&&m.sizeBytes<=50*1024*1024).map(m=>({id:m.id,mime:m.mime,name:clip(m.name,180),sizeBytes:m.sizeBytes,createdAt:m.createdAt})),cursor:typeof j.cursor==='string'?j.cursor:null};
-  }
-  async function vaultThumbnail(login, id) {
-    if (!ID_RE.test(id)) throw new StudioError('ID ไม่ถูกต้อง', 400);
-    const response = await vaultGet(`/internal/v1/users/${vaultOwner(login)}/images/${id}/thumbnail`);
-    const limit = 512 * 1024;
-    if (response.headers.get('content-type')?.split(';')[0] !== 'image/webp' ||
-        Number(response.headers.get('content-length')) > limit || !response.body) {
-      await response.body?.cancel().catch(() => {});
-      throw new StudioError('ภาพย่อไม่ถูกต้อง', 502);
-    }
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of response.body) {
-      size += chunk.byteLength;
-      if (size > limit) throw new StudioError('ภาพย่อใหญ่เกินกำหนด', 502);
-      chunks.push(chunk);
-    }
-    const bytes = Buffer.concat(chunks, size);
-    if (sniffMedia(bytes) !== 'image/webp') throw new StudioError('ภาพย่อไม่ถูกต้อง', 502);
-    return bytes;
-  }
-  async function vaultImport(login,id) {
-    if(!ID_RE.test(id))throw new StudioError('ID ไม่ถูกต้อง',400);
-    const response=await vaultGet(`/internal/v1/users/${vaultOwner(login)}/images/${id}/file`);
-    const mime=(response.headers.get('content-type')||'').split(';')[0];
-    const max=50*1024*1024;
-    if(!REF_MIMES.has(mime)) { await response.body?.cancel().catch(()=>{}); throw new StudioError('นำกลับเป็นภาพอ้างอิงได้เฉพาะ PNG, JPEG, WebP',415); }
-    if(Number(response.headers.get('content-length'))>max){await response.body?.cancel().catch(()=>{});throw new StudioError('ไฟล์ใหญ่เกิน 50 MiB',413);}
-    const chunks=[];let size=0;
-    try { for await(const chunk of response.body){size+=chunk.byteLength;if(size>max)throw new StudioError('ไฟล์ใหญ่เกิน 50 MiB',413);chunks.push(Buffer.from(chunk));} }
-    catch(e){if(e instanceof StudioError)throw e;throw new StudioError('ดาวน์โหลดไฟล์ไม่สำเร็จ',502);}
-    const bytes=Buffer.concat(chunks,size);
-    if(sniffMedia(bytes)!==mime)throw new StudioError('ชนิดไฟล์ไม่ตรง',415);
-    const entry=store.load(login);
-    // A new local upload ID avoids changing existing Studio files or the remote original.
-    const saved=await upload(login,{name:`cloud-${id}.${MEDIA_EXT[mime]}`,data:bytes.toString('base64'),slot:'reference'});
-    return saved;
-  }
-  // Archive copies bytes only; never deletes Studio media.
-  const archivesInFlight = new Map();
-  async function archive(login, id) {
-    if (!ID_RE.test(id)) throw new StudioError('ไม่พบภาพ', 404);
-    const key = `${login}:${id}`;
-    if (archivesInFlight.has(key)) return archivesInFlight.get(key);
-    const work = archiveImage(login, id);
-    archivesInFlight.set(key, work);
-    try { return await work; } finally { archivesInFlight.delete(key); }
-  }
-  async function archiveImage(login, id) {
-    const m = media(login, id);
-    if (!m || m.isPublic) throw new StudioError('ไม่พบภาพของบัญชีนี้', 404);
-    if (!Object.hasOwn(MEDIA_EXT,m.mime)) throw new StudioError('ชนิดไฟล์นี้ไม่รองรับในคลังภาพ',415);
-    const {endpoint,token}=vaultEndpoint();
-    const entry = store.load(login);
-    const upload = entry.state.uploads.find(u => u.id === id);
-    const item = entry.state.items.find(i => (i.outputs || []).some(o => o.id === id));
-    const output = item?.outputs.find(o => o.id === id);
-    // The Worker uses milliseconds in its R2 key; do not use Date.now() on retries.
-    const createdAt = Number(upload?.createdAt || output?.createdAt || item?.finishedAt || item?.createdAt);
-    if (!Number.isSafeInteger(createdAt) || createdAt <= 0) throw new StudioError('ไม่พบเวลาสร้างภาพเดิม ไม่สามารถเก็บโดยไม่เสี่ยงสร้างภาพซ้ำ', 422);
-    const meta = { name: clip(upload?.name || `studio-${id}.${MEDIA_EXT[m.mime]}`, 180), createdAt };
-    const maxBytes = 50 * 1024 * 1024;
-    let handle, bytes;
-    try {
-      handle = await fs.promises.open(m.file, 'r');
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.size < 1) throw new StudioError('ไฟล์ภาพไม่ถูกต้อง', 422);
-      if (stat.size > maxBytes) throw new StudioError('ไฟล์ใหญ่เกิน 50 MiB ของคลังภาพ', 413);
-      // Fixed allocation after stat; never read an unbounded file into memory.
-      bytes = Buffer.alloc(stat.size);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
-        if (!bytesRead) throw new StudioError('ไฟล์ภาพเปลี่ยนระหว่างอ่าน กรุณาลองใหม่', 409);
-        offset += bytesRead;
-      }
-      if ((await handle.stat()).size !== stat.size) throw new StudioError('ไฟล์ภาพเปลี่ยนระหว่างอ่าน กรุณาลองใหม่', 409);
-    } catch (e) {
-      if (e instanceof StudioError) throw e;
-      throw new StudioError('ไม่สามารถอ่านไฟล์ภาพใน Studio', 404);
-    } finally { if (handle) await handle.close().catch(() => {}); }
-    if (sniffMedia(bytes) !== m.mime) throw new StudioError('ชนิดไฟล์ภาพไม่ตรงกับข้อมูล Studio', 415);
-    const userId = crypto.createHash('sha256').update(String(login)).digest('hex').slice(0, 32);
-    const url = new URL(`/internal/v1/users/${userId}/images/${id}`, endpoint);
-    const signal = AbortSignal.timeout(45_000);
-    let response;
-    try {
-      response = await fetchImpl(url.href, {
-        method: 'PUT', redirect: 'error', cache: 'no-store', signal,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': m.mime,
-          'x-image-meta': Buffer.from(JSON.stringify(meta)).toString('base64url') }, body: bytes
-      });
-    } catch {
-      throw new StudioError(signal.aborted ? 'คลังภาพตอบช้าเกินกำหนด กรุณาลองใหม่' : 'ติดต่อคลังภาพไม่ได้ กรุณาลองใหม่', 502);
-    }
-    if (response.status !== 201) {
-      await response.body?.cancel().catch(() => {});
-      if ([401, 403].includes(response.status)) throw new StudioError('คลังภาพปฏิเสธ token ตรวจสอบ IMAGE_VAULT_TOKEN', 502);
-      if (response.status === 507) throw new StudioError('พื้นที่ Cloud เต็มหรือไม่พอ (จำกัด 9.99 GB) · ไฟล์ต้นฉบับยังอยู่',507);
-      if (response.status === 413) throw new StudioError('ไฟล์ใหญ่เกินขีดจำกัดของคลังภาพ', 413);
-      throw new StudioError(`คลังภาพบันทึกไม่สำเร็จ (HTTP ${response.status})`, 502);
-    }
-    const saved = await vaultJson(response,16*1024);
-    if (saved?.id !== id || saved?.sizeBytes !== bytes.length) throw new StudioError('คลังภาพยืนยัน ID หรือขนาดไฟล์ไม่ตรง กรุณาลองใหม่', 502);
-    const record=upload || output;
-    if(record) { record.vault={archivedAt:Number(saved.archivedAt)||Date.now(),sizeBytes:bytes.length}; store.persist(entry); }
-    return { ok: true, id, sizeBytes: bytes.length, archivedAt:record?.vault?.archivedAt || Date.now() };
-  }
+  const vault = createVault({store, media, fetchImpl, service:imageVaultService, imageVaultToken, imageVaultUrl, ID_RE, REF_MIMES, SWAP_TARGET_MIMES});
 
   async function mediaDelivered(login, visitorId, id) {
     const entry = store.load(login), media = store.findMedia(entry, id);
@@ -1354,7 +1251,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     });
   }
 
-  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, archive, archiveStatus, vaultStorage, vaultList, vaultThumbnail, vaultImport, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, ...vault, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------
@@ -1384,31 +1281,72 @@ export function registerStudioRoutes(app, deps) {
   app.delete('/api/studio/items', (req, res) => { try { res.set('Cache-Control', 'no-store').json({ ok: true, ...studio.removeAll(req.login) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/items/:id/cancel', async (req, res) => { try { res.set('Cache-Control', 'no-store').json({ item: await studio.cancel(req.login, req.params.id) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/items/:id', (req, res) => { try { studio.remove(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });
+  const vaultHeaders = {'Cache-Control':'private, no-store','Cross-Origin-Resource-Policy':'same-origin',
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
+  const denyVault = (req,res) => {
+    res.set(vaultHeaders);
+    if (req.admin === true && req.login) return false;
+    res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
+    return true;
+  };
+  const vaultError = e => e instanceof StudioError ? e : new StudioError('คลังภาพไม่พร้อม กรุณาลองใหม่',502);
+  const disconnect = res => {
+    const controller = new AbortController();
+    res.once?.('close',()=>{ if (!res.writableEnded) controller.abort(); });
+    return controller.signal;
+  };
   for (const [method,route,handler] of [
     ['get','/api/studio/vault/storage',req=>studio.vaultStorage()],
-    ['get','/api/studio/vault/items',req=>studio.vaultList(req.login,req.query?.cursor)],
-    ['post','/api/studio/vault/:id/import',req=>studio.vaultImport(req.login,req.params.id)]
+    ['get','/api/studio/vault/albums',req=>studio.vaultAlbums(req.login,req.query?.cursor)],
+    ['post','/api/studio/vault/albums',req=>studio.createAlbum(req.login,req.body?.name)],
+    ['get','/api/studio/vault/items',req=>studio.vaultList(req.login,req.query?.cursor,req.query?.album)],
+    ['post','/api/studio/vault/:id/import',(req,signal,progress)=>studio.vaultImport(req.login,req.params.id,req.body?.slot,signal,progress)],
+    ['post','/api/studio/media/:id/archive',(req,signal,progress)=>studio.archive(req.login,req.params.id,req.body?.album,signal,progress)]
   ]) app[method](route,async(req,res)=>{
-    res.set('Cache-Control','no-store');
-    if(req.admin!==true||!req.login)return res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
-    try{res.json(await handler(req));}catch(e){fail(res,e instanceof StudioError?e:new StudioError('คลังภาพไม่พร้อม กรุณาลองใหม่',502));}
-  });
-  app.get('/api/studio/vault/:id/thumbnail', async (req, res) => {
-    res.set({'Cache-Control':'private, no-store', 'Cross-Origin-Resource-Policy':'same-origin',
-      'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer'});
-    if (req.admin !== true || !req.login) return res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
+    if (denyVault(req,res)) return;
+    const signal=disconnect(res);
+    // Keep JSON responses compatible with older clients. Workers buffer local media mutations until committed.
+    const report=!isWorker && req.headers?.accept==='application/x-ndjson' && method==='post';
+    let last=-1;
+    const send=event=>{ if (!signal.aborted) res.write(JSON.stringify(event)+'\n'); };
+    if (report) res.set({'Content-Type':'application/x-ndjson','X-Accel-Buffering':'no'});
+    const progress=(done,total)=>{
+      const percent=Math.floor(done*100/total);
+      if (percent>last) { last=percent; send({percent}); }
+    };
     try {
-      const bytes = await studio.vaultThumbnail(req.login, req.params.id);
-      res.type('image/webp').send(bytes);
-    } catch (e) {
-      fail(res, e instanceof StudioError ? e : new StudioError('โหลดภาพย่อไม่สำเร็จ', 502));
+      const result=await handler(req,signal,report?progress:undefined);
+      if (report) { send({result}); res.end(); } else res.json(result);
+    } catch (error) {
+      if (signal.aborted) return;
+      const e=vaultError(error);
+      if (report) { send({error:e.message,status:e.status}); res.end(); } else fail(res,e);
     }
   });
-  app.post('/api/studio/media/:id/archive', async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    if (req.admin !== true || !req.login) return res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้น' });
-    try { res.json(await studio.archive(req.login, req.params.id)); }
-    catch (e) { fail(res, e instanceof StudioError ? e : new StudioError('เก็บภาพบนคลาวด์ไม่สำเร็จ กรุณาลองใหม่', 500)); }
+  app.get('/api/studio/vault/:id/thumbnail', async (req, res) => {
+    if (denyVault(req,res)) return;
+    try { res.type('image/webp').send(await studio.vaultThumbnail(req.login,req.params.id)); }
+    catch (e) { fail(res,vaultError(e)); }
+  });
+  app.get('/api/studio/vault/:id/file', async (req,res)=>{
+    if (denyVault(req,res)) return;
+    const signal=disconnect(res);
+    try {
+      const upstream=await studio.vaultPreview(req.login,req.params.id,req.headers.range,signal);
+      res.status(upstream.status);
+      res.set('Content-Security-Policy',"default-src 'none'; sandbox");
+      for (const name of ['accept-ranges','content-range','content-length','content-type']) {
+        const value=upstream.headers.get(name);
+        if (value) res.set(name,value);
+      }
+      if (upstream.status===416 || req.method==='HEAD') {
+        await upstream.body?.cancel(); res.end(); return;
+      }
+      await pipeline(Readable.fromWeb(upstream.body),res,{signal});
+    } catch (e) {
+      if (signal.aborted) return;
+      if (res.headersSent) res.destroy(); else fail(res,vaultError(e));
+    }
   });
   app.get('/api/studio/media/:id', (req, res) => {
     try {

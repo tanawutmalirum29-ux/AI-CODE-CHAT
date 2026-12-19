@@ -7,7 +7,7 @@ const section=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)))
 function harness(admin=true){
   const button={dataset:{stArchive:'img-1'}}, second={dataset:{stArchive:'img-2'}}, light={}, status={}, calls=[], messages=[];
   let resolve,reject;
-  const context=vm.createContext({stArchiveAdmin:admin,esc:String,stMedia:id=>'/media/'+id,stFmtSec:()=>'',document:{querySelectorAll:()=>[button,second]},$:id=>id==='#stLightArchive'?light:status,toast:m=>messages.push(m),api:(url,opts)=>{calls.push([url,opts.method]);return new Promise((r,j)=>{resolve=r;reject=j;});}});
+  const context=vm.createContext({stArchiveAdmin:admin,esc:String,stMedia:id=>'/media/'+id,stFmtSec:()=>'',document:{querySelectorAll:()=>[button,second]},$:id=>id==='#stLightArchive'?light:status,toast:m=>messages.push(m),stVault:{refresh(){},archive(id){calls.push([`studio/media/${id}/archive`,'POST']);return new Promise((r,j)=>{resolve=r;reject=j;});}}});
   vm.runInContext(section("let stLightId = '';",'const stProviders =')+section('function stItemHtml(it)','function stRender()'),context);
   const run=code=>vm.runInContext(code,context);
   return {run,button,second,light,status,calls,messages,resolve:(v)=>resolve(v),reject:(e)=>reject(e)};
