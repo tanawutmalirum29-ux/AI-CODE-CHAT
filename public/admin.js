@@ -97,6 +97,11 @@ function selectProviders(select, value = '') {
   for (const provider of providers) {
     select.add(new Option(`${provider.name || provider.type}${provider.hasKey || provider.hasEnvKey ? '' : ' · คีย์ไม่พร้อม'}`, provider.id));
   }
+  if (value && !providers.some(provider=>provider.id===value)) {
+    const missing = new Option('ไม่พบผู้ให้บริการเดิม กรุณาเลือกใหม่',value);
+    missing.disabled = true;
+    select.add(missing);
+  }
   select.value = value;
 }
 function modelsFor(provider, kind) {
@@ -174,6 +179,7 @@ async function saveConfig(part) {
     const {config} = await api('admin/public-config');
     if (window.AdminLock.leaving) return;
     const desired = {
+      ...(scanner ? {scope:'scanner'} : {}),
       moderationProviderId: scanner ? $('scannerProvider').value : config.moderationProviderId,
       modes: scanner ? config.modes : modes
     };

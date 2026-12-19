@@ -99,9 +99,9 @@
         <div id="referenceUpload" class="hidden" style="margin-top:13px">
           <div class="upload-card"><div class="upload-title">แนบภาพอ้างอิง (ไม่บังคับ)</div>
             <label class="upload-control" id="referencePreview" for="referenceFile"><span class="empty-upload">แตะเพื่อเลือกภาพอ้างอิง</span></label>
-            <input class="file-input" id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp">
+            <input class="file-input" id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px">
-              <div class="helper" id="referenceStatus">ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ</div>
+              <div class="helper" id="referenceStatus" role="status">ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ</div>
               <button id="removeReference" type="button" class="download hidden">เอาภาพออก</button>
             </div>
           </div>
@@ -123,8 +123,8 @@
 
         <div id="swapFields" class="hidden">
           <div class="upload-grid">
-            <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp"><div class="helper" id="faceStatus">PNG, JPG หรือ WebP</div></div>
-            <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp"><div class="helper" id="targetStatus">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
+            <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="faceStatus" role="status">PNG, JPG หรือ WebP</div></div>
+            <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="targetStatus" role="status">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
           </div>
           <label class="field-label" for="swapPrompt">คำสั่งเพิ่มเติม (ไม่บังคับ)</label>
           <textarea id="swapPrompt" class="prompt" style="min-height:82px" maxlength="500" placeholder="เช่น ปรับแสงและสีให้เข้ากับภาพ"></textarea>
@@ -185,6 +185,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
+  const uploadHelpers = import('/studio-upload.mjs');
   const jobRequestHelpers = import('/studio-job-utils.mjs');
   const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, inviteBusy: false, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
   const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
@@ -434,7 +435,8 @@
     $('homeCostMini').textContent = $('cost').textContent;
     const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id)+(state.uploads.reference?.others?.length || 0);
     $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ '+attached : 'แนบภาพและตั้งค่า';
-    $('generate').disabled = !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
+    for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || state.submitting;
+    $('generate').disabled = uploadsBusy() || uploadFailed() || !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
       : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
       : !configured ? 'โหมดนี้ยังไม่ได้ตั้งโมเดล เลือกโหมดอื่นที่พร้อมใช้งานได้'
@@ -500,6 +502,22 @@
       const created = item.createdAt ? new Date(item.createdAt).toLocaleString() : '';
       meta.textContent = `${modeLabel(item.kind)} · ${itemCountLabel(item)}${created ? ` · ${created}` : ''}`;
       user.append(bubble, meta);
+      if (item.refIds?.length) {
+        const strip = document.createElement('div');
+        strip.className = 'iv-refs';
+        item.refIds.forEach((id,index) => {
+          if (item.refMimes?.[index]?.startsWith('video/')) return;
+          const link = document.createElement('a'), img = document.createElement('img');
+          link.href = studioPath('/media/'+encodeURIComponent(id));
+          link.target = '_blank'; link.rel = 'noopener noreferrer';
+          img.alt = 'ภาพแนบที่ ' + (index+1); img.loading = 'lazy';
+          img.width = img.height = 64; img.style.objectFit = 'cover';
+          img.onerror = () => { link.textContent = 'ภาพแนบไม่พร้อมหรือหมดอายุ'; };
+          img.src = link.href;
+          link.append(img); strip.append(link);
+        });
+        user.append(strip);
+      }
       card.append(user);
 
       const ai = document.createElement('div');
@@ -648,8 +666,26 @@
         : slot === 'target' ? 'เลือกภาพที่ต้องการนำใบหน้าไปใส่'
         : 'ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ';
     }
-    if (slot === 'reference') $('removeReference').classList.toggle('hidden', !data?.id && !data?.uploading);
+    if (slot === 'reference') $('removeReference').classList.toggle('hidden', !data?.id);
+    if (data?.uploading) status.textContent = 'กำลังเตรียมไฟล์…';
     const card = preview.closest('.upload-card');
+    card.querySelector('[data-accept-upload]')?.remove();
+    if (data?.error) {
+      status.textContent = data.error;
+      // A failed replacement must not silently send an old or partial selection.
+      if (data.id || slot==='reference') {
+        const accept = document.createElement('button');
+        accept.type='button'; accept.className='download'; accept.dataset.acceptUpload=slot;
+        accept.textContent = data.id ? 'ใช้เฉพาะภาพที่แสดงอยู่' : 'ดำเนินการต่อโดยไม่แนบภาพ';
+        accept.onclick=()=>{
+          if (state.uploads[slot]!==data) return;
+          delete data.error;
+          if (!data.id) state.uploads[slot]=null;
+          renderUpload(slot,state.uploads[slot]); updateControls();
+        };
+        card.append(accept);
+      }
+    }
     card.querySelector('.iv-refs')?.remove();
     if (slot==='reference' && data?.others?.length) {
       const refs=[data,...data.others];
@@ -664,29 +700,55 @@
     card.querySelector('[data-archive-id]')?.remove();
     if (state.admin && data?.id && !data.uploading && archiveMime(data.mime)) card.append(archiveButton(data.id));
   }
-  async function uploadFile(slot, file) {
-    if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { say('เลือกได้เฉพาะ PNG, JPG หรือ WebP', 'error'); return; }
-    if (file.size > 12 * 1024 * 1024) { say('ไฟล์ต้องไม่เกิน 12 MB', 'error'); return; }
-    const preview = URL.createObjectURL(file);
-    const pending = { preview, uploading: true, id: '' };
-    state.uploads[slot] = pending; renderUpload(slot, pending); updateControls();
-    try {
-      const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
-      const saved = await request(studioPath('/upload'), { method: 'POST', body: JSON.stringify({
-        name: file.name, data: dataUrl, slot,
-        nsfwAllowed: slot === 'reference' && $('nsfw').checked
-      }) });
-      if (state.uploads[slot] !== pending) return;
-      state.uploads[slot] = { preview, id: saved.id, mime: saved.mime || file.type, uploading: false }; renderUpload(slot, state.uploads[slot]); say('อัปโหลดภาพแล้วและพร้อมใช้งาน', 'ok');
-    } catch (error) {
-      if (state.uploads[slot] !== pending) return;
-      state.uploads[slot] = { preview, uploading: false, id: '' }; renderUpload(slot, state.uploads[slot]); say(error.message, 'error');
-    }
+  const uploadFailed = () => (state.mode==='swap' ? ['face','target'] : ['reference']).some(slot => state.uploads[slot]?.error);
+  const uploadsBusy = () => Object.values(state.uploads).some(row => row?.uploading);
+  async function uploadFiles(slot, list) {
+    const files = Array.from(list || []);
+    if (!files.length || uploadsBusy() || state.submitting) return;
+    if (adminRoute && (!state.admin || !activeThread())) return say('เลือกแชทก่อนแนบภาพ', 'warn');
+    const admin = state.admin, previous = state.uploads[slot], uploads = state.uploads;
+    const pending = {uploading:true};
+    const saved = [];
+    const progress = text => {
+      if (uploads === state.uploads && uploads[slot] === pending) $(slot+'Status').textContent = text;
+    };
+    uploads[slot] = pending;
+    renderUpload(slot,pending);
     updateControls();
+    try {
+      const {prepareImage,imageName,uploadMedia} = await uploadHelpers;
+      const {STUDIO_LIMITS,vaultInputs} = await import('/studio-utils.mjs');
+      const provider = homeProvider(state.mode), model = state.adminConfig?.modes?.[state.mode]?.model;
+      const meta = provider?.studioModelMetadata?.find(m=>m.id===model);
+      const max = admin && slot==='reference' ? Math.max(1,vaultInputs({kind:state.mode,provider,model,meta}).max) : 1;
+      if (files.length>max) throw new Error('โหมดนี้รับภาพได้สูงสุด ' + max + ' ภาพต่อครั้ง');
+      const nsfwAllowed = !admin && slot==='reference' && $('nsfw').checked;
+      for (const [index,file] of files.entries()) {
+        const report = text => progress((index+1)+'/'+files.length+' · '+text);
+        const blob = await prepareImage(file, STUDIO_LIMITS.maxUploadBytes, report);
+        if (uploads[slot]!==pending) return;
+        const row = await uploadMedia(blob,{name:imageName(file,blob),slot,isPublic:!admin,nsfwAllowed,progress:report});
+        saved.push({...row,preview:studioPath('/media/'+encodeURIComponent(row.id))});
+        if (uploads[slot]!==pending) return;
+      }
+      say('อัปโหลดแล้ว ' + saved.length + ' ภาพ', 'ok');
+    } catch (error) {
+      if (uploads[slot]!==pending) return;
+      pending.error = (saved.length ? 'บันทึกแล้ว '+saved.length+'/'+files.length+' ภาพ · ' : '') + error.message;
+      say(pending.error, 'error');
+    } finally {
+      if (uploads[slot]===pending) {
+        uploads[slot] = saved.length ? {...saved[0],others:saved.slice(1)} : previous;
+        if (pending.error) uploads[slot] = {...uploads[slot],error:pending.error};
+        if (uploads === state.uploads) {
+          renderUpload(slot,uploads[slot]);
+          updateControls();
+        }
+      }
+    }
   }
   async function generate() {
-    if (state.submitting || state.running || (state.admin && !activeThread())) return;
+    if (uploadsBusy() || uploadFailed() || state.submitting || state.running || (state.admin && !activeThread())) return;
     const jobThreadId = state.threadId;
     const mode = state.mode, prompt = (mode === 'swap' ? $('swapPrompt').value.trim() : $('prompt').value.trim());
     if (mode !== 'swap' && !prompt) return say('พิมพ์คำอธิบายก่อน', 'error');
@@ -750,9 +812,9 @@
   $('seconds').addEventListener('change', updateControls);
   $('generate').addEventListener('click', generate);
   $('nsfw').addEventListener('change', () => { if ($('nsfw').checked) say('ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด', 'warn'); });
-  $('faceFile').addEventListener('change', event => { uploadFile('face', event.target.files?.[0]); event.target.value = ''; });
-  $('targetFile').addEventListener('change', event => { uploadFile('target', event.target.files?.[0]); event.target.value = ''; });
-  $('referenceFile').addEventListener('change', event => { uploadFile('reference', event.target.files?.[0]); event.target.value = ''; });
+  $('faceFile').addEventListener('change', event => { uploadFiles('face', event.target.files); event.target.value = ''; });
+  $('targetFile').addEventListener('change', event => { uploadFiles('target', event.target.files); event.target.value = ''; });
+  $('referenceFile').addEventListener('change', event => { uploadFiles('reference', event.target.files); event.target.value = ''; });
   $('removeReference').addEventListener('click', () => { state.uploads.reference = null; renderUpload('reference', null); updateControls(); });
   function syncInviteControls() {
     $('redeem').disabled = state.inviteBusy || !state.me || state.admin || state.me.admin === true;
@@ -841,6 +903,7 @@
   }
   const homeVault=adminRoute && window.VaultPicker.create({button:$('homeVaultOpen'),space:$('homeVaultSpace'),context(slot){
     if (!slot) return {slot:state.mode==='swap'?'swap':'reference'};
+    if (uploadsBusy()) { say('รอให้อัปโหลดภาพเสร็จก่อน','warn'); return null; }
     if (!state.admin || !state.threadId) { say('เลือกแชทก่อน','error'); return null; }
     const thread=state.threadId, kind=state.mode, provider=homeProvider(kind);
     const model=state.adminConfig?.modes?.[kind]?.model;
@@ -859,7 +922,7 @@
     $(slot+'Preview').addEventListener('click',event=>{
       if (!state.admin) return;
       event.preventDefault();
-      homeVault.source(slot,$(slot+'File'));
+      if (!uploadsBusy() && !state.submitting) homeVault.source(slot,$(slot+'File'));
     });
   }
   async function start() {
@@ -868,6 +931,7 @@
       if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=studio'); return; }
       if (!window.AdminLock.enable()) return;
       state.admin = true;
+      $('referenceFile').multiple = true;
       $('privateNavigation').hidden = false;
       $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();
       document.querySelector('.studio-home').classList.add('home-admin');

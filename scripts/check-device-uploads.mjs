@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+// Local authenticated browser, real upload/storage/preview. The HEIC fixture
+// is a synthetic 40x32 solid color with orientation metadata, not a user photo.
+export async function checkDeviceUploads(browser, base, storageState, png) {
+  const page = await browser.newPage({storageState, viewport:{width:390,height:844},hasTouch:true});
+  const errors = [], uploads = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(15000);
+  try {
+    await page.route('**/api/studio/upload',async route=>{
+      const response = await route.fetch();
+      const body = await response.json();
+      uploads.push({body,key:route.request().headers()['x-upload-id'],status:response.status()});
+      // Lose the acknowledgement after the first successful commit.
+      if (uploads.length===1) return route.abort('connectionreset');
+      await route.fulfill({response});
+    });
+    await page.goto(base+'/admin/studio');
+    await page.locator('[data-thread-open]').first().click();
+    const files = [
+      {name:'ต้นฉบับ.png',mimeType:'image/png',buffer:png},
+      {name:'IMG_0101.HEIC',mimeType:'image/heic',buffer:await readFile(new URL('../test/fixtures/oriented.heic',import.meta.url))}
+    ];
+    for (const mimeType of ['image/jpeg','image/webp']) {
+      const encoded = await page.evaluate(type=>document.createElement('canvas').toDataURL(type).split(',')[1],mimeType);
+      files.push({name:'image.'+mimeType.split('/')[1],mimeType,buffer:Buffer.from(encoded,'base64')});
+    }
+    await page.locator('#referenceFile').setInputFiles(files);
+    await page.waitForFunction(()=>!document.getElementById('referenceFile').disabled);
+    assert.equal(uploads.length,5,JSON.stringify([uploads,await page.locator('#referenceStatus').textContent(),errors]));
+    assert.deepEqual(uploads[0],uploads[1]);
+    assert.equal(new Set(uploads.map(x=>x.key)).size,4);
+    assert.deepEqual(uploads.slice(1).map(x=>x.body.mime),['image/png','image/jpeg','image/jpeg','image/webp']);
+    assert.equal(uploads[1].body.name,files[0].name);
+    assert.equal(uploads[2].body.name,'IMG_0101.jpg');
+    for (const [index,{body,status}] of uploads.slice(1).entries()) {
+      assert.equal(status,200);
+      const media = await page.request.get(base+'/api/studio/media/'+body.id);
+      assert.equal(media.status(),200);
+      if (index===1) assert.equal((await media.body()).subarray(0,3).toString('hex'),'ffd8ff');
+      else assert.deepEqual(await media.body(), files[index].buffer);
+    }
+    assert.equal(await page.locator('#referenceUpload .iv-refs img').count(),4);
+    await page.locator('#prompt').fill('Do not submit the wrong images');
+    await page.locator('#referenceFile').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
+    await page.waitForFunction(()=>document.querySelector('[data-accept-upload]'));
+    assert.equal(await page.locator('#generate').isDisabled(),true);
+    assert.equal(uploads.length,5,'reject malformed files before sending');
+    await page.setViewportSize({width:820,height:1180});
+    await page.goto(base+'/admin/coding',{waitUntil:'networkidle'});
+    let sent;
+    await page.route('**/api/chat',route=>{
+      sent=route.request().postDataJSON();
+      return route.fulfill({contentType:'application/x-ndjson',body:'{"delta":"fixture"}\n{"done":true}\n'});
+    });
+    await page.locator('#file').setInputFiles(files);
+    await page.locator('#chips b').nth(3).waitFor();
+    await page.locator('#msg').fill('Check the attached images');
+    await page.locator('#send').click();
+    await page.waitForFunction(()=>!document.querySelector('#send.stop'));
+    const last=sent?.messages?.at(-1);
+    assert.match(last?.text || '',/Check the attached images/);
+    assert.deepEqual(last.images.map(i=>i.mime),['image/png','image/jpeg','image/jpeg','image/webp']);
+    assert.ok(last.images.every(i=>i.data));
+    assert.equal(uploads.length,5,'Code Chat must keep inline inputs independent of Studio storage');
+    assert.deepEqual(errors,[]);
+    console.log('Device upload, lost response, private readback, HEIC conversion, multi-image Code Chat passed.');
+  } finally { await page.close(); }
+}

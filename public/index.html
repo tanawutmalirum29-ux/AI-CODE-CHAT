@@ -631,7 +631,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <option value="local">AI Agent · ทำงานกับโปรเจกต์</option>
       <option value="off">แชทธรรมดา · ไม่แก้ไฟล์</option>
     </select>
-    <div id="chips"></div>
+    <div id="chips"></div><small role="status" id="fileProgress"></small>
     <textarea id="msg" aria-label="ข้อความแชท" rows="3" placeholder="พิมพ์ข้อความ…"></textarea>
     <div class="row composer-actions">
       <button class="g" id="attach" type="button" aria-label="แนบไฟล์บริบท"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg><span>แนบไฟล์</span></button>
@@ -726,9 +726,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     </div>
     <div id="stRefs"></div>
     <div class="st-promptrow"><textarea id="stPrompt" rows="1" aria-label="พรอมต์สำหรับ Studio" placeholder="อธิบายภาพหรือวิดีโอที่อยากสร้าง…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
-    <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp" hidden>
-    <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
-    <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp" hidden>
+    <small id="stUploadProgress" role="status"></small>
+    <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
+    <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" multiple hidden>
+    <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
   </div>
 </div>
 <div id="promptLibrary" class="prompt-library-modal" hidden role="dialog" aria-modal="true" aria-labelledby="promptLibraryTitle">
@@ -897,6 +898,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
+import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia } from "/studio-upload.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics } from "/studio-job-utils.mjs";
 import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
@@ -1720,14 +1722,35 @@ $('#saveSys').onclick = async () => {
 };
 // ---- แนบไฟล์ ----
 $('#attach').onclick = () => stVault.source('chat',$('#file'));
+let readingAttachments = false;
 $('#file').onchange = async e => {
-  for (const f of e.target.files) {
-    if (f.type.startsWith('image/')) {
-      const d = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(',')[1]); fr.readAsDataURL(f); });
-      images.push({ name: f.name, mime: f.type, data: d });
-    } else files.push({ name: f.name, text: await f.text() });
-  }
-  e.target.value = ''; chips();
+  const chosen = [...e.target.files];
+  e.target.value = '';
+  if (readingAttachments) return;
+  readingAttachments = true;
+  const current = chatId;
+  try {
+    for (const f of chosen) {
+      try {
+        if (isImageFile(f)) {
+          const blob = await prepareImage(f, STUDIO_LIMITS.maxUploadBytes, text => { $('#fileProgress').textContent=text; });
+          const data = await new Promise((resolve,reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = () => reject(new Error('อ่านภาพไม่ได้'));
+            reader.readAsDataURL(blob);
+          });
+          if (chatId!==current) break;
+          images.push({ name:imageName(f,blob), mime:blob.type, sizeBytes:blob.size, data });
+        } else {
+          const text = await f.text();
+          if (chatId!==current) break;
+          files.push({name:f.name,text});
+        }
+        chips();
+      } catch (error) { toast(f.name+' · '+error.message); }
+    }
+  } finally { readingAttachments=false; $('#fileProgress').textContent=''; }
 };
 function chips() {
   const host=$('#chips');
@@ -1996,6 +2019,7 @@ const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 async function send() {
   if (ctl) { ctl.abort(); return; }
+  if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
   if (images.some(image=>image.vaultId)) {
     const provider=providers[cur], model=provider?.model;
@@ -2892,17 +2916,23 @@ function stRefsDraw() {
   stChipState();
   if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = stProv()?.type==='gemini' && /veo-3[.]1/i.test($('#stModel').value) ? 'ภาพแรกเป็นเฟรมเริ่มต้น ภาพที่สองเป็นเฟรมสุดท้าย · 8 วินาที' : 'วิดีโอใช้ภาพแรกเป็นเฟรมเริ่มต้นเท่านั้น';
 }
-const stReadFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('อ่านไฟล์ไม่ได้')); r.readAsDataURL(f); });
+const stUploadProgress = text => { $('#stUploadProgress').textContent = text; };
+async function stUploadFile(file,slot,video=false) {
+  try {
+    const blob = video ? file : await prepareImage(file,STUDIO_LIMITS.maxAdminUploadBytes,stUploadProgress);
+    return await uploadMedia(blob,{name:imageName(file,blob),slot,progress:stUploadProgress});
+  } finally { stUploadProgress(''); }
+}
 async function stAddFiles(fileList) {
-  const files = [...fileList].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
-  if (!files.length) return toast('รองรับภาพ PNG, JPG, WebP เท่านั้น');
+  const files = [...fileList], thread = st.threadId;
   for (const f of files) {
+    if (thread !== st.threadId) break;
     if (st.refs.length >= STUDIO_LIMITS.maxRefs) { toast(`แนบได้สูงสุด ${STUDIO_LIMITS.maxRefs} ภาพ`); break; }
     if (f.size > STUDIO_LIMITS.maxAdminUploadBytes) { toast(`${f.name} ใหญ่เกิน ${Math.round(STUDIO_LIMITS.maxAdminUploadBytes / 1048576)} MB`); continue; }
     const tmp = { id: 'tmp' + Math.random().toString(36).slice(2), name: f.name, busy: true }; st.refs.push(tmp); stRefsDraw();
     try {
-      const j = await api('studio/upload', { method: 'POST', body: JSON.stringify({ name: f.name, data: await stReadFile(f) }) });
-      Object.assign(tmp, { id: j.id, busy: false });
+      const j = await stUploadFile(f,'reference');
+      Object.assign(tmp, { id:j.id, name:j.name, mime:j.mime, busy:false });
     } catch (e) { st.refs = st.refs.filter(x => x !== tmp); toast('อัปโหลดไม่สำเร็จ: ' + e.message); }
     stRefsDraw();
   }
@@ -3065,10 +3095,9 @@ function stEdHasEditedPixels() {
 async function stEdSaveMask() {
   if (!stEd.image) return false;
   if (!stEdHasEditedPixels()) { st.mask = null; stAdvDraw(); toast('ล้าง Mask แล้ว — ยังไม่มีพื้นที่ที่เลือกให้แก้'); return true; }
-  const data = stEd.mask.toDataURL('image/png');
   const tmp = { id: '', name: 'mask-painted.png', sourceId: stEd.sourceId, busy: true }; st.mask = tmp; stAdvDraw();
   try {
-    const result = await api('studio/upload', { method: 'POST', body: JSON.stringify({ name: tmp.name, data }) });
+    const result = await uploadMedia(await canvasBlob(stEd.mask,'image/png'),{name:tmp.name,slot:'mask'});
     if (st.mask === tmp) Object.assign(tmp, { id: result.id, busy: false });
     stAdvDraw(); toast('บันทึก Mask แล้ว'); return true;
   } catch (error) { if (st.mask === tmp) st.mask = null; stAdvDraw(); toast('บันทึก Mask ไม่สำเร็จ: ' + error.message); return false; }
@@ -3140,14 +3169,11 @@ document.addEventListener('keydown', event => {
   else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); $('#stEditRedo').click(); }
 });
 
-function stCanvasDataUrl(canvas, mime = 'image/png') { return canvas.toDataURL(mime, mime === 'image/webp' ? 0.94 : undefined); }
 async function stUploadCanvas(canvas, name, mime = 'image/png') {
-  const data = stCanvasDataUrl(canvas, mime);
-  const roughBytes = Math.floor(data.length * 0.75);
-  if (roughBytes > STUDIO_LIMITS.maxAdminUploadBytes) throw new Error(`ภาพที่เตรียมมีขนาดเกิน ${Math.round(STUDIO_LIMITS.maxAdminUploadBytes / 1048576)} MB`);
-  const ext = mime === 'image/webp' ? 'webp' : 'png';
-  const result = await api('studio/upload', { method: 'POST', body: JSON.stringify({ name: `${name}.${ext}`, data }) });
-  return result.id;
+  const blob = await canvasBlob(canvas,mime,mime==='image/webp'?0.94:undefined);
+  if (blob.size > STUDIO_LIMITS.maxAdminUploadBytes) throw new Error('ภาพที่เตรียมมีขนาดเกินกำหนด');
+  const ext = blob.type === 'image/webp' ? 'webp' : 'png';
+  return (await uploadMedia(blob,{name:name+'.'+ext,slot:name.endsWith('mask')?'mask':'reference'})).id;
 }
 async function stPrepareFrame(body) {
   if (body.kind !== 'image' || !body.refIds?.length) return body;
@@ -3220,14 +3246,14 @@ function stSwapDraw() {
 }
 async function stSetSlot(slot, file) {
   if (!file) return;
-  const faceImage = /^image\/(png|jpeg|webp)$/.test(file.type);
+  const faceImage = isImageFile(file);
   const fusionVideo = slot === 'target' && stProv()?.type === 'facefusion' && /^video\/(mp4|webm)$/.test(file.type);
   if (!faceImage && !fusionVideo) return toast(slot === 'target' && stProv()?.type === 'facefusion' ? 'เป้าหมายรองรับ PNG, JPG, WebP, MP4 หรือ WebM; ใบหน้าต้นทางต้องเป็นภาพ' : 'รองรับภาพ PNG, JPG, WebP เท่านั้น');
   const maxBytes = fusionVideo ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes;
   if (file.size > maxBytes) return toast(`${file.name} ใหญ่เกิน ${Math.round(maxBytes / 1048576)} MB`);
   const tmp = { id: 'tmp', name: file.name, mime: file.type, busy: true }; st.swap[slot] = tmp; stSwapDraw();
   try {
-    const j = await api('studio/upload', { method: 'POST', body: JSON.stringify({ name: file.name, slot, data: await stReadFile(file) }) });
+    const j = await stUploadFile(file,slot,fusionVideo);
     if (st.swap[slot] === tmp) st.swap[slot] = { id: j.id, name: file.name, mime: j.mime, busy: false };
   } catch (e) { if (st.swap[slot] === tmp) st.swap[slot] = null; toast('อัปโหลดไม่สำเร็จ: ' + e.message); }
   stSwapDraw();
@@ -3237,9 +3263,9 @@ $('#stSwap').onclick = e => {
   const lb = e.target.closest('[data-lb]'); if (lb) return stLight(lb.dataset.lb);
   const clr = e.target.closest('[data-clear]'); if (clr) { st.swap[clr.dataset.clear] = null; return stSwapDraw(); }
   const slot = e.target.closest('[data-slot]')?.dataset.slot; if (!slot) return;
-  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; stVault.source(st.slotPick,$('#stSlotFile'));
+  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile'));
 };
-$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp'; stVault.source(st.slotPick,$('#stSlotFile')); } });
+$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
 $('#stSlotFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (st.slotPick) stSetSlot(st.slotPick, f); };
 for (const el of [$('#stFace'), $('#stTarget')]) {
   ['dragenter', 'dragover'].forEach(t => el.addEventListener(t, e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); } }));
@@ -3846,12 +3872,11 @@ $('#stMaskInfo').onclick = e => { if (e.target.closest('#stMaskRm')) { st.mask =
 $('#stMaskFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
-  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return toast('มาสก์รองรับ PNG, JPG, WebP เท่านั้น');
    if (f.size > STUDIO_LIMITS.maxAdminUploadBytes) return toast(`${f.name} ใหญ่เกิน ${Math.round(STUDIO_LIMITS.maxAdminUploadBytes / 1048576)} MB`);
   const tmp = { id: '', name: f.name, sourceId: st.refs.find(r => !r.busy)?.id || '', busy: true }; st.mask = tmp; stAdvDraw();
   try {
-    const j = await api('studio/upload', { method: 'POST', body: JSON.stringify({ name: f.name, data: await stReadFile(f) }) });
-    if (st.mask === tmp) Object.assign(tmp, { id: j.id, busy: false });
+    const j = await stUploadFile(f,'mask');
+    if (st.mask === tmp) Object.assign(tmp, { id:j.id, name:j.name, mime:j.mime, busy:false });
   } catch (err) { if (st.mask === tmp) st.mask = null; toast('อัปโหลดมาสก์ไม่สำเร็จ: ' + err.message); }
   stAdvDraw();
 };

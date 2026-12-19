@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { existingUpload, uploadResult } from './studio-upload.mjs';
 export const isWorker = process.env.CLOUDFLARE_WORKER === '1' || globalThis.navigator?.userAgent === 'Cloudflare-Workers';
 const requests = new AsyncLocalStorage();
 const current = () => {
@@ -53,7 +54,7 @@ function safeDbError(error){
   const code=String(error?.code||''),message=String(error?.message||'');
   const type=code==='28P01'||code==='28000'?'DB_AUTH':code==='42501'?'DB_PERMISSION':code==='3D000'?'DB_NAME':/TLS|SSL|CERT|certificate/i.test(code+' '+message)?'DB_TLS':/timeout|timed out/i.test(message)?'DB_TIMEOUT':'DB_CONNECTION';
   console.warn('Cloudflare PostgreSQL '+type);
-  return storageError('เชื่อม/บันทึก PostgreSQL ไม่สำเร็จ ('+type+')');
+  return Object.assign(storageError('เชื่อม/บันทึก PostgreSQL ไม่สำเร็จ ('+type+')'),{code:type,retryable:['DB_TIMEOUT','DB_CONNECTION'].includes(type)});
 }
 async function connect(url) {
   const {default:pg}=await import('pg');
@@ -144,12 +145,7 @@ async function mediaClient(){
   }catch(error){await client.end().catch(()=>{});throw safeDbError(error);}
 }
 
-// Inspect only the owner's Studio state and file lengths. Never hydrate, sweep
-// or checkpoint a partial tree. Recheck under the writer lock after the download
-// so concurrent imports of the same revision converge on a single local ID.
-export async function workerVaultImport(login,source,extension,download,verify,signal){
-  const owner=hash(String(login)).slice(0,32),prefix='studio/'+owner+'/',key=prefix+'state.json';
-  async function snapshot(client){
+async function studioSnapshot(client,login,owner,key){
     const {rows}=await client.query('select path,octet_length(data) as size,case when path=$2 then data end as metadata from cf_original_media_files where owner=$1 limit $3',[owner,key,MAX_FILES+1]);
     const sizes=new Map(rows.map(r=>[r.path,r.size]));
     const used=rows.reduce((n,r)=>n+r.size,0);
@@ -158,13 +154,59 @@ export async function workerVaultImport(login,source,extension,download,verify,s
     let state;
     try{
       state=raw ? JSON.parse(raw.toString('utf8')) : {ownerLogin:login,items:[],uploads:[]};
-      if(!Array.isArray(state.uploads)||!Array.isArray(state.items))throw new Error();
+      if((state.ownerLogin && state.ownerLogin!==login)||!Array.isArray(state.uploads)||!Array.isArray(state.items))throw new Error();
     }catch{throw storageError('อ่านสถานะ Studio ไม่ได้ จึงไม่ได้บันทึกภาพ',503);}
+    return {state,sizes,used:used-(sizes.get(key)||0),files:rows.length-Number(sizes.has(key))};
+}
+
+async function insertUpload(client,owner,key,snapshot,record,path,bytes){
+  const {state,files,used}=snapshot;
+  state.uploads.push(record);
+  const metadata=Buffer.from(JSON.stringify(state));
+  if(files+2>MAX_FILES||used+bytes.length+metadata.length>MAX_BYTES){
+    throw Object.assign(storageError('พื้นที่ Studio บน Worker ไม่พอ (รวมสูงสุด 24 MiB หรือ 512 ไฟล์) ข้อมูลเดิมยังอยู่ครบ',413),{code:'STUDIO_STORAGE_LIMIT'});
+  }
+  await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3)',[owner,path,bytes]);
+  await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,key,metadata]);
+}
+
+// A private device upload only appends one file and updates state.json. Never
+// materialize or sweep the rest of the owner's Studio/Manga library here.
+export async function workerStudioUpload(login,record,extension,bytes){
+  const owner=hash(String(login)).slice(0,32),prefix='studio/'+owner+'/',key=prefix+'state.json';
+  const shared=mediaSchemaReady && current().database;
+  const client=shared ? await shared : await mediaClient();
+  try{
+    await beginMediaWrite(client,owner);
+    const snapshot=await studioSnapshot(client,login,owner,key);
+    const previous=existingUpload(snapshot.state,record);
+    const saved=previous || {...record,id:crypto.randomUUID(),createdAt:Date.now()};
+    const path=prefix+saved.id+'.'+extension;
+    if(previous){
+      if(snapshot.sizes.get(path)!==record.size)throw storageError('ไม่พบไฟล์อัปโหลดเดิมครบถ้วน กรุณาเลือกไฟล์ใหม่',409);
+    }else{
+      await insertUpload(client,owner,key,snapshot,saved,path,bytes);
+    }
+    await client.query('commit');
+    return uploadResult(saved);
+  }catch(error){
+    await client.query('rollback').catch(()=>{});
+    throw safeDbError(error);
+  }finally{if(!shared)await client.end().catch(()=>{});}
+}
+
+// Inspect only the owner's Studio state and file lengths. Never hydrate, sweep
+// or checkpoint a partial tree. Recheck under the writer lock after the download
+// so concurrent imports of the same revision converge on a single local ID.
+export async function workerVaultImport(login,source,extension,download,verify,signal){
+  const owner=hash(String(login)).slice(0,32),prefix='studio/'+owner+'/',key=prefix+'state.json';
+  async function snapshot(client){
+    const data=await studioSnapshot(client,login,owner,key);
+    const {state,sizes}=data;
     const previous=state.uploads.findLast(row=>row.vaultSource===source && row.vaultRevision && !row.isPublic && !row.isPublicUpload &&
       extension[row.mime] && sizes.get(prefix+row.id+'.'+extension[row.mime])===row.size);
-    return {state,previous,used:used-(sizes.get(key)||0),files:rows.length-Number(sizes.has(key))};
+    return {...data,previous};
   }
-  const summary=({id,mime,size,name})=>({id,mime,size,name});
   let client;
   try{
     // API auth normally already opened a request-local connection.
@@ -172,24 +214,20 @@ export async function workerVaultImport(login,source,extension,download,verify,s
     if(!db || !mediaSchemaReady)client=await mediaClient();
     const {previous}=await snapshot(client||db);
     if(client){await client.end();client=null;}
-    if(previous && await verify(previous))return summary(previous);
+    if(previous && await verify(previous))return uploadResult(previous);
     const {bytes,mime,size,revision}=await download();
     signal?.throwIfAborted();
     client=await mediaClient();
     await beginMediaWrite(client,owner);
-    const {state,previous:currentCopy,used,files}=await snapshot(client);
+    const data=await snapshot(client),currentCopy=data.previous;
     signal?.throwIfAborted();
     if(revision && currentCopy?.vaultRevision===revision && currentCopy.mime===mime && currentCopy.size===size){
       await client.query('commit');
-      return summary(currentCopy);
+      return uploadResult(currentCopy);
     }
     const id=crypto.randomUUID(),name='cloud-'+source+'.'+extension[mime];
     const saved={id,mime,size,name};
-    state.uploads.push({...saved,createdAt:Date.now(),vaultSource:source,vaultRevision:revision});
-    const metadata=Buffer.from(JSON.stringify(state));
-    if(files+2>MAX_FILES||used+size+metadata.length>MAX_BYTES)throw storageError('พื้นที่ Studio บน Worker ไม่พอ (รวมสูงสุด 24 MiB หรือ 512 ไฟล์) ต้นฉบับยังอยู่ในคลัง',413);
-    await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3)',[owner,prefix+id+'.'+extension[mime],bytes]);
-    await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,key,metadata]);
+    await insertUpload(client,owner,key,data,{...saved,createdAt:Date.now(),vaultSource:source,vaultRevision:revision},prefix+id+'.'+extension[mime],bytes);
     signal?.throwIfAborted();
     await client.query('commit');
     return saved;
@@ -291,7 +329,8 @@ export async function workerRequest(run,env=process.env){
       return response;
     }catch(error){
       console.warn('Cloudflare original backend request failed');
-      return Response.json({error:Number.isInteger(error?.status)?error.message:'Worker Backend ไม่พร้อม ตรวจ DATABASE_URL และ Observability'},{status:Number.isInteger(error?.status)&&error.status>=400&&error.status<600?error.status:503,headers:{'Cache-Control':'no-store'}});
+      const details = error instanceof MediaStorageError ? {code:error.code, retryable:error.retryable} : {};
+      return Response.json({error:Number.isInteger(error?.status)?error.message:'Worker Backend ไม่พร้อม ตรวจ DATABASE_URL และ Observability',...details},{status:Number.isInteger(error?.status)&&error.status>=400&&error.status<600?error.status:503,headers:{'Cache-Control':'no-store'}});
     }finally{
       if(scope.media){
         await scope.media.checkpointClient?.end().catch(()=>{});
