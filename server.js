@@ -114,6 +114,12 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
+    async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
+    async revokeSession(key, expires) {
+      const revoked = d.revokedSessions ||= {};
+      for (const [id, until] of Object.entries(revoked)) if (until <= Date.now()) delete revoked[id];
+      if (revoked[key] !== expires) { revoked[key] = expires; touch(true); }
+    },
     async getSettings(l) { return d.settings[l] || null; }, async putSettings(l, v) { d.settings[l] = v; touch(); },
     async getPublicAccess() { return normalizePublicAccessState(structuredClone(d.publicAccess || createPublicAccessState())); },
     async updatePublicAccess(mutator) {
@@ -209,6 +215,7 @@ async function pgStore(url) {
     create table if not exists project_memory(login text not null, project_id text not null, data text not null, updated bigint not null, primary key(login,project_id));
     create table if not exists project_locks(login text not null, project_id text not null, owner text not null, expires bigint not null, primary key(login,project_id));
     create table if not exists run_resume_claims(login text not null, source_run_id text not null, target_run_id text not null, claimed_at bigint not null, expires_at bigint, primary key(login,source_run_id));
+    create table if not exists admin_session_revocations (digest text primary key, expires bigint not null);
     alter table run_resume_claims add column if not exists expires_at bigint;
     alter table chats add column if not exists project_id text;
     alter table chats add column if not exists project_version_id text;
@@ -217,6 +224,13 @@ async function pgStore(url) {
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
+    async isRevoked(key) {
+      return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
+    },
+    async revokeSession(key, expires) {
+      await q('insert into admin_session_revocations(digest,expires) values($1,$2) on conflict do nothing', [key, expires]);
+      await q('delete from admin_session_revocations where expires<=$1', [Date.now()]);
+    },
     async getSettings(l) { return (await q('select data from settings where login=$1', [l]))[0]?.data || null; },
     async putSettings(l, v) { await q('insert into settings(login,data) values($1,$2) on conflict(login) do update set data=excluded.data', [l, v]); },
     async getPublicAccess() {
@@ -621,7 +635,7 @@ const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64ur
 // New credential version invalidates older sessions after the login policy change.
 const adminCredentialVersion = () => hmac(JSON.stringify(['admin-password-v2', ADMIN_USERNAME, ADMIN_PASSWORD]));
 const adminConfigurationError = () => 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ที่ใช้งานได้ใน Hosting Secrets';
-const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
+const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', id: crypto.randomUUID(), a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
 const readSession = req => {
   if (!adminConfigured) return null;
   const token = cookieOf(req, 'sid');
@@ -632,7 +646,7 @@ const readSession = req => {
     const o = JSON.parse(Buffer.from(p, 'base64url'));
     const currentCredentials = typeof o.a === 'string' && safeEq(o.a, adminCredentialVersion());
     return Number.isSafeInteger(o.i) && Number.isSafeInteger(o.e) && o.i <= Date.now() + 5000 && o.e - o.i === ADMIN_SESSION_MS && o.e > Date.now() && o.u === SHARED_LOGIN && o.r === 'admin' && currentCredentials
-      ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin' } : null;
+      ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin', digest: sha(p).toString('hex'), expires: o.e } : null;
   } catch { return null; }
 };
 // Secure cookies are used on HTTPS; HTTP deployments still support signed admin sessions.
@@ -648,8 +662,19 @@ const visitorIdForRequest = (req, res) => {
   return req.publicVisitorId;
 };
 const privacySafeIpKey = req => hmac(`public-ip:${new Date().toISOString().slice(0, 10)}:${req.ip || 'unknown'}`);
-app.use('/api', (req, res, next) => {
-  const s = readSession(req);
+app.use('/api', async (req, res, next) => {
+  let s = readSession(req);
+  if (s) {
+    try {
+      // Also retry a missed offline logout when this browser next contacts the app.
+      if (req.path === '/auth/logout' || cookieOf(req, 'admin_locked') === '1') {
+        if (req.path === '/auth/logout' || req.path === '/me' || req.path.startsWith('/auth/')) {
+          await store.revokeSession(s.digest, s.expires);
+        }
+        s = null;
+      } else if (await store.isRevoked(s.digest)) s = null;
+    } catch { return res.status(503).json({error:'ตรวจสอบเซสชันไม่ได้ กรุณาลองใหม่'}); }
+  }
   if (s) { req.login = s.login; req.admin = true; req.adminName = s.name || ADMIN_USERNAME; }
   if (req.path.startsWith('/public/')) visitorIdForRequest(req, res);
   if (req.path === '/me' && !s) visitorIdForRequest(req, res);
@@ -696,6 +721,7 @@ const adminLogin = async (req, res) => {
   if ((username !== undefined && username !== '' && !passwordMatches(username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
     return res.set('Cache-Control', 'no-store').status(401).json({ error: 'รหัสผ่านแอดมินไม่ถูกต้อง' });
   }
+  if (cookieOf(req, 'admin_locked')) res.append('Set-Cookie', 'admin_locked=; Path=/; SameSite=Strict; Max-Age=0' + (req.secure ? '; Secure' : ''));
   setCookie(req, res, 'sid', mkSession(SHARED_LOGIN, ADMIN_USERNAME), ADMIN_SESSION_MS / 1000);
   res.set('Cache-Control', 'no-store').json({ ok: true, login: ADMIN_USERNAME, role: 'admin' });
 };

@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/studio-system.css">
   <link rel="stylesheet" href="/ui-refresh.css">
   <link rel="stylesheet" href="/studio-renovation.css">
+<script src="/admin-lock.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#homeMain">ข้ามไปพื้นที่ทำงาน</a>
@@ -767,6 +768,7 @@
     if (adminRoute) {
       const me = await request('/api/me');
       if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=studio'); return; }
+      if (!window.AdminLock.enable()) return;
       state.admin = true;
       $('privateNavigation').hidden = false;
       $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();

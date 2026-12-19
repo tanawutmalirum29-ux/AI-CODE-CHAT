@@ -53,6 +53,7 @@ async function init() {
   try {
     const me = await api('me');
     if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=manga'); return; }
+    if (!window.AdminLock.enable()) return;
     $('loading').hidden = true; $('app').hidden = false;
     await Promise.all([loadProviders(), loadProjects()]);
     document.querySelectorAll('[data-tab]').forEach(item => item.addEventListener('click', () => setTab(item.dataset.tab)));

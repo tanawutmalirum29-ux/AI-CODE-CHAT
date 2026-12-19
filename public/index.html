@@ -525,6 +525,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <link rel="stylesheet" href="/studio-renovation.css">
 <link rel="stylesheet" href="/coding-workspace.css">
 <link rel="stylesheet" href="/github-workspace.css">
+<script src="/admin-lock.js"></script>
 </head>
 <body data-workspace-view="chat">
 <div id="ov"></div>
@@ -858,7 +859,7 @@ async function api(path, o = {}) {
 let stArchiveAdmin = false;
 {
   const me = await fetch('/api/me', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
-  if (!me.loggedIn) {
+  if (!me.loggedIn || window.AdminLock.locked()) {
     const box = $('#passwordGate'), err = $('#gateErr'), form = $('#passwordForm');
     box.classList.add('on');
     $('#codingNav').inert = true;
@@ -876,6 +877,7 @@ let stArchiveAdmin = false;
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
         input.value = '';
+        window.AdminLock.signedIn();
         location.reload();
       } catch (e) {
         err.textContent = e.message;
@@ -885,8 +887,9 @@ let stArchiveAdmin = false;
     await new Promise(() => {});
   }
   stArchiveAdmin = me.loggedIn === true && me.role === 'admin' && /^\/admin\/coding\/?$/.test(location.pathname);
+  if (!window.AdminLock.enable()) await new Promise(() => {});
   $('#sharedName').textContent = me.login || 'แอดมิน';
-  $('#lockApp').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+  $('#lockApp').onclick = window.AdminLock.lock;
 }
 const drawerMedia = matchMedia('(max-width: 1100px)');
 // Dialogs are siblings. Only the top visible layer should receive keyboard input.
@@ -2280,7 +2283,7 @@ async function send() {
     ctl = null; setProjectControlsBusy(false); $('#send').textContent = 'ส่ง'; $('#send').classList.remove('stop'); log.scrollTop = 1e9; paintUsageStats(); await persist(); if (run.agentMode === 'local' && !run.github) refreshLocal();
   }
 }
-window.addEventListener('beforeunload', e => { if (!ctl) return; e.preventDefault(); e.returnValue = ''; });
+window.addEventListener('beforeunload', e => { if (!ctl || window.AdminLock.leaving) return; e.preventDefault(); e.returnValue = ''; });
 $('#send').onclick = send;
 $('#msg').onkeydown = e => { if (e.key === 'Enter' && !ctl && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && matchMedia('(pointer:fine)').matches))) { e.preventDefault(); send(); } };
 $('#clear').onclick = newChat;
