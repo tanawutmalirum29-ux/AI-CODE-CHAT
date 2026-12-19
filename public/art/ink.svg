@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#773d69"/><stop offset=".31" stop-color="#f1817c"/><stop offset=".6" stop-color="#ffbd88"/><stop offset="1" stop-color="#a6506c"/></linearGradient>
+    <linearGradient id="sun" x2=".12" y2="1"><stop stop-color="#fff4c8"/><stop offset="1" stop-color="#ffab74"/></linearGradient>
+    <linearGradient id="far" x2="0" y2="1"><stop stop-color="#a14763"/><stop offset="1" stop-color="#ffab8b"/></linearGradient>
+    <pattern id="halftone" patternUnits="userSpaceOnUse" width="6" height="6"><circle cx="3" cy="3" r="1.2" fill="#6e2e5e"/></pattern>
+    <path id="bird" d="M0 0q14-1 19 7 9-15 25-14-15 4-24 21Q14 5 0 0"/>
+    <g id="floor">
+      <path d="M-57 0Q-16-4 0-21 18-4 58 0l10-3-4 6-21 5-8 10v15h-70V18L-43 8-64 3-68-3Z"/>
+      <path fill="#fc9879" d="M-28 16h7v11h-7zm12 0h5v11h-5zm9 0h5v11h-5zm24 0h7v11h-7z"/>
+      <path fill="#ffbd82" d="m-57 0 22 4h72L58 0l-26 1.5h-66Z"/>
+    </g>
+    <g id="sakura">
+      <path d="M0-4C-12-32 15-30 4-4 21-23 34 2 5 2 32 11 15 29 2 4 5 32-19 24-3 3-30 19-31-12-4 0Z"/>
+      <circle r="3.5" fill="#e86878"/>
+    </g>
+    <g id="buds"><use href="#sakura" transform="scale(.8)"/><use href="#sakura" x="16" y="-18"/><use href="#sakura" x="26" y="12"/><use href="#sakura" transform="translate(44 -7) scale(.75)"/><use href="#sakura" transform="translate(-6 -26) scale(.54)"/></g>
+  </defs>
+  <path d="M0 0h800v480H0z" fill="url(#sky)"/>
+  <path d="M0 0h800v260H0z" fill="url(#halftone)" opacity=".38"/>
+  <circle cx="440" cy="194" r="133" fill="url(#sun)"/>
+  <path d="m0 140 348-16-106 8 82 1-34 4 114 3zm800-37-199 10 67 4-163 8 295 1zm-748 80 215-9 207 6-218 6z" fill="#ffd4a5" opacity=".53"/>
+  <path d="M0 256 102 236 178 208 218 185 249 156 283 154 325 192 395 233 514 271 652 302H0Z" fill="url(#far)"/>
+  <path d="m197 198 52-42 34-2 42 38 45 28-80-39-10 9-19-23-33 40 8-19-67 33Z" fill="#ffd2a0"/>
+  <path d="m0 206 73 26 53-5 87 25 33 22 104 24 90 4 106-13 106-85 148-57v215H0Z" fill="#ae5068"/>
+  <path d="m0 266 116 10 120 32 144 11 117-31 105 26 198-79v223H0Z" fill="#672e50"/>
+  <path d="m0 289 130 14 237 45 53 23-132 16-288 9Zm800-54-49 19-25 29-121 16-76 32-66 3 45-20 86-39 64-7 142-72z" fill="#281d3a"/>
+  <g fill="#261a30">
+    <path d="m540 23 3 67h-6zM533 56h14l-6 6 7 3-7 5 9 3-10 6-10-6 8-3-6-5 6-3z"/>
+    <use href="#floor" transform="translate(540 106) scale(.88)"/><use href="#floor" transform="translate(540 141) scale(1.01)"/>
+    <use href="#floor" transform="translate(540 179) scale(1.1)"/><use href="#floor" transform="translate(540 220) scale(1.2)"/>
+    <use href="#floor" transform="translate(540 264) scale(1.34)"/>
+    <path d="M800 219q-62 44-99 32l-24 39-87-7-112 6-26 27-74 12 17 7-82 12-90 134h577Z"/>
+    <use href="#bird" x="297" y="90"/><use href="#bird" transform="translate(366 105) scale(.63)"/><use href="#bird" transform="translate(334 127) scale(.42)"/><use href="#bird" transform="translate(410 76) scale(.4)"/>
+  </g>
+  <g fill="#151427">
+    <path d="m0 74 33 80 4 61 23 28 7 104 85 48-9-122-45-55 17-72 67-72 79-31-63 11 9-36-41 44-58 40L145 0H89L64 128 0 0ZM622 0l89 52 89 11V0Z"/>
+    <path d="m99 136 79-8 65-38 49-53-81 58-112 31zM0 278l192 66 186 71v65H0z"/>
+  </g>
+  <g fill="#952e55"><use href="#buds" transform="translate(18 108) scale(2)"/><use href="#buds" transform="translate(153 41) scale(1.7)"/><use href="#buds" x="195" y="96"/><use href="#buds" x="717" y="72"/></g>
+  <g fill="#fb9d9c"><use href="#buds" x="64" y="116"/><use href="#buds" x="259" y="48"/><use href="#buds" x="132" y="83"/><use href="#buds" x="164" y="143"/><use href="#buds" transform="translate(679 54) scale(.8)"/><use href="#buds" x="730" y="121"/></g>
+  <path fill="#ffcbc3" d="M284 222q0-14 19-16-5 15-19 16zm97-51q7-10 19-6-5 7-19 6zm-51 118q0-15 14-13-2 12-14 13zM650 145q3 16 17 10-6-14-17-10zM455 208q-7-14-18-14 4 14 18 14zM611 51q3 12 16 7-6-10-16-7z"/>
+</svg>

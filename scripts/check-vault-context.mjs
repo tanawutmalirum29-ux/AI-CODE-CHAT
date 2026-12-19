@@ -56,7 +56,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await load();
   await chooseChat();
   // A settings save replaces the provider with a fresh object for the same provider.
-  await page.locator('#sys').evaluate(el=>el.onchange());
+  await page.locator('#saveSys').evaluate(el=>el.onclick());
   await confirm();
   await page.locator('#chips b').waitFor();
   assert.equal(imports,0);
@@ -64,11 +64,11 @@ export async function checkVaultContext(browser, base, storageState, png) {
   // A different provider with the same model must not accept this selection.
   await chooseChat();
   settings.providers[0]={...chat,id:'other'};
-  await page.locator('#sys').evaluate(el=>el.onchange());
+  await page.locator('#saveSys').evaluate(el=>el.onclick());
   await confirm();
   await expectChange('เปิดคลังในแชทที่ต้องการ');
   settings.providers[0]=chat;
-  await page.locator('#sys').evaluate(el=>el.onchange());
+  await page.locator('#saveSys').evaluate(el=>el.onclick());
 
   await page.locator('#stOpen').click();
   // The plus button can be used before Studio resolves the default thread.
@@ -138,7 +138,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   // Selecting a compatible model allows the same staged image to be sent.
   await page.locator('#stClose').click();
   settings.providers=[chat];
-  await page.locator('#sys').evaluate(el=>el.onchange());
+  await page.locator('#saveSys').evaluate(el=>el.onclick());
   await page.locator('#aMode').evaluate(el=>{el.value='off';});
   const sent=page.waitForRequest(r=>r.url().endsWith('/api/chat'));
   await page.locator('#send').click();

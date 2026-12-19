@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 
 test('Studio mobile layout: collapsible model setup, send button beside the prompt, keyboard-aware viewport', () => {
-  assert.match(html, /<details id="stSetup">[\s\S]*id="stProv"[\s\S]*id="gpuBox"[\s\S]*id="stNote"[\s\S]*<\/details>/);
+  assert.match(html, /<details id="stSetup">[\s\S]*id="stProv"[\s\S]*id="stGpuLink" href="#gpu"[\s\S]*id="stNote"[\s\S]*<\/details>/);
+  assert.match(html, /data-settings="gpu"[\s\S]*<details id="gpuBox" open>/);
   assert.match(html, /interactive-widget=resizes-content/);
   assert.match(html, /<div class="st-promptrow"><textarea id="stPrompt"[\s\S]*id="stSend"/);
   assert.match(html, /#stFeed\{min-height:96px\}/, 'feed must never collapse to zero height on small screens');

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480" fill="none">
+  <defs>
+    <radialGradient id="sky" cx=".6" cy=".38" r=".7"><stop stop-color="#835bff"/><stop offset=".48" stop-color="#4233a2"/><stop offset="1" stop-color="#181947"/></radialGradient>
+    <linearGradient id="g" x2=".9" y2=".4"><stop stop-color="#a7c4ff"/><stop offset=".25" stop-color="#535af1"/><stop offset=".58" stop-color="#a879ff"/><stop offset="1" stop-color="#e6cbff"/></linearGradient>
+    <linearGradient id="slab" x2=".85" y2="1"><stop stop-color="#ebdeff"/><stop offset=".3" stop-color="#7155d7"/><stop offset=".65" stop-color="#957bfb"/><stop offset="1" stop-color="#3134b0"/></linearGradient>
+    <pattern id="mesh" width="100" height="56" patternUnits="userSpaceOnUse">
+      <path d="m0 0 100 56m0-56L0 56" stroke="#a7adfa" stroke-opacity=".25"/>
+      <circle cx="50" cy="28" r="2" fill="#a1c8fd" opacity=".6"/>
+    </pattern>
+    <g id="chip">
+      <path d="M-155 0v13q0 8 11 14L-16 96q16 9 32 0l128-69q11-6 11-14V0" fill="url(#g)" stroke="#bbbcff" stroke-width="2"/>
+      <path d="m-145-10 129-70q16-9 32 0l129 70q20 10 0 21L16 82q-16 9-32 0l-129-71q-20-11 0-21Z" fill="url(#slab)" stroke="#e0dbff" stroke-width="2.5"/>
+    </g>
+    <g id="cube" stroke="#ccb9ff" stroke-width="1.8">
+      <path d="m0 0 46 26 46-26-46-26Z" fill="url(#g)"/><path d="M0 0v53l46 27V26Z" fill="#6654c8"/><path d="M92 0v53L46 80V26Z" fill="#423b9e"/>
+    </g>
+  </defs>
+  <path d="M0 0h800v480H0z" fill="url(#sky)"/><path d="M0 0h800v480H0z" fill="url(#mesh)"/>
+  <g stroke="url(#g)" stroke-width="3">
+    <path d="m0 112 125 70 52-29 135 75m-312 38 67-38 61 35 101-56m26 111L54 431M800 156l-100 56-50-28-126 70M600 362l120-67 82 47M802 385l-83-49-79 45-114-63"/>
+    <path d="m50 0 135 77 53-29 100 56m-37-109 76 47M800 0 619 102l-72-42-61 34" opacity=".65"/>
+  </g>
+  <g fill="#efeaff"><circle cx="228" cy="206" r="6"/><circle cx="650" cy="184" r="5"/><circle cx="600" cy="362" r="6"/><circle cx="718" cy="336" r="6"/><circle cx="185" cy="77" r="5"/></g>
+  <use href="#cube" x="94" y="174"/><use href="#cube" transform="translate(645 83) scale(.64)"/><use href="#cube" transform="translate(641 254) scale(1.12)"/><use href="#cube" transform="translate(192 279) scale(.5)"/>
+  <g transform="translate(423 139)">
+    <use href="#chip" y="132" opacity=".7"/><use href="#chip" y="92" opacity=".85"/><use href="#chip" y="50"/><use href="#chip"/>
+    <path d="m-31-23-46 22 44 24m64-46 46 22-44 24M17-34l-35 68" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-156 4v124m312-124v123M0 91v122" stroke="#f1dcff" stroke-width="2" opacity=".6" stroke-dasharray="4 5"/>
+  </g>
+  <path d="m245 72 4 13 13 3-13 3-4 15-4-15-13-3 13-3zM599 195l3 13 13 3-13 3-3 14-4-14-13-3 13-3z" fill="white"/>
+</svg>

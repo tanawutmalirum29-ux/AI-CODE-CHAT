@@ -166,3 +166,35 @@ textarea { resize: vertical; }
   .form-actions > button { flex-grow: 1; }
   .intro { margin-bottom: 18px; }
 }
+
+/* Project navigation and separate editing spaces */
+.console .welcome-panel{overflow:hidden;border-radius:22px;background:var(--surface);border:1px solid var(--border)}
+.console .story-cover{object-fit:cover;object-position:65% center}
+.console .topbar{background:var(--rail)}
+.console .project-rail{background:var(--rail)}
+.console .project-row.active,.console .tab.active{background:var(--tint);color:var(--lime);border-color:var(--tint)}
+.console .main-content{padding-right:clamp(36px,5vw,84px)}
+.console .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:5px;border:1px solid var(--border);background:var(--surface);border-radius:14px}
+.console .tab{align-items:center;justify-content:center;border:0;border-radius:10px;padding:11px 6px;min-width:0}
+.console .tab::after{display:none}
+.console .asset-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+.console .asset-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px}
+.console .asset-filters label{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.console #assetFilter{width:auto}
+.console .new-asset,.console .scene-directions{background:var(--surface);border:1px solid var(--border);border-radius:14px}
+.console .new-asset summary,.console .scene-directions summary{color:var(--lime);cursor:pointer;font-weight:600;padding:14px 18px}
+.console .new-asset .editor-card{border:0;position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.console .new-asset :is(h3,.form-actions){grid-column:1/-1}
+.console .scene-directions{margin:14px 0}
+.console .scene-directions .form-grid{padding:15px}
+.console .engine-link{display:inline-block;margin:16px 0;color:var(--lime)}
+.console #settingsTab .generation-bar{border:1px solid var(--border);border-radius:16px;margin-top:14px}
+@media(max-width:760px){
+ .console .top-actions{display:flex;margin-inline-start:auto}
+ .console .top-actions>a,.console .switch-space span{display:none}
+ .console .main-content{padding:14px}
+ .console .tab{font-size:12px;gap:4px;white-space:normal}
+ .console .tab span{display:none}
+ .console .tabs{grid-template-columns:1fr 1fr 1fr 1.55fr;gap:2px}
+ .console .new-asset .editor-card{grid-template-columns:minmax(0,1fr)}
+}

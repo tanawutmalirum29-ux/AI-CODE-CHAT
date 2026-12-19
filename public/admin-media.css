@@ -1,0 +1,83 @@
+/* Only loaded on /admin/studio. The public studio keeps its device layout. */
+.console .studio-home {display:flex;flex-direction:column}
+.console .studio-home :is(.studio-rail,.mobile-brand,.breadcrumb,.rail-label,.cost-note,.credit-pill,.studio-cover) {display:none}
+.console .studio-home .top {position:static;flex:none;background:var(--rail);padding:12px clamp(16px,4vw,52px);height:auto;min-height:64px}
+.console .top .studio-logo {font-size:21px;letter-spacing:-.03em}
+.console .top a {text-decoration:none}
+.console .studio-home #homeMain {display:flex;flex-direction:column;padding:22px clamp(16px,4vw,52px);max-width:1560px}
+.console #adminThreadPicker {width:min(1060px,100%);margin:15px auto;padding:0;background:none;border:0}
+.console .studio-home .admin-thread-heading {
+  max-width:none;min-height:212px;border-radius:20px;padding:32px;
+  background:linear-gradient(90deg,#0c132aea,#0c1932a8 39%,transparent 90%),url(/art/atlas.svg) right 45% / 64% auto no-repeat,#122544;
+}
+.console .admin-thread-heading p {font-size:15px;color:#e0e9ff;max-width:370px}
+.console .admin-thread-heading h1 {font-weight:640;font-size:34px;outline:none}
+.console .thread-new {background:#e9ecff;color:#14182b;padding:10px 18px}
+.thread-tools,.thread-tools label,.thread-tools button {display:flex;align-items:center;gap:9px}
+.thread-tools {justify-content:space-between;margin:26px 0 15px}
+.thread-tools label {flex:1;max-width:440px;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:0 12px;color:var(--quiet)}
+.thread-tools input {border:0;background:none;padding:10px 0;outline:0}
+.thread-tools label:focus-within {border-color:var(--lime)}
+.thread-tools button {background:var(--surface);font-size:13px;flex:none;min-height:44px}
+#threadRunning[aria-pressed=true] {background:var(--tint);color:var(--lime)}
+.console #adminThreadList {max-width:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:12px}
+.console .admin-thread-row {padding:7px 16px 7px 9px}
+.console .admin-thread-row:hover {border-color:var(--lime)}
+.console .studio-home .admin-thread-delete {width:44px;flex:none}
+.console .admin-thread-delete .icon {width:17px}
+.console .admin-thread-delete:hover:not(:disabled) {color:var(--red)}
+.console .studio-home:not(.home-admin-picker) .rail-nav {margin:16px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);padding:5px;border-radius:13px;border:1px solid var(--border)}
+.console .studio-home .rail-nav :is(.mode-tabs,.rail-library) {display:contents}
+.console .mode-tab {justify-content:center;gap:9px}
+.console .mode-tab[aria-pressed=true]:after {display:none}
+.console .studio-home #homeWorkspace {display:grid;grid-template-columns:minmax(330px,.78fr) minmax(0,1.3fr);align-items:start;gap:20px}
+.console .studio-home #homeWorkspace .gallery-panel {display:block;grid-column:2;grid-row:1 / span 2;border-radius:16px;min-height:350px}
+.console .studio-home #homeWorkspace .home-composer {grid-row:1;grid-column:1;min-width:0}
+.console .studio-home #homeWorkspace .idea-section {grid-row:2;grid-column:1;min-width:0}
+.console .home-view-only #homeWorkspace .gallery-panel {grid-column:1 / -1}
+.console #homeWorkspace #homeSettings .home-settings-panel {position:static;max-height:none;box-shadow:none;border:0;background:none;padding:12px 0 0;margin:0}
+.console #homeWorkspace #homeSettings,.console .generate {flex:1 1 100%}
+.console .home-settings-head,.console .studio-home .gallery-header p {display:none}
+.console .generate:disabled {background:var(--tint);color:var(--lime)}
+.console #homeVaultOpen {display:flex;gap:7px;align-items:center;min-height:42px;border-radius:10px;background:var(--tint);color:var(--lime)}
+.console .studio-home:not(.home-admin-picker) {height:auto}
+.console .has-results #homeWorkspace {align-items:stretch}
+.console .has-results #homeWorkspace .gallery-panel {max-height:calc(100dvh - 260px);overscroll-behavior:auto}
+.console .home-admin .admin-thread-bar strong {font-size:18px;text-align:center}
+.console .home-admin .gallery-header {gap:8px}
+.console .home-admin .gallery-header h2 {font-size:16px;overflow-wrap:anywhere}
+.console .home-admin .gallery-header>div {min-width:0}
+@media(max-width:930px) {
+  .console .studio-home #homeWorkspace {display:flex;flex-direction:column;align-items:stretch}
+  .console .studio-home:not(.has-results) #homeWorkspace .gallery-panel {display:none}
+  .console .studio-home.home-view-only #homeWorkspace .gallery-panel {display:block}
+  .console .studio-home.has-results {height:100dvh}
+  .console .studio-home.has-results #homeWorkspace .gallery-panel {min-height:125px;max-height:none;overscroll-behavior:contain}
+  .console .studio-home.has-results #homeWorkspace #homeSettings .home-settings-panel {position:absolute;inset:auto 0 calc(100% + 8px);max-height:min(64dvh,var(--home-panel-space));background:var(--surface);border:1px solid var(--border);padding:14px}
+  .console .home-settings-head {display:flex}
+  .console #homeWorkspace #homeSettings,.console .generate {flex:1 1 auto}
+  .console .studio-home #homeMain {padding:13px 14px max(14px,env(safe-area-inset-bottom))}
+  .console .studio-home:not(.home-admin-picker) .rail-nav {margin:10px 0}
+  .console .studio-home .mode-tab {gap:4px;min-height:42px;padding:6px 3px}
+  .console .studio-home .admin-thread-heading {background-size:cover,cover;padding:24px}
+  .console .studio-home .admin-thread-heading p {max-width:245px;font-size:14px}
+  .console .studio-home .admin-thread-heading h1 {font-size:26px}
+  .console .studio-home .admin-thread-row {padding:4px 5px}
+}
+@media(max-width:600px) {
+  .console .studio-home .top {padding:10px 14px;min-height:56px}
+  .console .studio-home .top a {font-size:12px}
+  .console .studio-home .top .studio-logo {font-size:18px}
+  .console .studio-home .mode-tab {font-size:11.5px;flex-direction:column}
+  .console .studio-home .mode-tab .icon {width:16px;height:16px}
+  .console .studio-home .admin-thread-heading {background-position:center,30% center;align-content:center;min-height:198px}
+  .console .studio-home .admin-thread-heading p {max-width:210px}
+  .console .thread-tools button {padding:8px 10px;font-size:12px}
+  .console .thread-tools label {min-width:0}
+  .console .home-admin .admin-thread-bar strong {font-size:15px}
+  .console .home-admin .gallery-toolbar button {min-height:34px}
+}
+@media(max-height:640px) {
+  .console .studio-home.has-results {height:auto}
+  .console .studio-home.has-results #homeWorkspace .gallery-panel {max-height:62dvh}
+}

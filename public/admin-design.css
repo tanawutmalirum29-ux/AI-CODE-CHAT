@@ -1,0 +1,53 @@
+/* Shared by the private control center, media, manga and code workspaces. */
+html.console:not([data-extra-dim]) {
+  --canvas:#0e1017; --rail:#12141e; --surface:#171a25; --raised:#222635;
+  --field:#10131d; --border:#2b3041; --ink:#f3f4fc; --quiet:#a1a9c1;
+  --lime:#abb1ff; --on-lime:#151742; --tint:#292c4d;
+  --positive:#64dfbe; --warning:#fac88e; --negative:#ff9ba8;
+}
+html.console {--accent:var(--lime); --muted:var(--quiet); --green:var(--positive); --red:var(--negative)}
+.console body {font-family:var(--interface); -webkit-font-smoothing:antialiased}
+.console :where(h1,h2,h3) {text-wrap:balance}
+.console :where(input,textarea,select,button) {font-family:inherit}
+.console :where(input,textarea)::placeholder {color:#8791ae}
+.console :where(a,button,summary) {touch-action:manipulation}
+.console :where(button,a):focus-visible {outline:2px solid var(--lime);outline-offset:3px}
+.console :where(button,a) {transition:color .16s, background-color .16s, border-color .16s}
+.console .icon {stroke-width:1.75}
+.console [data-jump] {cursor:pointer}
+.console button.switch-space {
+  display:inline-flex;align-items:center;justify-content:center;gap:9px;background:var(--surface);
+  padding:8px 12px;min-height:39px;border:1px solid var(--border);border-radius:10px;
+  font:500 13px/1.5 var(--interface);color:var(--quiet);white-space:nowrap;
+}
+.console .switch-space:hover {color:var(--ink);border-color:var(--lime)}
+.console .switch-space svg {width:17px;height:17px}
+.console .switch-space kbd {margin-left:24px;padding:0 6px;border:1px solid var(--border);border-radius:5px;font:12px/1.65 var(--interface)}
+.console dialog.admin-hub {
+  margin: min(16dvh,130px) auto auto;position:fixed;inset:0;padding:0;width:min(530px,94vw);
+  max-height:76dvh;overflow:hidden;box-sizing:border-box;border-radius:19px;background:var(--surface);
+  color:var(--ink);border:1px solid var(--border);box-shadow:0 22px 90px #0009;
+}
+.console .admin-hub>div:first-child,.console .admin-hub nav a {
+  display:flex;gap:14px;align-items:center;color:var(--quiet);padding:10px 17px;
+}
+.console .admin-hub>div:first-child {border-bottom:1px solid var(--border)}
+.console .admin-hub>div>input {
+  flex:1;min-width:0;width:auto;border:0;box-shadow:none;outline:none;background:none;color:var(--ink);font:500 16px/1.55 var(--interface);padding:8px 0;margin:0
+}
+.console .admin-hub>div:first-child button {display:grid;place-items:center;padding:4px;width:36px;min-height:36px;background:var(--raised);color:var(--quiet);border:0;border-radius:9px;cursor:pointer}
+.console .admin-hub nav {padding:9px;overflow:auto;max-height:calc(76dvh - 82px);text-align:center}
+.console .admin-hub nav a {text-align:left;min-height:44px;box-sizing:border-box;text-decoration:none;border-radius:9px;font:500 14px/1.6 var(--interface)}
+.console .admin-hub nav a span {flex:1}
+.console .admin-hub nav a.chosen,.console .admin-hub nav a:hover,.console .admin-hub nav a:focus {color:var(--ink);background:var(--tint)}
+.console .admin-hub nav a svg:first-child {color:var(--lime)}
+.console .admin-hub nav a svg:last-child {width:16px}
+.console .iv-browser .iv-tile .iv-pick[aria-pressed=true] {background:var(--tint)}
+.console .iv-browser .iv-check,.console .iv-browser .iv-star {font-variant-numeric:tabular-nums}
+.console .iv-browser .iv-pick[aria-pressed=true] .iv-check {background:var(--lime)}
+@media (max-width:700px) {
+  .console button.switch-space {width:40px;height:40px;padding:0}
+  .console .switch-space :is(span,kbd) {display:none}
+  .console dialog.admin-hub {margin:10px auto auto;max-height:calc(100dvh - 20px)}
+  .console .admin-hub nav {max-height:calc(100dvh - 106px)}
+}

@@ -1,32 +1,35 @@
 <!doctype html>
-<html lang="th">
+<html lang="th" class="console">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#141514"><title>Manga Studio · AI Code Chat</title>
-<link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
+<link rel="icon" href="/admin-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/studio-system.css">
 <link rel="stylesheet" href="/manga.css">
 <script src="/admin-lock.js"></script>
+<link rel="stylesheet" href="/admin-design.css">
+<script defer src="/admin-hub.js"></script>
 </head>
 <body>
 <div id="loading" class="loading-screen">กำลังตรวจสอบสิทธิ์แอดมิน…</div>
 <div id="app" hidden>
   <header class="topbar">
     <button id="projectMenuToggle" class="project-menu-toggle" type="button" aria-label="เปิดรายการโปรเจกต์" aria-controls="projectRail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button>
-    <a class="brand" href="/admin/manga"><span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Manga Studio</span></a>
-    <div class="top-actions"><a class="subtle-link" href="/admin">ศูนย์ควบคุม</a><a class="subtle-link" href="/admin/studio">Studio ภาพและวิดีโอ</a></div>
+    <a class="brand" href="/admin/manga"><span class="studio-logo"><img src="/admin-mark.svg" width="34" height="34" alt="">Manga Studio</span></a>
+    <div class="top-actions"><a class="subtle-link" href="/admin">ศูนย์ควบคุม</a><button type="button" class="switch-space" data-jump aria-label="ค้นหาเมนู"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><span>ค้นหาเมนู</span></button></div>
   </header>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
   <button id="projectRailScrim" class="project-rail-scrim" type="button" aria-label="ปิดรายการโปรเจกต์"></button>
   <div class="workspace">
     <aside id="projectRail" class="project-rail">
       <div class="rail-heading"><div><h2>โปรเจกต์ของฉัน</h2></div><button id="newProjectBtn" class="icon-button" type="button" aria-label="สร้างโปรเจกต์"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button></div><button id="toggleArchivedProjects" class="archive-toggle" type="button">ดูโปรเจกต์ที่เก็บถาวร</button>
+      <input type="search" id="projectSearch" aria-label="ค้นหาชื่อโปรเจกต์" placeholder="ค้นหาโปรเจกต์">
       <div id="projectList" class="project-list"><p class="muted">กำลังโหลด…</p></div>
       <p class="rail-note"><svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg>พื้นที่ส่วนตัวของแอดมิน</p>
     </aside>
     <main class="main-content">
       <section id="welcome" class="welcome-panel">
-        <img class="story-cover" src="/art/tokyo-rain.webp" alt="" width="511" height="511">
+        <img class="story-cover" src="/art/ink.svg" alt="" width="511" height="511">
         <div class="welcome-copy">
           <div class="book-mark" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg></div>
           <h1>เริ่มเรื่องใหม่<br>ใน Manga Studio</h1>
@@ -40,8 +43,15 @@
           <div><h1 id="projectTitle" tabindex="-1">—</h1><p id="projectSummary" class="muted"></p><p id="archivedNotice" class="warning-list" hidden>โปรเจกต์นี้ถูกเก็บถาวรอยู่ จึงเปิดดูได้อย่างเดียว กดเรียกคืนเพื่อแก้ไขต่อ</p></div>
           <div class="heading-actions"><button id="archiveProject" class="ghost-button" type="button">เก็บถาวรโปรเจกต์</button></div>
         </div>
-        <details class="project-options" id="projectSettings">
-          <summary><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg>แนวทางภาพและโมเดล</summary>
+
+
+        <nav class="tabs" aria-label="พื้นที่โปรเจกต์">
+          <button class="tab active" data-tab="assets" type="button" aria-controls="assetsTab" aria-pressed="true">คลัง <span id="assetCount">0</span></button>
+          <button class="tab" data-tab="scenes" type="button" aria-controls="scenesTab" aria-pressed="false">สร้างฉาก <span id="sceneCount">0</span></button>
+          <button class="tab" data-tab="gallery" type="button" aria-controls="galleryTab" aria-pressed="false">ผลงาน <span id="mediaCount">0</span></button>
+          <button class="tab" data-tab="settings" type="button" aria-controls="settingsTab" aria-pressed="false">สไตล์และโมเดล</button>
+        </nav>
+        <section id="settingsTab" class="tab-panel" hidden>
           <section class="settings-card">
             <div class="section-heading"><div><h2>แนวทางภาพของเรื่อง</h2></div><span class="helper-chip">ใช้ร่วมกันทุกฉาก</span></div>
             <div class="form-grid">
@@ -57,17 +67,17 @@
             <div><strong>โมเดลสำหรับสร้างภาพ</strong><small>ใช้การเชื่อมต่อที่ตั้งค่าไว้ใน Studio</small></div>
             <div class="engine-controls"><label>Provider<select id="providerSelect"><option value="">กำลังโหลด…</option></select></label><label>โมเดลภาพ<select id="modelSelect"><option value="">เลือก Provider ก่อน</option></select></label><label>จำนวนภาพ<select id="imageCount"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></div>
           </section>
-        </details>
-
-        <nav class="tabs" aria-label="พื้นที่โปรเจกต์">
-          <button class="tab active" data-tab="assets" type="button" aria-controls="assetsTab" aria-pressed="true">คลังองค์ประกอบ <span id="assetCount">0</span></button>
-          <button class="tab" data-tab="scenes" type="button" aria-controls="scenesTab" aria-pressed="false">สร้างฉาก <span id="sceneCount">0</span></button>
-          <button class="tab" data-tab="gallery" type="button" aria-controls="galleryTab" aria-pressed="false">ผลงาน <span id="mediaCount">0</span></button>
-        </nav>
+          <a class="engine-link" href="/admin/coding#providers">จัดการ API และโมเดล ↗</a>
+        </section>
 
         <section id="assetsTab" class="tab-panel">
           <div class="section-intro"><div><h2>คลังตัวละครและองค์ประกอบ</h2><p class="muted">สร้างภาพตัวเลือกได้หลายครั้ง ภาพที่ยังไม่อนุมัติจะไม่ถูกนำไปอ้างอิงฉาก</p></div><button id="toggleArchivedAssets" class="ghost-button" type="button">ดู Asset ที่เก็บถาวร</button></div>
+          <div class="asset-filters">
+            <label>แสดง<select id="assetFilter"><option value="">ทุกประเภท</option><option value="character">ตัวละคร</option><option value="location">สถานที่</option><option value="prop">สิ่งของ</option></select></label>
+          </div>
           <div class="asset-layout">
+            <details class="new-asset" id="assetEditor">
+            <summary>เพิ่มหรือแก้ไของค์ประกอบ</summary>
             <form id="assetForm" class="editor-card">
               <h3 id="assetFormTitle">เพิ่ม Asset</h3>
               <label>ประเภท<select id="assetKind"><option value="character">ตัวละคร</option><option value="location">สถานที่</option><option value="prop">สิ่งของ</option></select></label>
@@ -79,6 +89,7 @@
               <label id="outfitsLabel">ชุด/รูปลักษณ์แบบต่าง ๆ <small>หนึ่งชุดต่อบรรทัด: ชื่อชุด | คำบรรยาย | คำสั่งเพิ่มเติม</small><textarea id="assetOutfits" rows="2" placeholder="ชุดเดินทาง | เสื้อคลุมสีน้ำเงิน | สะพายกระเป๋าหนัง"></textarea></label>
               <div class="form-actions"><button id="assetCancelEdit" class="ghost-button" type="button" hidden>ยกเลิกแก้ไข</button><button id="assetSave" class="primary-button" type="submit">＋ บันทึก Asset</button></div>
             </form>
+            </details>
             <div id="assetList" class="asset-list"><div class="empty-state">ยังไม่มี Asset ในโปรเจกต์นี้</div></div>
           </div>
         </section>
@@ -98,6 +109,8 @@
               </div>
               <div class="assignment-section"><h4>ตัวละครในฉาก</h4><div id="characterChoices" class="choice-grid"><p class="muted">เพิ่มตัวละครในคลังก่อน</p></div><div id="characterAssignments" class="assignment-list"></div></div>
               <div class="assignment-section"><h4>สิ่งของที่ใช้ในฉาก</h4><div id="propChoices" class="choice-grid"></div></div>
+              <details class="scene-directions">
+              <summary>เวลา แสง มุมกล้อง และองค์ประกอบภาพ</summary>
               <div class="form-grid">
                 <label>เวลา<input id="sceneTime" maxlength="120" placeholder="เช่น ช่วงเย็น"></label>
                 <label>สภาพอากาศ<input id="sceneWeather" maxlength="180" placeholder="เช่น ฝนตกเบา ๆ"></label>
@@ -108,6 +121,7 @@
                 <label class="span-two">องค์ประกอบภาพ<textarea id="sceneComposition" rows="2" maxlength="500" placeholder="เช่น ตัวละครอยู่ด้านซ้าย เว้นพื้นที่ด้านขวา"></textarea></label>
                 <label class="span-two">Negative prompt เฉพาะฉาก<textarea id="sceneNegative" rows="2" maxlength="1500"></textarea></label>
               </div>
+              </details>
               <div class="form-actions"><button id="saveScene" class="secondary-button" type="submit">บันทึกฉาก</button><button id="previewScene" class="secondary-button" type="button">ดู Prompt Preview</button></div>
               <div id="scenePreview" class="preview-panel" hidden>
                 <div class="section-heading"><div><h4>ตรวจและแก้ไขก่อนสร้างภาพ</h4></div><span id="referenceCount" class="helper-chip"></span></div>
