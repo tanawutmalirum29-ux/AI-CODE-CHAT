@@ -76,6 +76,11 @@ try {
   await page.reload();await tab('assets');
   await page.locator('.asset img').first().waitFor();
   assert.equal(await page.locator('.asset img').count(),3);
+  await tab('outline');
+  await action('coding');
+  await page.waitForURL('**/admin/coding?game='+pid);
+  await page.waitForFunction(()=>document.querySelector('.workspace-target-source')?.textContent==='Game Studio');
+  assert.equal(await page.locator('#projectSelect').inputValue(),pid);
   const zip=await context.request.get(url+'/download');
   assert.equal(zip.status(),200);
   const repo=path.join(root,'repo'),copy=path.join(root,'copy');

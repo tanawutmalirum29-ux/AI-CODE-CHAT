@@ -1138,7 +1138,12 @@ app.delete('/api/projects/:pid', async(req,res)=>{
   } catch(e){res.status(e.status||400).json({error:e.message});}
 });
 app.get('/api/projects/:pid/versions', async(req,res)=>{
-  try{const p=await getOwnedProject(req.login,req.params.pid); const versions=await store.listProjectVersions(req.login,p.id); res.json({project:publicProject(p),versions:versions.map(publicVersion),game:!!(await store.games.read(req.login,p.id))});}
+  try{
+    const p=await getOwnedProject(req.login,req.params.pid);
+    const versions=await store.listProjectVersions(req.login,p.id);
+    const game=await store.games.read(req.login,p.id);
+    res.json({project:publicProject(p),versions:versions.map(publicVersion),game:!!game,gameTarget:game?.target});
+  }
   catch(e){res.status(404).json({error:e.message});}
 });
 app.post('/api/projects/:pid/snapshot', async(req,res)=>{
@@ -2829,6 +2834,8 @@ app.post('/api/chat', async (req, res) => {
     const { messages } = prepHistory(req.body.messages);
     const settings = await loadSettings(req.login);
     const selectedGithub = mode === 'off' ? null : githubContext(req.body?.github);
+    let projectId = safeProjectId(String(req.body?.projectId || ''));
+    if (selectedGithub && projectId && await store.games.read(req.login,projectId)) throw Object.assign(Error('ใช้ปลายทางที่ตั้งค่าบน Game Studio เท่านั้น'),{status:403});
     let github = null, githubRepository = null;
     if (selectedGithub) {
       const token = githubToken(settings, runtimeEnv);
@@ -2839,7 +2846,6 @@ app.post('/api/chat', async (req, res) => {
       githubRepository = target.metadata;
       github = { client, repository: target.repository, branch: target.branch, empty: target.empty, signal: ac.signal };
     }
-    let projectId = safeProjectId(String(req.body?.projectId || ''));
     if (github) projectId = null;
     if (mode === 'local' && !github) {
       if (!projectId) throw Object.assign(new Error('อัปโหลด ZIP หรือเลือกโปรเจกต์ก่อนเริ่มให้ AI แก้ไฟล์'), { status: 400 });
@@ -2851,8 +2857,10 @@ app.post('/api/chat', async (req, res) => {
       await ensureProjectWorkspace(req.login, projectId);
     }
     const game=mode==='local' && !github ? await gameStudio.agent(req.login,projectId) : null;
+    if (req.body.gameTarget!==undefined && mode==='local' && JSON.stringify(game?.target)!==JSON.stringify(req.body.gameTarget))
+      throw Object.assign(Error('ปลายทาง Game Studio เปลี่ยนแล้ว กรุณาโหลดโปรเจกต์ใหม่'),{status:409});
     const p = game?.models.coding ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
-    const savedProvider = (settings.providers || []).find(x => x.id === provider?.id && kindOf(x) === p.type && baseOf(x) === p.base);
+    const savedProvider = (settings.providers || []).find(x => x.id === (game?.models.coding?.providerId || provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
     await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
@@ -2893,7 +2901,13 @@ app.post('/api/chat', async (req, res) => {
       + (mode === 'off' ? '' : MODEL_AUTONOMY_NOTE)
       + (mode === 'local' && !github ? '\n\n[Project Vault] Active/Latest/Last Exported, Memory และดัชนีแชทอาจมีข้อมูลอยู่ใน Project Context แล้ว แต่เครื่องมือ Vault ทั้งหมดที่แสดงให้คุณยังเรียกใช้ได้ตามการตัดสินใจของคุณ. ห้าม Restore เว้นแต่ผู้ใช้สั่งหรืออนุญาตอย่างชัดเจน.' : '');
     const result = await runAgent({ p, system: buildSystem, messages, mode, ctx: agentCtx, signal: ac.signal, send, creditRate,
-      beforeRequestAttempt: resumeClaimed ? async () => {
+      beforeRequestAttempt: resumeClaimed || game ? async () => {
+        if (game) {
+          const live=await store.games.read(req.login,projectId);
+          if (!live?.permissions.read || live.paused || JSON.stringify(game.target)!==JSON.stringify(live.target))
+            throw Object.assign(Error('พักงานหรือสิทธิ์ Game Studio เปลี่ยนแล้ว'),{name:'AbortError'});
+        }
+        if (!resumeClaimed) return;
         if (resumeClaimLost || resumeClaimMonitor?.lost || ac.signal.aborted) throw Object.assign(new Error('Resume Claim ไม่พร้อมใช้งาน จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
         if (!requestAttempted && !(await resumeClaimMonitor.finalize())) throw Object.assign(new Error('ไม่สามารถยืนยัน Resume Claim ได้ จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
       } : undefined

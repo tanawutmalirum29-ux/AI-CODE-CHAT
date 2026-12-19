@@ -1143,11 +1143,12 @@ function paintUsageStats() {
 const DEFAULT_PROVIDERS = [];
 let providers = [];
 let cur = 0, history = [], chatRuns = [], files = [], images = [], blocks = [];
-let gameProjectId = null;
+let gameProjectId = null, gameDestination = '', gameTarget;
 let selectedProjectId = null, projectVersionRows = [], chatProjectVersionId = null;
 const githubWorkspace = createGithubWorkspace({
   api, mount: $('#githubWorkspace'), targetMount: $('#workspaceTarget'), zipSection: $('#zipProjectSection'),
   initialSource: ls('codeSource', ls('selectedProjectId', null) ? 'zip' : 'github'),
+  getGameLabel: () => selectedProjectId && gameProjectId===selectedProjectId ? gameDestination : '',
   getZipLabel: () => selectedProjectId ? $('#projectSelect').selectedOptions[0]?.textContent || selectedProjectId : '',
   beforeChange: async () => { if (history.length || chatRuns.length) { if (!await persist()) throw new Error('บันทึกแชทเดิมไม่สำเร็จ กรุณาลองใหม่ก่อนเปลี่ยนโปรเจกต์'); newChat(); } },
   onChange: ({ source }) => { save('codeSource', source); githubWorkspace.refreshBadge(); },
@@ -1182,7 +1183,11 @@ async function refreshProjectDetails() {
       api(projectApi(selectedProjectId,'/memory')),
       api(projectApi(selectedProjectId,'/chats')).catch(()=>({chats:[]}))
     ]);
+    if (v.project?.id && v.project.id!==selectedProjectId) return;
     gameProjectId=v.game ? v.project.id : null;
+    gameTarget=v.game ? v.gameTarget||null : undefined;
+    gameDestination=v.game ? [v.project.name,v.gameTarget?.repository,v.gameTarget?.branch].filter(Boolean).join(' · ') : '';
+    githubWorkspace.refreshBadge();
     projectVersionRows=v.versions||[];
     const p=v.project||{};
     const opt=projectVersionRows.map(x=>`<option value="${esc(x.id)}">${esc(x.id)} · ${esc(x.label||x.reason||'Snapshot')} · ${new Date(x.created).toLocaleString('th-TH')}</option>`).join('');
@@ -2094,6 +2099,7 @@ async function send() {
     id: uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
     provider: runProvider.name || runProvider.type || '', providerType: runProvider.type || '',
     model: runModel, agentMode: runMode, projectId: runProjectId || null, github: runGithub,
+    gameTarget:resume ? resume.run.gameTarget : runProjectId && runProjectId===gameProjectId ? gameTarget : undefined,
     userMessageIndex: resume?.userMessageIndex ?? (history.length - 1),
     userHadImages: resume ? resume.hadOriginalImages : keep.images.length > 0,
     resumedFromRunId: resume?.run.id || null,
@@ -2211,7 +2217,7 @@ async function send() {
   };
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: providers[cur], system: systemPrompt, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: providers[cur], system: systemPrompt, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
@@ -2578,7 +2584,15 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
     save('chatsMigrated', true);
   }
   try { navigator.storage?.persist?.(); } catch {}
-  await githubWorkspace.init(); await refreshProjects(); await refreshMetas(); await refreshLocal(); const last = ls('lastChat', ''); if (last && metas.some(m => m.id === last)) openChat(last);
+  const linkedGame = new URLSearchParams(location.search).get('game');
+  await githubWorkspace.init(); await refreshProjects(linkedGame || undefined); await refreshMetas(); await refreshLocal();
+  if (linkedGame) {
+    if (gameProjectId!==linkedGame) return toast('ไม่พบ Game Studio Project ที่เชื่อมไว้');
+    githubWorkspace.restore(null);
+    newChat();setMode('local');applyMode();
+  } else {
+    const last = ls('lastChat', ''); if (last && metas.some(m => m.id === last)) openChat(last);
+  }
 })();
 
 // ---- UX เสริม ----

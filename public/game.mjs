@@ -309,9 +309,8 @@ async function act(action,id) {
       return;
     }
     case 'coding':
-      localStorage.setItem('selectedProjectId',JSON.stringify(pid));
-      localStorage.setItem('codeSource',JSON.stringify('zip'));
-      location.assign('/admin/coding');return;
+      if(!g.revision)throw Error('บันทึกการตั้งค่าหรือบทเกมก่อนเปิด Coding');
+      location.assign('/admin/coding?game='+encodeURIComponent(pid));return;
     case 'settings':return settings();
     case 'tab':tab=id;screen='';render();return;
     case 'panel':screen=screen===id?'':id;render();return;
@@ -369,9 +368,12 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-do]');
   if (!el || el.disabled) return;
   run(async()=>{
+    const label=el.textContent;
+    const longTask=['direct','publish','pr','inspect','gpu','restoreGit'].includes(el.dataset.do);
+    if(longTask)el.textContent='กำลังทำงาน…';
     el.disabled=true;
     try {await act(el.dataset.do,el.dataset.id||'');}
-    finally {el.disabled=false;}
+    finally {el.disabled=false;if(longTask)el.textContent=label;}
   });
 });
 $('#importFile').onchange=e=>run(async()=>{
@@ -397,7 +399,8 @@ async function refresh() {
   polling=true;
   const id=pid,previous=g;
   try {
-    const data=await api(base()+(g.jobs.some(j=>!j.finished && ['Ready','Queued','Generating'].includes(j.status))?'/tick':''),g.jobs.some(j=>!j.finished && ['Ready','Queued','Generating'].includes(j.status))?{}:undefined);
+    const advance=g.jobs.some(j=>!j.finished && ['Ready','Queued','Generating'].includes(j.status));
+    const data=advance?await api(base()+'/tick',{}):await api(base());
     if (pending || pid!==id || previous!==g) return;
     if (data.autoPublish && data.dirty && !data.git.error && !data.publishing && data.mode==='auto' && !data.paused && data.target && data.permissions.push) {
       api(base()+'/auto',{}).catch(e=>message(e.message,true));
@@ -407,7 +410,7 @@ async function refresh() {
     if (g.revision!==previous.revision) render();
     else {
       renderQueue();
-      if (tab==='preview') play.refresh(g.story,media,debug);
+      if (tab==='preview' && play) play.refresh(g.story,media,debug);
       else if (['git','logs','assets'].includes(tab) || JSON.stringify(g.assets)!==JSON.stringify(previous.assets)) renderCanvas();
       if (JSON.stringify(g.assets)!==JSON.stringify(previous.assets))renderInspector();
     }
