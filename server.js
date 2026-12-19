@@ -1,3 +1,4 @@
+import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
@@ -21,6 +22,7 @@ import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-ag
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
 import { registerStudioRoutes } from './studio.js';
+import { registerGameStudio, GAME_TOOLS } from './game-studio.mjs';
 import { registerMangaRoutes } from './manga-studio.mjs';
 import {
   createPublicAccessState, normalizePublicAccessState, createVisitorId, signVisitorCookie,
@@ -62,7 +64,7 @@ app.set('trust proxy', 1);
 // reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
-  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/manga.html' || p === '/index.html';
+  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/game.html' || p === '/manga.html' || p === '/index.html';
   const privateApi = p.startsWith('/api/') && !p.startsWith('/api/public/') && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
@@ -91,6 +93,7 @@ app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
+app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
 
 // Runtime version endpoint: no-store ensures the UI can verify the actually running server.
@@ -119,6 +122,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
+    games: fileGames(d,dir,touch,{seal,unseal}),
     async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
     async revokeSession(key, expires) {
       const revoked = d.revokedSessions ||= {};
@@ -168,6 +172,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
       touch(true); return { memoryCopied: !!(memory && d.projectMemory[l]?.[fromPid]), chatsCopied: copiedChats };
     },
     async deleteProject(l, pid) {
+      this.games.remove(l,pid);
       const chats = d.chats[l] || {};
       for (const [id, c] of Object.entries(chats)) if (c.projectId === pid) delete chats[id];
       delete d.projects[l]?.[pid]; delete d.projectVersions[l]?.[pid]; delete d.projectMemory[l]?.[pid];
@@ -215,6 +220,7 @@ async function pgStore(url) {
     create index if not exists saved_prompts_updated_idx on saved_prompts(login,updated_at desc);
     create table if not exists chats(login text not null, id text not null, title text not null, updated bigint not null, data text not null, primary key(login, id));
     create table if not exists project_registry(login text not null, id text not null, created bigint not null, updated bigint not null, data text not null, primary key(login,id));
+    ${gameSchema}
     create table if not exists project_versions(login text not null, project_id text not null, version_id text not null, created bigint not null, label text not null, reason text not null, encrypted_zip text not null, sha256 text not null, manifest text not null, data text not null, primary key(login,project_id,version_id));
     create index if not exists project_versions_created_idx on project_versions(login,project_id,created desc);
     create table if not exists project_memory(login text not null, project_id text not null, data text not null, updated bigint not null, primary key(login,project_id));
@@ -229,6 +235,7 @@ async function pgStore(url) {
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
+    games: pgGames(pool,{seal,unseal}),
     async isRevoked(key) {
       return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
     },
@@ -311,7 +318,7 @@ async function pgStore(url) {
     },
     async deleteProject(l, pid) {
       const client=await pool.connect();
-      try { await client.query('begin'); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
+      try { await client.query('begin'); await this.games.beforeDelete(client,l,pid); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
       catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
     async deleteProjectVersion(l, pid, vid, project) {
@@ -1131,7 +1138,12 @@ app.delete('/api/projects/:pid', async(req,res)=>{
   } catch(e){res.status(e.status||400).json({error:e.message});}
 });
 app.get('/api/projects/:pid/versions', async(req,res)=>{
-  try{const p=await getOwnedProject(req.login,req.params.pid); const versions=await store.listProjectVersions(req.login,p.id); res.json({project:publicProject(p),versions:versions.map(publicVersion)});}
+  try{
+    const p=await getOwnedProject(req.login,req.params.pid);
+    const versions=await store.listProjectVersions(req.login,p.id);
+    const game=await store.games.read(req.login,p.id);
+    res.json({project:publicProject(p),versions:versions.map(publicVersion),game:!!game,gameTarget:game?.target});
+  }
   catch(e){res.status(404).json({error:e.message});}
 });
 app.post('/api/projects/:pid/snapshot', async(req,res)=>{
@@ -2128,6 +2140,43 @@ registerMangaRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
 });
 
+async function gameProvider(login,selection) {
+  const {providers=[]}=await loadSettings(login);
+  const saved=providers.find(item=>item.id===selection?.providerId);
+  if (!saved || !selection.model) throw new Error('เลือก Provider และ Model ใน Game Studio');
+  const provider=resolveProvider({...saved,model:selection.model},providers);
+  await assertPublic(provider.base,ALLOW_PRIVATE);
+  if (isSwapOnlyType(provider.type)) throw new Error('เลือกโมเดลที่รองรับงานนี้');
+  return provider;
+}
+const gameStudio=registerGameStudio(app,{
+  store:store.games, owned:getOwnedProject, worker:isWorker, assetsBinding:isWorker?runtimeEnv.ASSETS:null,
+  namespace:SECRET, memory:readProjectMemory, providerFor:gameProvider,
+  studioBytes:async(login,id)=>{
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('รหัสสื่อไม่ถูกต้อง');
+    if (isWorker) await prepareMedia(login,id);
+    const source=studioDiagnostics.list(login).find(item=>item.outputs.some(output=>output.id===id));
+    if (!source || !['image','video'].includes(source.kind)) throw Error('ไม่พบผลงานใน Studio');
+    const media=await studioDiagnostics.openMedia(login,id);
+    if (!media || media.isPublic) throw Error('ไม่พบไฟล์ส่วนตัว');
+    return fs.readFileSync(media.file);
+  },
+  scrub:text=>redactDiagnosticText(redactSensitiveText(text),diagnosticSecretValues,{max:12000}),
+  clientFor:async(login,beforeMutation)=>{
+    const token=githubToken(await loadSettings(login),runtimeEnv);
+    if (!token) throw new Error('เชื่อม GitHub ใน Coding ก่อน');
+    diagnosticSecrets.add([token]);
+    return createGithubClient({token,beforeMutation:async(method,path)=>{
+      if (githubToken(await loadSettings(login),runtimeEnv)!==token) throw new Error('การเชื่อมต่อ GitHub เปลี่ยนแล้ว');
+      await beforeMutation?.(method,path);
+    }});
+  },
+  stream:async(provider,system,text)=>{
+    const result=await streamerOf(provider)(provider,system,[{role:'user',text}],null,AbortSignal.timeout(300000),()=>{});
+    return result.text;
+  }
+});
+
 const sig = () => ({});
 const psig = () => ({ redirect: 'error' }); // API stream อยู่ได้จนโมเดลจบหรือผู้ใช้กดหยุด; ป้องกัน key รั่วด้วย redirect:error
 async function fetchProvider(url, options) {
@@ -2604,10 +2653,14 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   // autonomously chooses their use; only host-disabled shell execution is hidden.
   const localTools = ctx.github && !ctx.projectId ? [] : LOCAL_TOOLS.filter(t => t.name !== 'local_run' || localRunEnabled);
   const allTools = mode === 'off' ? null : [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
-  const tools = allTools ? stripRunOptions(allTools, localRunEnabled) : null;
+  // Game projects expose only the workspace reads and scoped writes their policy permits.
+  const catalog = ctx.game && allTools ?
+    [...GAME_TOOLS, ...localTools.filter(t=>['project_memory_read','project_memory_append','project_chat_history','project_versions','project_file','local_read','local_tree','local_search'].includes(t.name)),
+     ...(ctx.game.target ? GITHUB_TOOLS.filter(t=>t.name!=='github_repositories') : [])] : allTools;
+  const tools = catalog ? stripRunOptions(catalog, localRunEnabled) : null;
   if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
-  const stream = streamerOf(p);
+  let stream = streamerOf(p), usedFallback = false;
   const conv = [...messages], tot = { in: null, out: null, cached: null }, meter = createRequestMeter();
   const c = { ...ctx, mode, signal };
   let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false, githubMutations = 0;
@@ -2632,6 +2685,14 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         );
         break;
       } catch (error) {
+        if (ctx.game && !usedFallback && /(?:tools?|function.call).{0,60}(?:unsupported|not support|not available|not allow)|(?:unsupported|does not support).{0,60}(?:tools?|function.call)/i.test(error.message)) {
+          if (!ctx.game.models.fallback) throw new Error('โมเดลไม่รองรับ Tool Calling โปรดเลือกโมเดลสำรองใน Game Studio');
+          usedFallback=true;
+          p=await gameProvider(ctx.login,ctx.game.models.fallback);
+          stream=streamerOf(p);
+          send({t:'โมเดลไม่รองรับ Tool Calling ใช้โมเดลสำรอง '+p.model+'\n'});
+          continue;
+        }
         if (!contextOverflow(error)) {
           if (error?.partialText && !signal.aborted) {
             const interruptedToolCall = error.partialToolCall
@@ -2698,12 +2759,21 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         if (isWrite(tc) && typeof c.assertProjectLock === 'function') await c.assertProjectLock();
         if (tc.bad) throw new Error('arguments ไม่ใช่ JSON ที่ถูกต้อง — แบ่งข้อมูลให้เหมาะสมหรือใช้ edits แล้วเรียกใหม่');
+        const gameTool = c.game && /^(game_|github_)/.test(tc.name);
+        if (c.game) {
+          const live=await store.games.read(c.login,c.projectId);
+          if (!live?.permissions.read || live.paused || (isWrite(tc) && !live.permissions.edit) ||
+              JSON.stringify(c.game.target)!==JSON.stringify(live.target)) throw new Error('สิทธิ์หรือปลายทาง Game Studio เปลี่ยนแล้ว');
+        }
         const githubTool = tc.name.startsWith('github_') && c.github;
-        if (!IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
+        if (!gameTool && !IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
         const beforeToolManifest = tc.name === 'local_write_files' ? workspace.manifest(c.workspaceLogin || c.login) : null;
         c.onToolOutput = event => send({ toolProgress: { id: tc.id, output: event.text, stream: event.stream } });
         let toolOutput;
-        if (githubTool) {
+        if (gameTool) {
+          const {activityChanges,...value}=await c.game.execute(tc.name,tc.input,p.model);
+          toolOutput={content:JSON.stringify(value),activityChanges};
+        } else if (githubTool) {
           const value = await executeGithubTool(tc.name, tc.input, c.github);
           const { activityChanges: changes, ...data } = value || {};
           toolOutput = { content: JSON.stringify(data, null, 2), activityChanges: changes };
@@ -2774,6 +2844,8 @@ app.post('/api/chat', async (req, res) => {
     const { messages } = prepHistory(req.body.messages);
     const settings = await loadSettings(req.login);
     const selectedGithub = mode === 'off' ? null : githubContext(req.body?.github);
+    let projectId = safeProjectId(String(req.body?.projectId || ''));
+    if (selectedGithub && projectId && await store.games.read(req.login,projectId)) throw Object.assign(Error('ใช้ปลายทางที่ตั้งค่าบน Game Studio เท่านั้น'),{status:403});
     let github = null, githubRepository = null;
     if (selectedGithub) {
       const token = githubToken(settings, runtimeEnv);
@@ -2784,7 +2856,6 @@ app.post('/api/chat', async (req, res) => {
       githubRepository = target.metadata;
       github = { client, repository: target.repository, branch: target.branch, empty: target.empty, signal: ac.signal };
     }
-    let projectId = safeProjectId(String(req.body?.projectId || ''));
     if (github) projectId = null;
     if (mode === 'local' && !github) {
       if (!projectId) throw Object.assign(new Error('อัปโหลด ZIP หรือเลือกโปรเจกต์ก่อนเริ่มให้ AI แก้ไฟล์'), { status: 400 });
@@ -2795,8 +2866,11 @@ app.post('/api/chat', async (req, res) => {
       activeProjectAgents.add(projectKey(req.login, projectId));
       await ensureProjectWorkspace(req.login, projectId);
     }
-    const p = resolveProvider(provider, settings.providers);
-    const savedProvider = (settings.providers || []).find(x => x.id === provider?.id && kindOf(x) === p.type && baseOf(x) === p.base);
+    const game=mode==='local' && !github ? await gameStudio.agent(req.login,projectId) : null;
+    if (req.body.gameTarget!==undefined && mode==='local' && JSON.stringify(game?.target)!==JSON.stringify(req.body.gameTarget))
+      throw Object.assign(Error('ปลายทาง Game Studio เปลี่ยนแล้ว กรุณาโหลดโปรเจกต์ใหม่'),{status:409});
+    const p = game?.models.coding ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
+    const savedProvider = (settings.providers || []).find(x => x.id === (game?.models.coding?.providerId || provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
     await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
@@ -2820,7 +2894,7 @@ app.post('/api/chat', async (req, res) => {
     const agentCtx = {
       login: req.login, chatId: req.body?.chatId || null,
       projectId: mode === 'local' ? projectId : null, workspaceLogin: wk,
-      github,
+      github,game,
       preloadComplete: projectContext?.preloadComplete === true,
       hasLinkedChats: projectContext?.hasLinkedChats === true,
       hasMemory: projectContext?.hasMemory === true,
@@ -2830,14 +2904,20 @@ app.post('/api/chat', async (req, res) => {
       } : null
     };
     const buildSystem = async () => (system || '')
-      + (mode === 'off' ? '' : github ? GITHUB_AGENT_NOTE : agentNote())
+      + (mode === 'off' ? '' : game ? '\n'+game.context : github ? GITHUB_AGENT_NOTE : agentNote())
       + (projectContext ? projectContext.text : '')
       + (github ? `\n[Selected GitHub repository]\n${JSON.stringify({ repository: github.repository, branch: github.branch, defaultBranch: githubRepository.default_branch, permissions: githubRepository.permissions, runtime: isWorker ? 'Cloudflare Worker: no local shell; use GitHub Actions for execution and inspect actual run/job results' : 'GitHub API workspace: use GitHub Actions for remote execution. Local shell tools apply only to a separately selected local ZIP workspace.' })}` : '')
       + (mode === 'off' ? '' : autonomy())
       + (mode === 'off' ? '' : MODEL_AUTONOMY_NOTE)
       + (mode === 'local' && !github ? '\n\n[Project Vault] Active/Latest/Last Exported, Memory และดัชนีแชทอาจมีข้อมูลอยู่ใน Project Context แล้ว แต่เครื่องมือ Vault ทั้งหมดที่แสดงให้คุณยังเรียกใช้ได้ตามการตัดสินใจของคุณ. ห้าม Restore เว้นแต่ผู้ใช้สั่งหรืออนุญาตอย่างชัดเจน.' : '');
     const result = await runAgent({ p, system: buildSystem, messages, mode, ctx: agentCtx, signal: ac.signal, send, creditRate,
-      beforeRequestAttempt: resumeClaimed ? async () => {
+      beforeRequestAttempt: resumeClaimed || game ? async () => {
+        if (game) {
+          const live=await store.games.read(req.login,projectId);
+          if (!live?.permissions.read || live.paused || JSON.stringify(game.target)!==JSON.stringify(live.target))
+            throw Object.assign(Error('พักงานหรือสิทธิ์ Game Studio เปลี่ยนแล้ว'),{name:'AbortError'});
+        }
+        if (!resumeClaimed) return;
         if (resumeClaimLost || resumeClaimMonitor?.lost || ac.signal.aborted) throw Object.assign(new Error('Resume Claim ไม่พร้อมใช้งาน จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
         if (!requestAttempted && !(await resumeClaimMonitor.finalize())) throw Object.assign(new Error('ไม่สามารถยืนยัน Resume Claim ได้ จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
       } : undefined

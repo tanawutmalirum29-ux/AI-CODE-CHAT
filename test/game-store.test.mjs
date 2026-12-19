@@ -1,0 +1,35 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {fileGames} from '../game-store.mjs';
+import {createDataCrypto} from '../data-crypto.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+test('durable exclusive machine across owners, scoped bytes, deletion and rollback',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'games-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const db={projects:{a:{one:{}},b:{two:{}}}};
+  let fail=false;
+  const open=()=>fileGames(db,dir,()=>{if(fail)throw Error('disk');},createDataCrypto({sessionSecret:'test'}));
+  const store=open();
+  const claim=()=>({machine:'local',prompt:'private prompt'});
+  store.update('a','one',claim);
+  assert.doesNotMatch(JSON.stringify(db),/private prompt/);
+  assert.equal(open().read('a','one').machine,'local');
+  assert.throws(()=>store.update('b','two',claim),{status:409});
+  assert.throws(()=>store.update('b','one',claim),{status:404});
+  assert.throws(()=>store.remove('a','one'),{status:409});
+  const bytes=Buffer.from('asset'),hash=store.saveBytes('a','one',bytes);
+  assert.deepEqual(store.bytes('a','one',hash),bytes);
+  assert.throws(()=>store.bytes('b','two',hash));
+  assert.throws(()=>store.bytes('a','one','../db.json'));
+  fail=true;
+  assert.throws(()=>store.update('a','one',()=>({})),/disk/);
+  assert.equal(store.read('a','one').machine,'local');
+  fail=false;
+  store.update('a','one',()=>({}));
+  store.remove('a','one');
+  store.update('b','two',claim);
+  assert.throws(()=>store.bytes('a','one',hash));
+});

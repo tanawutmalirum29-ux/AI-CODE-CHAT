@@ -6,7 +6,7 @@ import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
 // The HTTP adapter can be loaded without initializing secret-dependent routes.
 const server=createServer((req,res)=>app(req,res));
 const node=httpServerHandler(server);
-const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
+const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
@@ -14,7 +14,7 @@ export default {
       if(url.pathname==='/index.html')return Response.redirect(new URL('/',url),302);
       const page=pages.get(url.pathname);
       const response=await env.ASSETS.fetch(page?new Request(new URL(page,url),request):request);
-      if(url.pathname.startsWith('/admin')||url.pathname==='/manga.html'){
+      if(url.pathname.startsWith('/admin')||url.pathname==='/manga.html'||url.pathname==='/game.html'){
         const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','no-referrer');
         return new Response(response.body,{status:response.status,headers});
       }

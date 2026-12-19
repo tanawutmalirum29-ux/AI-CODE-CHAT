@@ -29,7 +29,7 @@ export function githubCapabilityText(status = {}, target = null) {
   return lines.join(' · ');
 }
 
-export function createGithubWorkspace({ api, mount, targetMount, zipSection, getZipLabel = () => '', beforeChange = async () => {}, onChange = () => {}, reveal = () => {}, initialSource = 'zip' }) {
+export function createGithubWorkspace({ api, mount, targetMount, zipSection, getZipLabel = () => '', getGameLabel = () => '', beforeChange = async () => {}, onChange = () => {}, reveal = () => {}, initialSource = 'zip' }) {
   let status = { connected: false }, source = initialSource === 'github' ? 'github' : 'zip';
   let activeTarget = null, busy = false, loading = true, agentEnabled = true, restored = false, repoPage = 0;
   let repositories = [], branchRequest = 0;
@@ -71,9 +71,9 @@ export function createGithubWorkspace({ api, mount, targetMount, zipSection, get
     $('[data-branches]').disabled ||= !status.connected;
     $('[data-more]').disabled ||= !status.connected;
     targetButton.disabled = busy || loading;
-    const label = source === 'github' ? activeTarget ? `${activeTarget.repository} · ${activeTarget.branch || 'Default branch'}` : 'เลือก Repository บน GitHub' : getZipLabel() || 'เลือกโปรเจกต์ ZIP';
+    const label = source === 'github' ? activeTarget ? `${activeTarget.repository} · ${activeTarget.branch || 'Default branch'}` : 'เลือก Repository บน GitHub' : getGameLabel() || getZipLabel() || 'เลือกโปรเจกต์ ZIP';
     targetMount.querySelector('[data-target-label]').textContent = label;
-    targetMount.querySelector('.workspace-target-source').textContent = agentEnabled ? source === 'github' ? 'GitHub Agent' : 'ZIP Agent' : 'แชท';
+    targetMount.querySelector('.workspace-target-source').textContent = agentEnabled ? source === 'github' ? 'GitHub Agent' : getGameLabel() ? 'Game Studio' : 'ZIP Agent' : 'แชท';
     targetButton.dataset.ready = String(source === 'github' ? !!status.connected && !!activeTarget : !!getZipLabel());
     targetButton.title = agentEnabled ? `โปรเจกต์ที่จะทำงาน: ${label}` : 'โหมดแชท · เปิด AI Agent เพื่อใช้เครื่องมือกับโปรเจกต์นี้';
   };

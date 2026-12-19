@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="th" class="console">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Game Studio · AI Code Chat</title>
+<meta name="theme-color" content="#0e1017">
+<link rel="icon" href="/admin-mark.svg">
+<link rel="stylesheet" href="/studio-system.css">
+<link rel="stylesheet" href="/admin-design.css">
+<link rel="stylesheet" href="/game-player.css">
+<link rel="stylesheet" href="/game.css">
+<script src="/admin-lock.js"></script>
+<script src="/admin-hub.js" defer></script>
+<script type="module" src="/game.mjs"></script>
+</head>
+<body>
+<div id="notice" hidden role="status"></div>
+<div id="studio" hidden>
+<header class="bar">
+  <a href="/admin" class="studio-logo"><img width="32" height="32" alt="" src="/admin-mark.svg">Game Studio</a>
+  <select id="project" aria-label="เลือกโปรเจกต์"></select>
+  <button data-do="create" aria-label="สร้างโปรเจกต์" title="สร้างโปรเจกต์">＋</button>
+  <button data-do="settings"><svg class="icon"><use href="/icons.svg#settings"/></svg><span>ตั้งค่า</span></button>
+  <button data-jump aria-label="สลับพื้นที่ทำงาน"><svg class="icon"><use href="/icons.svg#grid"/></svg></button>
+  <div id="destination"></div>
+</header>
+<div id="welcome">
+  <section class="hero"><div class="intro">
+    <small>GAME STUDIO &nbsp; / &nbsp; VISUAL NOVEL</small>
+    <h1>เรื่องของคุณ<br>ทางเลือกของผู้เล่น</h1>
+    <p>เริ่มจากบทสั้น ๆ วางฉากและตัวเลือกใน Storyboard แล้วทดลองเล่นได้ตั้งแต่ช็อตแรก</p>
+    <div class="row"><button class="primary" data-do="create">＋ สร้างโปรเจกต์</button><button data-do="import">นำเข้า JSON</button></div>
+  </div></section>
+  <section class="sample"><img src="/art/station.svg" alt="ภาพประกอบชานชาลายามเย็น"><div><small>ตัวอย่างพร้อมเล่น · 2 เส้นทาง</small><h2>ก่อนรถเที่ยวสุดท้าย</h2><p>ขึ้นรถหรือหลบฝนกับมีนาต่อ ลองดูว่าสีหน้าและความสัมพันธ์จะเปลี่ยนไปอย่างไร</p><button class="primary" data-do="sample">เปิดโปรเจกต์ตัวอย่าง →</button></div></section>
+</div>
+<div id="editor" hidden>
+  <nav id="tabs"></nav>
+  <div id="desk">
+    <aside id="outline"></aside>
+    <main><details id="director" open>
+      <summary><svg class="icon"><use href="/icons.svg#spark"/></svg> AI Director</summary>
+      <textarea id="brief" rows="3" placeholder="เล่าฉาก ตัวละคร และทางเลือกที่อยากให้ผู้เล่นตัดสินใจ…"></textarea>
+      <div class="row"><button data-do="example">ใส่คำสั่งสถานีรถไฟ</button><button class="primary" data-do="direct">สร้างบทและแผน</button></div>
+    </details><div id="canvas"></div></main>
+    <aside id="inspector"></aside>
+  </div>
+  <section id="queue"></section>
+</div>
+</div>
+<dialog id="modal"><form id="form"><div class="row"><h2 id="modalTitle"></h2><button type="button" data-do="close" aria-label="ปิด">✕</button></div><div id="fields"></div><footer><button class="primary" id="submit">บันทึก</button></footer></form></dialog>
+<input type="file" id="importFile" hidden accept="application/json">
+<input type="file" id="mediaFile" hidden accept="image/png,video/mp4,video/webm,audio/*">
+</body></html>

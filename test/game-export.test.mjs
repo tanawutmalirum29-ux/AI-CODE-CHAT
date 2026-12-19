@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Script} from 'node:vm';
+import {gameFiles} from '../game-export.mjs';
+import {command,newGame} from '../game-project.mjs';
+import {station} from '../public/game-station.mjs';
+import {zipEntries} from '../local-workspace.js';
+import {digest} from '../game-store.mjs';
+test('portable game with shared and pinned paths, no prompts, executable without module fetch',async()=>{
+  const g=command(newGame('p'),{op:'save',revision:0,...station()});
+  const bytes=Buffer.from('verified library bytes'),hash=digest(bytes);
+  const store={bytes:()=>bytes};
+  g.assets['mina-calm']={kind:'image',selected:2,versions:[1,2].map(version=>({version,approved:true,hash,mime:'image/png'}))};
+  command(g,{revision:1,op:'select',asset:'mina-calm',version:1,shot:'stay'});
+  command(g,{revision:2,op:'rename',asset:'mina-calm',path:'assets/new.png'});
+  const files=await gameFiles(store,'owner',g);
+  const code=files.find(f=>f.path==='game/game.js').bytes.toString();
+  new Script(code);
+  assert.doesNotMatch(code,/Watercolor|mina-calm\.png|\/api\//);
+  assert.deepEqual(files.filter(f=>f.path.endsWith('.png')).map(f=>f.path),['game/assets/new.png','game/assets/new-v1.png']);
+  assert.equal(zipEntries(files).readUInt32LE(),0x04034b50);
+  await assert.rejects(gameFiles({bytes:()=>Buffer.from('wrong')},'owner',g),/แฮช/);
+});

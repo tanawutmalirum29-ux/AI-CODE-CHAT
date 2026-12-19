@@ -183,6 +183,13 @@ const arrayInput = value => Array.isArray(value) ? value : [];
 export function describeToolCall(toolCall) {
   const input = objectInput(toolCall?.input);
   switch (toolCall?.name) {
+    case 'game_state': return 'อ่านบท คลังสื่อ และสถานะคิว GPU';
+    case 'game_check': return 'ตรวจเส้นทางและไฟล์ของเกม';
+    case 'game_patch': return `${input.preview===false?'แก้ไข':'ตรวจผลกระทบ'} · ${input.kind || ''} ${input.id || ''}`;
+    case 'game_save': return `บันทึกบทและแผนจาก r${input.revision ?? ''}${input.produce ? ' · เข้าคิวเฉพาะสื่อที่ขาด' : ''}`;
+    case 'game_generate': return `${input.asset || ''} · ${input.count || 1} งาน เรียงทีละเวอร์ชัน`;
+    case 'game_move': return `${input.asset || ''} → ${input.path || ''}`;
+    case 'game_publish': return `ส่งเกม r${input.revision ?? ''} ไป GitHub${input.pr ? ' และเปิด PR' : ''}`;
     case 'local_tree': return String(input.path_prefix || 'ทั้งโปรเจกต์');
     case 'local_read': return String(input.path || '');
     case 'local_read_many': return arrayInput(input.files).map(file => String(objectInput(file).path || '(ไม่มี path)')).join(', ');

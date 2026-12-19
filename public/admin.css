@@ -73,7 +73,7 @@ body :is(.password-box,.filter-field) input {background:transparent;border:0;out
 .page-heading {margin-bottom:23px}
 #today {font-size:13px;color:var(--quiet);font-weight:450}
 #today .icon {width:17px}
-.launchers {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.launchers {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .launch {isolation:isolate;position:relative;display:flex;align-items:end;padding:clamp(17px,1.6vw,25px);min-height:218px;aspect-ratio:1.54;overflow:hidden;color:white;border-radius:18px;background:var(--surface)}
 .launch:after {content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid #fff2;background:linear-gradient(transparent 29%,#0b102426 48%,#070b1bef 102%);z-index:-1}
 .launch img {position:absolute;inset:0;z-index:-2;display:block;width:100%;height:100%;object-fit:cover;transition:transform .38s ease}
@@ -163,7 +163,7 @@ dd {text-align:right}
 }
 @media (max-width:780px) {
   .overview-grid {grid-template-columns:1fr}
-  .launchers {gap:11px}
+  .launchers {grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
   .launch {min-height:178px;padding:14px}
   .launch p {font-size:12px}
   .launch h2 {font-size:19px}
