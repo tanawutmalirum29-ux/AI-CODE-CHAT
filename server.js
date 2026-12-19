@@ -1784,7 +1784,8 @@ app.post('/api/studio/gpu/bootstrap', async (req, res) => {
   if (!/^[a-z0-9][a-z0-9-]{4,55}$/i.test(pod)) return res.status(400).json({ error: 'Pod ID ไม่ถูกต้อง' });
   const wait = takeHeavySlot('gpu-bootstrap:' + req.login, 60, Date.now());
   if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ตรวจสถานะถี่เกินไป' });
-  const url = `https://${pod}-8001.proxy.runpod.net/health`;
+  const port = [8002,8003].includes(req.body?.port) ? req.body.port : 8001;
+  const url = `https://${pod}-${port}.proxy.runpod.net/health`;
   try {
     await assertPublic(url, ALLOW_PRIVATE);
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
@@ -1796,7 +1797,7 @@ app.post('/api/studio/gpu/bootstrap', async (req, res) => {
     if (info.status === 'ok' && info.comfyui === true) return res.json({ status: 'online' });
     res.status(503).json({ error: 'Bridge ยังติดต่อ ComfyUI ไม่ได้' });
   } catch {
-    res.status(502).json({ error: 'ยังติดต่อ Pod ไม่ได้ ตรวจ Pod ID, HTTP Port 8001 และ Terminal' });
+    res.status(502).json({ error: 'ยังติดต่อ Pod ไม่ได้ ตรวจ Pod ID, HTTP Port และ Terminal' });
   }
 });
 
@@ -2139,7 +2140,7 @@ async function listModelCatalog(p) {
     return [...SWAP_MODELS.replicate].map(id => ({ id, kind: 'image' }));
   }
   if (p.type === 'fal') return [...SWAP_MODELS.fal].map(id => ({ id, kind: 'image' }));
-  if (/^https:\/\/[a-z0-9-]+-8001\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
+  if (/^https:\/\/[a-z0-9-]+-800[123]\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
     const health = await fetchJson(new URL('/health', p.base));
     if (health.status !== 'ok' || health.comfyui !== true) {
       throw Object.assign(new Error(health.status === 'installing' ? 'Pod กำลังติดตั้งโมเดล' : 'Bridge ติดต่อ ComfyUI ไม่ได้'), {status: 503});

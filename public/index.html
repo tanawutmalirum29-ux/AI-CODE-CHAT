@@ -3702,7 +3702,7 @@ function gpuPodId(row) {
   const raw = row.querySelector('[data-field="url"]').value;
   try {
     const url = gpuEndpointUrl(raw, row.querySelector('[data-field="port"]').value);
-    return /^https:\/\/([a-z0-9-]+)-8001\.proxy\.runpod\.net\/v1$/i.exec(url)?.[1] || '';
+    return /^https:\/\/([a-z0-9-]+)-800[123]\.proxy\.runpod\.net\/v1$/i.exec(url)?.[1] || '';
   } catch { return ''; }
 }
 async function gpuInstallStatus(row) {
@@ -3710,7 +3710,9 @@ async function gpuInstallStatus(row) {
   if (!podId || row.dataset.polling || !row.isConnected) return;
   row.dataset.polling = '1';
   try {
-    const info = await api('studio/gpu/bootstrap', { method: 'POST', body: JSON.stringify({ podId }) });
+    const endpoint = gpuEndpointUrl(row.querySelector('[data-field="url"]').value,row.querySelector('[data-field="port"]').value);
+    const port = Number(endpoint.match(/-(800[123])\.proxy/i)?.[1]);
+    const info = await api('studio/gpu/bootstrap', { method: 'POST', body: JSON.stringify(port === 8001 ? { podId } : { podId, port }) });
     if (gpuPodId(row) !== podId) return;
     const labels = { setup: 'ติดตั้ง ComfyUI และ Bridge', download: 'ดาวน์โหลด Qwen v23', verify: 'ตรวจ SHA-256' };
     if (info.status === 'installing') {
