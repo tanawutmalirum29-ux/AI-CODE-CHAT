@@ -572,14 +572,11 @@ function withRunpodEnvironmentProvider(settings = {}) {
     .filter(provider => provider.id !== RUNPOD_ENV_PROVIDER_ID);
   const baseUrl = String(runtimeEnv.RUNPOD_IMAGE_BASE_URL || '').trim().slice(0, 300);
   if (!baseUrl) return { ...settings, providers };
-  let linked = false;
-  providers = providers.map(provider => {
-    const isRunpodProvider = isRunPodBase(provider.baseUrl) || /runpod image/i.test(String(provider.name || ''));
-    if (!isRunpodProvider) return provider;
-    linked = true;
-    return { ...provider, name: 'RunPod GPU (AWS Environment)', baseUrl, apiKey: '', envKey: 'RUNPOD_IMAGE_API_KEY' };
-  });
-  if (linked) return { ...settings, providers };
+  // Only the dedicated environment record follows the deployment setting.
+  // A second Pod entered in Studio must retain its own URL and credential.
+  if (providers.some(p => p.baseUrl === baseUrl && (p.apiKey || p.envKey === 'RUNPOD_IMAGE_API_KEY'))) {
+    return { ...settings, providers };
+  }
   providers.push({
     ...previousEnvironmentProvider,
     id: RUNPOD_ENV_PROVIDER_ID,
@@ -1333,7 +1330,7 @@ app.put('/api/settings', async (req, res) => {
       const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? (isNvidiaBase(baseUrl) ? NVIDIA_DEFAULT_MAX_TOKENS : 65536));
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
-      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model || o?.model || '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt || o?.studioModelsFetchedAt) || 0 };
+      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
     });
     const st = { providers, cur: Math.max(0, Math.min(Number(b.cur) | 0, providers.length - 1)), sys: String(b.sys ?? ''), amode: ['off', 'read', 'ask', 'auto', 'local'].includes(b.amode) ? b.amode : 'auto',
       ...(previousSettings.github ? { github: previousSettings.github } : {}),
@@ -1747,6 +1744,31 @@ async function runpodDiagnosticForProvider(saved, settings) {
       errorCode: String(error?.cause?.code || error?.code || error?.name || 'DIAGNOSTICS_FAILED').slice(0, 80) };
   }
 }
+// Before installation finishes there is deliberately no API key in the UI.
+// Only contact the canonical proxy health route and never forward credentials.
+app.post('/api/studio/gpu/bootstrap', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (req.admin !== true) return res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้น' });
+  const pod = String(req.body?.podId || '');
+  if (!/^[a-z0-9][a-z0-9-]{4,55}$/i.test(pod)) return res.status(400).json({ error: 'Pod ID ไม่ถูกต้อง' });
+  const wait = takeHeavySlot('gpu-bootstrap:' + req.login, 60, Date.now());
+  if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ตรวจสถานะถี่เกินไป' });
+  const url = `https://${pod}-8001.proxy.runpod.net/health`;
+  try {
+    await assertPublic(url, ALLOW_PRIVATE);
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error();
+    const info = await response.json();
+    if (info.status === 'installing' && ['setup', 'download', 'verify'].includes(info.phase)) {
+      return res.json({ status: 'installing', phase: info.phase, percent: Math.min(100, Math.max(0, Math.floor(Number(info.percent) || 0))) });
+    }
+    if (info.status === 'ok' && info.comfyui === true) return res.json({ status: 'online' });
+    res.status(503).json({ error: 'Bridge ยังติดต่อ ComfyUI ไม่ได้' });
+  } catch {
+    res.status(502).json({ error: 'ยังติดต่อ Pod ไม่ได้ ตรวจ Pod ID, HTTP Port 8001 และ Terminal' });
+  }
+});
+
 app.get('/api/studio/gpu/:providerId/diagnostics', async (req, res) => {
   if (req.admin !== true) return res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้น' });
   res.set('Cache-Control', 'no-store');
@@ -1907,6 +1929,10 @@ function resolveProvider(p = {}, saved = []) {
     if (name) {
       if (!/^[A-Z][A-Z0-9_]*_API_KEY$/.test(name)) throw new Error('ชื่อ env ต้องลงท้ายด้วย _API_KEY เช่น ANTHROPIC_API_KEY');
       if (!ENV_OK.has(name)) throw new Error(`ไม่อนุญาตชื่อ env ${name} — ใช้ได้เฉพาะ ${[...ENV_OK].join(', ')} (เพิ่มด้วย env EXTRA_ENV_KEYS)`);
+      if (name === 'RUNPOD_IMAGE_API_KEY' && runtimeEnv.RUNPOD_IMAGE_BASE_URL &&
+          base !== baseOf({type:'openai', baseUrl:runtimeEnv.RUNPOD_IMAGE_BASE_URL})) {
+        throw new Error('Pod ใหม่ต้องใส่ API Key ของ Pod นั้นเอง');
+      }
       const isRunPodImageHost = name === 'RUNPOD_IMAGE_API_KEY' && /-8001\.proxy\.runpod\.net$/i.test(u.hostname);
       if (!KNOWN_HOSTS.has(u.hostname) && !isRunPodImageHost) throw new Error(`ใช้ key จาก env กับ ${u.hostname} ไม่ได้ — ใส่ API Key ในช่อง หรือเพิ่มโฮสต์นี้ใน env EXTRA_ALLOWED_HOSTS`);
       key = runtimeEnv[name] || '';
@@ -2082,6 +2108,13 @@ async function listModelCatalog(p) {
     return [...SWAP_MODELS.replicate].map(id => ({ id, kind: 'image' }));
   }
   if (p.type === 'fal') return [...SWAP_MODELS.fal].map(id => ({ id, kind: 'image' }));
+  if (/^https:\/\/[a-z0-9-]+-8001\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
+    const health = await fetchJson(new URL('/health', p.base));
+    if (health.status !== 'ok' || health.comfyui !== true) {
+      throw Object.assign(new Error(health.status === 'installing' ? 'Pod กำลังติดตั้งโมเดล' : 'Bridge ติดต่อ ComfyUI ไม่ได้'), {status: 503});
+    }
+    if (!p.key) throw Object.assign(new Error('ต้องใส่ API Key ของ Pod'), { status: 401 });
+  }
   const j = await fetchJson(p.base + '/models', p.key ? { Authorization: `Bearer ${p.key}` } : {});
   const raw = Array.isArray(j.data) ? j.data : Array.isArray(j.models) ? j.models : [];
   return raw.map(m => typeof m === 'string' ? { id: m } : ({ ...m, id: idOf(m) })).filter(m => m.id).sort((a, b) => a.id.localeCompare(b.id));
@@ -2272,6 +2305,9 @@ app.post('/api/models', async (req, res) => {
     await assertPublic(rp.base, ALLOW_PRIVATE);
     const modelDetails = await listModelCatalog(rp);
     const models = modelDetails.map(m => m.id);
+    if (rp.gpuEndpoint && !models.length) {
+      throw Object.assign(new Error('ไม่พบโมเดลที่พร้อมใช้ ตรวจ checkpoint และโหนดใน ComfyUI'), {status: 503});
+    }
     const saved = (settings.providers || []).find(x => x.id === req.body?.provider?.id && baseOf(x) === rp.base);
     const details = modelDetails.slice(0, 1500).map(m => {
       const out = { id: String(m.id).slice(0, 160) };

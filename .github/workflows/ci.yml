@@ -63,7 +63,7 @@ jobs:
         with:
           node-version: 22
       - run: python -m pip install -r runpod/bridge/requirements-dev.txt
-      - run: python -m pytest runpod/bridge/test runpod/test_phase3_assets.py runpod/test_image_model_config.py -q
+      - run: python -m pytest runpod/bridge/test runpod/test_*.py -q
       - run: python runpod/benchmark/benchmark.py --plan
       - name: Check shell syntax
         run: |

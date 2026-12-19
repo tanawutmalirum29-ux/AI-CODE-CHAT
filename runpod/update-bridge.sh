@@ -27,7 +27,7 @@ if [[ ! -f "$SCRIPT_DIR/.env" && -z "${IMAGE_API_KEY:-}" ]]; then
   die "ไม่มี IMAGE_API_KEY สำหรับเริ่ม Bridge — ตั้ง IMAGE_API_KEY ใน Environment Variables ของ RunPod (ตัวแปร AWS ไม่ส่งมาที่ Pod) หรือใช้ runpod/.env"
 fi
 PYTHON_VERSION_TEXT="$("$BRIDGE_PY" --version 2>&1)"
-[[ "$PYTHON_VERSION_TEXT" == "Python 3.11."* ]] || die "ตัวตรวจภาพต้องใช้ Bridge Python 3.11; พบ $PYTHON_VERSION_TEXT"
+[[ "$PYTHON_VERSION_TEXT" =~ ^Python\ 3\.1[12]\. ]] || die "ตัวตรวจภาพต้องใช้ Bridge Python 3.11–3.12; พบ $PYTHON_VERSION_TEXT"
 
 log "หยุดเฉพาะ Bridge; ComfyUI และโมเดลภาพยังทำงานต่อ"
 "$SCRIPT_DIR/stop.sh" bridge

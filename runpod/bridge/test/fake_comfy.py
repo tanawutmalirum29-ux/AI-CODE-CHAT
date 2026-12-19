@@ -80,9 +80,18 @@ class FakeComfy:
                         return self._send(200, {node: {"input": {"required": {
                             field: ["COMBO", {"options": names}]
                         }}}})
+                    image_nodes = {
+                        "KSampler": "model seed steps cfg sampler_name scheduler positive negative latent_image denoise",
+                        "VAEDecode": "samples vae",
+                        "LoadImage": "image",
+                    }
+                    if node in image_nodes:
+                        return self._send(200, {node: {"input": {"required": {
+                            k: [] for k in image_nodes[node].split()
+                        }}}})
                     if node in {
                         "ModelSamplingSD3", "CLIPTextEncode", "Wan22ImageToVideoLatent",
-                        "KSampler", "VAEDecode", "CreateVideo", "SaveVideo", "LoadImage",
+                        "CreateVideo", "SaveVideo",
                     }:
                         return self._send(200, {node: {"input": {"required": {}}}})
                     schemas = {

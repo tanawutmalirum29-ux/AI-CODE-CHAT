@@ -134,7 +134,11 @@ class ServiceTests(unittest.TestCase):
     def test_qwen_missing_live_node_fails_without_fallback(self):
         qwen_checkpoint = "v23/Qwen-Rapid-AIO-NSFW-v23.safetensors"
         with FakeComfy(checkpoints=(qwen_checkpoint,)) as f:
-            f.unavailable_nodes.add("TextEncodeQwenImageEditPlus")
+            svc = make(f)
+            assert run(svc.list_models())[0]["kind"] == "image"
+            for missing in ["LoadImage", "KSampler", "VAEDecode", "SaveImage", "TextEncodeQwenImageEditPlus"]:
+                f.unavailable_nodes = {missing}
+                assert run(svc.list_models()) == []
             svc = make(f)
             with self.assertRaises(BridgeError) as c:
                 run(svc.generate(ImageRequest(prompt="x", model="qwen-rapid-aio-nsfw-v23")))

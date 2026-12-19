@@ -50,8 +50,38 @@ class ImageService:
 
     async def list_models(self) -> list[dict]:
         names = set(await self.comfy.checkpoints())
-        return [{"id": m.id, "object": "model", "created": 0, "owned_by": "local-comfyui"}
-                for m in self.models.values() if m.enabled and m.supported and m.checkpoint in names]
+        result = []
+        for model in self.models.values():
+            if not (model.enabled and model.supported and model.checkpoint in names):
+                continue
+            if model.family == "qwen":
+                # A checkpoint listing alone cannot establish that both workflows work.
+                try:
+                    await self._check_qwen_nodes(model)
+                except BridgeError as exc:
+                    log.warning("Qwen unavailable (%s)", exc.code)
+                    continue
+            result.append({"id": model.id, "object": "model", "created": 0,
+                           "owned_by": "local-comfyui", "kind": "image",
+                           "defaults": {"steps": model.steps, "cfg_scale": model.cfg_scale}})
+        return result
+
+    async def _check_qwen_nodes(self, model):
+        schemas = await self.comfy.qwen_workflow_schemas()
+        graph = build_workflow("img2img", model, prompt="check", negative="", seed=0,
+                               steps=model.steps, cfg=model.cfg_scale, size=(512, 512),
+                               image_name="check.png", node_schemas=schemas)
+        expected = {node["class_type"]: set(node["inputs"]) for node in graph.values()}
+        expected.pop("PreviewImage")
+        expected["SaveImage"] = {"images", "filename_prefix"}
+        for node in expected.keys() - schemas.keys() - {"CheckpointLoaderSimple"}:
+            schemas[node] = await self.comfy.object_info(node)
+        for node, schema in schemas.items():
+            inputs = schema.get(node, {}).get("input", {})
+            required = set(inputs.get("required", {}))
+            available = required | set(inputs.get("optional", {}))
+            if not required <= expected[node] <= available:
+                raise BridgeError(503, "qwen_nodes_unavailable", f"ตรวจ schema ของ {node} ไม่ผ่าน")
 
     # ---------- คิว ----------
     async def _acquire(self, deadline: float) -> int:

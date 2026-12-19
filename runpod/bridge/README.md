@@ -1,7 +1,7 @@
 # Image/Video Bridge (FastAPI → ComfyUI)
 
 แปลง OpenAI-compatible Images และ Videos API ที่ Studio เรียก ให้เป็นงานของ ComfyUI บน Pod เดียวกัน ใช้ GPU slot เดียวและ unload โมเดลเดิมอัตโนมัติเมื่อเปลี่ยนโหมด
-**สถานะ:** ทดสอบกับ ComfyUI จำลอง (Mock) เท่านั้น — ยังไม่เคยรันกับ ComfyUI/GPU จริง, RunPod Proxy หรือ AWS deployment. Wan weights ต้องติดตั้งแยกจาก ZIP
+สำหรับ RunPod ให้ใช้ [คำสั่งติดตั้งและอัปเดตอัตโนมัติ](../IMAGE_QUICKSTART_TH.md) ขั้นตอนด้านล่างสำหรับการรัน Bridge แยกเพื่อพัฒนา
 
 ตั้งแต่ **v1.56.0** Studio ใช้ durable Async Image Jobs เมื่อ `/v1/capabilities` ประกาศ `ai-code-chat.image-jobs.v1` ชุด API ภาพแบบ synchronous ด้านล่างยังอยู่เพื่อความเข้ากันได้ อ่าน [สัญญา API และการกู้คืน](../ASYNC_IMAGE_JOBS_TH.md), [Adaptive GPU](../ADAPTIVE_GPU_TH.md), [Local Worker](../../local-worker/README_TH.md) และ [Benchmark](../benchmark/README_TH.md)
 
@@ -9,7 +9,6 @@
 ```bash
 cd runpod/bridge
 pip install -r requirements.txt
-cp config/models.example.json config/models.json   # แล้วแก้ "checkpoint" ให้ตรงชื่อไฟล์จริง
 export IMAGE_API_KEY="<สุ่มยาว ≥16 ตัวอักษร>"      # ห้ามใส่ลงไฟล์/โค้ด
 python main.py                                      # ฟัง 0.0.0.0:8001 (ปรับด้วย HOST/PORT)
 ```
@@ -18,7 +17,7 @@ ComfyUI ต้องฟังที่ `127.0.0.1:8188` เท่านั้น
 
 ### อัปเดต Bridge บน Network Volume เดิม
 
-หลังนำโฟลเดอร์ `runpod/` รุ่นใหม่ไปไว้ในตำแหน่งเดิมใต้ `/workspace` แล้ว ให้รันจากโฟลเดอร์โปรเจกต์:
+ใช้คำสั่ง Bootstrap เดิมเพื่อดึงโค้ดและตรวจเวอร์ชัน หากติดตั้งซอร์สรุ่นใหม่แล้วและต้องการรีสตาร์ตเฉพาะ Bridge ใช้คำสั่งนี้
 
 ```bash
 bash runpod/update-bridge.sh
@@ -106,9 +105,7 @@ Wan 2.2 อยู่ใน `video_models` แยกจาก image checkpoints:
 }
 ```
 โมเดลจะแสดงต่อ Studio เมื่อ ComfyUI เห็นไฟล์ทั้งสามและ nodes ที่ต้องใช้. ดาวน์โหลด weights ลง Network Volume ด้วย `bash runpod/install-wan-video-model.sh` (ใช้พื้นที่ว่างอย่างน้อย 18 GiB); `start.sh` ไม่ดาวน์โหลด weights เอง.
-โปรไฟล์ `qwen-rapid-aio-nsfw-v23` (`config/models.qwen-rapid-aio-nsfw-v23.json`) ใช้ไฟล์ `v23/Qwen-Rapid-AIO-NSFW-v23.safetensors`, family `qwen`, ค่าเริ่มต้น 4 steps / CFG 1 / `euler_ancestral` + `beta` ตามคำแนะนำ model card รุ่น v23. ต้องติดตั้ง checkpoint ไว้ใน ComfyUI และมี `TextEncodeQwenImageEditPlus`; Bridge ตรวจ schema จริงก่อนใช้ และไม่ดาวน์โหลดหรือติดตั้งโมเดล/Custom Node ให้
-
-RunPod config มี Qwen v23 สำหรับภาพและ Wan 2.2 TI2V-5B สำหรับวิดีโอ; `image_quickstart.sh` ยังคงตรวจ Qwen checkpoint และตั้งค่าเดิม ส่วน script วิดีโอแยกดาวน์โหลด weights จาก Comfy-Org. `/v1/models` แสดงโมเดลตามไฟล์ที่ ComfyUI ตรวจพบจริง.
+โปรไฟล์ `qwen-rapid-aio-nsfw-v23` ใช้ 4 steps, CFG 1, euler_ancestral และ beta ตัวติดตั้งบน RunPod ดาวน์โหลด Qwen และตรวจ SHA-256 ส่วน Bridge ตรวจโหนดที่ใช้สร้างและแก้ภาพผ่าน ComfyUI ก่อนแสดงรายการโมเดล Wan เป็นตัวเลือกแยก
 
 ## Image framing และ Inpaint mask
 

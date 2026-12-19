@@ -167,8 +167,8 @@ class ComfyClient:
 
     async def ping(self) -> bool:
         try:
-            await asyncio.to_thread(self._http, "GET", "/system_stats", timeout=2.0)
-            return True
+            stats = await asyncio.to_thread(self._json, "GET", "/system_stats", timeout=2.0)
+            return isinstance(stats, dict) and isinstance(stats.get("system"), dict)
         except BridgeError:
             return False
 
@@ -181,9 +181,24 @@ class ComfyClient:
                 self._json, "POST", "/free",
                 {"unload_models": True, "free_memory": True}, timeout=30.0,
             )
+            # /free sets asynchronous flags. Wait for large CUDA allocations
+            # to be released before admitting another model on the shared slot.
+            await self._wait_for_unload()
             self._active_model_id = model_id
             self._loaded_model_id = None
             return True
+
+    async def _wait_for_unload(self):
+        deadline = time.monotonic() + 60
+        while True:
+            devices = (await self.system_stats()).get("devices") or []
+            if not any(d.get("type") == "cuda" and
+                       d.get("torch_vram_total", 0) - d.get("torch_vram_free", 0) > 1024 ** 3
+                       for d in devices):
+                return
+            if time.monotonic() >= deadline:
+                raise BridgeError(503, "model_unload_timeout", "ComfyUI ยังไม่คืน VRAM จึงไม่โหลดโมเดลซ้อน")
+            await asyncio.sleep(0.25)
 
     def note_model_completed(self, model_id: str) -> None:
         # A recovered/retried prompt is stronger evidence than a startup cache guess.
