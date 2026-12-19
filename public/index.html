@@ -1160,6 +1160,7 @@ const githubWorkspace = createGithubWorkspace({
 const gamePolls = new Set();
 async function refreshGameQueue() {
   const pid=gameProjectId,link=$('#gameQueueLink');
+  if (!link || window.AdminLock.leaving) return;
   link.hidden=!pid || pid!==selectedProjectId || githubWorkspace.source==='github';
   if (link.hidden || gamePolls.has(pid)) return;
   link.href='/admin/game?project='+encodeURIComponent(pid);
@@ -1167,10 +1168,10 @@ async function refreshGameQueue() {
   gamePolls.add(pid);
   try {
     const q=await api(prefix+'/tick',{method:'POST',body:JSON.stringify({summary:true})});
-    if (pid!==gameProjectId) return;
+    if (pid!==gameProjectId || window.AdminLock.leaving || !link.isConnected) return;
     link.textContent=['Game Studio',q.done+' / '+q.total,q.asset,q.status,q.reason,q.commit?.slice(0,8)].filter(Boolean).join(' · ');
     if (q.video) await checkVideo(pid,q.video);
-    if (q.publish) await api(prefix+'/auto',{method:'POST',body:'{}'});
+    if (q.publish && !window.AdminLock.leaving && pid===gameProjectId) await api(prefix+'/auto',{method:'POST',body:'{}'});
   } catch(e) { if (pid===gameProjectId) link.textContent='Game Studio · '+e.message; }
   finally {gamePolls.delete(pid);}
 }
