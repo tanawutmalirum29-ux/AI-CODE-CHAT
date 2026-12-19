@@ -1,6 +1,7 @@
 // Real browser layout smoke test. Uses an isolated local server and fixture credentials.
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
 import assert from 'node:assert/strict';
+import { checkVaultContext } from './check-vault-context.mjs';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -91,6 +92,7 @@ try {
   await coding.setViewportSize({width:1024,height:768});
   // Exercise the real picker with two local catalog pages and an interrupted request.
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  await checkVaultContext(browser,base,await context.storageState(),png);
   const items=Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),mime:'image/png',sizeBytes:png.length,
     name:'fixture-'+i+'.png',createdAt:Date.now()-i*1000}));
   let requests=0, originals=0;
