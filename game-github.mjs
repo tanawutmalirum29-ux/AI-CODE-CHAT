@@ -49,8 +49,14 @@ export function changesFor(snapshot,files,previous={}) {
   return {desired,changes};
 }
 
-async function migrateReferences(client,repo,snapshot,changes,previous,desired) {
-  const moves=changes.filter(f=>f.delete).map(f=>[f.path,Object.keys(desired).find(k=>desired[k]===previous[f.path])]);
+async function migrateReferences(client,repo,snapshot,changes,previous,desired,oldPaths,newPaths) {
+  const moves=changes.filter(f=>f.delete).map(f=>{
+    // Assets with different IDs can share identical bytes. A blob hash alone
+    // is ambiguous in this case and could redirect a custom loader incorrectly.
+    const stable=Object.keys(oldPaths||{}).find(id=>oldPaths[id]===f.path);
+    const sameBytes=Object.keys(desired).filter(k=>desired[k]===previous[f.path]);
+    return [f.path,stable?newPaths[stable]:sameBytes.length===1?sameBytes[0]:null];
+  });
   if (!moves.length) return;
   for (const e of snapshot.entries) {
     if (e.type!=='blob'||desired[e.path]||!/\.(?:[cm]?[jt]sx?|html?|css|json|rpy|gd|lua|ya?ml)$/i.test(e.path)) continue;
@@ -66,6 +72,37 @@ async function migrateReferences(client,repo,snapshot,changes,previous,desired) 
       content=content.replaceAll(old,to.slice(5));
     }
     if (content!==data.content) changes.push({path:e.path,content});
+  }
+}
+
+function versionPaths(files) {
+  const manifest=JSON.parse(files.find(f=>f.path==='game/manifest.json').bytes);
+  return Object.fromEntries(Object.entries(manifest).flatMap(([id,item])=>
+    Object.values(item.versions).map(v=>[id+'@'+v.version,'game/'+v.path])));
+}
+
+// Only rebase after a definitive "head changed" response. The fresh tree
+// must still match the verified ownership map for every file we would touch.
+async function commitGame(client,g,files,authorize,onPaths) {
+  const {repository,branch,base}=g.target,previous=g.git.files||{},versions=versionPaths(files);
+  for (let attempt=0;;attempt++) {
+    const snapshot=await inspectTarget(client,g.target);
+    const {desired,changes}=changesFor(snapshot,files,previous);
+    await migrateReferences(client,repository,snapshot,changes,previous,desired,g.git.versions,versions);
+    await onPaths(changes.map(f=>f.path));
+    let commit=snapshot.head;
+    if (changes.length) {
+      await authorize('POST','/repos/'+repository+'/git/blobs');
+      try {
+        const result=await client.commitFiles(repository,{branch,base_sha:snapshot.head,
+          ...(snapshot.creating?{create_branch_from:base}:{}),message:'Update playable game · revision '+g.revision,files:changes});
+        commit=result.commit;
+      } catch(e) {
+        if (attempt===0 && !e.mutationUncertain && ['HEAD_CHANGED','BRANCH_EXISTS'].includes(e.code)) continue;
+        throw e;
+      }
+    } else if (snapshot.creating) throw Error('สาขายังไม่มีและไม่มีความเปลี่ยนแปลง');
+    return {commit,snapshot,desired,changes,previous,versions};
   }
 }
 
@@ -112,18 +149,8 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       };
       const client=await clientFor(l,authorize);
       const files=await gameFiles(store,l,g,assetsBinding);
-      const snapshot=await inspectTarget(client,g.target);
-      const previous=g.git.files||{};
-      const {desired,changes}=changesFor(snapshot,files,previous);
-      await migrateReferences(client,repository,snapshot,changes,previous,desired);
-      await update(state=>{state.publication.paths=changes.map(f=>f.path);});
-      let commit=snapshot.head;
-      if (changes.length) {
-        await authorize('POST',root+'/git/blobs');
-        const result=await client.commitFiles(repository,{branch,base_sha:snapshot.head,
-          ...(snapshot.creating?{create_branch_from:base}:{}),message:'Update playable game · revision '+g.revision,files:changes});
-        commit=result.commit;
-      } else if (snapshot.creating) throw Error('สาขายังไม่มีและไม่มีความเปลี่ยนแปลง');
+      const {snapshot,previous,desired,changes,commit,versions}=await commitGame(client,g,files,authorize,
+        paths=>update(state=>{state.publication.paths=paths;}));
       const verify=await inspectTarget(client,g.target);
       for (const change of changes) {
         const found=verify.entries.find(e=>e.path===change.path);
@@ -136,7 +163,7 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       const paths=changes.map(f=>f.path);
       await update(state=>{
         if (state.git.commit!==commit) delete state.git.checks;
-        Object.assign(state.git,{commit,url,files:desired,paths,compare:'https://github.com/'+repository+'/compare/'+snapshot.head+'...'+commit});
+        Object.assign(state.git,{commit,url,files:desired,versions,paths,compare:'https://github.com/'+repository+'/compare/'+snapshot.head+'...'+commit});
         for (const [asset,record] of Object.entries(JSON.parse(files.find(f=>f.path==='game/manifest.json').bytes)))
           for (const v of Object.values(record.versions)) state.assets[asset].versions.find(item=>item.version===v.version).commit=commit;
         event(state,'GitHub','verified',{commit,url,paths});
@@ -196,8 +223,22 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
     if ((args.repository && args.repository!==repository) || (args.ref && ![branch,g.git.commit].includes(args.ref)) ||
         (args.branch && args.branch!==branch) || name==='github_repositories' || args.kind==='repositories')
       throw forbidden('อยู่นอก Repository หรือ Branch ที่เลือก');
-    if (name==='github_request' && (String(args.method||'GET').toUpperCase()!=='GET' ||
-        !/^\/?(?:pulls|actions\/(?:runs|jobs)|commits|branches)(?:\/[\w./-]+)?$/.test(args.path))) throw forbidden('ใช้ game_publish สำหรับส่งงานเท่านั้น');
+    if (name==='github_request') {
+      const path=String(args.path||'').replace(/^\//,'');
+      if (String(args.method||'GET').toUpperCase()!=='GET' || args.body) throw forbidden('ใช้ game_publish สำหรับส่งงานเท่านั้น');
+      const query={...args.query};
+      const sha=g.git.commit;
+      if (path==='pulls') {
+        query.head=repository.split('/')[0]+':'+branch;
+        query.base=g.target.base;
+      } else if (path==='actions/runs') query.branch=branch;
+      else if (path==='commits') query.sha=branch;
+      else if (!(path==='branches/'+branch || path==='commits/'+branch ||
+                 sha && ['commits/'+sha,'commits/'+sha+'/check-runs','commits/'+sha+'/status'].includes(path) ||
+                 g.git.pr && ['pulls/'+g.git.pr,'pulls/'+g.git.pr+'/files','pulls/'+g.git.pr+'/commits'].includes(path)))
+        throw forbidden('เลือกอ่านข้อมูลของ Branch, Commit และ PR ที่เชื่อมกับเกมนี้เท่านั้น');
+      args={...args,query};
+    }
     const write=name==='github_commit_files';
     if (write) {
       if (g.mode!=='auto' || g.publication || args.create_branch_from || !Array.isArray(args.files) || args.files.some(f=>
@@ -208,11 +249,28 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
     }
     const guard=async()=>{
       const live=await scope(l,p,g,['edit','push']);
-      if (live.mode!=='auto') throw forbidden('ปิดโหมดอัตโนมัติ');
+      if (live.mode!=='auto' || live.publication) throw forbidden('ปิดโหมดอัตโนมัติหรือกำลังส่งเกม');
     };
     if (write) await guard();
     const client=await clientFor(l,guard);
-    return executeGithubTool(name,args,{client,repository,branch});
+    if (name==='github_job_logs') {
+      if (!g.git.commit || !Number.isSafeInteger(args.job_id)) throw forbidden('ต้องมี Commit และ Job ID ของเกมก่อน');
+      const job=(await client.request('GET','/repos/'+repository+'/actions/jobs/'+args.job_id)).data;
+      if (job.head_sha!==g.git.commit) throw forbidden('Job นี้ไม่ตรงกับ Commit ของเกม');
+    }
+    const result=await executeGithubTool(name,args,{client,repository,branch});
+    if (write && result.commit && !result.unchanged) {
+      const live=await inspectTarget(client,g.target);
+      if (live.creating || live.head!==result.commit) throw conflict('ตรวจ HEAD หลังเขียนโค้ดไม่ผ่าน');
+      await store.update(l,p,state=>{
+        if (!same(g.target,state.target)) throw conflict('ปลายทางเปลี่ยนแล้ว');
+        if (state.git.commit!==g.git.commit || state.publication) return;
+        delete state.git.checks;
+        Object.assign(state.git,{files:g.git.files||{},commit:result.commit,url:result.url,compare:result.compareUrl,paths:result.changedFiles});
+        event(state,'Coding','github_commit_files',{commit:result.commit,paths:result.changedFiles});return state;
+      });
+    }
+    return result;
   }
   async function restore(l,p,g) {
     const authorize=()=>scope(l,p,g);

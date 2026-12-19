@@ -1,18 +1,20 @@
 // Real app + browser. The generated PNG buffers below are file fixtures only.
 import {createRequire} from 'node:module';
-import {mkdtemp,rm,mkdir} from 'node:fs/promises';
+import {mkdtemp,rm,mkdir,readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {encode} from 'fast-png';
+import {gameGitFixture} from './game-git-fixture.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES].filter(Boolean)}));
 const root=await mkdtemp(path.join(os.tmpdir(),'check-game-'));
+const repo=path.join(root,'repo'),local=gameGitFixture(repo);
 const password=randomUUID();
 Object.assign(process.env,{NODE_ENV:'test',STORAGE_DRIVER:'file',DATA_DIR:root,LOCAL_WORKSPACE_DIR:path.join(root,'workspaces'),
-  SESSION_SECRET:randomUUID(),ADMIN_PASSWORD:password,DATA_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
+  SESSION_SECRET:randomUUID(),ADMIN_PASSWORD:password,DATA_KEY:'',GITHUB_TOKEN:'local-test-only',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
 const {app}=await import('../server.js');
 const server=app.listen(0,'127.0.0.1');
 await new Promise(resolve=>server.once('listening',resolve));
@@ -94,6 +96,9 @@ try {
     const png=Buffer.from(encode({width:16,height:16,channels:4,data:new Uint8Array(1024).fill(90+i*45)}));
     await post({asset:plan.id,data:png.toString('base64'),approve:true},'/upload');
   }
+  await post({op:'configure',mode:'review',target:local.target,permissions:{read:true,edit:true,push:true,upload:true,pr:true}});
+  await post({op:'publish',pr:true},'/github');
+  assert.equal(data.git.commit,local.head());
   await post({op:'rename',asset:'station-rain',path:'assets/backgrounds/night-platform.png'});
   await page.reload();await tab('assets');
   await page.locator('.asset img').first().waitFor();
@@ -133,6 +138,10 @@ try {
   assert.equal(data.assets.clip.versions[0].width,96);
   await post({op:'select',asset:'clip',version:1});
   assert.equal((await (await context.request.get(url+'/check')).json()).ready,true);
+  await post({op:'publish',pr:true},'/github');
+  assert.equal(data.git.commit,local.head());
+  assert.equal(local.pulls.length,1);
+  assert.equal(local.git('ls-tree','-r','--name-only',data.git.commit,'--','game/assets/backgrounds'),'game/assets/backgrounds/night-platform.png');
   await tab('outline');
   await action('coding');
   await page.waitForURL('**/admin/coding?game='+pid);
@@ -140,13 +149,13 @@ try {
   assert.equal(await page.locator('#projectSelect').inputValue(),pid);
   const zip=await context.request.get(url+'/download');
   assert.equal(zip.status(),200);
-  const repo=path.join(root,'repo'),copy=path.join(root,'copy');
-  await mkdir(repo);
-  execFileSync('python3',['-c','import io,sys,zipfile;zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).extractall()'],{input:await zip.body(),cwd:repo});
-  const git=(...args)=>execFileSync('git',args,{cwd:repo});
-  git('init','-q');git('add','game');
-  git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','Play fixture');
-  git('clone','--quiet','--no-local',repo,copy);
+  const archive=path.join(root,'archive'),copy=path.join(root,'copy');
+  await mkdir(archive);
+  execFileSync('python3',['-c','import io,sys,zipfile;zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).extractall()'],{input:await zip.body(),cwd:archive});
+  local.git('clone','--quiet','--no-local','--branch',local.target.branch,repo,copy);
+  assert.equal(execFileSync('git',['rev-parse','HEAD'],{cwd:copy}).toString().trim(),data.git.commit);
+  for (const file of Object.keys(data.git.files))
+    assert.ok((await readFile(path.join(archive,file))).equals(await readFile(path.join(copy,file))),file);
   await rm(repo,{recursive:true});
   await context.setOffline(true);
   // File navigation can be disabled by Chrome enterprise policy. Supply
@@ -166,5 +175,6 @@ try {
   assert.deepEqual(errors,[]);
   console.log('Game Studio OK: 3 widths, import, editor, both routes, decoded WebM and PNG from offline clone');
 } finally {
+  local.restore();
   await browser.close();server.close();await rm(root,{recursive:true,force:true});
 }

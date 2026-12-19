@@ -6,12 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {encode} from 'fast-png';
 import {station,stationPrompt} from '../public/game-station.mjs';
+import {gameGitFixture} from '../scripts/game-git-fixture.mjs';
 
 test('authenticated API, simulated director and Coding tools, cross-project isolation and offline ZIP',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'game-studio-'));
   Object.assign(process.env,{NODE_ENV:'test',STORAGE_DRIVER:'file',DATA_DIR:dir,LOCAL_WORKSPACE_DIR:path.join(dir,'workspaces'),
     ADMIN_PASSWORD:'fixture-game-password',SESSION_SECRET:'game-session'.repeat(4),ALLOW_PRIVATE_URLS:'1',
-    NVIDIA_API_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
+    NVIDIA_API_KEY:'',GITHUB_TOKEN:'local-test-only',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
+  const local=gameGitFixture(path.join(dir,'repository'));
+  t.after(()=>local.restore());
   const requests=[],gpu=[];
   let unadvertised=false;
   const pattern=(width,height)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(120),channels:4}));
@@ -87,12 +90,31 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   assert.equal(gpu.length,0);
   const configured=await call(second,{op:'configure',revision:0,mode:'auto',
     models:{director:{providerId:'model',model:'fixture'},image:{providerId:'bridge',model}},
-    permissions:{read:true,edit:true,image:true}});
+    target:local.target,autoPublish:true,autoPr:true,
+    permissions:{read:true,edit:true,image:true,pr:true,push:true,upload:true}});
   assert.equal(configured.status,200,await configured.clone().text());
   const started=await call(second,{op:'director',prompt:stationPrompt,revision:1});
   assert.equal(started.status,200,await started.clone().text());
+  async function publishStep() {
+    const res=await call(second+'/auto',{}),output=await res.json();
+    assert.equal(res.status,200,output.error);
+    assert.ok(output.git.commit);assert.equal(output.git.commit,local.head());
+    return output;
+  }
+  const initial=await publishStep();
+  assert.equal(local.pulls.length,0);
+  assert.equal(Object.keys(initial.git.files).length,5);
   let completed;
-  for(let i=0;i<3;i++) completed=await (await call(second+'/tick',{})).json();
+  for(let i=0;i<3;i++) {
+    await call(second+'/tick',{});
+    completed=await publishStep();
+    assert.equal(Object.keys(completed.git.files).length,6+i);
+    assert.equal(local.pulls.length,i===2?1:0);
+  }
+  assert.equal(local.git('rev-list','--count','main..'+local.target.branch),'4');
+  assert.equal(completed.git.pr,1);
+  const checked=await (await call(second+'/github',{op:'checks',revision:2})).json();
+  assert.equal(checked.git.checks[0].conclusion,'success');
   assert.deepEqual(completed.jobs.map(j=>j.status),['Completed','Completed','Completed'],JSON.stringify(completed.jobs));
   assert.equal(new Set(gpu.map(j=>j.key)).size,3);
   assert.match(gpu[2].raw,/name="image"/);

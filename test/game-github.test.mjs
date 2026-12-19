@@ -90,3 +90,49 @@ test('import pinned Git blobs into a blank project without trusting remote code 
   assert.equal(bindVersion(restored,original.plans[1],{hash:digest(png)},true),5);
   await assert.rejects(f.api.restore('owner','empty',f.store.read()),{status:409});
 });
+
+test('refresh HEAD on a known race, preserve unrelated files and stop on an edited managed path',async()=>{
+  const f=setup(),original=f.gh.commitFiles;
+  await f.publish();
+  let attempts=0;
+  f.gh.commitFiles=async(repo,request)=>{
+    if (++attempts===1) {
+      await original(repo,{...request,files:[{path:'other.txt',content:'unrelated'}]});
+      throw Object.assign(Error('updated'),{code:'HEAD_CHANGED'});
+    }
+    return original(repo,request);
+  };
+  f.send({op:'rename',asset:'mina-calm',path:'assets/portrait.png'});
+  await f.publish();
+  assert.equal(f.tree.get('other.txt').toString(),'unrelated');
+  assert.equal(attempts,2);
+  f.gh.commitFiles=async(repo,request)=>{
+    await original(repo,{...request,files:[{path:'game/assets/portrait.png',content:'changed by owner'}]});
+    throw Object.assign(Error('updated'),{code:'HEAD_CHANGED'});
+  };
+  f.send({op:'rename',asset:'mina-calm',path:'assets/calm.png'});
+  await assert.rejects(f.publish(),{status:409});
+  assert.equal(f.tree.get('game/assets/portrait.png').toString(),'changed by owner');
+});
+test('same bytes with distinct asset IDs use the correct path after a move',async()=>{
+  const f=setup();
+  f.store.update('owner','p',g=>{
+    g.assets['station-rain']=structuredClone(g.assets['mina-calm']);return g;
+  });
+  await f.publish();
+  f.tree.set('game/preload.js',Buffer.from('load("assets/characters/mina-calm.png")'));
+  f.send({op:'rename',asset:'mina-calm',path:'assets/portrait.png'});
+  await f.publish();
+  assert.equal(f.tree.get('game/preload.js').toString(),'load("assets/portrait.png")');
+});
+test('safe GitHub status requests stay pinned and exclude unrelated jobs',async()=>{
+  const f=setup();
+  await f.publish();
+  const g=f.store.read();
+  let query;
+  f.gh.request=async(m,path,opts)=>{query=opts?.query;return {data:{head_sha:'unrelated'}};};
+  await f.api.tool('owner','p',g,'github_request',{path:'commits',query:{sha:'main'}});
+  assert.equal(query.sha,'story');
+  await assert.rejects(f.api.tool('owner','p',g,'github_request',{path:'commits/main'}),{status:403});
+  await assert.rejects(f.api.tool('owner','p',g,'github_job_logs',{job_id:42}),{status:403});
+});
