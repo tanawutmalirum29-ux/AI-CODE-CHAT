@@ -100,7 +100,7 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       fn(state);return state;
     });
     await store.update(l,p,state=>{
-      if (!state || state.revision!==g.revision || state.publication?.until>Date.now()) throw conflict('งานเปลี่ยนหรือกำลังส่งอยู่');
+      if (!state || state.revision!==g.revision || !same(state.assets,g.assets) || state.publication?.until>Date.now()) throw conflict('งานเปลี่ยนหรือกำลังส่งอยู่');
       state.publication={id,until:Date.now()+600000};state.dirty=false;delete state.git.error;
       event(state,'GitHub','preparing',{branch});return state;
     });
@@ -125,11 +125,17 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
         commit=result.commit;
       } else if (snapshot.creating) throw Error('สาขายังไม่มีและไม่มีความเปลี่ยนแปลง');
       const verify=await inspectTarget(client,g.target);
+      for (const change of changes) {
+        const found=verify.entries.find(e=>e.path===change.path);
+        if (change.delete ? found : !change.base64 && found?.sha!==blobId(Buffer.from(change.content)))
+          throw conflict('ตรวจไฟล์ที่ย้ายไม่ผ่าน '+change.path);
+      }
       if (verify.creating || verify.head!==commit || changesFor(verify,files,previous).changes.length)
         throw conflict('ตรวจไฟล์หรือ HEAD หลังเขียนไม่ผ่าน กรุณาตรวจ Diff');
       const url='https://github.com/'+repository+'/commit/'+commit;
       const paths=changes.map(f=>f.path);
       await update(state=>{
+        if (state.git.commit!==commit) delete state.git.checks;
         Object.assign(state.git,{commit,url,files:desired,paths,compare:'https://github.com/'+repository+'/compare/'+snapshot.head+'...'+commit});
         for (const [asset,record] of Object.entries(JSON.parse(files.find(f=>f.path==='game/manifest.json').bytes)))
           for (const v of Object.values(record.versions)) state.assets[asset].versions.find(item=>item.version===v.version).commit=commit;
@@ -194,8 +200,9 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
         !/^\/?(?:pulls|actions\/(?:runs|jobs)|commits|branches)(?:\/[\w./-]+)?$/.test(args.path))) throw forbidden('ใช้ game_publish สำหรับส่งงานเท่านั้น');
     const write=name==='github_commit_files';
     if (write) {
-      if (g.mode!=='auto' || args.create_branch_from || !Array.isArray(args.files) || args.files.some(f=>
+      if (g.mode!=='auto' || g.publication || args.create_branch_from || !Array.isArray(args.files) || args.files.some(f=>
         !/^game\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?js|css|html|json|txt|md|ts)$/i.test(f.path) ||
+        /^game\/(?:index\.html|game\.(?:css|js)|story\.json|manifest\.json|assets\/)/i.test(f.path) ||
         f.base64 || f.mode || f.delete || Object.hasOwn(g.git.files||{},f.path) ||
         redactSensitiveText(JSON.stringify(f))!==JSON.stringify(f))) throw forbidden('เขียนโค้ดได้เฉพาะไฟล์ข้อความใน game/ ใช้ game_save สำหรับไฟล์ที่สร้างจากบท');
     }

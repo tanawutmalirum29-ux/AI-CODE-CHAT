@@ -627,6 +627,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="log"></div>
   <div id="in">
     <div id="workspaceTarget"></div>
+    <a id="gameQueueLink" hidden style="font-size:12px;color:var(--lime);overflow-wrap:anywhere"></a>
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
       <option value="local">AI Agent · ทำงานกับโปรเจกต์</option>
       <option value="off">แชทธรรมดา · ไม่แก้ไฟล์</option>
@@ -1155,6 +1156,23 @@ const githubWorkspace = createGithubWorkspace({
   reveal: () => { showProjectPane(true); openNav(); }
 });
 // ---- Persistent Project Memory & Version Vault ----
+const gamePolls = new Set();
+async function refreshGameQueue() {
+  const pid=gameProjectId,link=$('#gameQueueLink');
+  link.hidden=!pid || pid!==selectedProjectId || githubWorkspace.source==='github';
+  if (link.hidden || gamePolls.has(pid)) return;
+  link.href='/admin/game?project='+encodeURIComponent(pid);
+  const prefix='games/'+encodeURIComponent(pid);
+  gamePolls.add(pid);
+  try {
+    const q=await api(prefix+'/tick',{method:'POST',body:JSON.stringify({summary:true})});
+    if (pid!==gameProjectId) return;
+    link.textContent=['Game Studio',q.done+' / '+q.total,q.asset,q.status,q.reason,q.commit?.slice(0,8)].filter(Boolean).join(' · ');
+    if (q.publish) await api(prefix+'/auto',{method:'POST',body:'{}'});
+  } catch(e) { if (pid===gameProjectId) link.textContent='Game Studio · '+e.message; }
+  finally {gamePolls.delete(pid);}
+}
+setInterval(refreshGameQueue,5000);
 const projectApi = (id, suffix='') => `projects/${encodeURIComponent(id)}${suffix}`;
 async function refreshProjects(preferId = undefined) {
   try {
@@ -1188,6 +1206,7 @@ async function refreshProjectDetails() {
     gameTarget=v.game ? v.gameTarget||null : undefined;
     gameDestination=v.game ? [v.project.name,v.gameTarget?.repository,v.gameTarget?.branch].filter(Boolean).join(' · ') : '';
     githubWorkspace.refreshBadge();
+    void refreshGameQueue();
     projectVersionRows=v.versions||[];
     const p=v.project||{};
     const opt=projectVersionRows.map(x=>`<option value="${esc(x.id)}">${esc(x.id)} · ${esc(x.label||x.reason||'Snapshot')} · ${new Date(x.created).toLocaleString('th-TH')}</option>`).join('');

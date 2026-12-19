@@ -36,10 +36,12 @@ export function registerGameStudio(app,deps) {
   }
   async function auto(l,p) {
     const g=await store.read(l,p);
-    if (!g?.dirty || !g.story || g.paused || !g.autoPublish || !g.target || g.mode!=='auto' ||
+    const expired=g?.publication && g.publication.until<=Date.now();
+    if ((!g?.dirty && !expired) || !g.story || g.paused || !g.autoPublish || !g.target || g.mode!=='auto' ||
         g.git.error || g.publication?.until>Date.now() || !g.permissions.push || !g.permissions.edit || !g.permissions.read) return;
     await owned(l,p);
-    await github.publish(l,p,g,{automatic:true,pr:g.autoPr && g.permissions.pr && g.jobs.every(j=>j.finished)});
+    const allReady=shotsOf(g.story).every(s=>s.assets.every(id=>current(g.assets[id],s.versions?.[id])?.approved));
+    await github.publish(l,p,g,{automatic:true,pr:g.autoPr && g.permissions.pr && allReady});
   }
   if (!worker) {
     const running=new Set();
@@ -120,9 +122,16 @@ export function registerGameStudio(app,deps) {
     }
     return publicGame(await change(l,p,a,'user'));
   }));
-  app.post(base+'/tick',route(async(l,p)=>{
-    await tick(l,p);
-    return publicGame(await read(l,p));
+  app.post(base+'/tick',route(async(l,p,game,req)=>{
+    if (worker || !req.body?.summary) await tick(l,p);
+    const state=worker || !req.body?.summary ? await read(l,p) : game;
+    if (req.body?.summary) {
+      const running=state.jobs.find(j=>!j.finished && ['Generating','Queued','Ready'].includes(j.status));
+      return {done:state.jobs.filter(j=>j.version).length,total:state.jobs.length,asset:running?.asset,
+        status:running?.status,reason:running?.reason,commit:state.git?.commit,publish:worker && state.autoPublish &&
+          state.mode==='auto' && !state.paused && !!state.target && !state.git.error && !state.publication && state.dirty};
+    }
+    return publicGame(state);
   }));
   app.post(base+'/auto',route(async(l,p)=>{await auto(l,p);return publicGame(await read(l,p));}));
   app.get(base+'/gpu',route((l,p,g)=>probe(l,g)));

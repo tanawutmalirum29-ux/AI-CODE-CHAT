@@ -11,11 +11,19 @@ export function player(root,story,resolve,debug=false,start) {
     parent.append(node);return node;
   };
   let mediaKey;
+  const fingerprint=shot=>JSON.stringify(shot.assets.map(id=>{
+    const v=resolve(id,shot.versions?.[id]);
+    return [id,v?.version,v?.path,v?.status];
+  }));
   function render() {
     root.replaceChildren();
     const stage=el('section',root,null,'vn-stage');
     const shot=state.shot, loaded=[];
     const status=el('div',stage,null,'vn-status');
+    if (['Animation','Transition'].includes(shot.type)) {
+      stage.classList.add('vn-fade');
+      if (Number(shot.seconds)>0) stage.style.animationDuration=Number(shot.seconds)+'s';
+    }
     for (const id of shot.assets) {
       const info=resolve(id,shot.versions?.[id]);
       if (!info?.path) {el('span',status,id+' · '+(info?.status||'รอสื่อ'));continue;}
@@ -24,12 +32,19 @@ export function player(root,story,resolve,debug=false,start) {
       if (tag!=='img') {
         media.controls=true;media.autoplay=true;media.playsInline=true;
         media.muted=tag==='video'; media.loop=info.kind==='music';
+        if (tag==='video') {
+          const toggle=el('button',status,'เล่นวิดีโอ'),sound=el('button',status,'เปิดเสียง');
+          toggle.onclick=()=>media.paused?media.play().catch(()=>{toggle.textContent='เล่นไม่ได้';}):media.pause();
+          media.onplaying=()=>{toggle.textContent='พักวิดีโอ';};
+          media.onpause=()=>{toggle.textContent='เล่นวิดีโอ';};
+          sound.onclick=()=>{media.muted=!media.muted;sound.textContent=media.muted?'เปิดเสียง':'ปิดเสียง';};
+        }
       }
       media.onerror=()=>el('span',status,'โหลดไม่ได้ · '+id+' v'+info.version);
       media.src=info.path;media.alt=id;
       loaded.push([id,info.version,info.path]);
     }
-    mediaKey=JSON.stringify(loaded);
+    mediaKey=fingerprint(shot);
     const panel=el('div',stage,null,'vn-panel');
     el('strong',panel,shot.speaker||shot.name);
     el('p',panel,shot.text);
@@ -56,8 +71,6 @@ export function player(root,story,resolve,debug=false,start) {
     story=nextStory;resolve=nextResolve;engine=gameEngine(story);
     if (!engine.shots.some(s=>s.id===state.shot.id)) return reset();
     state=engine.enter(state.shot.id,state.before);
-    const files=state.shot.assets.map(id=>[id,resolve(id,state.shot.versions?.[id])]);
-    if (changed || files.some(([,v])=>!v?.path) ||
-        JSON.stringify(files.map(([id,v])=>[id,v.version,v.path]))!==mediaKey) render();
+    if (changed || fingerprint(state.shot)!==mediaKey) render();
   }};
 }
