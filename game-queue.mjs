@@ -41,7 +41,7 @@ export async function assetBytes(store,l,p,v) {
 export function bindVersion(g,plan,metadata,approved,job) {
   const id=plan.id;
   const asset=g.assets[id] ||= {id,kind:plan.kind,versions:[]};
-  const version=asset.versions.length+1;
+  const version=asset.versions.reduce((n,v)=>Math.max(n,v.version),0)+1;
   asset.versions.push({...metadata,version,created:Date.now(),approved,job});
   if (approved && !asset.locked) {
     asset.selected=version;

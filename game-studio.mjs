@@ -150,6 +150,7 @@ export function registerGameStudio(app,deps) {
   app.post(base+'/github',route(async(l,p,g,{body:a})=>{
     if (a.revision!==g.revision) throw conflict('ปลายทางอาจเปลี่ยน โปรดโหลดใหม่');
     if (a.op==='inspect') return github.inspect(l,p,g);
+    if (a.op==='import') return publicGame(await github.restore(l,p,g));
     if (a.op==='publish') await github.publish(l,p,g,{pr:!!a.pr});
     else if (['checks','merge'].includes(a.op)) await github.checks(l,p,g,a.op==='merge');
     else throw Error('คำสั่ง GitHub ไม่ถูกต้อง');

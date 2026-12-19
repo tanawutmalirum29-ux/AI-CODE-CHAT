@@ -186,6 +186,7 @@ function renderGit(){
     ${btn('settings','ตั้งค่าปลายทางและสิทธิ์')}
     ${g.target?`<div class="row">${btn('inspect','ตรวจ HEAD')}${btn('publish','Push เกม')}${btn('pr','Push และเปิด PR')}${btn('checks','ตรวจ CI')}${btn('merge','Merge')}</div>`:''}
     ${g.publishing?`<p>กำลังส่ง ${esc(g.publishingFiles?.join(', '))}</p>`:''}
+    ${g.target&&!g.story?btn('restoreGit','นำเข้าเกมจาก Commit บน GitHub'):''}
     <p class="bad">${esc(git.error)}</p>
     ${git.commit?`<div class="row"><a href="${esc(git.url)}" target="_blank" rel="noopener">Commit ${git.commit.slice(0,8)}</a>
       <a href="${esc(git.compare)}" target="_blank" rel="noopener">Diff</a>${git.pr?`<a href="${esc(git.prUrl)}" target="_blank" rel="noopener">PR #${git.pr}</a>`:''}</div>
@@ -357,6 +358,7 @@ async function act(action,id) {
     case 'retry':return change({op:'retry',job:id});
     case 'approve':case 'cancel':case 'first':case 'hold':case 'resume':
       return change({op:'job',job:id,action:action==='hold'?'pause':action});
+    case 'restoreGit':return change({op:'import'},'/github');
     case 'inspect':return modal('ข้อมูล GitHub',`<pre>${esc(json(await api(base()+'/github',{op:'inspect',revision:g.revision})))}</pre>`);
     case 'merge':if (!confirm('Merge PR #'+g.git.pr+' เข้า '+g.target.base+' หรือไม่')) return;
     case 'checks':case 'publish':case 'pr':return change({op:action==='pr'?'publish':action,pr:action==='pr'},'/github');

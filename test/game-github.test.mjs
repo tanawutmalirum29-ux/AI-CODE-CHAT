@@ -62,3 +62,31 @@ test('game tool scope enforces repository, branch, generic requests and latest p
   f.send({op:'configure',mode:'auto',target:g.target,permissions:{read:true}});
   await assert.rejects(f.api.publish('owner','p',g),{status:403});
 });
+
+test('import pinned Git blobs into a blank project without trusting remote code or settings',async()=>{
+  const {encode}=await import('fast-png');
+  const {gameFiles}=await import('../game-export.mjs');
+  const {bindVersion}=await import('../game-queue.mjs');
+  const f=setup();
+  const original=f.store.read(),png=Buffer.from(encode({width:2,height:2,channels:4,data:new Uint8Array(16)}));
+  original.assets['mina-calm'].versions[0].hash=digest(png);
+  original.assets['mina-calm'].versions[0].version=4;
+  original.assets['mina-calm'].selected=4;
+  for (const file of await gameFiles({bytes:()=>png},'owner',original)) f.tree.set(file.path,file.bytes);
+  f.tree.set('game/game.js',Buffer.from('throw Error("custom")'));
+  f.gh.request=async(m,path)=>{
+    const file=f.gh.tree().entries.find(e=>path.endsWith(e.sha));
+    return {data:{content:f.tree.get(file.path).toString('base64'),encoding:'base64'}};
+  };
+  const local=newGame('empty');
+  local.target=original.target;
+  f.store.update('owner','empty',()=>local);
+  f.store.bytes=()=>png;f.store.saveBytes=()=>digest(png);
+  const restored=await f.api.restore('owner','empty',f.store.read());
+  assert.equal(restored.assets['mina-calm'].selected,4);
+  assert.equal(restored.git.files['game/game.js'],undefined);
+  assert.deepEqual(restored.story,original.story);
+  assert.equal(restored.mode,'plan');
+  assert.equal(bindVersion(restored,original.plans[1],{hash:digest(png)},true),5);
+  await assert.rejects(f.api.restore('owner','empty',f.store.read()),{status:409});
+});

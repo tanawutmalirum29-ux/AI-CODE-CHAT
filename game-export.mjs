@@ -25,8 +25,8 @@ export async function gameFiles(store,l,g,assetsBinding) {
   for (const s of shotsOf(g.story)) for (const id of s.assets) {
     const asset=g.assets[id],plan=g.plans.find(p=>p.id===id);
     const v=current(asset,s.versions?.[id] ?? asset?.selected);
+    const entry=manifest[id] ||= {selected:asset?.selected,kind:plan.kind,role:plan.role,path:plan.path,versions:{}};
     if (!v?.approved) continue;
-    const entry=manifest[id] ||= {selected:asset.selected,versions:{}};
     if (entry.versions[v.version]) continue;
     const path=v.version===asset.selected?plan.path:plan.path.replace(/(\.[^.]+)$/, '-v'+v.version+'$1');
     add(path,await assetBytes(store,l,g.pid,v));

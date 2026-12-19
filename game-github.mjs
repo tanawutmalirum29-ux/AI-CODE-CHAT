@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {importGame} from './game-import.mjs';
 import {gameFiles} from './game-export.mjs';
 import {conflict} from './game-store.mjs';
 import {event,forbidden,requirePermission} from './game-project.mjs';
@@ -16,7 +17,7 @@ export async function inspectTarget(client,target) {
   let data,creating=false;
   try {data=await tree(branch);}
   catch(e) {
-    if (e.status!==404 || branch===base) throw e;
+    if (branch===base || (e.status!==404 && !(e.status===422 && /no commit found/i.test(e.message)))) throw e;
     data=await tree(base);creating=true;
   }
   if (data.truncated || data.hasMore) throw Error('รายการไฟล์ไม่ครบ กรุณาตรวจโครงสร้างก่อนเขียน');
@@ -90,7 +91,7 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
   async function publish(l,p,g,{automatic=false,pr=false,agent=false}={}) {
     if (agent && g.mode!=='auto') throw forbidden('ปิดโหมดอัตโนมัติ');
     const keys=['edit','push'];
-    if (g.plans.some(plan=>g.assets[plan.id]?.selected)) keys.push('upload');
+    if (Object.values(g.assets).some(a=>a.versions.some(v=>v.approved))) keys.push('upload');
     await scope(l,p,g,keys,automatic);
     const id=randomUUID(),{repository,branch,base}=g.target;
     const root='/repos/'+repository;
@@ -131,7 +132,7 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       await update(state=>{
         Object.assign(state.git,{commit,url,files:desired,paths,compare:'https://github.com/'+repository+'/compare/'+snapshot.head+'...'+commit});
         for (const [asset,record] of Object.entries(JSON.parse(files.find(f=>f.path==='game/manifest.json').bytes)))
-          for (const v of Object.values(record.versions)) state.assets[asset].versions[v.version-1].commit=commit;
+          for (const v of Object.values(record.versions)) state.assets[asset].versions.find(item=>item.version===v.version).commit=commit;
         event(state,'GitHub','verified',{commit,url,paths});
       });
       if (pr && branch!==base) {
@@ -206,5 +207,12 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
     const client=await clientFor(l,guard);
     return executeGithubTool(name,args,{client,repository,branch});
   }
-  return {publish,inspect,tool,checks};
+  async function restore(l,p,g) {
+    const authorize=()=>scope(l,p,g);
+    await authorize();
+    const client=await clientFor(l);
+    const snapshot=await inspectTarget(client,g.target);
+    return importGame({client,store,login:l,game:g,snapshot,assetsBinding,authorize});
+  }
+  return {publish,inspect,tool,checks,restore};
 }
