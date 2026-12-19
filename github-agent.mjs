@@ -167,7 +167,7 @@ function jsonObjectArgument(value, name) {
 }
 
 /** All credentials stay in this closure. No token, headers, or fetch options are returned. */
-export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal, onEvent } = {}) {
+export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal, onEvent, beforeMutation } = {}) {
   const credential = string(token, 'GitHub token');
   if (/\s/.test(credential) || credential.length > 5000) throw new GithubError('Invalid GitHub token format.', { code: 'INVALID_TOKEN', status: 400 });
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
@@ -209,6 +209,7 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     const requestSignal = options.signal || signal;
     if (requestSignal?.aborted) throw Object.assign(new Error('GitHub request cancelled before sending.'), { name: 'AbortError', code: 'ABORT_ERR' });
     const mutation = method !== 'GET';
+    if (mutation && beforeMutation) await beforeMutation(method,path);
     emit({ phase: 'request', method, path });
     let response;
     try {
