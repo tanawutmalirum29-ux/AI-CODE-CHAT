@@ -65,7 +65,30 @@ function checkPlans(g) {
 }
 export function signature(g,id) {
   const plan=g.plans.find(p=>p.id===id);
-  return digest(JSON.stringify([plan,usage(g,id),g.assets[id]?.selected]));
+  const refs=plan?.refs.map(ref=>[ref,plan.refVersions?.[ref]??g.assets[ref]?.selected]);
+  return digest(JSON.stringify([plan,usage(g,id),g.assets[id]?.selected,refs,continuity(g,plan)]));
+}
+// Do not leak details across branches. A shared background never gets a
+// character prompt. Only an explicitly linked predecessor supplies continuity.
+export function continuity(g,plan) {
+  if (!plan) return [];
+  const shots=usage(g,plan.id);
+  const first=shots.find(s=>s.id===plan.shot)||shots[0];
+  if (!first) return [g.story.style];
+  const scene=g.story.chapters.flatMap(c=>c.scenes).find(s=>s.shots.includes(first));
+  const prev=shotsOf(g.story).find(s=>s.id===plan.previousShot &&
+    (s.next===first.id || s.choices.some(c=>c.to===first.id) ||
+     (!s.next && !s.ending && !s.choices.length && scene.shots.includes(s) && scene.shots.indexOf(s)+1===scene.shots.indexOf(first))));
+  const character=g.story.characters.find(c=>c.id===first.character);
+  const location=g.story.locations.find(c=>c.id===first.location);
+  const info=[g.story.style,first.time,first.light,first.camera,first.atmosphere,plan.motion,plan.continuity];
+  if (plan.role!=='character' && location) info.push(JSON.stringify(location));
+  if (plan.role!=='background') {
+    if (character) info.push(JSON.stringify(character));
+    info.push(first.emotion);
+  }
+  if (prev) info.push('Previous shot: '+[prev.time,prev.light,prev.emotion,prev.event].filter(Boolean).join(', '));
+  return info.filter(Boolean);
 }
 function enqueue(g,p) {
   if (!['image','video'].includes(p.kind)) return;
@@ -90,7 +113,7 @@ function configure(g,a) {
   } : null;
   if (target?.repository.toLowerCase()==='tanawutmalirum29-ux/ai-code-chat') throw Error('แยก Repository เกมออกจากตัวแอป');
   if (JSON.stringify(target)!==JSON.stringify(g.target)) {
-    if (g.publication || active(g) || g.jobs.some(j=>!j.finished && g.target)) throw conflict('หยุดและยกเลิกงานเดิมก่อนเปลี่ยน GitHub');
+    if (g.publication?.until>Date.now() || active(g) || g.jobs.some(j=>!j.finished && g.target)) throw conflict('หยุดและยกเลิกงานเดิมก่อนเปลี่ยน GitHub');
     g.target=target; g.git={};g.dirty=!!g.story;
   }
   g.mode=a.mode;
@@ -101,6 +124,12 @@ function configure(g,a) {
     if (m?.providerId && m.model) models[role]={providerId:String(m.providerId).slice(0,80),model:String(m.model).slice(0,160),...(m.endpoint?{endpoint:m.endpoint}:{})};
   }
   if (active(g) && JSON.stringify(models[active(g).kind])!==JSON.stringify(g.models[active(g).kind])) throw conflict('รอเครื่องเดิมคืนงานก่อนเปลี่ยน Provider');
+  for (const j of g.jobs) if (!j.finished && !j.key) {
+    if (g.models[j.kind] && JSON.stringify(models[j.kind])!==JSON.stringify(g.models[j.kind])) {
+      j.approved=false;
+      j.status='Paused';j.reason='เปลี่ยนเครื่องหรือโมเดล ตรวจแผนแล้วกดทำต่อ';
+    }
+  }
   g.models=models;
   if (!g.autoPublish && a.autoPublish && g.story) g.dirty=true;
   g.autoPublish=a.autoPublish===true;
@@ -138,7 +167,8 @@ export function command(g,a,actor='user') {
   switch(a.op) {
     case 'configure': configure(g,a); break;
     case 'save':
-      if (redactSensitiveText(JSON.stringify([a.story,a.plans]))!==JSON.stringify([a.story,a.plans])) throw Error('พบข้อมูลลับในเกม');
+      if (redactSensitiveText(JSON.stringify([a.story,a.plans]))!==JSON.stringify([a.story,a.plans]) ||
+          /"(?:api[_-]?key|authorization|token|password|secret|access_token|private_key)"\s*:/i.test(JSON.stringify([a.story,a.plans]))) throw Error('พบข้อมูลลับในเกม');
       replace(g,a,a.produce===true); break;
     case 'restore': {
       const snap=g.history.find(h=>h.revision===a.from);
@@ -165,7 +195,7 @@ export function command(g,a,actor='user') {
       } else if (job.key) throw conflict('เครื่องรับงานนี้แล้ว');
       else if (a.action==='approve') { job.approved=true;job.status='Ready'; }
       else if (a.action==='pause') job.status='Paused';
-      else if (a.action==='resume') job.status='Ready';
+      else if (a.action==='resume') {job.status='Ready';delete job.reason;}
       else if (a.action==='first') {g.jobs.splice(g.jobs.indexOf(job),1);g.jobs.unshift(job);}
       else throw Error('คำสั่งงานไม่ถูกต้อง');
       break;

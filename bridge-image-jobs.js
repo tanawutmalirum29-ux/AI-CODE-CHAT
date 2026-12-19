@@ -129,9 +129,11 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
           progress('กำลังดาวน์โหลดภาพที่บันทึกแล้ว', { ...safeBridgeStatus(job), stage: 'saving' });
           const response = await http.request(`${provider.base}/images/jobs/${encodeURIComponent(state.id)}/result`, { headers }, { what: 'ดาวน์โหลดผลภาพ', timeoutMs: 90_000 });
           const result = await readJson(response, 230 * 1024 * 1024);
+          if (options.single && (!Array.isArray(result?.data) || result.data.length!==1))
+            throw bridgeError('ต้องได้รับหนึ่งไฟล์ต่องาน',422,'BRIDGE_INVALID_MEDIA');
           const outputs = [];
           for (const row of (Array.isArray(result?.data) ? result.data : []).slice(0, 4)) {
-            if (typeof row?.b64_json !== 'string' || row.b64_json.length > 56 * 1024 * 1024 || !/^[A-Za-z0-9+/=\r\n]+$/.test(row.b64_json)) throw bridgeError('รูปแบบผลภาพจาก GPU Bridge ไม่ถูกต้อง', 422);
+            if (typeof row?.b64_json !== 'string' || row.b64_json.length > 56 * 1024 * 1024 || !/^[A-Za-z0-9+/=\r\n]+$/.test(row.b64_json)) throw bridgeError('รูปแบบผลภาพจาก GPU Bridge ไม่ถูกต้อง', 422, 'BRIDGE_INVALID_MEDIA');
             outputs.push(Buffer.from(row.b64_json, 'base64'));
           }
           if (!outputs.length) throw bridgeError('GPU Bridge ไม่มีภาพผลลัพธ์', 422);

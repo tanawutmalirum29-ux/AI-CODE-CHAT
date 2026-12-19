@@ -31,7 +31,7 @@ export function fixture() {
       return Response.json({id:'job-'+submitted.length,status:'queued'});
     }
     if(route.endsWith('/content'))return new Response(Buffer.from('0000ftypisommoovmdat'));
-    if(route.endsWith('/result'))return Response.json({data:[{b64_json:png.toString('base64')}]});
+    if(route.endsWith('/result'))return Response.json({data:Array(remote.count||1).fill({b64_json:png.toString('base64')})});
     if(route.includes('/jobs/') || route.includes('/videos/')) return Response.json({id,status:remote.status});
     throw Error('unexpected route '+route);
   }
@@ -95,4 +95,28 @@ test('video uses only ready image version and permission removal stops future jo
   assert.equal(f.submitted[1].body.get('input_reference').size,png.length);
   assert.equal(f.read().assets.clip.selected,1);
   assert.throws(()=>inspectMedia(png.subarray(0,40),data.plans[0]));
+});
+
+test('reject an extra image, keep the independent job runnable and filter scene context',async()=>{
+  const f=fixture();
+  f.configure('auto');f.send({op:'save',...station(),produce:true});
+  f.remote.count=2;await f.step();
+  assert.equal(f.read().jobs[0].status,'Failed');
+  assert.equal(f.read().assets['station-rain'],undefined);
+  assert.doesNotMatch(JSON.parse(f.submitted[0].body).prompt,/ผมบ๊อบ/);
+  f.remote.count=1;await f.step();
+  assert.equal(f.read().jobs[1].status,'Completed');
+  assert.match(JSON.parse(f.submitted[1].body).prompt,/ผมบ๊อบ/);
+});
+test('a changed reference during rendering saves the old result for review',async()=>{
+  const f=fixture();
+  f.configure('auto');f.send({op:'save',...station(),produce:true});
+  f.send({op:'generate',count:1,asset:'mina-calm'});
+  f.send({op:'job',action:'first',job:f.read().jobs.at(-1).id});
+  await f.step();await f.step();await f.step();
+  f.remote.status='processing';await f.step();
+  assert.equal(active(f.read()).refs[0].version,2);
+  f.send({op:'select',asset:'mina-calm',version:1});
+  f.remote.status='completed';await f.step();
+  assert.equal(f.read().jobs.at(-1).status,'Review');
 });

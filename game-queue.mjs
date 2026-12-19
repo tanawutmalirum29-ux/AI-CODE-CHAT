@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {decode} from 'fast-png';
 import {createBridgeImageClient,bridgeImageCandidate,bridgeOwner,BRIDGE_IMAGE_PROTOCOL} from './bridge-image-jobs.js';
 import {createHttp} from './studio.js';
-import {normalizeCustomSize,sniffMedia,MEDIA_EXT} from './public/studio-utils.mjs';
-import {active,current,event,settleWaiting,signature,usage} from './game-project.mjs';
+import {normalizeCustomSize,sniffMedia,MEDIA_EXT,isLocalQwenModel} from './public/studio-utils.mjs';
+import {active,continuity,current,event,settleWaiting,signature,usage} from './game-project.mjs';
 import {digest,conflict} from './game-store.mjs';
 import {redactSensitiveText} from './data-crypto.js';
 
@@ -92,6 +92,7 @@ async function videoStep(api,j,options,authorize,persist) {
   }
   const url='/videos/'+state.id;
   const info=state.cancelRequested?await api(url+'/cancel',state.owner,new FormData()):await api(url,state.owner);
+  if (info.id!==state.id) throw Error('รหัสงานวิดีโอไม่ตรงกัน');
   state.remoteStatus=info.status;
   await persist();
   if (['failed','cancelled'].includes(info.status)) throw Error('วิดีโอ '+info.status);
@@ -110,15 +111,20 @@ function prepare(g,j,provider) {
     if (!v?.approved || v.mime!=='image/png') throw Error('ยังไม่ได้อนุมัติภาพต้นแบบ '+id);
     return {id,version:v.version,hash:v.hash};
   });
-  const shots=usage(g,plan.id), first=shots[0];
-  const context=[g.story.style,first?.time,first?.light,first?.camera,plan.motion,plan.continuity,
+  const shots=usage(g,plan.id);
+  const context=[...continuity(g,plan),
     ...refs.slice(1).map(r=>g.plans.find(p=>p.id===r.id)?.prompt)].filter(Boolean);
   j.prompt=[plan.prompt,...context].join('\n');
   j.refs=refs.slice(0,1);
   j.shots=shots.map(s=>s.id);
   j.model=provider.model;
   j.signature=signature(g,j.asset);
-  j.params={size:plan.size,seed:plan.seed,negative:plan.negative,denoise:plan.denoise};
+  j.params={size:plan.size,seed:plan.seed};
+  if (j.kind==='image' && isLocalQwenModel(provider.model)) {
+    j.note='Qwen ใช้ sampler, steps, CFG และการแก้ภาพของ Workflow โดยไม่ส่ง negative หรือ denoise';
+  } else Object.assign(j.params,{negative:plan.negative,denoise:plan.denoise,steps:plan.steps,cfg:plan.cfg});
+  if (plan.model && plan.model!==provider.model) throw Error('โมเดลในแผนไม่ตรงกับเครื่องที่กำหนด');
+  if (j.prompt.length>8000) throw Error('พรอมป์รวมข้อมูลความต่อเนื่องยาวเกิน 8,000 ตัวอักษร');
   j.settings={memoryMode:provider.memoryMode,allowVaeTiling:provider.allowVaeTiling,maxPixels:provider.maxPixels};
 }
 const allowed=(g,j)=>!g.paused && g.permissions[j.kind] && (g.mode==='auto'||(g.mode==='review'&&j.approved));
@@ -196,7 +202,10 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
     };
     async function authorize() {
       const g=await read(), j=active(g);
-      if (g.lease?.token!==token || !allowed(g,j) || j.cancel || digest((await providerFor(l,g.models[j.kind])).base)!==j.endpoint)
+      const liveProvider=await providerFor(l,g.models[j.kind]);
+      const latest=await read();
+      if (latest.lease?.token!==token || !allowed(latest,active(latest)) || active(latest).cancel ||
+          digest(liveProvider.base)!==j.endpoint || liveProvider.key!==provider.key)
         throw Object.assign(Error('หยุดส่งตามสิทธิ์ล่าสุด'),{code:'GAME_STOPPED'});
     }
     let result,reason='',outcome;
@@ -211,21 +220,29 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
         await client.bridge.run({...provider,...job.settings,model:job.model},options,
           {state:remote,authorize,persist,pollOnce:true},(text,safe)=>{job.progress={text,...safe};});
       if (outputs) {
-        if (outputs.length!==1) throw Error('ต้องได้รับหนึ่งไฟล์ต่องาน');
-        const metadata=inspectMedia(outputs[0],job.plan);
+        let metadata;
+        try {
+          if (outputs.length!==1) throw Error('ต้องได้รับหนึ่งไฟล์ต่องาน');
+          metadata=inspectMedia(outputs[0],job.plan);
+        } catch(e) { throw Object.assign(e,{code:'GAME_INVALID_MEDIA'}); }
         result={...metadata,hash:await store.saveBytes(l,p,outputs[0])};
       }
     } catch(e) {
       if (e.code!=='BRIDGE_JOB_PENDING') reason=redactSensitiveText(client.scrub(e.message)).slice(0,420);
       if (remote.remoteStatus==='cancelled' || e.code==='BRIDGE_CANCELLED') outcome='Cancelled';
-      else if (remote.remoteStatus==='failed' || (remote.remoteStatus==='completed' && e.status===undefined && e.code===undefined)) outcome='Failed';
+      else if (remote.remoteStatus==='failed' || (remote.remoteStatus==='completed' && ['GAME_INVALID_MEDIA','BRIDGE_INVALID_MEDIA'].includes(e.code))) outcome='Failed';
       else if (!next.remote?.submissionStartedAt && (e.code==='GAME_STOPPED' || (!remote.id && e.responseReceived && [400,413,422].includes(e.status)))) outcome='Failed';
     }
     await update(g=>owned(g,j=>{
       j.remote=remote; j.progress=job.progress;
       j.reason=reason || remote.lastNetworkError || '';
       delete g.lease;
-      if (!result && !outcome) return;
+      if (!result && !outcome) {
+        if (reason && !remote.submissionStartedAt && !remote.id) {
+          j.status='Paused';delete j.key;delete j.remote;g.machine=null;
+        }
+        return;
+      }
       if (result) {
         const approve=!j.cancel && allowed(g,j) && !g.assets[j.asset]?.locked && signature(g,j.asset)===j.signature;
         j.version=bindVersion(g,j.plan,result,approve,j.id);
