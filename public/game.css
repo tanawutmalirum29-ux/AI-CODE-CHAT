@@ -77,6 +77,15 @@ footer{justify-content:flex-end}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #notice{position:fixed;top:12px;right:16px;max-width:min(510px,90vw);background:#29304d;box-shadow:0 5px 24px #080a19;padding:12px 17px;border:1px solid #515b83;border-radius:12px;z-index:10;overflow-wrap:anywhere}
 #inspector pre,#queue pre{max-height:320px;overflow:auto}
+.scene-title,.bio{border-top:1px solid var(--border);padding-top:12px}
+.bio p{white-space:pre-wrap}
+.graph-node{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;gap:14px;background:var(--field);padding:12px;border-radius:12px}
+.graph-node>div{display:grid;gap:6px;min-width:0;justify-items:start}
+.graph-node span{color:var(--quiet);overflow-wrap:anywhere;font-size:13px}
+.graph-node .row{justify-content:flex-start}
+#fields .panel,.two>div{min-width:0}
+#fields details label{margin-top:9px}
+#fields .asset{margin-top:10px}
 @media(min-width:1051px){#outline,#inspector{max-height:78vh;overflow:auto;position:sticky;top:12px}}
 @media(max-width:1050px){#desk{grid-template-columns:1fr}#outline,#inspector{display:none}#desk.outline #outline,#desk.properties #inspector{display:grid}#desk.outline main,#desk.properties main{display:none}#editor{max-width:860px}#destination{width:100%}}
 @media(min-width:1051px){.mobile{display:none}}

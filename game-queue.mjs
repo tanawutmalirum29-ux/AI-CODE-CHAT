@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {decode} from 'fast-png';
 import {createBridgeImageClient,bridgeImageCandidate,bridgeOwner,BRIDGE_IMAGE_PROTOCOL} from './bridge-image-jobs.js';
 import {createHttp} from './studio.js';
-import {normalizeCustomSize,sniffMedia,MEDIA_EXT,isLocalQwenModel} from './public/studio-utils.mjs';
+import {normalizeCustomSize,sniffMedia,MEDIA_EXT,isLocalQwenModel,openaiVideoSize,openaiImageSize} from './public/studio-utils.mjs';
 import {active,continuity,current,event,settleWaiting,signature,usage} from './game-project.mjs';
 import {digest,conflict} from './game-store.mjs';
 import {redactSensitiveText} from './data-crypto.js';
@@ -46,9 +46,9 @@ export function inspectMedia(bytes,plan) {
     return {mime,bytes:bytes.length,playback:'pending'};
   }
   if (bytes.length<45 || bytes.readUInt32BE(16)*bytes.readUInt32BE(20)>16777216) throw Error('ขนาดภาพไม่ถูกต้อง');
-  const {width,height,channels,data}=decode(bytes,{checkCrc:true});
+  const {width,height,channels,data,depth}=decode(bytes,{checkCrc:true});
   if (!width || !height || !data.length || !bytes.includes('IEND')) throw Error('เปิด PNG ไม่สำเร็จ');
-  const transparent=[2,4].includes(channels) && data.some((v,i)=>i%channels===channels-1 && v<255);
+  const transparent=[2,4].includes(channels) && data.some((v,i)=>i%channels===channels-1 && v<(depth===16?65535:255));
   if (plan.transparent && !transparent) throw Error('ไม่พบพื้นหลังโปร่งใส');
   return {mime,bytes:bytes.length,width,height,transparent};
 }
@@ -122,7 +122,8 @@ async function videoStep(api,j,options,authorize,persist) {
   if (!state.id) {
     if (state.submissionStartedAt) throw Error('ยังไม่ทราบรหัสวิดีโอ หยุดส่งซ้ำ ตรวจเครื่องต้นทาง');
     const form=new FormData();
-    const {seconds,size,seed,negative}=j.plan;
+    const {seconds,seed,negative}=j.plan;
+    const size=j.params.size;
     for (const [k,v] of Object.entries({model:j.model,prompt:options.prompt,seconds,size,seed,negative_prompt:negative}))
       if (v!=null && v!=='') form.set(k,String(v));
     const ref=options.refs[0];
@@ -146,7 +147,19 @@ async function videoStep(api,j,options,authorize,persist) {
 function prepare(g,j,provider) {
   const plan=j.plan;
   if (!plan.prompt.trim()) throw Error('ยังไม่มีพรอมป์');
-  if (plan.size && !normalizeCustomSize(plan.size,provider.maxPixels)) throw Error('ขนาดภาพไม่รองรับ');
+  const custom=normalizeCustomSize(plan.size,provider.maxPixels);
+  if (plan.size && !custom) throw Error('ขนาดภาพไม่รองรับ');
+  const size=custom || (plan.kind==='video'?openaiVideoSize(plan.aspect):openaiImageSize(plan.aspect,provider.model,provider.base));
+  if (plan.seed!=null && (!Number.isInteger(plan.seed) || plan.seed<0 || plan.seed>4294967295)) throw Error('Seed ต้องเป็นจำนวนเต็ม 0–4294967295');
+  if (plan.kind==='image' && size && size.split('x').some(x=>Number(x)%8)) throw Error('ขนาดภาพต้องหารด้วย 8 ลงตัว');
+  if (plan.kind==='video') {
+    if (plan.seconds!=null && (!Number.isInteger(plan.seconds)||plan.seconds<1)) throw Error('ใช้จำนวนวินาทีเต็มตั้งแต่ 1 ขึ้นไป');
+    if (size && /^wan/i.test(provider.model)) {
+      const [width,height]=size.split('x').map(Number);
+      if (Math.min(width,height)<640 || Math.max(width,height)>1280 || width*height>1200000 || width%16 || height%16)
+        throw Error('Wan ต้องการขนาดด้านละ 640–1280 หารด้วย 16 ลงตัว และรวมไม่เกิน 1,200,000 พิกเซล');
+    }
+  }
   if (plan.workflow && plan.workflow!=='auto') throw Error('Bridge นี้เลือก Workflow ตามโมเดลโดยอัตโนมัติ');
   if (plan.kind==='video' && (plan.refs.length>1 || plan.lastFrame || plan.fps))
     throw Error('Bridge นี้รองรับภาพเริ่มต้นหนึ่งภาพและ FPS ของโมเดลเท่านั้น');
@@ -163,7 +176,7 @@ function prepare(g,j,provider) {
   j.shots=shots.map(s=>s.id);
   j.model=provider.model;
   j.signature=signature(g,j.asset);
-  j.params={size:plan.size,seed:plan.seed};
+  j.params={size,seed:plan.seed};
   if (j.kind==='image' && isLocalQwenModel(provider.model)) {
     j.note='Qwen ใช้ sampler, steps, CFG และการแก้ภาพของ Workflow โดยไม่ส่ง negative หรือ denoise';
   } else Object.assign(j.params,{negative:plan.negative,denoise:plan.denoise,steps:plan.steps,cfg:plan.cfg});
@@ -268,6 +281,8 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
         try {
           if (outputs.length!==1) throw Error('ต้องได้รับหนึ่งไฟล์ต่องาน');
           metadata=inspectMedia(outputs[0],job.plan);
+          if (job.kind==='image' && job.params.size && job.params.size!==metadata.width+'x'+metadata.height)
+            throw Error('ขนาดภาพไม่ตรงแผน ต้องการ '+job.params.size+' ได้ '+metadata.width+'x'+metadata.height);
         } catch(e) { throw Object.assign(e,{code:'GAME_INVALID_MEDIA'}); }
         result={...metadata,hash:await store.saveBytes(l,p,outputs[0])};
       }

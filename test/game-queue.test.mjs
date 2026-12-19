@@ -6,7 +6,8 @@ import {station} from '../public/game-station.mjs';
 import {command,newGame,active} from '../game-project.mjs';
 import {digest} from '../game-store.mjs';
 
-const png=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(165),channels:4}));
+const fixtureImage=(width,height)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(165),channels:4}));
+const png=fixtureImage(768,1024),bg=fixtureImage(1344,768);
 // Structural fixture only. A real decoded WebM is exercised in Chromium.
 function box(name,payload) {
   const bytes=Buffer.alloc(8+payload.length);
@@ -37,7 +38,11 @@ export function fixture() {
       return Response.json({id:'job-'+submitted.length,status:'queued'});
     }
     if(route.endsWith('/content'))return new Response(mp4);
-    if(route.endsWith('/result'))return Response.json({data:Array(remote.count||1).fill({b64_json:png.toString('base64')})});
+    if(route.endsWith('/result')) {
+      const body=submitted.at(-1).body;
+      const image=typeof body==='string' && JSON.parse(body).size==='1344x768' && !remote.wrongSize ? bg : png;
+      return Response.json({data:Array(remote.count||1).fill({b64_json:image.toString('base64')})});
+    }
     if(route.includes('/jobs/') || route.includes('/videos/')) return Response.json({id,status:remote.status});
     throw Error('unexpected route '+route);
   }
@@ -98,7 +103,7 @@ test('video uses only ready image version and permission removal stops future jo
   f.configure('auto',false);f.send({op:'save',...data,produce:true});await f.step();
   assert.equal(f.calls.length,0);
   f.configure('auto');await f.step(); await f.step();
-  assert.equal(f.submitted[1].body.get('input_reference').size,png.length);
+  assert.equal(f.submitted[1].body.get('input_reference').size,bg.length);
   assert.equal(f.read().assets.clip.selected,undefined);
   assert.equal(f.read().jobs[1].status,'Review');
   const verify=a=>f.store.update('l','p',g=>videoPlayback(g,{asset:'clip',version:1,hash:digest(mp4),...a}));
@@ -151,4 +156,13 @@ test('an approved upload replaces pending missing-art requests but keeps explici
   await f.step();
   assert.equal(f.read().jobs[1].version,1);
   assert.equal(f.read().assets['station-rain'].versions.length,1);
+});
+
+test('reject a PNG whose decoded dimensions differ from the requested image',async()=>{
+  const f=fixture();f.configure('auto');f.send({op:'save',...station(),produce:true});
+  f.remote.wrongSize=true;await f.step();
+  const g=f.read();
+  assert.equal(g.jobs[0].status,'Failed');
+  assert.match(g.jobs[0].reason,/1344x768/);
+  assert.equal(g.assets['station-rain'],undefined);
 });

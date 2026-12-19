@@ -58,9 +58,23 @@ try {
     }
   }
   await tab('board');await click('.card [data-do=edit]');
+  assert.equal(await page.locator('#options section').count(),2);
+  await click('#addOption');await page.locator('#options section').last().getByText('ลบตัวเลือก').click();
+  assert.equal(await page.locator('[name=option_0_to]').inputValue(),'board');
   await page.locator('textarea[name=text]').fill('ข้อความที่แก้แล้ว');await click('#submit');
   await page.locator('#modal').waitFor({state:'hidden'});
   await page.reload();await page.getByText('ข้อความที่แก้แล้ว',{exact:true}).waitFor();
+  await tab('story');await click('[data-do=scene][data-id=rain]');
+  await page.locator('#fields [name=name]').fill('สถานีปลายทาง');
+  await click('#submit');await page.locator('.scene-title').getByText('สถานีปลายทาง').waitFor();
+  await tab('bible');await click('[data-do=record][data-id="characters:mina"]');
+  await page.locator('[name=outfit]').fill('เสื้อกันฝน');
+  await click('#submit');await page.locator('.bio').getByText(/เสื้อกันฝน/).waitFor();
+  await tab('assets');await click('#canvas [data-do=plan][data-id="mina-worried"]');
+  assert.equal(await page.locator('[name=refs]').inputValue(),'mina-calm');
+  assert.equal(await page.locator('[name=size]').inputValue(),'768x1024');
+  await page.locator('[name=kind]').selectOption('video');
+  await page.locator('#videoPlan').waitFor();await capture('video-plan-390');await action('close');
   const url=base+'/api/games/'+pid;
   let data=await (await context.request.get(url)).json();
   const imported={op:'configure',mode:'auto',permissions:{push:true,merge:true},produce:true,
@@ -84,6 +98,11 @@ try {
   await page.reload();await tab('assets');
   await page.locator('.asset img').first().waitFor();
   assert.equal(await page.locator('.asset img').count(),3);
+  const variation=Buffer.from(encode({width:16,height:16,channels:4,data:new Uint8Array(1024).fill(145)}));
+  await post({asset:'mina-calm',data:variation.toString('base64')},'/upload');
+  await page.reload();await tab('assets');await action('compare');
+  assert.equal(await page.locator('#fields img').count(),2);
+  await action('close');
   // Make a short, local VP8 test pattern. No external provider or real
   // customer content is involved. Verify actual frame decode before use.
   const webm=await page.evaluate(async()=>{

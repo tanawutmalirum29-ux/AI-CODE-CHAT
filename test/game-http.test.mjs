@@ -14,7 +14,8 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
     NVIDIA_API_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
   const requests=[],gpu=[];
   let unadvertised=false;
-  const result=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(120),channels:4}));
+  const pattern=(width,height)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(120),channels:4}));
+  const result=pattern(768,1024),background=pattern(1344,768);
   const model='qwen-rapid-aio-nsfw-v23';
   const ai=createServer(async(req,res)=>{
     let raw='';for await (const chunk of req) raw+=chunk;
@@ -27,7 +28,7 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
         gpu.push({raw,key:req.headers['idempotency-key']});
         return json({id:'fixture-'+gpu.length,status:'queued'});
       }
-      if(req.url.endsWith('/result'))return json({data:[{b64_json:result.toString('base64')}]});
+      if(req.url.endsWith('/result'))return json({data:[{b64_json:(gpu.length===1?background:result).toString('base64')}]});
       if(req.url.startsWith('/v1/images/jobs/'))return json({id:req.url.split('/').at(-1),status:'completed'});
       res.writeHead(404);return res.end();
     }

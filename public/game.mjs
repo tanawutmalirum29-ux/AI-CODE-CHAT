@@ -1,4 +1,5 @@
-import {shotsOf,storyGraph,shotTypes} from './game-story.mjs';
+import {gameControls} from './game-controls.mjs';
+import {shotsOf,shotTypes} from './game-story.mjs';
 import {stationPrompt} from './game-station.mjs';
 import {player} from './game-player.mjs';
 import {checkVideo,nextVideo} from './game-video.mjs';
@@ -89,6 +90,7 @@ function media(id,version=g.assets[id]?.selected) {
   return v?{...v,path:base()+'/assets/'+encodeURIComponent(id)+'/'+version,role:plan?.role,kind:plan?.kind}:
     {status:g.jobs.filter(j=>j.asset===id).at(-1)?.status||'Draft'};
 }
+const controls=gameControls({$,esc,json,btn,input,area,select,modal,uid,draft,save,media});
 function thumbnail(s) {
   const v=s.assets.map(id=>media(id,s.versions?.[id])).find(v=>v.path&&!v.mime.startsWith('audio/'));
   return `<div class="thumb">${!v?icon('image'):v.mime.startsWith('video/')?`<video src="${v.path}"></video>`:`<img alt="" src="${v.path}">`}</div>`;
@@ -139,17 +141,8 @@ function renderCanvas() {
     return;
   }
   if (tab==='assets') return renderAssets();
-  if (tab==='bible') {
-    node.innerHTML=`<div class="panel"><h2>Character & World Bible</h2><p>${esc(story.style)}</p>${['characters','locations'].map(key=>`<h3>${key==='characters'?'ตัวละคร':'สถานที่'}</h3>${story[key].map(v=>`<div><small>${esc(v.name)}</small><pre>${esc(json(v))}</pre></div>`).join('')}${btn('bible','แก้ไขรายการ',key)}`).join('')}</div>`;
-    return;
-  }
-  if (tab==='story') {
-    const graph=storyGraph(story);
-    node.innerHTML=`<div class="panel"><div class="row"><h2>Story Graph</h2>${btn('check','ตรวจบทและไฟล์จริง')}</div><pre>${esc(json(story.variables))}</pre>
-      ${graph.edges.map(e=>`<div class="row">${btn('pick',e.from,e.from)} ${esc(e.label)} → ${btn('pick',e.to,e.to)}</div>`).join('')}
-      <p class="${graph.issues.length?'bad':'good'}">${esc(graph.issues.join(' · ')||'ตรวจเส้นทางแล้ว ไม่มีลิงก์ขาด')}</p>${btn('source','แก้บท ฉาก และเงื่อนไข JSON')}</div>`;
-    return;
-  }
+  if (tab==='bible') { node.innerHTML=controls.bibleView(story);return; }
+  if (tab==='story') { node.innerHTML=controls.storyView(story);return; }
   node.innerHTML=`<div class="row"><h2>Storyboard · ${shots().length} ช็อต</h2>${btn('add','＋ เพิ่มช็อต')}</div>`+
     shots().map((s,i)=>`<article class="panel card ${s.id===picked?'focus':''}" draggable="true" data-do="pick" data-id="${s.id}" tabindex="0">
       ${thumbnail(s)}<div><small>${String(i+1).padStart(2,'0')} / ${esc(s.type)}</small>
@@ -172,7 +165,7 @@ function renderAssets() {
       <details><summary>พรอมป์และค่าที่วางแผน</summary><pre>${esc(json(p))}</pre></details>
       <div class="row">${btn('plan','แก้แผน',p.id)}${btn('rename','ย้ายไฟล์',p.id)}${btn('upload','นำเข้าไฟล์',p.id)}
       ${['image','video'].includes(p.kind)?btn('generate','สร้างเวอร์ชัน',p.id)+btn('library','เลือกจาก Studio',p.id):''}
-      ${asset?btn('lock',asset.locked?'ปลดล็อก':'ล็อก',p.id):''}</div>
+      ${asset?btn('lock',asset.locked?'ปลดล็อก':'ล็อก',p.id):''}${asset?.versions.length>1?btn('compare','เปรียบเทียบ',p.id):''}</div>
       <div class="asset">${asset?.versions.map(v=>{
         const tag=v.mime.split('/')[0]==='image'?'img':v.mime.split('/')[0];
         const src=media(p.id,v.version).path;
@@ -264,20 +257,24 @@ function edit(id) {
   const scene=sceneOf(data,id||picked)||data.story.chapters[0].scenes[0];
   const s=id?scene.shots.find(s=>s.id===id):blank();
   const keys={name:'ชื่อช็อต',speaker:'ผู้พูด',character:'ตัวละคร',location:'สถานที่',time:'เวลา',emotion:'อารมณ์',camera:'มุมกล้อง',light:'แสง',atmosphere:'บรรยากาศ',seconds:'วินาที',event:'เหตุการณ์',next:'ช็อตถัดไป (ID)'};
+  const nodes={character:data.story.characters,location:data.story.locations,next:shotsOf(data.story)};
+  const field=([k,label])=>nodes[k]?select(label,k,controls.choices(nodes[k],s[k],k==='next'?'ตามลำดับ':'ไม่ระบุ'),s[k]):input(label,k,s[k]);
   modal('Shot Editor',`<code>${s.id}</code>${select('ชนิด','type',shotTypes.map(v=>[v,v]),s.type)}
-    ${area('บทสนทนา / คำบรรยาย','text',s.text,3)}<div class="two">${Object.entries(keys).map(([k,label])=>input(label,k,s[k])).join('')}</div>
+    ${area('บทสนทนา / คำบรรยาย','text',s.text,3)}<div class="two">${Object.entries(keys).map(field).join('')}</div>
     ${check('จบเส้นทาง','ending',s.ending)}
     <h3>ทรัพยากรที่ใช้</h3>${data.plans.map(p=>check(p.id,'asset_'+p.id,s.assets.includes(p.id))).join('')}
-    <p>ตัวเลือกใช้ label, to (ID ปลายทาง), when, set และ add</p>
-    ${area('ตัวเลือก JSON','choices',json(s.choices))}
-    ${['when','set','add'].map(key=>area(key,key,json(s[key]||{}),2)).join('')}`,async f=>{
+    <div class="row"><h3>ทางเลือกของผู้เล่น</h3><button type="button" id="addOption">＋ ตัวเลือก</button></div>
+    <div id="options" class="stack"></div><details><summary>เงื่อนไขและตัวแปรของช็อต</summary>
+    ${['when','set','add'].map(key=>area(key,key,json(s[key]||{}),2)).join('')}</details>`,async f=>{
       for(const k in keys)s[k]=f[k];
       Object.assign(s,{type:f.type,text:f.text,ending:!!f.ending,assets:data.plans.filter(p=>f['asset_'+p.id]).map(p=>p.id)});
       for (const key of Object.keys(s.versions||{}))if(!s.assets.includes(key))delete s.versions[key];
-      for(const k of ['choices','when','set','add'])s[k]=JSON.parse(f[k]);
+      s.choices=readChoices(f);
+      for(const k of ['when','set','add'])s[k]=JSON.parse(f[k]);
       if(!id)scene.shots.push(s);
       picked=s.id;screen='';tab='board';await save(data);
     });
+  const readChoices=controls.installChoices(data.story,s);
 }
 async function reorder(id,to) {
   const d=draft(), src=sceneOf(d,id),dest=sceneOf(d,to);
@@ -289,24 +286,52 @@ async function reorder(id,to) {
 function plan(id) {
   const data=draft(),existing=data.plans.find(p=>p.id===id);
   const p=existing||{kind:'image',role:'background',id:'',prompt:'',path:'assets/',refs:[]};
-  const {prompt,path,kind,role,refs,id:assetId,negative,...extra}=p;
+  const {prompt,path,kind,role,refs,id:assetId,negative,aspect,size,seed,model,workflow,transparent,seconds,fps,motion,continuity,lastFrame,previousShot,shot,...extra}=p;
+  const source=shotsOf(data.story);
+  const refList=data.plans.filter(v=>v.kind==='image'&&v.id!==assetId);
+  const refOptions=refList.map(v=>`<option value="${esc(v.id)}">${esc(v.path)}</option>`).join('');
   modal('แผนผลิตสื่อ',`<div class="two">${existing?`<code>${esc(id)}</code>`:input('Asset ID','id',assetId)}
    ${select('ประเภท','kind',['image','video','audio','music'].map(v=>[v,v]),kind)}</div>
    ${input('พาธไฟล์ เช่น assets/sky.png','path',path)}
    ${input('บทบาท เช่น background, character','role',role)}
    ${area('Positive / Video Prompt','prompt',prompt)}${area('Negative Prompt','negative',negative,2)}
-   ${input('Asset ID ต้นแบบ คั่นด้วยจุลภาค','refs',refs.join(', '))}
-   <p>ตั้งค่าเพิ่มเติม เช่น size, seed, aspect, refVersions, transparent, motion, seconds, continuity</p>
-   ${area('พารามิเตอร์ JSON','extra',json(extra))}
+   <label>ภาพอ้างอิงหรือเฟรมแรก · ใส่ ID คั่นด้วยจุลภาค<input name="refs" list="refList" value="${esc(refs.join(', '))}"></label>
+   <datalist id="refList">${refOptions}</datalist>
+   <div class="two">${select('ช็อตต้นทางของแผน','shot',controls.choices(source,shot,'ใช้ช็อตแรกที่อ้างสื่อนี้'),shot)}
+   ${select('ช็อตก่อนหน้าที่อ้างอิง','previousShot',controls.choices(source,previousShot,'ไม่มี'),previousShot)}
+   ${input('ขนาด เช่น 1280x720','size',size)}${select('อัตราส่วนเมื่อไม่ระบุขนาด','aspect',['','auto','1:1','16:9','9:16','4:3','3:4'].map(v=>[v,v||'ค่าเริ่มต้น']),aspect)}
+   ${input('Seed','seed',seed,'number')}${input('โมเดลที่ต้องการ','model',model)}${input('Workflow','workflow',workflow)}</div>
+   ${check('ต้องการ PNG โปร่งใส','transparent',transparent)}
+   <section id="videoPlan" class="stack"><h3>การเคลื่อนไหวและวิดีโอ</h3>
+    <div class="two">${input('ระยะเวลา (วินาที)','seconds',seconds,'number')}${input('FPS ที่ต้องการ','fps',fps,'number')}</div>
+    <label>เฟรมสุดท้าย · Asset ID<input name="lastFrame" list="refList" value="${esc(lastFrame)}"></label>
+    ${area('การเคลื่อนไหวของตัวละครและกล้อง','motion',motion,2)}
+    <p>Bridge ปัจจุบันใช้เฟรมแรกได้หนึ่งภาพ หากกำหนดเฟรมสุดท้ายหรือ FPS ระบบจะเก็บแผนและพักงาน</p></section>
+   ${area('เงื่อนไขความต่อเนื่อง','continuity',continuity,2)}
+   <details><summary>ค่าขั้นสูง เช่น refVersions, steps, cfg, denoise</summary>${area('พารามิเตอร์ JSON','extra',json(extra))}</details>
    <p>ใช้ร่วมกันใน ${esc(shots().filter(s=>s.assets.includes(id)).map(s=>s.name).join(', ')||'—')}</p>
-   ${!existing?check('เพิ่มในช็อตปัจจุบัน','attach',true):''}${check('เข้าคิวหลังบันทึก','queue',false)}`,async f=>{
+   ${!existing?check('เพิ่มในช็อตปัจจุบัน','attach',true):''}<div id="queuePlan">${check('เข้าคิวหลังบันทึก','queue',false)}</div>`,async f=>{
      const next={...JSON.parse(f.extra),kind:f.kind,role:f.role,path:f.path.trim(),prompt:f.prompt,negative:f.negative,id:id||f.id.trim(),refs:f.refs.split(',').map(v=>v.trim()).filter(Boolean)};
+     for (const key of ['shot','previousShot','size','aspect','model','workflow','continuity']) if (f[key]) next[key]=f[key].trim();
+     if (f.seed!=='') next.seed=Number(f.seed);
+     if (f.kind==='image' && f.transparent) next.transparent=true;
+     if (f.kind==='video') {
+       for (const key of ['seconds','fps']) if (f[key]!=='') next[key]=Number(f[key]);
+       for (const key of ['lastFrame','motion']) if (f[key]) next[key]=f[key].trim();
+     }
      if(existing)data.plans[data.plans.indexOf(existing)]=next;
      else data.plans.push(next);
      if(f.attach)shotsOf(data.story).find(s=>s.id===picked).assets.push(next.id);
      await save(data);
-     if(f.queue)await change({op:'generate',asset:next.id,count:1});
+     if(f.queue && ['image','video'].includes(f.kind))await change({op:'generate',asset:next.id,count:1});
    });
+  const type=$('[name=kind]');
+  type.onchange=()=>{
+    $('#videoPlan').hidden=type.value!=='video';
+    $('#queuePlan').hidden=!['image','video'].includes(type.value);
+    $('[name=transparent]').closest('label').hidden=type.value!=='image';
+  };
+  type.onchange();
 }
 
 async function act(action,id) {
@@ -349,6 +374,9 @@ async function act(action,id) {
     case 'move':return reorder(picked,shots()[shots().indexOf(selected())+Number(id)]?.id);
     case 'undo':return change({op:'restore',from:g.history.at(-1).revision});
     case 'restore':return change({op:'restore',from:Number(id)});
+    case 'storyInfo':case 'chapter':case 'scene':case 'newScene':return controls.structure(action,id);
+    case 'record':return controls.record(id);
+    case 'compare':return controls.compare(g.assets[id]);
     case 'source':return modal('บทและแผนผลิต',area('ข้อมูลเกม JSON','data',json(draft()),18),f=>save(JSON.parse(f.data)));
     case 'bible':return modal('ข้อมูลโลกและตัวละคร',area('รูปแบบงานภาพ','style',g.story.style,2)+area(id,'data',json(g.story[id]),12),f=>{
       const data=draft();data.story[id]=JSON.parse(f.data);data.story.style=f.style;return save(data);
