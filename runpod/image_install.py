@@ -260,6 +260,31 @@ def main():
     for folder in (STATE, ROOT / "venvs", ROOT / ".cache", target.parent):
         if not folder.resolve().is_relative_to(ROOT):
             raise RuntimeError("ตำแหน่งไฟล์อยู่นอก Network Volume")
+    # Run migration from the freshly fetched installer, even if bootstrap was cached.
+    import signal
+    def legacy_processes():
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                args = (proc / "cmdline").read_bytes().split(b"\0")
+                if any(arg.startswith(b"/workspace/") and arg.endswith(b"/runpod/bridge/main.py") for arg in args):
+                    yield int(proc.name)
+            except OSError:
+                continue
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = list(legacy_processes())
+        if not pids:
+            break
+        for pid in pids:
+            print(f"  Stop old Bridge PID {pid}")
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        time.sleep(3)
+    if list(legacy_processes()):
+        raise RuntimeError("Old local Bridge still running")
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
