@@ -43,12 +43,16 @@ try {
   }});
   assert.equal(settings.status(),200);
   const pages = [];
+  let publicPage;
   const errors = [];
   for (const path of ['/admin', '/admin/studio', '/admin/manga', '/admin/coding', '/']) {
     const page = await context.newPage();
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => errors.push(error.stack || error.message));
     await page.goto(base + path);
-    if (path === '/') assert.equal(await page.locator('#adminQuickLock').count(), 0);
+    if (path === '/') {
+      publicPage = page;
+      assert.equal(await page.locator('#adminQuickLock,#extraDimToggle').count(), 0);
+    }
     else {
       await page.locator('#adminQuickLock').waitFor();
       pages.push(page);
@@ -57,6 +61,20 @@ try {
   const [admin, studio, manga, coding] = pages;
   await coding.bringToFront();
   const button = coding.locator('#adminQuickLock');
+  const moon = coding.locator('#extraDimToggle'), slider = coding.locator('#extraDimLevel');
+  await coding.setViewportSize({width:360,height:780});
+  assert.equal(await moon.getAttribute('aria-pressed'),'false');
+  await moon.tap();
+  assert.equal(await slider.inputValue(),'25');
+  await slider.press('Home');
+  assert.equal(await slider.inputValue(),'5');
+  for (const page of pages) {
+    await page.waitForFunction(()=>document.documentElement.hasAttribute('data-extra-dim') &&
+      getComputedStyle(document.body,'::after').backgroundColor === 'rgba(0, 0, 0, 0.95)');
+  }
+  assert.equal(await publicPage.locator('[data-extra-dim],#extraDimToggle').count(),0);
+  await coding.locator('#extraDimDone').tap();
+  await coding.setViewportSize({width:768,height:1024});
   const start = await button.boundingBox();
   await coding.mouse.move(start.x+24, start.y+24);
   await coding.mouse.down();
@@ -64,6 +82,12 @@ try {
   await coding.mouse.up();
   await coding.reload();
   assert.ok(Math.abs((await button.boundingBox()).x - 116) < 2);
+  assert.equal(await moon.getAttribute('aria-pressed'),'true');
+  assert.equal(await slider.inputValue(),'5');
+  await moon.tap();
+  await coding.locator('#extraDimOff').tap();
+  assert.equal(await coding.locator('[data-extra-dim]').count(),0);
+  assert.equal(await coding.locator('meta[name="theme-color"]').getAttribute('content'),'#141514');
   await coding.setViewportSize({width:1024,height:768});
   // Exercise the real picker with two local catalog pages and an interrupted request.
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
@@ -116,11 +140,28 @@ try {
   // No network at all, even for the login page. The old document must be
   // discarded synchronously, including the open preview and hidden dialogs.
   await context.setOffline(true);
+  await coding.locator('.iv-preview #extraDimToggle').tap();
+  assert.equal(await slider.inputValue(),'5');
+  await slider.press('ArrowRight');
+  await slider.press('Escape');
+  assert.equal(await coding.locator('#extraDimPanel').isVisible(),false);
+  assert.equal(await coding.locator('.iv-preview[open]').count(),1);
+  assert.equal(await coding.locator('.iv-preview').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgba(0, 0, 0, 0.9)');
+  // Verify actual light output in the top layer, not only the stylesheet.
+  await coding.locator('.iv-preview img').evaluate(el=>{el.style.background='white';el.style.objectFit='none';});
+  const pixel=await coding.screenshot({clip:{x:490,y:360,width:1,height:1}});
+  const rgb=await coding.evaluate(async bytes=>{
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+    ctx.drawImage(await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'})),0,0);
+    return [...ctx.getImageData(0,0,1,1).data.slice(0,3)];
+  },Array.from(pixel));
+  assert.ok(rgb.every(c=>c>=24&&c<=27),'Preview should be at 10%: '+rgb);
+  await moon.tap();
   await button.tap();
   for (const page of [coding, admin, studio, manga]) {
     await page.locator('#adminLocalLock').waitFor();
     assert.equal(new URL(page.url()).pathname,'/admin');
-    assert.equal(await page.locator('dialog,#dashboard,#studio,#adminQuickLock,#log,video,img,textarea').count(),0);
+    assert.equal(await page.locator('dialog,#dashboard,#studio,#adminQuickLock,#extraDimPanel,#log,video,img,textarea').count(),0);
     assert.match(await page.locator('#adminLocalLock').innerText(),/ล็อกเครื่องนี้แล้ว/);
   }
   await coding.waitForTimeout(1500);
@@ -135,6 +176,12 @@ try {
   await coding.goto(base + '/admin/coding');
   await coding.locator('#passwordGate.on').waitFor();
   await coding.goBack();
+  await moon.tap();
+  await coding.locator('#extraDimOff').tap();
+  assert.equal(await moon.isVisible(),false);
+  let releaseConfig;
+  const configDelayed = new Promise(resolve=>{ releaseConfig=resolve; });
+  await coding.route('**/api/admin/public-config', async route=>{await configDelayed;await route.abort().catch(()=>{});},{times:1});
   await coding.locator('#password').fill(password);
   await coding.locator('#loginSubmit').click();
   await coding.locator('#adminQuickLock').waitFor();
@@ -145,11 +192,13 @@ try {
   await coding.locator('#adminQuickLock').press('Enter');
   await coding.locator('#adminLocalLock').waitFor();
   assert.equal(await coding.locator('#dashboard').count(),0);
+  releaseConfig();
   release();
   await coding.waitForURL('**/admin?locked=1');
   await coding.locator('#loginForm').waitFor();
   assert.equal((await context.request.get(base + '/api/settings')).status(),401);
   assert.deepEqual(errors,[]);
+  console.log('Extra dim passed: mobile, admin tabs, public isolation, reload, nested preview pixels, offline controls and recovery.');
   console.log('Admin lock passed: drag, reload, rotation, modal, tap, tabs, offline, delayed network, interrupted logout, reconnect, login and keyboard.');
 } finally {
   await browser?.close();

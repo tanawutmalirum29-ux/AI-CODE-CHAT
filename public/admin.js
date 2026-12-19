@@ -26,7 +26,7 @@ async function api(url, options = {}) {
     headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) }
   });
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401) {
+  if (response.status === 401 && !window.AdminLock.leaving) {
     $('dashboard').hidden = true;
     $('loginScreen').hidden = false;
   }
@@ -161,6 +161,7 @@ function renderProviders() {
 }
 async function loadStatus() {
   const data = await api('admin/system-status');
+  if (window.AdminLock.leaving) return;
   $('overviewEnabled').textContent = data.publicStudio.enabled ? 'เปิดอยู่' : 'ปิดอยู่';
   $('overviewEnabled').style.color = data.publicStudio.enabled ? 'var(--green)' : 'var(--muted)';
   const count = Object.values(data.publicStudio.modes).filter(mode => mode.configured && mode.providerReady).length;
@@ -189,6 +190,7 @@ async function loadStatus() {
 }
 async function loadInvites() {
   const data = await api('admin/invites');
+  if (window.AdminLock.leaving) return;
   $('inviteList').replaceChildren();
   for (const invite of data.invites || []) {
     const row = document.createElement('div'); row.className = 'invite-item';
@@ -223,19 +225,26 @@ async function reload() {
   $('refresh').disabled = true;
   try {
     const data = await api('admin/public-config');
+    if (window.AdminLock.leaving) return;
     providers = data.providers || []; renderConfig(data.config); renderProviders();
     await Promise.all([loadStatus(), loadInvites()]);
-  } catch (error) { message(error.message, true); }
-  finally { $('refresh').disabled = false; }
+  } catch (error) { if (!window.AdminLock.leaving) message(error.message, true); }
+  finally { if (!window.AdminLock.leaving) $('refresh').disabled = false; }
 }
 $('loginForm').onsubmit = async event => {
   event.preventDefault(); $('loginSubmit').disabled = true; $('loginError').textContent = '';
   try {
     await api('auth/admin/login', { method: 'POST', body: JSON.stringify({ password: $('password').value }) });
+    if (window.AdminLock.leaving) return;
     window.AdminLock.signedIn();
     $('password').value = ''; await boot();
-  } catch (error) { $('loginError').textContent = error.message; $('password').value = ''; $('password').focus(); }
-  finally { $('loginSubmit').disabled = false; }
+  } catch (error) {
+    if (window.AdminLock.leaving) return;
+    $('loginError').textContent = error.message; $('password').value = ''; $('password').focus();
+  } finally {
+    // Quick lock can discard the login form while the dashboard is still loading.
+    if (!window.AdminLock.leaving) $('loginSubmit').disabled = false;
+  }
 };
 $('saveConfig').onclick = () => saveConfig();
 $('scannerProvider').onchange = () => { dirty = true; $('savedState').textContent = 'ยังมีการแก้ไขที่ไม่ได้บันทึก'; };
@@ -288,6 +297,7 @@ window.addEventListener('hashchange', () => {
 async function boot() {
   try {
     const me = await api('me');
+    if (window.AdminLock.leaving) return;
     if (!me.loggedIn || window.AdminLock.locked() || new URLSearchParams(location.search).has('locked')) {
       $('loginScreen').hidden = false; $('dashboard').hidden = true;
       $('loginSubmit').disabled = me.configured === false;
@@ -299,6 +309,6 @@ async function boot() {
     if (['studio', 'manga'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
     $('loginScreen').hidden = true; $('dashboard').hidden = false; $('adminName').textContent = me.login || 'แอดมิน';
     page(location.hash.slice(1) || 'overview'); await reload();
-  } catch (error) { $('loginError').textContent = error.message; }
+  } catch (error) { if (!window.AdminLock.leaving) $('loginError').textContent = error.message; }
 }
 boot();
