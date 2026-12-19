@@ -685,14 +685,16 @@ app.use('/api', async (req, res, next) => {
 // Authentication and public visitor cookies are established by the existing middleware above.
 if (isWorker) app.use('/api', async (req,res,next) => {
   const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
-  // Vault browsing/streaming needs only the admin session. Avoid locking or buffering the local Studio library.
-  if (req.path.startsWith('/studio/vault/') && !req.path.endsWith('/import')) return next();
+  // Vault routes check the admin session. Import takes its own short write
+  // transaction after validating the original, without hydrating Studio/Manga.
+  if (/^\/studio\/vault\//i.test(req.path)) return next();
   if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
   try {
     const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
     const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
-    await prepareMedia(login,mediaId);
+    const listing=req.method==='GET' && req.path==='/studio/items';
+    await prepareMedia(login,mediaId,{listing});
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });

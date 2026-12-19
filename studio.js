@@ -2,7 +2,7 @@
 // รองรับ OpenAI-compatible (images/generations, images/edits, videos), Google Gemini/Imagen/Veo
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
-import { isWorker, scopedMap, scopedSet, checkpointMedia, afterMediaResponse } from './worker-runtime.mjs';
+import { isWorker, scopedMap, scopedSet, checkpointMedia, afterMediaResponse, MediaStorageError } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -1289,7 +1289,7 @@ export function registerStudioRoutes(app, deps) {
     res.status(403).json({error:'เฉพาะแอดมินเท่านั้น'});
     return true;
   };
-  const vaultError = e => e instanceof StudioError ? e : new StudioError('คลังภาพไม่พร้อม กรุณาลองใหม่',502);
+  const vaultError = e => e instanceof StudioError || e instanceof MediaStorageError ? e : new StudioError('คลังภาพไม่พร้อม กรุณาลองใหม่',502);
   const disconnect = res => {
     const controller = new AbortController();
     res.once?.('close',()=>{ if (!res.writableEnded) controller.abort(); });
@@ -1320,6 +1320,11 @@ export function registerStudioRoutes(app, deps) {
     } catch (error) {
       if (signal.aborted) return;
       const e=vaultError(error);
+      if (e.code==='STUDIO_MEDIA_BUSY') {
+        res.set({'Retry-After':'1'});
+        return res.status(e.status).json({error:e.message,code:e.code});
+      }
+      if(e.retryAfter && !res.headersSent)res.set({'Retry-After':e.retryAfter});
       if (report) { send({error:e.message,status:e.status}); res.end(); } else fail(res,e);
     }
   });

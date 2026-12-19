@@ -29,21 +29,41 @@
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     return dialog;
   }
-  const note = error => error?.name==='TypeError' ? 'การเชื่อมต่อล้มเหลว กรุณาลองใหม่' : error.message;
+  const note = error => error?.name==='TimeoutError' ? 'การเชื่อมต่อหมดเวลา กรุณาลองใหม่' :
+    error?.name==='TypeError' ? 'การเชื่อมต่อล้มเหลว กรุณาลองใหม่' : error.message;
   async function json(path,signal,body) {
-    const r=await fetch(api+path,{cache:'no-store',signal,...(body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+    const timeout=AbortSignal.timeout?.(60000);
+    const deadline=signal && timeout && AbortSignal.any ? AbortSignal.any([signal,timeout]) : signal || timeout;
+    const r=await fetch(api+path,{cache:'no-store',signal:deadline,...(body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await r.json().catch(()=>null);
+    deadline?.throwIfAborted();
     if (r.status===401) throw Error('สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง');
     if (!r.ok || !data) throw Error(data?.error || 'การเชื่อมต่อล้มเหลว');
     return data;
   }
-  async function transfer(path,body,signal,progress) {
+  // A busy response is emitted only after rollback. Never replay an archive,
+  // unknown POST outcome, auth failure or an unrelated 409.
+  async function transfer(path,body,signal,progress,onRetry,attempt=0) {
     const r=await fetch(path,{method:'POST',signal,cache:'no-store',body:JSON.stringify(body),
       headers:{'Content-Type':'application/json','Accept':'application/x-ndjson'}});
     if (r.status===401) throw Error('สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง');
     if (!r.headers.get('content-type')?.includes('application/x-ndjson')) {
       const data=await r.json().catch(()=>null);
-      if (!r.ok || !data) throw Error(data?.error || 'การส่งไฟล์ล้มเหลว');
+      signal.throwIfAborted();
+      if (onRetry && r.status===409 && data?.code==='STUDIO_MEDIA_BUSY' && attempt<2) {
+        const seconds=Math.max(2**attempt,Number(r.headers.get('retry-after'))||0);
+        if(seconds<=5){
+          signal.throwIfAborted();
+          onRetry(attempt+1);
+          await new Promise((resolve,reject)=>{
+            const cancel=()=>{clearTimeout(timer);reject(signal.reason);};
+            const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},seconds*1000+Math.random()*200);
+            signal.addEventListener('abort',cancel,{once:true});
+          });
+          return transfer(path,body,signal,progress,onRetry,attempt+1);
+        }
+      }
+      if (!r.ok || !data) throw Error(data?.error || 'การส่งไฟล์ล้มเหลว (HTTP '+r.status+')');
       return data;
     }
     let pending='';
@@ -211,6 +231,13 @@
       const confirm=$('.iv-main'), selected=new Map(), completed=new Map();
       const favorites=new Set(read('favorites',[])), recent=read('recent',[]);
       const lifetime=new AbortController();
+      // The emergency lock replaces the entire document without a dialog close.
+      const detached=new MutationObserver(()=>{
+        if(!d.isConnected){
+          lifetime.abort(); page?.abort(); observer?.disconnect(); pending.clear(); detached.disconnect();
+        }
+      });
+      detached.observe(document,{childList:true});
       let tab=read('tab','all'), page, list=[], cursor=null, busy=false, loading=false, maxImport=128*MiB;
       let limit=48, restoring=read('scroll',0), retry=null, policy, timer;
       if (!Object.hasOwn(tabs,tab)) tab='all';
@@ -247,6 +274,36 @@
         tile.querySelector('.iv-pick').setAttribute('aria-pressed',String(n>=0));
         tile.querySelector('.iv-check').textContent=n>=0 ? String(n+1) : '';
       }
+      // Native lazy loading can still start dozens of authenticated thumbnail
+      // requests at once. Keep bandwidth and database sessions free for imports.
+      const pending=new Set();
+      let inFlight=0;
+      const observer=typeof IntersectionObserver==='function' ? new IntersectionObserver(entries=>{
+        for(const {target,isIntersecting} of entries){
+          if(isIntersecting && target.isConnected && !target.hasAttribute('src'))pending.add(target);
+          else pending.delete(target);
+        }
+        pump();
+      },{root:scroll,rootMargin:'180px'}) : null;
+      function pump(){
+        while(d.isConnected && d.open && !busy && inFlight<4 && pending.size){
+          const img=pending.values().next().value;
+          pending.delete(img);
+          if(!img.isConnected)continue;
+          observer.unobserve(img);
+          inFlight++;
+          img.onload=img.onerror=event=>{
+            img.onload=img.onerror=null;
+            if(event.type==='error')missingThumb(img);
+            inFlight--; pump();
+          };
+          img.src=img.dataset.src;
+        }
+      }
+      function missingThumb(img){
+        if(img.parentElement)img.parentElement.title='ไม่มีภาพย่อหรือโหลดไม่สำเร็จ กดดูตัวอย่างเพื่อเปิดต้นฉบับ';
+        img.remove();
+      }
       function tile(row) {
         const el=element('article','iv-tile');
         el.dataset.id=row.id;
@@ -256,9 +313,14 @@
         const video=row.mime.startsWith('video/');
         const frame=element('span','iv-frame',video?'▶':'▧');
         const thumb=element('img');
-        thumb.alt=''; thumb.loading='lazy'; thumb.decoding='async';
-        thumb.onerror=()=>thumb.remove();
-        thumb.src=url(row.id,'thumbnail');
+        thumb.alt=''; thumb.decoding='async';
+        if(observer){
+          thumb.dataset.src=url(row.id,'thumbnail');
+          observer.observe(thumb);
+        }else{
+          thumb.loading='lazy'; thumb.onerror=()=>missingThumb(thumb);
+          thumb.src=url(row.id,'thumbnail');
+        }
         frame.append(thumb,element('span','iv-check'));
         const meta=element('small','',details(row));
         pick.append(frame,element('strong','',row.name),meta);
@@ -313,6 +375,7 @@
         if (busy || (!reset && loading)) return;
         if (reset) {
           page?.abort(); page=new AbortController();
+          observer?.disconnect(); pending.clear();
           cursor=null; list=[]; limit=48; cards.clear(); grid.replaceChildren();
           retry=null;
         }
@@ -340,7 +403,9 @@
             cursor=data.cursor;
             if (cursor && seen.has(cursor)) throw Error('โหลดหน้าถัดไปไม่ได้');
             seen.add(cursor);
-            // Search/sort the full metadata set without downloading original files.
+            // Show the first album page while continuing the metadata-only scan
+            // for global sort/search. Never wait for all thumbnails to select.
+            if (cursor && tab==='albums' && !grid.children.length) render();
           } while (cursor && (search.value.trim() || sort.value!=='new' || ['recent','favorites','albums'].includes(tab)));
           loading=false;
           render();
@@ -409,22 +474,27 @@
             status.textContent=text;
             if (!completed.has(row.id)) {
               const saved=slot==='chat' ? {vaultId:row.id,...row} :
-                await transfer(url(row.id,'import'),{slot},signal,n=>{status.textContent=text+' · '+n+'%';});
+                await transfer(url(row.id,'import'),{slot},
+                  AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal,AbortSignal.timeout(180000)]) : signal,
+                  n=>{status.textContent=text+' · '+n+'%';},
+                  attempt=>{status.textContent=text+' · รอ Studio บันทึกข้อมูล ลองใหม่ '+attempt+'/2';});
               if (!saved?.id || !policy.types.includes(saved.mime)) throw Error('ข้อมูลไฟล์ไม่ถูกต้อง');
               completed.set(row.id,{...saved,name:row.name});
             }
             result.push(completed.get(row.id));
           }
           signal.throwIfAborted();
+          if(!d.isConnected || !d.open)return;
           options.onUse(result);
           save('recent',[...new Set([...selected.keys(),...recent])].slice(0,80));
           d.close();
         } catch(e) { if (!signal.aborted) errorMessage(e,commit); }
-        finally { busy=false; count(); }
+        finally { busy=false; count(); pump(); }
       }
       confirm.onclick=commit;
       d.onclose=()=>{
-        lifetime.abort(); page?.abort(); clearTimeout(timer);
+        detached.disconnect(); lifetime.abort(); page?.abort(); clearTimeout(timer);
+        observer?.disconnect(); pending.clear();
         save('scroll',position); save('tab',tab);
         if (tab==='albums' && album.value) save('album',album.value);
       };

@@ -48,7 +48,11 @@ function memoryBucket() {
         async abort() { uploads.delete(uploadId); }
       };
     },
-    async list({prefix="",limit=1000}) { return {objects:[...entries.values()].filter(o=>o.key.startsWith(prefix)).sort((a,b)=>a.key.localeCompare(b.key)).slice(0,limit),truncated:false}; },
+    async list({prefix="",limit=1000,cursor}) {
+      const all=[...entries.values()].filter(o=>o.key.startsWith(prefix)).sort((a,b)=>a.key.localeCompare(b.key));
+      const start=Number(cursor)||0,end=start+limit;
+      return {objects:all.slice(start,end),truncated:all.length>end,cursor:String(end)};
+    },
     async delete(key){ entries.delete(key); }
   };
 }
@@ -380,4 +384,96 @@ test('Automatic archive runs once for a successful private job, off by default',
     return;
   }
   assert.fail('archive timeout');
+});
+
+test('Vault reads retry transient failure once, honor long Retry-After and never replay denied requests or mutations',async t=>{
+  let calls=0,status=503;
+  const {studio}=setup(t,{imageVaultService:{async fetch(){
+    calls++;
+    if(status===503 && calls===2)return json({items:[],cursor:null});
+    return new Response(null,{status,headers:status===429?{'retry-after':'30'}:{}});
+  }}});
+  assert.deepEqual((await studio.vaultList('shared')).items,[]);
+  assert.equal(calls,2);
+  for(status of [401,403,404,409,429,504]){
+    calls=0;
+    await assert.rejects(studio.vaultList('shared'),e=>{
+      if(status===429)assert.equal(e.retryAfter,'30');
+      return e.status===([401,403].includes(status)?502:status);
+    });
+    assert.equal(calls,status===504?2:1);
+  }
+  calls=0;status=503;
+  await assert.rejects(studio.createAlbum('shared','fixture'),{status:503});
+  assert.equal(calls,1);
+});
+
+test('RunPod Bridge receives exact original Vault reference once during a simulated GPU job',async t=>{
+  const id=crypto.randomUUID(),model='qwen-rapid-aio-nsfw-v23';
+  let submissions=0;
+  const {studio}=setup(t,{pollMs:1,
+    imageVaultService:{async fetch(url){
+      assert.equal(url, 'https://image-vault.internal/internal/v1/users/'+OWNER+'/images/'+id+'/file');
+      return new Response(PNG,{headers:{'content-type':'image/png','content-length':String(PNG.length)}});
+    }},
+    resolveProvider:()=>({type:'openai',base:'https://fixture.example.test/v1',key:'test',model,gpuEndpoint:true}),
+    fetchImpl:async(url,init)=>{
+      if(url.endsWith('/capabilities'))return json({object:'bridge.capabilities',protocol:'ai-code-chat.image-jobs.v1',image_jobs:{version:1}});
+      if(url.endsWith('/images/jobs')){
+        submissions++;
+        assert.ok(new Headers(init.headers).get('idempotency-key'));
+        assert.deepEqual(Buffer.from(await init.body.get('image').arrayBuffer()),PNG);
+        return json({id:'fixture-job',status:'processing'},202);
+      }
+      if(url.endsWith('/fixture-job'))return json({id:'fixture-job',status:'completed'});
+      if(url.endsWith('/result'))return json({data:[{b64_json:JPEG.toString('base64')}]});
+      throw Error('unexpected fixture call');
+    }
+  });
+  const ref=await studio.vaultImport('shared',id);
+  const job=await studio.generate('shared',{kind:'image',provider:{type:'openai',gpuEndpoint:true},model,prompt:'fixture',requestId:crypto.randomUUID(),refIds:[ref.id]});
+  for(let n=0;n<100;n++){
+    const row=studio.list('shared').find(item=>item.id===job.id);
+    if(row.status!=='running'){assert.equal(row.status,'done',row.error);assert.equal(submissions,1);return;}
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.fail('fixture did not complete');
+});
+
+test('Private binding lists and imports from every fixture album across catalog and membership cursors',{skip:!workerFile},async t=>{
+  const {studioRequest}=await import(workerFile);
+  const bucket=memoryBucket(),env={IMAGE_BUCKET:bucket,VAULT_SERVICE_TOKEN:TOKEN};
+  const {studio}=setup(t,{imageVaultService:{fetch:(url,init)=>studioRequest(new Request(url,init),env)}});
+  const expected=new Map(),root='users/'+OWNER+'/';
+  for(let i=0;i<101;i++){
+    const album=crypto.randomUUID(),ids=[];
+    await bucket.put(root+'album-index/'+album+'.json','{}',{customMetadata:{name:'test-'+i}});
+    for(let n=0;n<(i===0?21:1);n++){
+      const id=crypto.randomUUID(),key=root+'images/'+id+'.png';
+      await bucket.put(key,PNG,{customMetadata:{mime:'image/png'},httpMetadata:{contentType:'image/png'}});
+      await bucket.put(root+'indexes/'+id+'.json',JSON.stringify({key}));
+      await bucket.put(root+'album-members/'+album+'/'+id+'.json','{}',{customMetadata:{key}});
+      ids.push(id);
+    }
+    expected.set(album,ids.sort());
+  }
+  let cursor=null;
+  do{
+    const page=await studio.vaultAlbums('shared',cursor);
+    for(const album of page.items){
+      const ids=[];
+      let next;
+      do{
+        const files=await studio.vaultList('shared',next,album.id);
+        ids.push(...files.items.map(row=>row.id));
+        next=files.cursor;
+      }while(next);
+      assert.deepEqual(ids.sort(),expected.get(album.id));
+      const ref=await studio.vaultImport('shared',ids.at(-1));
+      assert.deepEqual(fs.readFileSync(studio.media('shared',ref.id).file),PNG);
+      expected.delete(album.id);
+    }
+    cursor=page.cursor;
+  }while(cursor);
+  assert.equal(expected.size,0);
 });

@@ -10,7 +10,10 @@ const current = () => {
   if (!scope) throw new Error('Worker request scope unavailable');
   return scope;
 };
-const storageError = (message, status=503) => Object.assign(new Error(message),{status});
+export class MediaStorageError extends Error {
+  constructor(message,status=503){super(message);this.status=status;}
+}
+const storageError = (message, status) => new MediaStorageError(message,status);
 export function scopedCollection(factory) {
   if(!isWorker)return factory();
   const key=Symbol();
@@ -112,29 +115,122 @@ function readTree(owner){
   for(const dir of ['studio','manga'])walk(path.join(ROOT,dir,owner));
   return rows;
 }
-export async function prepareMedia(login,readId){
+// A connection may be a transaction-pooled PostgreSQL endpoint. A session lock
+// can outlive client.end() there. Queue writers briefly and release on transaction
+// end, even if the invocation disappears. Keep the original key for rolling deploys.
+async function beginMediaWrite(client,owner){
+  await client.query('begin');
+  await client.query("set local lock_timeout = '2500ms'");
+  try {
+    await client.query('select pg_advisory_xact_lock(7426032,hashtext($1))',[owner]);
+  } catch(error) {
+    if(error.code!=='55P03')throw error;
+    console.warn('STUDIO_MEDIA_BUSY');
+    throw Object.assign(storageError('Studio กำลังบันทึกข้อมูลอีกคำขอ กรุณารอสักครู่แล้วลองอีกครั้ง',409),{code:'STUDIO_MEDIA_BUSY'});
+  }
+}
+let mediaSchemaReady=false;
+async function mediaClient(){
+  const client=await connect(current().env.DATABASE_URL);
+  try{
+    if(!mediaSchemaReady){
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(7426033)');
+      await client.query('create table if not exists cf_original_media_files(owner text not null, path text not null, data bytea not null, primary key(owner,path))');
+      await client.query('commit');
+      mediaSchemaReady=true;
+    }
+    return client;
+  }catch(error){await client.end().catch(()=>{});throw safeDbError(error);}
+}
+
+// Inspect only the owner's Studio state and file lengths. Never hydrate, sweep
+// or checkpoint a partial tree. Recheck under the writer lock after the download
+// so concurrent imports of the same revision converge on a single local ID.
+export async function workerVaultImport(login,source,extension,download,verify,signal){
+  const owner=hash(String(login)).slice(0,32),prefix='studio/'+owner+'/',key=prefix+'state.json';
+  async function snapshot(client){
+    const {rows}=await client.query('select path,octet_length(data) as size,case when path=$2 then data end as metadata from cf_original_media_files where owner=$1 limit $3',[owner,key,MAX_FILES+1]);
+    const sizes=new Map(rows.map(r=>[r.path,r.size]));
+    const used=rows.reduce((n,r)=>n+r.size,0);
+    if(used>MAX_BYTES||rows.length>MAX_FILES)throw storageError('คลัง Studio เกินขนาดที่ Worker รองรับ ข้อมูลเดิมยังอยู่ครบ',413);
+    const raw=rows.find(r=>r.path===key)?.metadata;
+    let state;
+    try{
+      state=raw ? JSON.parse(raw.toString('utf8')) : {ownerLogin:login,items:[],uploads:[]};
+      if(!Array.isArray(state.uploads)||!Array.isArray(state.items))throw new Error();
+    }catch{throw storageError('อ่านสถานะ Studio ไม่ได้ จึงไม่ได้บันทึกภาพ',503);}
+    const previous=state.uploads.findLast(row=>row.vaultSource===source && row.vaultRevision && !row.isPublic && !row.isPublicUpload &&
+      extension[row.mime] && sizes.get(prefix+row.id+'.'+extension[row.mime])===row.size);
+    return {state,previous,used:used-(sizes.get(key)||0),files:rows.length-Number(sizes.has(key))};
+  }
+  const summary=({id,mime,size,name})=>({id,mime,size,name});
+  let client;
+  try{
+    // API auth normally already opened a request-local connection.
+    const db=current().database && await current().database;
+    if(!db || !mediaSchemaReady)client=await mediaClient();
+    const {previous}=await snapshot(client||db);
+    if(client){await client.end();client=null;}
+    if(previous && await verify(previous))return summary(previous);
+    const {bytes,mime,size,revision}=await download();
+    signal?.throwIfAborted();
+    client=await mediaClient();
+    await beginMediaWrite(client,owner);
+    const {state,previous:currentCopy,used,files}=await snapshot(client);
+    signal?.throwIfAborted();
+    if(revision && currentCopy?.vaultRevision===revision && currentCopy.mime===mime && currentCopy.size===size){
+      await client.query('commit');
+      return summary(currentCopy);
+    }
+    const id=crypto.randomUUID(),name='cloud-'+source+'.'+extension[mime];
+    const saved={id,mime,size,name};
+    state.uploads.push({...saved,createdAt:Date.now(),vaultSource:source,vaultRevision:revision});
+    const metadata=Buffer.from(JSON.stringify(state));
+    if(files+2>MAX_FILES||used+size+metadata.length>MAX_BYTES)throw storageError('พื้นที่ Studio บน Worker ไม่พอ (รวมสูงสุด 24 MiB หรือ 512 ไฟล์) ต้นฉบับยังอยู่ในคลัง',413);
+    await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3)',[owner,prefix+id+'.'+extension[mime],bytes]);
+    await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,key,metadata]);
+    signal?.throwIfAborted();
+    await client.query('commit');
+    return saved;
+  }catch(error){
+    if(client)await client.query('rollback').catch(()=>{});
+    if(signal?.aborted)throw storageError('ยกเลิกการนำเข้าภาพแล้ว',499);
+    throw safeDbError(error);
+  }finally{await client?.end().catch(()=>{});}
+}
+
+export async function prepareMedia(login,readId,{listing=false}={}){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
-  const client=await connect(scope.env.DATABASE_URL);
+  const client=await mediaClient();
   const session={client,owner,baseline:new Map()};
   scope.media=session;
   try{
-    await client.query('begin');
-    await client.query('select pg_advisory_xact_lock(7426033)');
-    await client.query('create table if not exists cf_original_media_files(owner text not null, path text not null, data bytea not null, primary key(owner,path))');
-    await client.query('commit');
     // A preview needs only the owner's metadata and one file. Read both in the same
     // snapshot so concurrent thumbnails never acquire a writer's lock or persist a partial tree.
     let rows;
+    // An established private library with no pending recovery can be listed
+    // from one snapshot. Initialization and GPU polling still use the writer.
+    if(listing){
+      const stateRows=(await client.query('select path,data from cf_original_media_files where owner=$1 and path=$2 and octet_length(data)<=$3',
+        [owner,'studio/'+owner+'/state.json',MAX_BYTES])).rows;
+      if(stateRows.length){
+        const state=JSON.parse(stateRows[0].data.toString('utf8'));
+        if(state.threads?.length && !state.items.some(i=>i.status==='running'||i.isPublic) && !state.uploads.some(u=>u.isPublicUpload)){
+          session.readOnly=true;
+          rows=stateRows;
+        }
+      }
+    }
     if (readId && /^[0-9a-f-]{36}$/.test(readId)) {
       session.readOnly=true;
       const prefix='studio/'+owner+'/';
       rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and (path=$2 or path like $3) and octet_length(data)<=$4',
         [owner,prefix+'state.json',prefix+readId+'.%',MAX_BYTES])).rows;
-    } else {
-      const lock=await client.query('select pg_try_advisory_lock(7426032,hashtext($1)) as ok',[owner]);
-      if(!lock.rows[0]?.ok)throw storageError('คลังภาพกำลังประมวลผลงานเดิม กรุณาลองอีกครั้ง',409);
+    } else if(!rows) {
+      await beginMediaWrite(client,owner);
       const usage=(await client.query('select count(*)::int as files, coalesce(sum(octet_length(data)),0)::bigint as bytes from cf_original_media_files where owner=$1',[owner])).rows[0];
       if(Number(usage.files)>MAX_FILES||Number(usage.bytes)>MAX_BYTES)throw storageError('คลังภาพมีขนาดเกินขีดจำกัด Worker Free; ไม่ได้แก้ไขข้อมูลเดิม',413);
       rows=(await client.query('select path,data from cf_original_media_files where owner=$1',[owner])).rows;
@@ -148,15 +244,23 @@ export async function prepareMedia(login,readId){
   }catch(error){scope.media=undefined;await client.end().catch(()=>{});throw safeDbError(error);}
 }
 export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
-export async function checkpointMedia(){
+export async function checkpointMedia(final=false){
   if(!isWorker)return;
   const session=current().media;
   if(!session?.ready || session.readOnly)return;
-  const {client,owner}=session,rows=readTree(owner);
+  const {owner}=session,rows=readTree(owner);
   const next=new Map();
   for(const [rel,row] of rows)next.set(rel,hash(row.data));
+  // The writer transaction owns the guard through the entire invocation.
+  // Intermediate GPU checkpoints must be durable before calling the provider;
+  // commit those on a separate request-owned connection without dropping the guard.
+  let client=session.client;
+  if(!final){
+    try{await session.client.query('select 1');}catch(error){throw safeDbError(error);}
+    client=session.checkpointClient ||= await connect(current().env.DATABASE_URL);
+  }
   try{
-    await client.query('begin');
+    if(!final)await client.query('begin');
     for(const rel of session.baseline.keys())if(!next.has(rel))await client.query('delete from cf_original_media_files where owner=$1 and path=$2',[owner,rel]);
     for(const [rel,row] of rows)if(session.baseline.get(rel)!==next.get(rel))await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,rel,row.data]);
     await client.query('commit');session.baseline=next;
@@ -173,7 +277,7 @@ export async function workerRequest(run,env=process.env){
         // Buffer only these bounded responses; coding NDJSON stays streaming.
         const bytes=await response.arrayBuffer();
         if(response.status<400)for(const fn of scope.completions||[])await fn();
-        await checkpointMedia();
+        await checkpointMedia(true);
         return new Response(bytes.byteLength?bytes:null,{status:response.status,statusText:response.statusText,headers:response.headers});
       }
       // Stream response and close request-owned SQL connection only on end/cancel.
@@ -189,7 +293,10 @@ export async function workerRequest(run,env=process.env){
       console.warn('Cloudflare original backend request failed');
       return Response.json({error:Number.isInteger(error?.status)?error.message:'Worker Backend ไม่พร้อม ตรวจ DATABASE_URL และ Observability'},{status:Number.isInteger(error?.status)&&error.status>=400&&error.status<600?error.status:503,headers:{'Cache-Control':'no-store'}});
     }finally{
-      if(scope.media){await scope.media.client.end().catch(()=>{});}
+      if(scope.media){
+        await scope.media.checkpointClient?.end().catch(()=>{});
+        await scope.media.client.end().catch(()=>{});
+      }
       if(scope.database&&!streaming){const db=await scope.database.catch(()=>null);await db?.end().catch(()=>{});scope.database=undefined;}
     }
   });
