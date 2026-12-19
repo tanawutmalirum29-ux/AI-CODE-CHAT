@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start selected service mode. All PID/log data stay on the persistent Network Volume.
 set -Eeuo pipefail
+umask 077
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -69,6 +70,11 @@ assert_workspace_path GPU_RUNTIME_PROFILE "$GPU_RUNTIME_PROFILE"
 assert_workspace_path IMAGE_JOB_DIR "$IMAGE_JOB_DIR"
 assert_workspace_path VIDEO_JOB_DIR "$VIDEO_JOB_DIR"
 mkdir -p "$PID_DIR" "$LOG_DIR"
+export HF_HOME XDG_CACHE_HOME="$STORAGE_PATH/.cache" TORCH_HOME="$STORAGE_PATH/.cache/torch"
+export CUDA_CACHE_PATH="$STORAGE_PATH/.cache/cuda" TRITON_CACHE_DIR="$STORAGE_PATH/.cache/triton"
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN
+exec 8>"$PID_DIR/start.lock"
+flock -n 8 || die "มีคำสั่งเริ่มบริการทำงานอยู่แล้ว"
 
 validate_secret() {
   local label="$1" value="$2"
@@ -122,7 +128,7 @@ start_service() {
   fi
   rm -f -- "$file"
   log "เริ่ม $name (log: $log_file)"
-  nohup "$@" >> "$log_file" 2>&1 < /dev/null &
+  nohup python3 "$SCRIPT_DIR/supervise.py" "$PID_DIR" "$name" "$@" 8>&- >> "$log_file" 2>&1 < /dev/null &
   pid=$!
   SERVICE_STARTED=1
   printf '%s\n' "$pid" > "$file"
@@ -236,10 +242,12 @@ for port in "${ports_to_check[@]}"; do
   if [[ -n "$managed_name" ]] && service_running "$managed_name"; then
     continue
   fi
-  code="$(curl -sS --max-time 1 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" 2>/dev/null || true)"
-  if [[ -n "$code" && "$code" != "000" ]]; then
-    die "พอร์ต $port มีบริการอื่นตอบอยู่แล้ว (HTTP $code); ตรวจด้วยตนเองก่อนเริ่มเพื่อไม่ทับบริการ"
-  fi
+  python3 - "$port" <<'PYPORT' || die "พอร์ต $port ถูกใช้งานโดยโปรเซสอื่น"
+import socket, sys
+with socket.socket() as sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("0.0.0.0", int(sys.argv[1])))
+PYPORT
 done
 
 if (( need_image )); then
@@ -269,6 +277,7 @@ PY
   else
     log "ComfyUI ทำงานอยู่แล้ว; คงโปรไฟล์ที่ใช้งานจริงไว้ (เปลี่ยน CLI Memory Mode ต้องหยุด/เริ่ม worker ในช่วงไม่มีงาน)"
   fi
+  if [[ "${IMAGE_BOOTSTRAP:-}" == 1 ]]; then COMFY_MEMORY_ARGS+=(--disable-all-custom-nodes); fi
   start_service comfyui "$LOG_DIR/comfyui.log" env CUDA_VISIBLE_DEVICES="$GPU_INDEX" \
     "$COMFY_VENV/bin/python" "$COMFYUI_PATH/main.py" --listen 127.0.0.1 --port "$COMFYUI_PORT" \
     --output-directory "$COMFYUI_OUTPUT_DIR" "${COMFY_MEMORY_ARGS[@]}"
@@ -312,6 +321,4 @@ fi
 
 # Successful start: do not run cleanup trap.
 trap - EXIT
-log "โหมด $MODE พร้อมแล้ว: ภาพและวิดีโอใช้ GPU worker ชุดเดียว; Bridge จะเข้าคิวและสลับโมเดลเอง"
-log "API proxy: https://POD_ID-$IMAGE_PORT.proxy.runpod.net (เส้นทาง /v1/images/* และ /v1/videos/*)"
-log "ComfyUI ยังคงฟังเฉพาะ 127.0.0.1:$COMFYUI_PORT และไม่เปิด public proxy"
+log "ComfyUI และ Bridge ตอบ health check แล้ว ตรวจ /v1/models ด้วย Key ก่อนส่งงาน"

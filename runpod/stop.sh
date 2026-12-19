@@ -6,7 +6,7 @@ IFS=$'\n\t'
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 TARGET="${1:-all}"
-case "$TARGET" in all|bridge) ;; *) printf '[stop] ใช้: stop.sh [all|bridge]\n' >&2; exit 2 ;; esac
+case "$TARGET" in all|bridge|image) ;; *) printf '[stop] ใช้: stop.sh [all|bridge|image]\n' >&2; exit 2 ;; esac
 
 log() { printf '[stop] %s\n' "$*"; }
 if [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
@@ -109,7 +109,7 @@ fi
 # services even if one PID file is stale/mismatched; report a non-zero exit at the end.
 STOP_FAILURE=0
 stop_one bridge || STOP_FAILURE=1
-stop_one ollama-chat || STOP_FAILURE=1
+if [[ "$TARGET" == all ]]; then stop_one ollama-chat || STOP_FAILURE=1; fi
 stop_one comfyui || STOP_FAILURE=1
 if (( STOP_FAILURE != 0 )); then
   log "มีอย่างน้อยหนึ่งบริการที่ไม่สามารถหยุดได้อย่างปลอดภัย; ตรวจ log และ PID ด้วยตนเอง"

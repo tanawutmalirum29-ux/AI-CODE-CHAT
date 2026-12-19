@@ -10,6 +10,7 @@ __pycache__/
 *.pyc
 # RunPod runtime-only files (keep secrets, pids and logs out of Git)
 /runpod/.env
+/runpod/CONNECT_IMAGE.txt
 /runpod/logs/
 /runpod/pids/
 

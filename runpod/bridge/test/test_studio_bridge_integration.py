@@ -2,6 +2,7 @@
 
 This verifies the cross-language protocol and disk recovery, not GPU inference.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ import time
 import pytest
 import uvicorn
 
-from fake_comfy import FakeComfy
+from fake_comfy import FakeComfy, png_bytes
 from main import create_app
 from settings import Settings
 
@@ -89,16 +90,30 @@ try {
   assert.equal(result.outputs[0].mime,'image/png');
   const disk=JSON.parse(fs.readFileSync(stateFile,'utf8'));
   assert.equal(disk.items[0].bridgeJob.id,remoteId);
+  const ref = studio.upload('admin', {name:'teapot.png',data:process.env.TEST_PNG});
+  const edit = await studio.generate('admin',{kind:'image',model,prompt:'Color the teapot blue',provider:{id:'gpu'},
+    refIds:[ref.id],size:'512x512',seed:42,requestId:crypto.randomUUID()});
+  let edited;
+  for (let i=0;i<700;i++){
+    edited=studio.list('admin').find(row=>row.id===edit.id);
+    if (edited?.status !== 'running') break;
+    await sleep(15);
+  }
+  assert.equal(edited.status,'done',JSON.stringify(edited));
+  assert.equal(edited.outputs[0].mime,'image/png');
   console.log(JSON.stringify({status:result.status,outputs:result.outputs.length,recovered:true}));
 } finally { studio.close(); }
 """
-                env = {**os.environ, "TEST_BRIDGE_BASE": f"http://127.0.0.1:{port}/v1", "TEST_BRIDGE_KEY": key,
+                env = {**os.environ, "TEST_PNG": base64.b64encode(png_bytes()).decode(), "TEST_BRIDGE_BASE": f"http://127.0.0.1:{port}/v1", "TEST_BRIDGE_KEY": key,
                        "TEST_STUDIO_DATA": str(tmp_path / "studio")}
                 result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                                         env=env, capture_output=True, text=True, timeout=25)
                 assert result.returncode == 0, result.stderr
                 assert json.loads(result.stdout)["recovered"] is True
-                assert len(fake.prompts) == 1, "Node restart must not submit a second GPU prompt"
+                assert len(fake.prompts) == 2, "exactly one generation and one edit after restart"
+                edit = list(fake.prompts.values())[1]
+                assert edit["3"]["inputs"]["image1"] == ["8", 0]
+                assert edit["8"]["inputs"]["image"] in fake.uploads
                 graph = next(iter(fake.prompts.values()))
                 sampler = graph["5"]["inputs"]
                 assert (sampler["steps"], sampler["cfg"], sampler["sampler_name"], sampler["scheduler"]) == (4, 1, "euler_ancestral", "beta")

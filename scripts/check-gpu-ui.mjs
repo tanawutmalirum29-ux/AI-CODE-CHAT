@@ -82,6 +82,34 @@ try {
     assert.equal(await checkbox.isChecked(), false);
     console.log(`GPU advanced settings: ${width}x${height}, Auto default, tiling opt-in, no horizontal control overflow`);
   }
+  await page.route('**/api/studio/gpu/bootstrap', route => {
+    assert.deepEqual(route.request().postDataJSON(), {podId:'testpod123'});
+    return route.fulfill({json:{status:'installing',phase:'download',percent:54}});
+  });
+  await row.locator('[data-field="url"]').fill('testpod123');
+  await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
+  await row.locator('[data-action="test"]').click();
+  await row.locator('[data-status]').filter({hasText:'ใส่ Key ของ Pod ใหม่'}).waitFor({timeout:5000});
+  await page.route('**/api/models', route => {
+    const {provider} = route.request().postDataJSON();
+    assert.equal(provider.baseUrl, 'https://testpod123-8001.proxy.runpod.net/v1');
+    if (provider.apiKey !== 'replacement-fixture') {
+      return route.fulfill({status:502,json:{providerStatus:401,error:'invalid key'}});
+    }
+    return route.fulfill({json:{models:['qwen-rapid-aio-nsfw-v23'],fetchedAt:Date.now()}});
+  });
+  await row.locator('[data-field="key"]').fill('wrong-fixture');
+  await row.locator('[data-action="test"]').click();
+  await row.locator('[data-status]').filter({hasText:'401/403'}).waitFor({timeout:5000});
+  const readProvider = async () => (await (await context.request.get(base + '/api/settings')).json()).providers.find(item => item.id === 'test-gpu');
+  assert.equal((await readProvider()).baseUrl, fixture.baseUrl, 'A failed connection must not overwrite the old Pod');
+  await row.locator('[data-field="key"]').fill('replacement-fixture');
+  await row.locator('[data-action="test"]').click();
+  await row.locator('[data-status]').filter({hasText:'ต่อได้'}).waitFor({timeout:5000});
+  assert.equal((await readProvider()).baseUrl,'https://testpod123-8001.proxy.runpod.net/v1');
+  assert.equal(await row.locator('[data-field="key"]').inputValue(), '');
+  assert.equal(await page.locator('#stModel').inputValue(), 'qwen-rapid-aio-nsfw-v23');
+  console.log('GPU setup progress, authentication errors and Pod replacement passed');
   assert.deepEqual(errors, [], 'No browser JavaScript exceptions');
 } finally {
   if (browser) await browser.close();

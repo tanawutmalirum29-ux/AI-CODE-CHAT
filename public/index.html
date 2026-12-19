@@ -702,6 +702,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </div>
   <details id="gpuBox">
     <summary>🔌 เชื่อม GPU <span id="gpuSum"></span></summary>
+    <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
     <div id="gpuEndpoints"></div>
     <div class="gpu-row"><button class="g" id="gpuAdd" type="button">＋ เพิ่ม GPU Endpoint</button><button id="gpuSave" type="button">บันทึกทั้งหมด</button><small id="gpuMsg" aria-live="polite"></small></div>
   </details>
@@ -1483,11 +1484,11 @@ $('#pMaxTokens').onchange = () => {
   p.maxTokens = value; saveSettings();
 };
 const withId = (f, old = {}) => ({ ...f, id: old.id || uid(), hasKey: !!(f.apiKey || old.hasKey) });
-async function saveSettings(redraw) {
+async function saveSettings(redraw, strict = false) {
   try {
     const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys: $('#sys').value, amode: $('#aMode').value }) });
     providers = st.providers; if (cur >= providers.length) cur = 0;
-  } catch (e) { toast('บันทึกการตั้งค่าไม่สำเร็จ: ' + e.message); }
+  } catch (e) { if (strict) throw e; toast('บันทึกการตั้งค่าไม่สำเร็จ: ' + e.message); }
   if (redraw) drawProviders();
 }
 $('#pSave').onclick = () => { providers[cur] = withId(formProvider(providers[cur]), providers[cur]); saveSettings(true); };
@@ -2630,6 +2631,7 @@ function stModelOverrideDraw() {
 function stFillModel() {
   const p = stProv(), models = stDatalist(), all = stCatalogFor(p), overrides = stOverridesFor(p);
   let m = ls(stModelKey(), '');
+  if (isRunPodBase(p?.baseUrl) && !models.includes(m)) m = '';
   if (!m) m = st.kind === 'swap' ? (p ? pickSwapModel(p.type, all) : '') : (pickStudioModel(st.kind, all, overrides) || (p && !isRunPodBase(p.baseUrl) ? STUDIO_FALLBACK_MODELS[p.type]?.[st.kind] || '' : ''));
   $('#stModel').value = m;
   stModelOverrideDraw(); stModelDefaults();
@@ -2651,6 +2653,8 @@ async function stLoadModels(quiet = false, force = false) {
   const btn = $('#stLoad'); btn.disabled = true;
   try {
     const j = await api('models', { method: 'POST', body: JSON.stringify({ provider: { id: p.id, name: p.name, type: p.type, baseUrl: p.baseUrl, model: p.model, envKey: p.envKey } }) });
+    if (!providers.some(row => row.id === p.id && row.baseUrl === p.baseUrl)) return;
+    if (isGpuEndpoint(p) && !j.models?.length) throw new Error('ไม่พบโมเดลที่พร้อมใช้');
     st.models[p.id] = j.modelDetails || (j.models || []).map(id => ({ id }));
     p.models = j.models || []; p.studioModelMetadata = st.models[p.id]; p.studioModelsFetchedAt = j.fetchedAt || Date.now();
     const statusText = `ต่อได้ ✓ · พบ ${p.models.length} โมเดล · อัปเดต ${new Date(p.studioModelsFetchedAt).toLocaleTimeString('th-TH')}`;
@@ -2659,7 +2663,7 @@ async function stLoadModels(quiet = false, force = false) {
     const had = $('#stModel').value; stFillModel();
     if (had && !ls(stModelKey(), '')) $('#stModel').value = $('#stModel').value || had;
     if (!quiet) { const list = stDatalist(); toast(`โหลดแล้ว ${j.models?.length || 0} โมเดล · โหมดนี้พบ ${list.length} รุ่น`); }
-  } catch (e) { if (isGpuEndpoint(p)) stGpuStatus(p, false, gpuStatusText(e)); if (!quiet) toast('โหลดโมเดลไม่ได้: ' + e.message); }
+  } catch (e) { if (isGpuEndpoint(p) && providers.some(row => row.id === p.id && row.baseUrl === p.baseUrl)) stGpuStatus(p, false, gpuStatusText(e)); if (!quiet) toast('โหลดโมเดลไม่ได้: ' + e.message); }
   finally { btn.disabled = false; }
 }
 $('#stModelCatalog').onchange = () => { if ($('#stModelCatalog').value) { $('#stModel').value = $('#stModelCatalog').value; $('#stModel').dispatchEvent(new Event('change')); } };
@@ -3404,7 +3408,7 @@ function gpuEndpointUrl(raw, port) {
   if (/^[a-z0-9][a-z0-9-]{5,63}$/i.test(v)) return `https://${v}-${Math.max(1, Math.min(Number(port) || 8001, 65535))}.proxy.runpod.net/v1`;
   if (!/^https:\/\//i.test(v)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https:// หรือใส่ Pod ID');
   let u; try { u = new URL(v); } catch { throw new Error('รูปแบบ URL ไม่ถูกต้อง'); }
-  if (!isRunPodBase(v) && u.hostname !== 'localhost') { /* custom provider URLs are allowed; server SSRF guard remains authoritative */ }
+  if (u.username || u.password || u.search || u.hash) throw new Error('ใช้ URL ที่ไม่มีรหัสผ่าน พารามิเตอร์ หรือ Token');
   if (!/\/v1$/i.test(u.pathname)) u.pathname = `${u.pathname.replace(/\/+$/, '')}/v1`;
   u.hash = ''; return u.toString().replace(/\/$/, '');
 }
@@ -3440,6 +3444,7 @@ function gpuDraw() {
         <small>โมเดล Steps ความละเอียด และความแม่นยำของน้ำหนักคงเดิม · การเปลี่ยน CLI ของ Worker ต้องเริ่ม Worker ใหม่ โดยระบบจะแจ้งก่อน · Timeout ข้างบนใช้กับ Provider เดิม ส่วน Async GPU ใช้นโยบายเวลาที่ Worker</small>
       </details>
       <div class="gpu-actions"><button class="g" type="button" data-action="telemetry">สถานะ GPU / RAM</button><button class="g" type="button" data-action="test">ทดสอบ / รีเฟรชโมเดล</button><button class="danger" type="button" data-action="remove">ลบ</button><span class="gpu-status ${gpuStatuses.get(id)?.ok ? 'ok' : gpuStatuses.has(id) ? 'fail' : ''}" data-status>${esc(gpuStatuses.get(id)?.text || '')}</span></div>
+      <div data-install role="status" aria-live="polite"></div>
       <div class="gpu-status" data-telemetry role="status" aria-live="polite"></div>
     </section>`;
   }).join('');
@@ -3454,7 +3459,7 @@ function gpuStatusText(error) {
   return `เชื่อมต่อไม่สำเร็จ${status ? ` (HTTP ${status})` : ''}: ${String(error?.message || 'ตรวจสอบ URL, Key และสถานะ Pod').slice(0, 260)}`;
 }
 async function gpuPersistAndTest(targetId = '') {
-  const msgs = [], endpointRows = gpuRows(), next = [];
+  const msgs = [], endpointRows = gpuRows(), next = [], changed = new Set();
   for (const row of endpointRows) {
     const id = row.dataset.id, old = providers.find(p => p.id === id), draft = gpuDrafts.find(p => p.draftKey === id);
     const name = row.querySelector('[data-field="name"]').value.trim() || `GPU ${next.length + 1}`;
@@ -3463,40 +3468,90 @@ async function gpuPersistAndTest(targetId = '') {
     const key = row.querySelector('[data-field="key"]').value.trim();
     if (!rawUrl) { if (old) next.push(old); continue; }
     const url = gpuEndpointUrl(rawUrl, port);
-    next.push({ ...(old || {}), id: old?.id || uid(), name, type: 'openai', baseUrl: url, model: old?.model || '', maxTokens: old?.maxTokens || 65536,
-      envKey: '', apiKey: key || old?.apiKey || '', models: old?.baseUrl === url ? (old.models || []) : [], studioModelMetadata: old?.baseUrl === url ? old.studioModelMetadata || [] : [],
+    const same = old?.baseUrl === url;
+    if (!same && old && (old.hasKey || old.envKey) && !key) throw new Error('เปลี่ยน Pod แล้ว กรุณาใส่ Key ของ Pod ใหม่ ระบบจะไม่ส่ง Key เดิมข้ามเครื่อง');
+    const newId = old?.id === 'runpod-image-env' && (!same || key) ? uid() : old?.id || uid();
+    if (!same || key) changed.add(newId);
+    next.push({ ...(old || {}), id: newId, name, type: 'openai', baseUrl: url, model: same ? old.model : '', maxTokens: old?.maxTokens || 65536,
+      envKey: same && !key ? old.envKey || '' : '', apiKey: key, models: old?.baseUrl === url ? (old.models || []) : [], studioModelMetadata: old?.baseUrl === url ? old.studioModelMetadata || [] : [],
       studioModelsFetchedAt: old?.baseUrl === url ? old.studioModelsFetchedAt || 0 : 0, studioModelKinds: old?.studioModelKinds || {}, gpuEndpoint: true, gpuPort: port,
       studioMemoryMode: row.querySelector('[data-field="memoryMode"]').value || 'auto', studioAllowVaeTiling: row.querySelector('[data-field="vaeTiling"]').checked,
       studioTimeoutMs: Math.max(60000, Math.min(Number(row.querySelector('[data-field="timeout"]').value) * 60000 || old?.studioTimeoutMs || 1200000, 7200000)), studioMaxPixels: Math.max(262144, Math.min(Number(row.querySelector('[data-field="pixels"]').value) * 1000000 || old?.studioMaxPixels || 16777216, 67108864)),
       studioStepsMax: Math.max(1, Math.min(Number(row.querySelector('[data-field="steps"]').value) || old?.studioStepsMax || 150, 1000)), studioCfgMax: Math.max(0, Math.min(Number(row.querySelector('[data-field="cfg"]').value) || old?.studioCfgMax || 100, 1000)),
       studioSecondsMax: Math.max(1, Math.min(Number(row.querySelector('[data-field="seconds"]').value) || old?.studioSecondsMax || 180, 600)), modelRates: old?.modelRates || {}, creditBudget: 0 });
   }
-  providers = [...providers.filter(p => !isGpuEndpoint(p)), ...next];
-  await saveSettings(false);
-  const tests = providers.filter(isGpuEndpoint).filter(p => !targetId || p.id === targetId);
+  // Validate edited Pods before replacing a working credential or its catalog.
+  const tests = next.filter(p => !targetId || p.id === targetId || changed.has(p.id));
   for (const rec of tests) {
-    const row = endpointRows.find(r => r.dataset.id === rec.id || gpuDrafts.some(d => d.draftKey === r.dataset.id && rec.name === (r.querySelector('[data-field="name"]').value.trim() || rec.name)));
-    const statusEl = row?.querySelector('[data-status]');
+    let result;
     try {
-      const result = await api('models', { method: 'POST', body: JSON.stringify({ provider: { id: rec.id, name: rec.name, type: 'openai', baseUrl: rec.baseUrl, model: rec.model, envKey: '' } }) });
-      rec.models = result.models || []; rec.studioModelMetadata = result.modelDetails || (result.models || []).map(id => ({ id })); rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
-      st.models[rec.id] = rec.studioModelMetadata;
-      const statusText = `ต่อได้ ✓ · พบ ${rec.models.length} โมเดล · อัปเดต ${new Date(rec.studioModelsFetchedAt).toLocaleTimeString('th-TH')}`; gpuStatuses.set(rec.id, { ok: true, text: statusText });
-      if (statusEl) { statusEl.className = 'gpu-status ok'; statusEl.textContent = statusText; }
-      msgs.push(`${rec.name}: ต่อได้ · ${rec.models.length} โมเดล`);
+      const { id, name, type, baseUrl, model, envKey, apiKey } = rec;
+      result = await api('models', { method: 'POST', body: JSON.stringify({ provider: { id, name, type, baseUrl, model, envKey, apiKey } }) });
+      if (!result.models?.length) throw new Error('ไม่พบโมเดลที่พร้อมใช้');
     } catch (error) {
       const message = gpuStatusText(error);
       gpuStatuses.set(rec.id, { ok: false, text: message });
-      if (statusEl) { statusEl.className = 'gpu-status fail'; statusEl.textContent = message; }
-      msgs.push(`${rec.name}: ${message}`);
+      throw new Error(rec.name + ' · ' + message);
     }
+    rec.models = result.models;
+    rec.studioModelMetadata = result.modelDetails || result.models.map(id => ({ id }));
+    rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
+    if (!rec.models.includes(rec.model)) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
   }
-  await saveSettings(false);
+  const previous = providers;
+  providers = [...providers.filter(p => !isGpuEndpoint(p)), ...next];
+  try { await saveSettings(false, true); }
+  catch (error) { providers = previous; throw error; }
+  for (const rec of tests) {
+    st.models[rec.id] = rec.studioModelMetadata;
+    const text = `ต่อได้ ✓ · พบ ${rec.models.length} โมเดล · อัปเดต ${new Date(rec.studioModelsFetchedAt).toLocaleTimeString('th-TH')}`;
+    gpuStatuses.set(rec.id, { ok: true, text });
+    msgs.push(rec.name + ' · ' + text);
+    if (changed.has(rec.id)) save('studio.prov', rec.id);
+  }
   gpuDrafts.length = 0; gpuEdits.clear();
   gpuDraw(); stDrawProviders();
   $('#gpuMsg').textContent = msgs.join('\n');
 }
 $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 }); gpuDraw(); };
+function gpuPodId(row) {
+  const raw = row.querySelector('[data-field="url"]').value;
+  try {
+    const url = gpuEndpointUrl(raw, row.querySelector('[data-field="port"]').value);
+    return /^https:\/\/([a-z0-9-]+)-8001\.proxy\.runpod\.net\/v1$/i.exec(url)?.[1] || '';
+  } catch { return ''; }
+}
+async function gpuInstallStatus(row) {
+  const podId = gpuPodId(row), target = row.querySelector('[data-install]');
+  if (!podId || row.dataset.polling || !row.isConnected) return;
+  row.dataset.polling = '1';
+  try {
+    const info = await api('studio/gpu/bootstrap', { method: 'POST', body: JSON.stringify({ podId }) });
+    if (gpuPodId(row) !== podId) return;
+    const labels = { setup: 'ติดตั้ง ComfyUI และ Bridge', download: 'ดาวน์โหลด Qwen v23', verify: 'ตรวจ SHA-256' };
+    if (info.status === 'installing') {
+      target.textContent = labels[info.phase] + (info.phase === 'setup' ? '…' : ' · ' + info.percent + '%');
+      row.querySelector('[data-status]').textContent = '';
+    } else {
+      target.textContent = row.querySelector('[data-status]').classList.contains('ok') ? '' : 'Bridge ตอบแล้ว · ใส่ API Key แล้วกดทดสอบ';
+    }
+  } catch (error) {
+    if (gpuPodId(row) === podId) {
+      target.textContent = error.message;
+      row.querySelector('[data-status]').textContent = '';
+    }
+  } finally { delete row.dataset.polling; }
+}
+$('#gpuEndpoints').addEventListener('input', event => {
+  const row = event.target.closest('.gpu-endpoint');
+  if (!row || !['url','port','key'].includes(event.target.dataset.field)) return;
+  gpuStatuses.delete(row.dataset.id);
+  row.querySelector('[data-status]').className = 'gpu-status';
+  row.querySelector('[data-status]').textContent = '';
+  row.querySelector('[data-install]').textContent = '';
+  clearTimeout(row.installTimer);
+  row.installTimer = setTimeout(() => gpuInstallStatus(row), 500);
+});
 async function gpuRefreshTelemetry(row) {
   const provider = providers.find(item => item.id === row?.dataset.id), target = row?.querySelector('[data-telemetry]');
   if (!provider || !target || row.dataset.telemetryBusy === '1') return;
@@ -3507,7 +3562,11 @@ async function gpuRefreshTelemetry(row) {
 }
 setInterval(() => {
   if (document.hidden || !$('#studio').classList.contains('on') || !$('#gpuBox').open || !$('#stSetup').open) return;
-  for (const row of gpuRows()) gpuRefreshTelemetry(row);
+  for (const row of gpuRows()) {
+    gpuInstallStatus(row);
+    const saved = providers.find(p => p.id === row.dataset.id);
+    if (saved && row.querySelector('[data-field="url"]').value === saved.baseUrl) gpuRefreshTelemetry(row);
+  }
 }, 10000);
 $('#gpuEndpoints').addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]'); if (!button) return;

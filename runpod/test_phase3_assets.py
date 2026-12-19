@@ -38,11 +38,13 @@ class ImageAssetTests(unittest.TestCase):
         self.assertTrue(cfg["models"][0]["enabled"])
         self.assertEqual(cfg["models"][0]["checkpoint"], "v23/Qwen-Rapid-AIO-NSFW-v23.safetensors")
 
-    def test_quickstart_requires_existing_qwen_and_does_not_download_a_fallback(self):
-        quickstart = self.read("image_quickstart.sh")
-        self.assertIn("Qwen-Rapid-AIO-NSFW-v23.safetensors", quickstart)
-        self.assertIn("models.qwen-rapid-aio-nsfw-v23.json", quickstart)
-        self.assertNotIn("hf download", quickstart)
+    def test_image_bootstrap_uses_only_the_pinned_publisher_checkpoint(self):
+        self.assertIn("image_quickstart.sh", self.read("bootstrap.sh"))
+        self.assertIn("image_install.py", self.read("image_quickstart.sh"))
+        download = self.read("qwen_download.py")
+        self.assertIn("Phr00t/Qwen-Image-Edit-Rapid-AIO", download)
+        self.assertIn("Qwen-Rapid-AIO-NSFW-v23.safetensors", download)
+        self.assertNotIn("install-wan", self.read("image_install.py"))
 
     def test_comfyui_must_bind_loopback_and_bridge_is_proxy_facing(self):
         start = self.read("start.sh")

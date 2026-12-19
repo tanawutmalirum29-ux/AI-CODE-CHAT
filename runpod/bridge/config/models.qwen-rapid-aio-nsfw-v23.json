@@ -1,5 +1,5 @@
 {
-  "_comment": "Profile only. Does not download model weights; checkpoint must already be present in ComfyUI/models/checkpoints and the Qwen text encoder node must be available.",
+  "_comment": "Bootstrap verifies Qwen v23. Wan weights are opt-in. One GPU slot is shared; the bridge unloads the previous model before switching.",
   "default_model": "qwen-rapid-aio-nsfw-v23",
   "default_video_model": "wan-2.2-ti2v-5b",
   "models": [
