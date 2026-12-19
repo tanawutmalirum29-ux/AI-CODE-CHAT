@@ -77,7 +77,9 @@ async function change(body,suffix='') {
   g=data;render();
 }
 const draft=()=>structuredClone({story:g.story,plans:g.plans});
-async function save(data,produce=false) {await change({op:'save',...data,produce});}
+// An imported file supplies creative data only. It cannot choose an API
+// operation, change access, select a destination or override our revision.
+async function save({story,plans},produce=false) {await change({op:'save',story,plans,produce});}
 const shots=()=>g.story?shotsOf(g.story):[];
 const selected=()=>shots().find(s=>s.id===picked);
 function media(id,version=g.assets[id]?.selected) {
@@ -173,7 +175,8 @@ function renderAssets() {
       <div class="asset">${asset?.versions.map(v=>{
         const tag=v.mime.split('/')[0]==='image'?'img':v.mime.split('/')[0];
         const src=media(p.id,v.version).path;
-        return `<figure><${tag} src="${src}" controls ${tag==='img'?'alt="'+esc(p.id)+'"':'></'+tag} >
+        const preview=tag==='img'?`<img src="${src}" alt="${esc(p.id)}">`:`<${tag} controls preload="metadata" src="${src}"></${tag}>`;
+        return `<figure>${preview}
           <figcaption>v${v.version} · ${v.version===asset.selected?'ใช้อยู่':v.approved?'อนุมัติแล้ว':'รอตรวจ'}<p>${v.width?v.width+'×'+v.height+' · ':''}${(v.bytes/1024).toFixed(1)} KB</p>
           <div class="row"><a href="${src}" target="_blank" rel="noopener">ดูไฟล์</a>${v.commit?esc(v.commit.slice(0,8)):''}${btn('select','เลือก',p.id+':'+v.version)}</div></figcaption></figure>`;
       }).join('')||''}</div></section>`;
@@ -195,10 +198,21 @@ function renderGit(){
 function renderQueue() {
   const images=g.jobs.filter(j=>j.kind==='image');
   const done=images.filter(j=>j.version).length;
+  function reason(j) {
+    if (j.finished) return j.reason;
+    if (j.cancel) return 'กำลังรอเครื่องยืนยันการยกเลิก';
+    if (j.status==='Draft') return g.mode==='plan'?'โหมดวางแผน ยังไม่ส่งงาน':'รออนุมัติ';
+    if (j.status==='Ready') {
+      if (g.paused) return 'พักคิวอยู่';
+      if (!g.permissions[j.kind]) return 'รอสิทธิ์ '+rights[j.kind];
+      if (!g.models[j.kind]) return 'ยังไม่เลือกโมเดล '+roles[j.kind];
+    }
+    return j.reason||j.progress?.text;
+  }
   $('#queue').innerHTML=`<div class="row"><h2>คิวผลิตสื่อ</h2><span>ภาพพร้อม ${done} / ${images.length}</span>
     <div class="row">${btn('gpu','สถานะ GPU')}${btn('pause',g.paused?'ทำต่อ':'พักคิว')}</div></div>
     ${g.jobs.map(j=>`<div class="job"><div><b>${esc(j.asset)}</b> <span>${esc(j.kind)} · ${esc(j.status)} ${j.version?'v'+j.version:''}</span>
-     <p>${esc(j.reason||(!j.finished&&j.progress?.text)||'')} ${j.waiting?.length?'รอ '+esc(j.waiting.join(', ')):''} ${esc(j.remoteId)}</p></div>
+     <p>${esc(reason(j))} ${!j.finished&&j.waiting?.length?'รอ '+esc(j.waiting.join(', ')):''} ${esc(j.remoteId)}</p></div>
      <div class="row">${btn('jobinfo','รายละเอียด',j.id)}
      ${!j.finished?`${j.status==='Draft'&&g.mode==='review'?btn('approve','อนุมัติ',j.id):''}
        ${!['Generating','Queued'].includes(j.status)?btn('first','ขึ้นก่อน',j.id)+btn(j.status==='Paused'?'resume':'hold',j.status==='Paused'?'ทำต่อ':'พัก',j.id):''}
@@ -398,8 +412,9 @@ document.addEventListener('click',e=>{
   });
 });
 $('#importFile').onchange=e=>run(async()=>{
-  const file=e.target.files[0];e.target.value='';if(!file)return;
+  const project=pid,file=e.target.files[0];e.target.value='';if(!file)return;
   const data=JSON.parse(await file.text());
+  if(pid!==project)throw Error('โปรเจกต์เปลี่ยนแล้ว');
   if(!data.story?.chapters||!Array.isArray(data.plans))throw Error('เลือก game-studio.json ที่มี story และ plans');
   if(!pid)await create(data.story.title||'นำเข้า');
   else if (g.story && !confirm('แทนที่บทและแผน โดยเก็บ Snapshot เดิมหรือไม่'))return;

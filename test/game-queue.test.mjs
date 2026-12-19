@@ -111,12 +111,29 @@ test('reject an extra image, keep the independent job runnable and filter scene 
 test('a changed reference during rendering saves the old result for review',async()=>{
   const f=fixture();
   f.configure('auto');f.send({op:'save',...station(),produce:true});
-  f.send({op:'generate',count:1,asset:'mina-calm'});
-  f.send({op:'job',action:'first',job:f.read().jobs.at(-1).id});
+  f.send({op:'generate',count:2,asset:'mina-calm'});
+  for (const j of f.read().jobs.slice(-2)) f.send({op:'job',action:'first',job:j.id});
   await f.step();await f.step();await f.step();
   f.remote.status='processing';await f.step();
   assert.equal(active(f.read()).refs[0].version,2);
   f.send({op:'select',asset:'mina-calm',version:1});
   f.remote.status='completed';await f.step();
   assert.equal(f.read().jobs.at(-1).status,'Review');
+});
+
+test('an approved upload replaces pending missing-art requests but keeps explicit variations',async()=>{
+  const f=fixture();
+  f.send({op:'save',...station(),produce:true});
+  f.send({op:'generate',asset:'station-rain',count:2});
+  const {bindVersion}=await import('../game-queue.mjs');
+  f.store.update('l','p',g=>{
+    bindVersion(g,g.plans[0],{hash:f.store.saveBytes('l','p',png),...inspectMedia(png,g.plans[0])},false);
+    return g;
+  });
+  f.send({op:'select',asset:'station-rain',version:1});
+  f.configure('auto');
+  assert.deepEqual(f.read().jobs.map(j=>j.status),['Cancelled','Ready','Waiting for Dependency','Ready','Ready']);
+  await f.step();
+  assert.equal(f.read().jobs[1].version,1);
+  assert.equal(f.read().assets['station-rain'].versions.length,1);
 });

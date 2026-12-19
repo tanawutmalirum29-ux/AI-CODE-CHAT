@@ -90,14 +90,19 @@ export function continuity(g,plan) {
   if (prev) info.push('Previous shot: '+[prev.time,prev.light,prev.emotion,prev.event].filter(Boolean).join(', '));
   return info.filter(Boolean);
 }
-function enqueue(g,p) {
+function enqueue(g,p,missingOnly=false) {
   if (!['image','video'].includes(p.kind)) return;
   g.jobs.push({id:randomUUID(),asset:p.id,kind:p.kind,revision:g.revision,plan:structuredClone(p),
-    created:Date.now(),status:g.mode==='auto'?'Ready':'Draft'});
+    missingOnly,created:Date.now(),status:g.mode==='auto'?'Ready':'Draft'});
 }
 export function settleWaiting(g) {
   for (const j of g.jobs) {
-    if (j.finished || j.key || j.status==='Paused') continue;
+    if (j.finished || j.key) continue;
+    if (j.missingOnly && current(g.assets[j.asset])?.approved) {
+      j.status='Cancelled'; j.finished=Date.now();j.reason='ใช้เวอร์ชันที่อนุมัติแล้ว';
+      continue;
+    }
+    if (j.status==='Paused') continue;
     const waiting=j.plan.refs.filter(id=>!current(g.assets[id],j.plan.refVersions?.[id] ?? g.assets[id]?.selected)?.approved);
     j.waiting=waiting;
     j.status=g.mode==='plan' || (g.mode==='review'&&!j.approved) ? 'Draft' :
@@ -149,7 +154,7 @@ function replace(g,{story,plans},produce) {
     j.status='Cancelled'; j.finished=Date.now(); j.reason='มีแผนเวอร์ชันใหม่';
   }
   if (produce) for (const p of plans) {
-    if (!current(g.assets[p.id]) && !g.jobs.some(j=>!j.finished && j.asset===p.id)) enqueue(g,p);
+    if (!current(g.assets[p.id]) && !g.jobs.some(j=>!j.finished && j.asset===p.id)) enqueue(g,p,true);
   }
   g.dirty=true;
 }

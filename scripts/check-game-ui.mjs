@@ -63,6 +63,14 @@ try {
   await page.reload();await page.getByText('ข้อความที่แก้แล้ว',{exact:true}).waitFor();
   const url=base+'/api/games/'+pid;
   let data=await (await context.request.get(url)).json();
+  const imported={op:'configure',mode:'auto',permissions:{push:true,merge:true},produce:true,
+    story:{...data.story,title:'บทนำเข้า'},plans:data.plans};
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#importFile').setInputFiles({name:'game-studio.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))});
+  await page.locator('#outline h2').filter({hasText:'บทนำเข้า'}).waitFor({state:'attached'});
+  data=await (await context.request.get(url)).json();
+  assert.equal(data.mode,'plan');
+  assert.ok(!data.permissions.merge && !data.permissions.push);
   const post=async (obj,suffix='')=>{
     const response=await context.request.post(url+suffix,{data:{...obj,revision:data.revision}});
     assert.equal(response.status(),200,await response.text());
