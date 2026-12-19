@@ -150,7 +150,7 @@ try{
  const previews=await Promise.all(Array.from({length:3},()=>call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie)));
  for (const media of previews) {
    assert.equal(media.status,200);
-   assert.deepEqual(Buffer.from(await media.arrayBuffer()),gamePng);
+   assert.deepEqual(Buffer.from(await media.arrayBuffer()),fixture.png);
  }
  const retained=await jsonCall('/api/studio/items','GET',undefined,cookie);
  assert.ok(retained.threads.some(x=>x.id===thread.id));
