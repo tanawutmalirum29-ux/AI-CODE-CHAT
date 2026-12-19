@@ -4,7 +4,10 @@
   const position = 'studio.admin.lockPosition';
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
-  const locked = () => /(?:^|;\s*)admin_locked=1(?:;|$)/.test(document.cookie) || read(marker) === '1';
+  const locked = () => {
+    if (read(marker)==='1') return true;
+    try { return /(?:^|;\s*)admin_locked=1(?:;|$)/.test(document.cookie); } catch { return false; }
+  };
   let button, leaving = false, channel;
   try { channel = new BroadcastChannel(marker); } catch {}
 
@@ -16,19 +19,88 @@
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
+  // Build this page entirely from the already loaded script. A network
+  // navigation could hang, fail, or leave the old workspace in the DOM.
+  function showLocalLock() {
+    try { history.replaceState(null, '', '/admin?locked=1'); } catch {}
+    window.stop();
+    document.open();
+    document.close();
+    document.documentElement.lang='th';
+    document.title='เข้าสู่ระบบแอดมิน';
+    const viewport=document.createElement('meta');
+    viewport.name='viewport';
+    viewport.content='width=device-width,initial-scale=1,viewport-fit=cover';
+    const style=document.createElement('style');
+    style.textContent=`
+      :root {color-scheme:dark;background:#141514;color:#f4f5f0;font:16px/1.6 system-ui}
+      body {margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh}
+      main {box-sizing:border-box;width:min(92vw,400px);padding:32px;background:#1d1f1c;
+        border:1px solid #383c35;border-radius:22px;text-align:center}
+      svg {color:#c5f36c;background:#303b25;padding:16px;border-radius:50%}
+      h1 {font-size:24px;margin:14px 0 6px} p {color:#c1c4b9;margin:0 0 24px}
+      button {background:#c5f36c;color:#202818;border:0;border-radius:12px;min-height:48px;
+        padding:10px 20px;width:100%;font:inherit;font-weight:600;cursor:pointer}
+      button:disabled {opacity:.65;cursor:wait}`;
+    document.head.append(viewport,style);
+    const main=document.createElement('main');
+    main.id='adminLocalLock';
+    if (button) main.append(button.querySelector('svg').cloneNode(true));
+    const heading=document.createElement('h1'), status=document.createElement('p'), retry=document.createElement('button');
+    heading.textContent='เข้าสู่ระบบแอดมิน';
+    status.setAttribute('role','status');
+    retry.type='button';
+    retry.textContent='ลองเชื่อมต่ออีกครั้ง';
+    main.append(heading,status,retry);
+    document.body.replaceChildren(main);
+    return {status,retry};
+  }
+
   function lock(notify = true) {
     if (leaving) return;
     leaving = true;
     curtain();
     if (notify) {
-      // A deny-only cookie also blocks the HttpOnly session if logout is offline.
-      document.cookie = 'admin_locked=1; Path=/; Max-Age=86400; SameSite=Strict' +
-        (location.protocol === 'https:' ? '; Secure' : '');
+      // The cookie only denies access. The server still requires fresh authentication.
+      try {
+        document.cookie = 'admin_locked=1; Path=/; Max-Age=86400; SameSite=Strict' +
+          (location.protocol === 'https:' ? '; Secure' : '');
+      } catch {}
       write(marker, '1');
-      channel?.postMessage('lock');
-      void fetch('/api/auth/logout', {method:'POST', cache:'no-store', keepalive:true}).catch(() => {});
+      try { channel?.postMessage('lock'); } catch {}
     }
-    location.replace('/admin?locked=1');
+    const {status,retry}=showLocalLock();
+    let timer, delay=2500;
+    const offline='ล็อกเครื่องนี้แล้ว เชื่อมต่ออินเทอร์เน็ตเพื่อเข้าสู่ระบบอีกครั้ง';
+    async function reconnect() {
+      if (retry.disabled) return;
+      clearTimeout(timer);
+      if (!navigator.onLine) { status.textContent=offline; return; }
+      retry.disabled=true;
+      status.textContent='ล็อกเครื่องนี้แล้ว กำลังเชื่อมต่อเพื่อเข้าสู่ระบบอีกครั้ง…';
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),6000);
+      const options={cache:'no-store',redirect:'error',signal:controller.signal};
+      try {
+        // Only the initiator logs out. Other tabs verify the deny cookie via /me.
+        // Never sign out a fresh session established from another tab while offline.
+        if (notify && locked()) {
+          await fetch('/api/auth/logout',{...options,method:'POST',keepalive:true}).catch(()=>{});
+        }
+        const res=await fetch('/api/me',options);
+        if (!res.ok || ((await res.json()).loggedIn!==false && locked())) throw Error();
+        location.replace('/admin?locked=1');
+      } catch {
+        status.textContent=offline;
+        retry.disabled=false;
+        timer=setTimeout(reconnect,delay);
+        delay=Math.min(30000,delay*2);
+      } finally { clearTimeout(timeout); }
+    }
+    retry.onclick=reconnect;
+    window.addEventListener('online',reconnect);
+    window.addEventListener('pageshow',e=>{if(e.persisted) reconnect();});
+    void reconnect();
   }
   const signedIn = () => {
     write(marker, '0');
@@ -75,6 +147,7 @@
     // A modal makes elements outside it inert, even with a higher z-index.
     const modals = [];
     function mount() {
+      if (leaving) return;
       for (const dialog of document.querySelectorAll('dialog[open]')) if (!modals.includes(dialog)) modals.push(dialog);
       for (let i=modals.length-1;i>=0;i--) if (!modals[i].open || !modals[i].isConnected) modals.splice(i,1);
       const host = document.fullscreenElement || modals.at(-1) || document.body;

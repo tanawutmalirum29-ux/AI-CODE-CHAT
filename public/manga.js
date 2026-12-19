@@ -9,7 +9,7 @@ const api = async (url, options = {}) => {
     headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) }
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { location.replace('/admin?workspace=manga'); throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
+  if (response.status === 401) { if (!window.AdminLock.leaving) location.replace('/admin?workspace=manga'); throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 };
@@ -433,6 +433,7 @@ function schedulePolling() {
   const hasRunning = state.project?.jobs?.some(job => job.status === 'running');
   if (!hasRunning) return;
   state.pollTimer = setTimeout(async () => {
+    if (window.AdminLock.leaving) return;
     try { await refreshCurrentProject(); } catch { /* next user refresh remains available */ }
     schedulePolling();
   }, 2500);

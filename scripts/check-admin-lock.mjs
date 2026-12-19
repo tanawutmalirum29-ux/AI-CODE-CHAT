@@ -55,6 +55,7 @@ try {
     }
   }
   const [admin, studio, manga, coding] = pages;
+  await coding.bringToFront();
   const button = coding.locator('#adminQuickLock');
   const start = await button.boundingBox();
   await coding.mouse.move(start.x+24, start.y+24);
@@ -112,7 +113,19 @@ try {
   console.log('Picker passed: retry, scroll position, multi-page search, favorites, chat, preview and lazy loading.');
   await coding.locator('dialog[open] #adminQuickLock').waitFor();
   await coding.route('**/api/auth/logout', route => route.abort());
+  // No network at all, even for the login page. The old document must be
+  // discarded synchronously, including the open preview and hidden dialogs.
+  await context.setOffline(true);
   await button.tap();
+  for (const page of [coding, admin, studio, manga]) {
+    await page.locator('#adminLocalLock').waitFor();
+    assert.equal(new URL(page.url()).pathname,'/admin');
+    assert.equal(await page.locator('dialog,#dashboard,#studio,#adminQuickLock,#log,video,img,textarea').count(),0);
+    assert.match(await page.locator('#adminLocalLock').innerText(),/ล็อกเครื่องนี้แล้ว/);
+  }
+  await coding.waitForTimeout(1500);
+  assert.equal(await coding.locator('#adminLocalLock').isVisible(),true);
+  await context.setOffline(false);
   for (const page of [coding, admin, studio, manga]) {
     await page.waitForURL('**/admin?locked=1');
     await page.locator('#loginForm').waitFor();
@@ -124,12 +137,20 @@ try {
   await coding.goBack();
   await coding.locator('#password').fill(password);
   await coding.locator('#loginSubmit').click();
+  await coding.locator('#adminQuickLock').waitFor();
+  // Simulate a very slow connection while the browser still reports online.
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  await coding.route('**/api/me',async route=>{await delayed; await route.continue();},{times:1});
   await coding.locator('#adminQuickLock').press('Enter');
+  await coding.locator('#adminLocalLock').waitFor();
+  assert.equal(await coding.locator('#dashboard').count(),0);
+  release();
   await coding.waitForURL('**/admin?locked=1');
   await coding.locator('#loginForm').waitFor();
   assert.equal((await context.request.get(base + '/api/settings')).status(),401);
   assert.deepEqual(errors,[]);
-  console.log('Admin lock passed: drag, reload, rotation, modal, tap, tabs, interrupted logout, login and keyboard.');
+  console.log('Admin lock passed: drag, reload, rotation, modal, tap, tabs, offline, delayed network, interrupted logout, reconnect, login and keyboard.');
 } finally {
   await browser?.close();
   child.kill();

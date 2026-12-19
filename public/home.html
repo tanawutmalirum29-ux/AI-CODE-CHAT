@@ -581,7 +581,7 @@
     updateControls();
   }
   async function refresh() {
-    if (state.refreshing) return;
+    if (window.AdminLock.leaving || state.refreshing) return;
     state.refreshing = true;
     try { await loadData(); }
     catch (error) { say(error.message, 'error'); }
