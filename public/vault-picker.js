@@ -192,13 +192,13 @@
       space.textContent='กำลังเชื่อมต่อ Image Vault…';
       try {
         const j=await json('storage');
-        space.textContent=j.remainingBytes ? 'เหลือ '+size(j.remainingBytes)+' / '+size(j.limitBytes) : 'พื้นที่จัดเก็บเต็ม';
+        space.textContent=j.remainingBytes ? 'R2 เหลือ '+size(j.remainingBytes)+' จาก '+size(j.limitBytes) : 'พื้นที่ R2 เต็ม';
       } catch (e) { space.textContent=note(e); }
       finally { refreshing=false; }
     }
     const auto=element('input'); auto.type='checkbox';
     const control=element('label','iv-auto');
-    control.append(auto,' บันทึกผลงานอัตโนมัติ');
+    control.append(auto,' เก็บสำเนาในแกลเลอรีอัตโนมัติ');
     openButton.parentNode.append(control);
     auto.checked=read('auto',{}).enabled===true;
     auto.onchange=async()=>{
@@ -258,7 +258,7 @@
         if (!limits.types.includes(row.mime)) return 'ไฟล์ไม่รองรับในช่องนี้';
         const bytes=row.mime.startsWith('video/') ? 128*MiB : limits.maxBytes;
         const max=Math.min(bytes,slot==='chat' && maxImport===24*MiB ? 8*MiB : maxImport);
-        if ((row.sizeBytes ?? row.size)>max) return 'ไฟล์เกิน '+size(max);
+        if ((row.sizeBytes ?? row.size)>max) return 'ขนาดไฟล์นี้เกิน '+size(max)+' ต่อไฟล์';
         return '';
       }
       function toggle(row) {

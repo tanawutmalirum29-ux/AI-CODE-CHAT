@@ -20,6 +20,7 @@
   "vars": {
     "CLOUDFLARE_WORKER": "1",
     "STORAGE_DRIVER": "postgres",
+    "STUDIO_STORAGE": "r2",
     "DATA_DIR": "/tmp/ai-code-chat",
     "LOCAL_WORKSPACE_DIR": "/tmp/ai-code-chat/workspaces",
     "LOCAL_RUN_ENABLED": "0",
@@ -34,6 +35,7 @@
     "vars": {
       "CLOUDFLARE_WORKER": "1",
       "STORAGE_DRIVER": "postgres",
+      "STUDIO_STORAGE": "r2",
       "DATA_DIR": "/tmp/ai-code-chat",
       "LOCAL_WORKSPACE_DIR": "/tmp/ai-code-chat/workspaces",
       "LOCAL_RUN_ENABLED": "0",

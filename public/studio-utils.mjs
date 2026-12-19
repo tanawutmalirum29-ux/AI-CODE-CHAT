@@ -34,7 +34,7 @@ export function isRunPodBase(base) {
 export function swapBridgeError(provider = {}) {
   const base = provider.base || provider.baseUrl;
   if (provider.type === 'openai' && (isRunPodBase(base) || provider.envKey === 'RUNPOD_IMAGE_API_KEY' || provider.gpuEndpoint === true)) {
-    return 'GPU Image Bridge ยังไม่ยืนยันว่ารองรับภาพต้นทางและภาพเป้าหมายพร้อมกัน — ยกเลิกก่อนส่งงาน เพื่อไม่ให้ใช้ภาพผิด';
+    return 'GPU Image Bridge รุ่นนี้อ่านเฉพาะภาพแรก จึงใช้ภาพเป้าหมายสลับหน้าไม่ได้ เลือก FaceFusion หรือบริการสลับหน้าที่รับภาพสองใบ';
   }
   return '';
 }

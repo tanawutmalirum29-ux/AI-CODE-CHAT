@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawnWorkerTestProcess } from './worker-test-process.mjs';
 import { createWorkerTestProvider } from './worker-test-provider.mjs';
 const port=8791,base='http://127.0.0.1:'+port,pw='ci-only-long-password',session='s'.repeat(48);
 let worker,fixture,logs='';
+const local=await mkdtemp(join(tmpdir(),'studio-vault-test-'));
+const config=join(local,'wrangler.jsonc');
 async function call(path,method='GET',data,cookie='',timeout=25000){
  const r=await fetch(base+path,{method,headers:{origin:base,'content-type':'application/json',cookie},body:data===undefined?undefined:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(timeout)});
  return r;
@@ -17,8 +21,17 @@ async function jsonCall(path,method,data,cookie,timeout=25000){
 }
 try{
  fixture=await createWorkerTestProvider();
+ // Use the real binding-only entrypoint, isolated local R2 and Durable Objects.
+ const entry=resolve(dirname(process.env.IMAGE_VAULT_WORKER_FILE || '../image-save/src/index.js'),'worker.js');
+ await writeFile(config,JSON.stringify({
+   name:'image-save',main:entry,compatibility_date:'2026-11-29',
+   vars:{VAULT_SERVICE_TOKEN:'local-fixture-'.repeat(4)},
+   r2_buckets:[{binding:'IMAGE_BUCKET',bucket_name:'local-ci-studio'}],
+   durable_objects:{bindings:[{name:'VAULT_QUOTA',class_name:'VaultQuota'},{name:'VAULT_AUTH',class_name:'VaultAuth'}]},
+   migrations:[{tag:'v1',new_sqlite_classes:['VaultQuota','VaultAuth']}]
+ }));
  // This isolated local test alone permits its loopback fake provider.
- worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.1','dev','--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
+ worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.1','dev','-c','wrangler.jsonc','-c',config,'--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
  const {child}=worker;
  for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-25000);});
  let ready=false;
@@ -34,6 +47,8 @@ try{
    assert.equal((await response.arrayBuffer()).byteLength,(await readFile(new URL('../public/'+file,import.meta.url))).length);
  }
  assert.equal((await call('/api/settings')).status,401);
+ assert.equal((await call('/api/studio/storage')).status,401);
+ assert.equal((await call('/api/studio/storage/migrate','POST',{})).status,401);
  const login=await call('/api/auth/admin/login','POST',{password:pw});
  assert.equal(login.status,200,await login.clone().text());
  const cookie=login.headers.getSetCookie().find(x=>x.startsWith('sid=')).split(';')[0];
@@ -50,9 +65,12 @@ try{
  const mangaList=await call('/api/manga/projects','GET',undefined,cookie);assert.equal(mangaList.status,200,await mangaList.clone().text());assert.ok((await mangaList.json()).projects.some(x=>x.id===project.id));
 
  // An authenticated device upload must work before any provider is configured.
+ const storage=()=>jsonCall('/api/studio/storage','GET',undefined,cookie);
+ const before=await storage();
+ assert.equal(before.storage,'r2');
  const uploadId=randomUUID(), filename='รูปทดสอบ.png';
- const upload=(sid=cookie,origin=base,type='image/png',bytes=fixture.png)=>fetch(base+'/api/studio/upload',{
-   method:'POST',headers:{cookie:sid,origin,'content-type':type,'x-upload-id':uploadId,
+ const upload=(sid=cookie,origin=base,type='image/png',bytes=fixture.png,id=uploadId)=>fetch(base+'/api/studio/upload',{
+   method:'POST',headers:{cookie:sid,origin,'content-type':type,'x-upload-id':id,
      'x-upload-name':encodeURIComponent(filename),'x-upload-slot':'reference'},body:bytes
  });
  assert.equal((await upload('')).status,401);
@@ -72,6 +90,22 @@ try{
  };
  await readRef();
  assert.equal(fixture.calls.length,0);
+ assert.equal((await storage()).r2Files,before.r2Files+1);
+ // Cross the old per-owner cap while issuing bounded uploads on separate requests.
+ const large=Buffer.concat([fixture.png,Buffer.alloc(5*1024*1024)]);
+ for(let i=0;i<5;i++){
+   const response=await upload(cookie,base,'image/png',large,randomUUID());
+   assert.equal(response.status,200,await response.clone().text());
+   const {id}=await response.json();
+   const media=await call('/api/studio/media/'+id,'GET',undefined,cookie);
+   assert.equal(media.status,200);
+   assert.deepEqual(Buffer.from(await media.arrayBuffer()),large);
+ }
+ const stored=await storage();
+ assert.equal(stored.r2Bytes-before.r2Bytes,fixture.png.length+5*large.length);
+ assert.equal(stored.originalFiles,before.originalFiles);
+ await readRef();
+ console.log('Over 25 MiB of private uploads stored and read back from local R2.');
 
  // Fake Bridge; real HTTP adapter, PostgreSQL checkpoints and request boundaries.
  const gpu={id:'ci-fake-gpu',name:'CI fake GPU Bridge',type:'openai',baseUrl:fixture.baseUrl,model:fixture.imageModel,gpuEndpoint:true,apiKey:fixture.key};
@@ -91,6 +125,9 @@ try{
  const done=recovered.items.find(item=>item.id===generated.item.id);
  assert.deepEqual(done?.refIds,[ref.id]);await readRef();
  assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
+ assert.equal((await storage()).r2Files,stored.r2Files+1);
+ const verified=await jsonCall('/api/studio/storage/verify','POST',{offset:0},cookie);
+ assert.ok(verified.processed>0);
  // Rendering several previews in parallel must neither acquire the writer lock
  // nor checkpoint the partial directory used by each read-only request.
  const previews=await Promise.all(Array.from({length:3},()=>call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie)));
@@ -129,6 +166,7 @@ try{
  assert.equal((await call('/api/settings','GET',undefined,cookie)).status,401);
 }catch(error){console.error(logs);if(fixture)console.error('Fake provider diagnostics:',JSON.stringify({calls:fixture.calls.slice(-20),errors:fixture.errors.slice(-5)}).slice(0,8000));throw error;}finally{
  const results=await Promise.allSettled([worker?.stop(),fixture?.close()]);
+ await rm(local,{recursive:true,force:true});
  const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(errors.length)throw new AggregateError(errors,'Worker integration fixture cleanup failed.');
 }

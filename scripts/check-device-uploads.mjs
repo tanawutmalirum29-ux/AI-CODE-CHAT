@@ -48,6 +48,9 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
     await page.waitForFunction(()=>document.querySelector('[data-accept-upload]'));
     assert.equal(await page.locator('#generate').isDisabled(),true);
     assert.equal(uploads.length,5,'reject malformed files before sending');
+    await page.locator('[data-mode="swap"]').click();
+    assert.match(await page.locator('#swapNotice').innerText(),/ภาพเป้าหมาย/);
+    assert.ok(await page.locator('#faceFile').isDisabled());
     await page.setViewportSize({width:820,height:1180});
     await page.goto(base+'/admin/coding',{waitUntil:'networkidle'});
     let sent;
@@ -65,6 +68,27 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
     assert.deepEqual(last.images.map(i=>i.mime),['image/png','image/jpeg','image/jpeg','image/webp']);
     assert.ok(last.images.every(i=>i.data));
     assert.equal(uploads.length,5,'Code Chat must keep inline inputs independent of Studio storage');
+    // Advertise the same R2 capability returned by the production Worker.
+    // Use the real authenticated app routes for upload, readback and chat saves.
+    await page.route('**/api/me',async route=>{
+      const response=await route.fetch();
+      await route.fulfill({response,json:{...await response.json(),studioStorage:'r2'}});
+    });
+    await page.reload({waitUntil:'networkidle'});
+    await page.locator('#file').setInputFiles(files.slice(0,2));
+    await page.locator('#chips b').nth(1).waitFor();
+    assert.equal(uploads.length,7);
+    await page.locator('#msg').fill('Keep these two images for history');
+    const saved=page.waitForResponse(r=>r.request().method()==='PUT' && r.url().includes('/api/chats/') && r.request().postData()?.includes('Keep these two images'));
+    await page.locator('#send').click();
+    assert.ok((await saved).ok());
+    await page.waitForFunction(()=>!document.querySelector('#send.stop'));
+    const msg=sent.messages.at(-1);
+    assert.ok(msg.images.length===2 && msg.images.every(i=>i.data && !i.mediaId));
+    await page.reload({waitUntil:'networkidle'});
+    await page.waitForFunction(()=>document.querySelectorAll('.chat-photos img').length===2);
+    const links=await page.locator('.chat-photos img').evaluateAll(async images=>Promise.all(images.map(async img=>{await img.decode();return img.getAttribute('src');})));
+    assert.deepEqual(links,uploads.slice(-2).map(i=>'/api/studio/media/'+i.body.id));
     assert.deepEqual(errors,[]);
     console.log('Device upload, lost response, private readback, HEIC conversion, multi-image Code Chat passed.');
   } finally { await page.close(); }

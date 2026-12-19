@@ -10,7 +10,7 @@ test('Worker Vault imports serialize briefly, retry safely and preserve unrelate
   assert.equal(new URL(url).hostname,'127.0.0.1');
   process.env.CLOUDFLARE_WORKER='1';
   process.env.CF_LOCAL_TEST='1';
-  const {workerRequest}=await import('../worker-runtime.mjs');
+  const {workerRequest,prepareMedia}=await import('../worker-runtime.mjs');
   const {createStudio}=await import('../studio.js');
   const env={DATABASE_URL:url+'?sslmode=disable'};
   const client=new pg.Client({connectionString:url});
@@ -38,7 +38,12 @@ test('Worker Vault imports serialize briefly, retry safely and preserve unrelate
     return data;
   };
   // Simulate a pre-existing job and a file outside the Studio upload directory.
-  await client.query('create table if not exists cf_original_media_files(owner text not null,path text not null,data bytea not null,primary key(owner,path))');
+  // Use the Worker's transaction-scoped schema lock even when another test
+  // process is starting against the same empty PostgreSQL database.
+  await success(await workerRequest(async()=>{
+    await prepareMedia(login,randomUUID());
+    return Response.json({ready:true});
+  },env));
   await client.query('insert into cf_original_media_files values($1,$2,$3),($1,$4,$5)',[owner,key,Buffer.from(JSON.stringify({items:[job],uploads:[]})),other,png]);
   const read=async path=>(await client.query('select data from cf_original_media_files where owner=$1 and path=$2',[owner,path])).rows[0].data;
   await client.query('begin');

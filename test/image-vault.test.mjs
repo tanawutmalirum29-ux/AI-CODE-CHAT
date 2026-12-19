@@ -192,7 +192,7 @@ test('Vault rejects oversized JSON and malformed cloud items, preserves local me
 test('Private Studio media responses are no-store and same-origin',async t=>{
   const h=setup(t),up=await upload(h.studio);let headers={},file;
   const res={set(v){headers={...headers,...v};return this;},sendFile(p){file=p;return this;},status(){return this;},json(){return this;}};
-  h.routes.get('get /api/studio/media/:id')({login:'shared',params:{id:up.id},query:{}},res);
+  await h.routes.get('get /api/studio/media/:id')({login:'shared',params:{id:up.id},query:{}},res);
   assert.match(headers['Cache-Control'],/no-store/);assert.equal(headers['Cross-Origin-Resource-Policy'],'same-origin');assert.ok(file);
 });
 

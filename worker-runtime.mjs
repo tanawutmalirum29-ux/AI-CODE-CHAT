@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { MediaStorageError, mediaSchema, saveR2, readStoredMedia, unlinkR2, deleteUnlinked, inspectStorage } from './studio-r2.mjs';
+export { MediaStorageError };
 import { existingUpload, uploadResult } from './studio-upload.mjs';
 export const isWorker = process.env.CLOUDFLARE_WORKER === '1' || globalThis.navigator?.userAgent === 'Cloudflare-Workers';
 const requests = new AsyncLocalStorage();
@@ -11,9 +13,7 @@ const current = () => {
   if (!scope) throw new Error('Worker request scope unavailable');
   return scope;
 };
-export class MediaStorageError extends Error {
-  constructor(message,status=503){super(message);this.status=status;}
-}
+export const usingStudioR2=()=>isWorker && current().env.STUDIO_STORAGE==='r2';
 const storageError = (message, status) => new MediaStorageError(message,status);
 export function scopedCollection(factory) {
   if(!isWorker)return factory();
@@ -99,7 +99,7 @@ function checkedRelative(owner,rel){
   if(typeof rel!=='string'||rel.length>512||!allowedPath.test(rel)||rel.split('/').some(x=>x==='.'||x==='..')||rel.split('/')[1]!==owner)throw storageError('พาธข้อมูล Studio ไม่ถูกต้อง');
   return rel;
 }
-function readTree(owner){
+function readTree(owner,session){
   const rows=new Map();let bytes=0;
   function walk(dir){
     if(!fs.existsSync(dir))return;
@@ -108,8 +108,15 @@ function readTree(owner){
       if(entry.isDirectory()){walk(name);continue;}
       if(!entry.isFile())throw storageError('ไม่รองรับไฟล์ชนิดนี้ใน Studio');
       const rel=checkedRelative(owner,path.relative(ROOT,name));
+      if(session.r2 && !rel.endsWith('/state.json')){
+        // A loaded object is immutable. Previously committed files need
+        // neither a second copy in memory nor another upload on checkpoint.
+        if(!session.present.has(rel))rows.set(rel,{file:name});
+        continue;
+      }
       const stat=fs.statSync(name);bytes+=stat.size;
-      if(bytes>MAX_BYTES||rows.size>=MAX_FILES)throw storageError('คลัง Studio เกินขนาดที่ Worker Free รองรับ; ข้อมูลเดิมไม่ถูกลบ',413);
+      if(session.r2 && stat.size>16*1024*1024)throw storageError('ข้อมูลกำกับ Studio มีขนาดเกิน 16 MiB ต่อไฟล์',413);
+      if(!session.r2 && (bytes>MAX_BYTES||rows.size>=MAX_FILES))throw storageError('คลัง Studio เกินขนาดที่ Worker Free รองรับ; ข้อมูลเดิมไม่ถูกลบ',413);
       rows.set(rel,{data:fs.readFileSync(name)});
     }
   }
@@ -138,6 +145,7 @@ async function mediaClient(){
       await client.query('begin');
       await client.query('select pg_advisory_xact_lock(7426033)');
       await client.query('create table if not exists cf_original_media_files(owner text not null, path text not null, data bytea not null, primary key(owner,path))');
+      await client.query(mediaSchema);
       await client.query('commit');
       mediaSchemaReady=true;
     }
@@ -145,11 +153,17 @@ async function mediaClient(){
   }catch(error){await client.end().catch(()=>{});throw safeDbError(error);}
 }
 
-async function studioSnapshot(client,login,owner,key){
-    const {rows}=await client.query('select path,octet_length(data) as size,case when path=$2 then data end as metadata from cf_original_media_files where owner=$1 limit $3',[owner,key,MAX_FILES+1]);
+async function studioSnapshot(client,login,owner,key,{lengths=false}={}){
+    const r2=usingStudioR2();
+    const {rows}=r2 && !lengths
+      ? await client.query('select path,octet_length(data) as size,data as metadata from cf_original_media_files where owner=$1 and path=$2',[owner,key])
+      : r2 ? await client.query(`select path,octet_length(data) as size,case when path=$2 then data end as metadata
+          from cf_original_media_files where owner=$1 and path like 'studio/%'
+          union all select path,size,null::bytea from cf_studio_r2_files where owner=$1 and path like 'studio/%'`,[owner,key])
+      : await client.query('select path,octet_length(data) as size,case when path=$2 then data end as metadata from cf_original_media_files where owner=$1 limit $3',[owner,key,MAX_FILES+1]);
     const sizes=new Map(rows.map(r=>[r.path,r.size]));
     const used=rows.reduce((n,r)=>n+r.size,0);
-    if(used>MAX_BYTES||rows.length>MAX_FILES)throw storageError('คลัง Studio เกินขนาดที่ Worker รองรับ ข้อมูลเดิมยังอยู่ครบ',413);
+    if(!r2 && (used>MAX_BYTES||rows.length>MAX_FILES))throw storageError('คลัง Studio เกินขนาดที่ Worker รองรับ ข้อมูลเดิมยังอยู่ครบ',413);
     const raw=rows.find(r=>r.path===key)?.metadata;
     let state;
     try{
@@ -163,10 +177,15 @@ async function insertUpload(client,owner,key,snapshot,record,path,bytes){
   const {state,files,used}=snapshot;
   state.uploads.push(record);
   const metadata=Buffer.from(JSON.stringify(state));
-  if(files+2>MAX_FILES||used+bytes.length+metadata.length>MAX_BYTES){
-    throw Object.assign(storageError('พื้นที่ Studio บน Worker ไม่พอ (รวมสูงสุด 24 MiB หรือ 512 ไฟล์) ข้อมูลเดิมยังอยู่ครบ',413),{code:'STUDIO_STORAGE_LIMIT'});
+  if(usingStudioR2()){
+    if(metadata.length>16*1024*1024)throw storageError('ข้อมูลกำกับ Studio มีขนาดเกิน 16 MiB',413);
+    await saveR2(client,current().env.IMAGE_VAULT,owner,path,bytes);
+  }else{
+    if(files+2>MAX_FILES||used+bytes.length+metadata.length>MAX_BYTES){
+      throw Object.assign(storageError('พื้นที่ Studio บน Worker ไม่พอ (รวมสูงสุด 24 MiB หรือ 512 ไฟล์) ข้อมูลเดิมยังอยู่ครบ',413),{code:'STUDIO_STORAGE_LIMIT'});
+    }
+    await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3)',[owner,path,bytes]);
   }
-  await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3)',[owner,path,bytes]);
   await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,key,metadata]);
 }
 
@@ -180,10 +199,19 @@ export async function workerStudioUpload(login,record,extension,bytes){
     await beginMediaWrite(client,owner);
     const snapshot=await studioSnapshot(client,login,owner,key);
     const previous=existingUpload(snapshot.state,record);
-    const saved=previous || {...record,id:crypto.randomUUID(),createdAt:Date.now()};
+    // A lost acknowledgement after PUT but before COMMIT must reuse the
+    // same immutable object on retry, even when PostgreSQL has no row yet.
+    let id=previous?.id || crypto.randomUUID();
+    if(!previous && usingStudioR2() && record.uploadRequestId && record.uploadFingerprint){
+      const token=hash(JSON.stringify([owner,record.uploadRequestId,record.uploadFingerprint]));
+      id=[token.slice(0,8),token.slice(8,12),'4'+token.slice(13,16),'8'+token.slice(17,20),token.slice(20,32)].join('-');
+    }
+    const saved=previous || {...record,id,createdAt:Date.now()};
     const path=prefix+saved.id+'.'+extension;
     if(previous){
-      if(snapshot.sizes.get(path)!==record.size)throw storageError('ไม่พบไฟล์อัปโหลดเดิมครบถ้วน กรุณาเลือกไฟล์ใหม่',409);
+      const size=usingStudioR2() ? (await client.query(`select size from cf_studio_r2_files where owner=$1 and path=$2
+        union all select octet_length(data) from cf_original_media_files where owner=$1 and path=$2`,[owner,path])).rows[0]?.size : snapshot.sizes.get(path);
+      if(size!==record.size)throw storageError('ไม่พบไฟล์อัปโหลดเดิมครบถ้วน กรุณาเลือกไฟล์ใหม่',409);
     }else{
       await insertUpload(client,owner,key,snapshot,saved,path,bytes);
     }
@@ -201,7 +229,7 @@ export async function workerStudioUpload(login,record,extension,bytes){
 export async function workerVaultImport(login,source,extension,download,verify,signal){
   const owner=hash(String(login)).slice(0,32),prefix='studio/'+owner+'/',key=prefix+'state.json';
   async function snapshot(client){
-    const data=await studioSnapshot(client,login,owner,key);
+    const data=await studioSnapshot(client,login,owner,key,{lengths:true});
     const {state,sizes}=data;
     const previous=state.uploads.findLast(row=>row.vaultSource===source && row.vaultRevision && !row.isPublic && !row.isPublicUpload &&
       extension[row.mime] && sizes.get(prefix+row.id+'.'+extension[row.mime])===row.size);
@@ -238,12 +266,66 @@ export async function workerVaultImport(login,source,extension,download,verify,s
   }finally{await client?.end().catch(()=>{});}
 }
 
-export async function prepareMedia(login,readId,{listing=false}={}){
+// This endpoint never accepts an owner, file path, bucket key, or deletion.
+export async function studioStorage(login,action='status',offset=0){
+  if(!usingStudioR2())throw storageError('ยังไม่ได้เปิดการเก็บไฟล์ Studio บน R2',503);
+  if(!['status','migrate','verify'].includes(action) || !Number.isSafeInteger(offset) || offset<0)
+    throw storageError('คำขอตรวจสอบพื้นที่ไม่ถูกต้อง',400);
+  const owner=hash(String(login)).slice(0,32),client=await mediaClient();
+  try{
+    if(action==='migrate')await beginMediaWrite(client,owner);
+    const stats=await inspectStorage(client,current().env.IMAGE_VAULT,owner,action,offset);
+    if(action==='migrate')await client.query('commit');
+    return stats;
+  }catch(error){
+    await client.query('rollback').catch(()=>{});
+    throw safeDbError(error);
+  }finally{await client.end().catch(()=>{});}
+}
+
+function relativeFile(session,file){
+  return checkedRelative(session.owner,path.relative(ROOT,file));
+}
+export function removedMediaFile(file){
+  if(!isWorker)return;
+  const session=current().media;
+  if(session?.r2 && !session.readOnly)session.removed.add(relativeFile(session,file));
+}
+export function knownMediaSize(file){
+  const session=isWorker && current().media;
+  return session?.sizes?.get(relativeFile(session,file));
+}
+
+// Existing synchronous disk users only see requested files. A reference read
+// can return its buffer directly, avoiding another copy in the Worker VFS.
+export async function readMediaBytes(file){
+  const session=isWorker && current().media;
+  if(!session?.r2 || fs.existsSync(file))return fs.readFileSync(file);
+  const rel=relativeFile(session,file);
+  if(session.removed.has(rel))return null;
+  try{
+    const bytes=await readStoredMedia(session.client,current().env.IMAGE_VAULT,session.owner,rel,session.readBudget);
+    if(bytes)session.readBudget-=bytes.length;
+    return bytes;
+  }catch(error){throw safeDbError(error);}
+}
+export async function materializeMedia(file){
+  const session=isWorker && current().media;
+  if(!session?.r2 || fs.existsSync(file))return;
+  const data=await readMediaBytes(file);
+  if(!data)return;
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  fs.writeFileSync(file,data);
+  session.present.add(relativeFile(session,file));
+}
+
+export async function prepareMedia(login,readId,{listing=false,diagnostics=false}={}){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
   const client=await mediaClient();
-  const session={client,owner,baseline:new Map()};
+  // Limit in-flight input buffers, independently of the size of the library.
+  const session={client,owner,baseline:new Map(),r2:usingStudioR2(),present:new Set(),removed:new Set(),readBudget:32*1024*1024};
   scope.media=session;
   try{
     // A preview needs only the owner's metadata and one file. Read both in the same
@@ -262,7 +344,17 @@ export async function prepareMedia(login,readId,{listing=false}={}){
         }
       }
     }
-    if (readId && /^[0-9a-f-]{36}$/.test(readId)) {
+    if (session.r2 && !rows) {
+      if(readId)session.readOnly=true;
+      else await beginMediaWrite(client,owner);
+      const keys=['studio/'+owner+'/state.json','manga/'+owner+'/state.json'];
+      rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and path=any($2::text[])',[owner,keys])).rows;
+      if(diagnostics){
+        const result=await client.query(`select path,octet_length(data) as size from cf_original_media_files where owner=$1
+          union all select path,size from cf_studio_r2_files where owner=$1`,[owner]);
+        session.sizes=new Map(result.rows.map(r=>[r.path,r.size]));
+      }
+    } else if (!session.r2 && readId && /^[0-9a-f-]{36}$/.test(readId)) {
       session.readOnly=true;
       const prefix='studio/'+owner+'/';
       rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and (path=$2 or path like $3) and octet_length(data)<=$4',
@@ -275,6 +367,13 @@ export async function prepareMedia(login,readId,{listing=false}={}){
     }
     for(const row of rows){
       const rel=checkedRelative(owner,row.path),dest=path.join(ROOT,rel),data=Buffer.from(row.data);
+      if(session.r2){
+        // Reject damaged metadata instead of initializing an empty history.
+        try{
+          const state=JSON.parse(data.toString('utf8'));
+          if(rel.startsWith('studio/') ? !Array.isArray(state.items)||!Array.isArray(state.uploads)||(state.ownerLogin&&state.ownerLogin!==login) : !Array.isArray(state.projects))throw Error();
+        }catch{throw storageError('อ่านประวัติ Studio ไม่ได้ จึงไม่เขียนทับข้อมูลเดิม');}
+      }
       fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,data);
       session.baseline.set(rel,hash(data));
     }
@@ -286,9 +385,9 @@ export async function checkpointMedia(final=false){
   if(!isWorker)return;
   const session=current().media;
   if(!session?.ready || session.readOnly)return;
-  const {owner}=session,rows=readTree(owner);
+  const {owner}=session,rows=readTree(owner,session);
   const next=new Map();
-  for(const [rel,row] of rows)next.set(rel,hash(row.data));
+  for(const [rel,row] of rows)if(!row.file)next.set(rel,hash(row.data));
   // The writer transaction owns the guard through the entire invocation.
   // Intermediate GPU checkpoints must be durable before calling the provider;
   // commit those on a separate request-owned connection without dropping the guard.
@@ -299,9 +398,22 @@ export async function checkpointMedia(final=false){
   }
   try{
     if(!final)await client.query('begin');
-    for(const rel of session.baseline.keys())if(!next.has(rel))await client.query('delete from cf_original_media_files where owner=$1 and path=$2',[owner,rel]);
-    for(const [rel,row] of rows)if(session.baseline.get(rel)!==next.get(rel))await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,rel,row.data]);
+    const staged=[];
+    let removed=[];
+    if(session.r2){
+      for(const [rel,row] of rows)if(row.file && !session.removed.has(rel)){
+        await saveR2(client,current().env.IMAGE_VAULT,owner,rel,fs.readFileSync(row.file));
+        staged.push(rel);
+      }
+      removed=await unlinkR2(client,owner,session.removed);
+    }else{
+      for(const rel of session.baseline.keys())if(!next.has(rel))await client.query('delete from cf_original_media_files where owner=$1 and path=$2',[owner,rel]);
+    }
+    for(const [rel,row] of rows)if(!row.file && session.baseline.get(rel)!==next.get(rel))await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,rel,row.data]);
     await client.query('commit');session.baseline=next;
+    for(const rel of staged)session.present.add(rel);
+    session.removed.clear();
+    if(removed.length)await deleteUnlinked(current().env.IMAGE_VAULT,owner,removed);
   }catch(error){await client.query('rollback').catch(()=>{});throw safeDbError(error);}
 }
 export async function workerRequest(run,env=process.env){
