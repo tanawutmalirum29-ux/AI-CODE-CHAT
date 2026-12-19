@@ -1,3 +1,4 @@
+import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
@@ -119,6 +120,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
+    games: fileGames(d,dir,touch,{seal,unseal}),
     async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
     async revokeSession(key, expires) {
       const revoked = d.revokedSessions ||= {};
@@ -168,6 +170,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
       touch(true); return { memoryCopied: !!(memory && d.projectMemory[l]?.[fromPid]), chatsCopied: copiedChats };
     },
     async deleteProject(l, pid) {
+      this.games.remove(l,pid);
       const chats = d.chats[l] || {};
       for (const [id, c] of Object.entries(chats)) if (c.projectId === pid) delete chats[id];
       delete d.projects[l]?.[pid]; delete d.projectVersions[l]?.[pid]; delete d.projectMemory[l]?.[pid];
@@ -215,6 +218,7 @@ async function pgStore(url) {
     create index if not exists saved_prompts_updated_idx on saved_prompts(login,updated_at desc);
     create table if not exists chats(login text not null, id text not null, title text not null, updated bigint not null, data text not null, primary key(login, id));
     create table if not exists project_registry(login text not null, id text not null, created bigint not null, updated bigint not null, data text not null, primary key(login,id));
+    ${gameSchema}
     create table if not exists project_versions(login text not null, project_id text not null, version_id text not null, created bigint not null, label text not null, reason text not null, encrypted_zip text not null, sha256 text not null, manifest text not null, data text not null, primary key(login,project_id,version_id));
     create index if not exists project_versions_created_idx on project_versions(login,project_id,created desc);
     create table if not exists project_memory(login text not null, project_id text not null, data text not null, updated bigint not null, primary key(login,project_id));
@@ -229,6 +233,7 @@ async function pgStore(url) {
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
+    games: pgGames(pool,{seal,unseal}),
     async isRevoked(key) {
       return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
     },
@@ -311,7 +316,7 @@ async function pgStore(url) {
     },
     async deleteProject(l, pid) {
       const client=await pool.connect();
-      try { await client.query('begin'); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
+      try { await client.query('begin'); await this.games.beforeDelete(client,l,pid); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
       catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
     async deleteProjectVersion(l, pid, vid, project) {
