@@ -97,6 +97,8 @@ def test_progress_never_reports_ready_and_checks_ports(tmp_path, monkeypatch):
     monkeypatch.setattr(install, "STATE", tmp_path)
     progress = install.Progress()
     with progress.serve():
+        setup = install.get(f"http://127.0.0.1:{port}/health")
+        assert setup["elapsed_seconds"] >= 0 and "percent" not in setup
         progress("download", qwen.SIZE // 2 + 1)
         base = f"http://127.0.0.1:{port}"
         assert install.get(base + "/health") == {
@@ -181,3 +183,26 @@ time.sleep(30)
             if child.poll() is None:
                 child.kill()
                 child.wait()
+
+
+def test_pip_heartbeat_and_failure(capsys):
+    import install_packages
+    code = "import time,sys; time.sleep(.15); sys.exit(7)"
+    assert install_packages.monitor("comfyui", [sys.executable, "-c", code], .03) == 7
+    assert "[pip] comfyui" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not shutil.which("bash") or os.name != "posix", reason="Linux shell")
+def test_local_venv_reused_and_legacy_preserved(tmp_path):
+    opt = tmp_path / "opt"
+    opt.mkdir()
+    script = (HERE / "venv-path.sh").read_text().replace("/opt", str(opt))
+    def resolve(mode):
+        return subprocess.check_output(["bash", "-ec", 'STORAGE_PATH="$2"\ndf(){ echo a b c 12000000; }\n'
+                                        + script + '\necho "$VENV_DIR"', "_", mode, tmp_path], text=True).strip()
+    legacy = tmp_path / "venvs/comfyui/.installed"
+    legacy.parent.mkdir(parents=True)
+    legacy.touch()
+    assert resolve("prepare") == str(tmp_path / "venvs")
+    legacy.unlink()
+    assert resolve("prepare") == resolve("use") == str(opt / "runpod-image-venvs")

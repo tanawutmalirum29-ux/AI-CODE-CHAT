@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time RunPod setup. Installs into the persistent /workspace Network Volume.
+# One-time RunPod setup. Keep models and package caches on the Network Volume.
 set -Eeuo pipefail
 IFS=$'\n\t'
 
@@ -61,7 +61,9 @@ export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1 GIT_TERMINAL_PROMPT=0
 "$PYTHON_BIN" -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12)' || die "ต้องใช้ Python 3.11–3.12"
 base="$("$PYTHON_BIN" -c 'import sys, torch; print(sys.version, sys.prefix, torch.__version__, torch.version.cuda)')" ||
   die "ใช้ RunPod PyTorch template ที่ติดตั้ง CUDA และ torchvision แล้ว"
-mkdir -p "$STORAGE_PATH/venvs" "$STORAGE_PATH/logs" "$STORAGE_PATH/runpod/pids" "$HF_HOME"
+source "$SCRIPT_DIR/venv-path.sh" prepare
+log "Python environments: $VENV_DIR"
+mkdir -p "$VENV_DIR" "$STORAGE_PATH/logs" "$STORAGE_PATH/runpod/pids" "$HF_HOME"
 remote=https://github.com/Comfy-Org/ComfyUI.git
 if [[ ! -d "$COMFYUI_PATH/.git" ]]; then
   # Stage the clone so an interrupted fetch can never leave a half-installed tree.
@@ -88,7 +90,7 @@ printf '%s\n' "$COMFYUI_SHA" > "$STORAGE_PATH/runpod/comfyui-commit.txt"
 mkdir -p "$COMFYUI_OUTPUT_DIR" "$COMFYUI_PATH/models/checkpoints"
 
 install_env() {
-  local name="$1" req="$2" venv="$STORAGE_PATH/venvs/$1" stamp lib
+  local name="$1" req="$2" venv="$VENV_DIR/$1" stamp lib
   local args=()
   stamp="$( { printf '%s' "$base"; cat "$req"; } | sha256sum )"
   if [[ -x "$venv/bin/python" && -f "$venv/.installed" && "$(<"$venv/.installed")" == "$stamp" ]] &&
@@ -103,8 +105,8 @@ install_env() {
   fi
   if [[ "$name" == comfyui ]]; then args+=(--system-site-packages); fi
   if ! "$PYTHON_BIN" -m venv "${args[@]}" "$venv"; then
-    log "template ไม่มี ensurepip ใช้ virtualenv บน Volume"
-    local tools="$STORAGE_PATH/venvs/tools"
+    log "template ไม่มี ensurepip ใช้ virtualenv"
+    local tools="$VENV_DIR/tools"
     "$PYTHON_BIN" -m pip install --target "$tools" virtualenv
     PYTHONPATH="$tools" "$PYTHON_BIN" -m virtualenv "${args[@]}" "$venv"
   fi
@@ -114,13 +116,11 @@ install_env() {
     "$PYTHON_BIN" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$lib/runpod-base.pth"
     "$venv/bin/python" -c 'import torch, torchvision' || die "PyTorch/torchvision ของ template ไม่เข้ากัน"
   fi
-  "$venv/bin/python" -m pip install --retries 5 -r "$req"
+  "$PYTHON_BIN" "$SCRIPT_DIR/install_packages.py" "$name" "$venv/bin/python" "$req"
   printf '%s\n' "$stamp" > "$venv/.installed"
 }
 install_env comfyui "$COMFYUI_PATH/requirements.txt"
 install_env bridge "$SCRIPT_DIR/bridge/requirements.txt"
-COMFY_VENV="$STORAGE_PATH/venvs/comfyui"
-BRIDGE_VENV="$STORAGE_PATH/venvs/bridge"
 # Probe the CLI of the installed revision now. start.sh chooses flags from this
 # revision again at every actual launch, so updating ComfyUI cannot leave stale flags.
 GPU_INDEX="$GPU_INDEX" PYTHONPATH="$SCRIPT_DIR/bridge" "$BRIDGE_VENV/bin/python" - "$COMFY_VENV/bin/python" "$COMFYUI_PATH" <<'PY'

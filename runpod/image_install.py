@@ -71,6 +71,7 @@ class Progress:
     def __init__(self):
         self.state = {"phase": "setup", "percent": 0}
         self.last = 0
+        self.started = time.monotonic()
 
     def __call__(self, phase, position=0):
         percent = min(100, position * 100 // weights.SIZE)
@@ -94,7 +95,11 @@ class Progress:
                 if self.path != "/health":
                     self.send_error(503)
                     return
-                data = json.dumps({"status": "installing", "comfyui": False, **progress.state}).encode()
+                state = progress.state.copy()
+                if state["phase"] == "setup":
+                    state.pop("percent")
+                    state["elapsed_seconds"] = int(time.monotonic() - progress.started)
+                data = json.dumps({"status": "installing", "comfyui": False, **state}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Cache-Control", "no-store")

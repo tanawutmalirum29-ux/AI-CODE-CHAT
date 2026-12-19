@@ -17,7 +17,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 1. สคริปต์ตรวจ mount และใช้ lock กันการติดตั้งพร้อมกัน ดึง GitHub ไปที่ `/workspace/runpod/source` การอัปเดตใช้ fast-forward และหยุดหากพบไฟล์ที่แก้ไขใน Git ทำงานแยกจากโฟลเดอร์เดิม `/workspace/AI-CODE-CHAT`
 2. ตรวจ GPU, VRAM, RAM ตามข้อจำกัด container, CUDA kernel, Python, พื้นที่และพอร์ต
-3. ตรวจ [ComfyUI v0.49.3](https://github.com/Comfy-Org/ComfyUI/tree/a75193d3fb7218b5bc53d8be6f2542a6cbcc5def) กับ dependencies ของสอง venv ที่ `/workspace/venvs` ใช้โหนดในรุ่นนี้ทั้งหมด รวมถึง `TextEncodeQwenImageEditPlus` จึงปิดการโหลด custom nodes ภายนอกในโหมด Bootstrap
+3. ตรวจ [ComfyUI v0.49.3](https://github.com/Comfy-Org/ComfyUI/tree/a75193d3fb7218b5bc53d8be6f2542a6cbcc5def) กับ dependencies ของสอง venv ใช้โหนดในรุ่นนี้ทั้งหมด รวมถึง `TextEncodeQwenImageEditPlus` จึงปิดการโหลด custom nodes ภายนอกในโหมด Bootstrap
 4. ดาวน์โหลด [Qwen Rapid AIO v23 ของ Phr00t](https://huggingface.co/Phr00t/Qwen-Image-Edit-Rapid-AIO/tree/691024f438640508f8aa86414863fc15edfb8a84/v23) ตามโปรไฟล์เดิมของเว็บ ผู้เผยแพร่ระบุ Apache 2.0 ไฟล์สาธารณะปกติไม่ต้องมี Token หากจำเป็นให้ตั้ง RunPod Secret ชื่อ `HF_TOKEN` แบบ read-only โดยไม่ใส่ในคำสั่งหรือ Git
 5. ตรวจคิวและเปิดบริการ ตรวจ `/health` และ `/v1/models` ทั้งกรณีไม่มี Key และมี Key ตรวจ checkpoint กับโหนดสร้างและแก้ภาพ
 6. ตรวจ RunPod Proxy แล้วจึงแสดง URL, Pod ID, ชื่อโมเดล และ API Key ใน Terminal เก็บหน้าจอนี้เป็นความลับ การผ่านขั้นนี้ยืนยัน API และโมเดลในรายการ การโหลด weights และประมวลผล GPU เกิดเมื่องานแรกเข้าคิว
@@ -53,3 +53,9 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 | รีสตาร์ตเอง | รอคิวว่าง ใช้ `bash /workspace/runpod/source/runpod/stop.sh image` แล้ววางบรรทัดติดตั้งเดิม การหยุดแบบนี้ไม่แตะบริการแชต |
 | HTTP 401/403 | ตรวจว่าใส่ API Key ของ Bridge ถูกเครื่อง โดยแยกจาก RunPod API Key และ HF_TOKEN |
 | Proxy ไม่ตอบ | ตรวจว่า Pod ทำงานและเปิด HTTP 8001 แล้ว รันซ้ำเพื่อทดสอบอีกครั้ง หากพอร์ตชน สคริปต์จะไม่หยุดโปรเซสที่ไม่รู้จัก |
+
+## ดูความคืบหน้าระหว่างติดตั้ง
+
+ขั้น 3 แสดงชื่อชุดแพ็กเกจ เวลาที่ผ่านไป และจำนวนครั้งที่ pip เรียกเขียนข้อมูลทุก 15 วินาทีบน Linux หากอ่านได้จาก /proc ตัวเลขนี้รวมไฟล์ชั่วคราวด้วย เปิด Terminal อีกแท็บแล้วใช้ `watch -n 5 curl -fsS http://127.0.0.1:8001/health` เพื่อดูเวลาช่วง setup และเปอร์เซ็นต์ช่วงดาวน์โหลดหรือตรวจโมเดล
+
+เครื่องใหม่ที่เขียน /opt ได้และเหลือพื้นที่อย่างน้อย 10 GiB ใช้ /opt/runpod-image-venvs บน Container Disk เพื่อลดการเขียนไฟล์เล็กผ่าน Network Volume เมื่อ Container Disk ถูกล้างจะสร้าง venv ใหม่ โดยโมเดลและแคช pip ยังอยู่บน /workspace หากเคยติดตั้ง venv สำเร็จบน /workspace/venvs หรือพื้นที่เครื่องไม่พอ ระบบใช้ venv บน Volume ต่อ

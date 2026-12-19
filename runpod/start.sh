@@ -44,8 +44,7 @@ fi
 
 PID_DIR="$STORAGE_PATH/runpod/pids"
 LOG_DIR="$STORAGE_PATH/logs"
-COMFY_VENV="$STORAGE_PATH/venvs/comfyui"
-BRIDGE_VENV="$STORAGE_PATH/venvs/bridge"
+source "$SCRIPT_DIR/venv-path.sh" use
 BRIDGE_DIR="$SCRIPT_DIR/bridge"
 
 for cmd in nvidia-smi curl python3 mountpoint realpath; do command -v "$cmd" >/dev/null 2>&1 || die "ไม่พบคำสั่ง $cmd"; done

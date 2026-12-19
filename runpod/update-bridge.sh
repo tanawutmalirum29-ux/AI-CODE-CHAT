@@ -5,7 +5,7 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 STORAGE_PATH=/workspace
-BRIDGE_VENV="$STORAGE_PATH/venvs/bridge"
+source "$SCRIPT_DIR/venv-path.sh" use
 BRIDGE_PY="$BRIDGE_VENV/bin/python"
 STOPPED=0
 
