@@ -20,6 +20,32 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 อ่าน [คู่มือ RunPod ภาษาไทย](runpod/IMAGE_QUICKSTART_TH.md) สำหรับพื้นที่จริง การเปลี่ยน Pod การกู้คืน และวิธีตรวจผล
 
+## เริ่มใช้ AI เขียนเนื้อเรื่องบน RunPod (Abliterated / Uncensored)
+
+เลือกติดตั้งเพียงหนึ่งตัวตาม GPU ใช้ RunPod PyTorch และ Network Volume ที่ /workspace โมเดลเป็น GGUF Q4_K_M ผ่าน Ollama
+
+### Qwen3-32B Abliterated — เน้นคุณภาพบทและกำกับฉาก
+
+แนะนำ VRAM 48 GB
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-32b-abliterated.sh | bash
+```
+
+### Qwen3-14B Abliterated — เน้นประหยัดและรวดเร็ว
+
+แนะนำ VRAM 16–24 GB
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-14b-abliterated.sh | bash
+```
+
+คำสั่งติดตั้ง Ollama ดาวน์โหลดและเก็บโมเดลใน `/workspace/runpod/story/models` เปิด API และทดสอบการตอบกลับก่อนแจ้ง MODEL READY ทั้งสองตัวใช้พอร์ต 8000 แบบสลับกัน ไม่เปลี่ยนพอร์ตภาพ 8001 หากพอร์ต 8000 ถูกบริการอื่นใช้งานจะหยุดแจ้งข้อผิดพลาด
+
+OpenAI-compatible API: `http://127.0.0.1:8000/v1` สำหรับเครื่องเดียวกัน หากเว็บอยู่คนละเครื่องให้ใช้เครือข่ายส่วนตัวหรือ proxy ที่มีการยืนยันตัวตน ห้ามเปิด Ollama สู่สาธารณะโดยตรง
+
+สถานะ: เพิ่มสคริปต์แล้ว ยังไม่ได้ยืนยันการดาวน์โหลด checkpoint และทดสอบบน RunPod GPU จริงหรือการเชื่อมต่อหน้าเว็บ
+
 ## รันเว็บไซต์
 
 ใช้ Node.js 22 ขึ้นไป ตั้ง `ADMIN_PASSWORD` ผ่าน environment ก่อนรัน `npm ci` และ `npm start` เปิด [หน้าแอดมิน](http://localhost:3000/admin/coding) แล้วเพิ่ม Provider ในการตั้งค่า ดูตัวเลือกอื่นใน [.env.example](.env.example) เก็บคีย์จริงในระบบ Secrets ของเครื่องที่รันเว็บ
