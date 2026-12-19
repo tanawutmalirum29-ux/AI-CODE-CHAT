@@ -125,7 +125,12 @@ function renderCanvas() {
   if (tab!=='preview') play=null;
   if (tab==='git') return renderGit();
   if (tab==='logs') {
-    node.innerHTML=`<div class="panel"><h2>ประวัติ</h2>${[...g.events].reverse().map(e=>`<div><small>${dates(e.at)} · ${esc(e.actor)}</small><p>${esc([e.action,e.asset,e.actionDetail,e.job,e.commit,e.reason,e.prompt,e.paths?.join(', ')].filter(Boolean).join(' · '))}</p>${g.history.some(h=>h.revision===e.revision)?btn('restore','คืนบท r'+e.revision,e.revision,'mini'):''}</div>`).join('')}</div>`;
+    node.innerHTML=`<div class="panel"><h2>ประวัติ</h2>${[...g.events].reverse().map(e=>`<div><small>r${e.revision} · ${dates(e.at)} · ${esc(e.actor)}</small>
+      <p>${esc([e.action,e.asset,e.id,e.actionDetail,e.playback,e.fields?.join(', '),e.job,e.remoteId,e.commit,e.reason,e.prompt,e.paths?.join(', ')].filter(Boolean).join(' · '))}</p>
+      ${e.commit&&e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">เปิด Commit</a>`:''}
+      </div>`).join('')}</div><div class="panel"><h2>Snapshot ของบทและแผน</h2>
+        ${[...g.history].reverse().map(h=>`<div class="row"><span>r${h.revision} · ${dates(h.at)}</span>
+        ${btn('snapshot','ดูเวอร์ชันนี้',h.revision,'mini')}${btn('restore','คืนบท',h.revision,'mini')}</div>`).join('')||'<p>ยังไม่มีการแก้ไข</p>'}</div>`;
     return;
   }
   if (!story) {
@@ -373,6 +378,7 @@ async function act(action,id) {
     }
     case 'move':return reorder(picked,shots()[shots().indexOf(selected())+Number(id)]?.id);
     case 'undo':return change({op:'restore',from:g.history.at(-1).revision});
+    case 'snapshot':return modal('บทและแผน r'+id,`<pre>${esc(json(await api(base()+'/history/'+Number(id))))}</pre>`);
     case 'restore':return change({op:'restore',from:Number(id)});
     case 'storyInfo':case 'chapter':case 'scene':case 'newScene':return controls.structure(action,id);
     case 'record':return controls.record(id);

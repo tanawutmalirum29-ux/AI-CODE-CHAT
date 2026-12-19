@@ -10,15 +10,21 @@ export function player(root,story,resolve,debug=false,start) {
     if (cls) node.className=cls;
     parent.append(node);return node;
   };
-  let mediaKey;
+  let mediaKey,timer;
   const fingerprint=shot=>JSON.stringify(shot.assets.map(id=>{
     const v=resolve(id,shot.versions?.[id]);
     return [id,v?.version,v?.path,v?.status];
   }));
   function render() {
+    clearTimeout(timer);
     root.replaceChildren();
     const stage=el('section',root,null,'vn-stage');
     const shot=state.shot, loaded=[];
+    let inspector;
+    const inspect=()=>{
+      if (inspector) inspector.textContent=JSON.stringify({route,before,entry:state.before,entryReasons:state.entryReasons,
+        after:state.vars,conditions:state.choices,media:loaded},null,2);
+    };
     const status=el('div',stage,null,'vn-status');
     if (['Animation','Transition'].includes(shot.type)) {
       stage.classList.add('vn-fade');
@@ -26,7 +32,10 @@ export function player(root,story,resolve,debug=false,start) {
     }
     for (const id of shot.assets) {
       const info=resolve(id,shot.versions?.[id]);
-      if (!info?.path) {el('span',status,id+' · '+(info?.status||'รอสื่อ'));continue;}
+      if (!info?.path) {
+        const why=info?.status||'รอสื่อ';
+        loaded.push({id,status:why});el('span',status,id+' · '+why);continue;
+      }
       const tag=info.mime.startsWith('video/')?'video':info.mime.startsWith('audio/')?'audio':'img';
       const media=el(tag,stage,null,'vn-'+(info.role==='character'?'character':'background'));
       if (tag!=='img') {
@@ -40,9 +49,14 @@ export function player(root,story,resolve,debug=false,start) {
           sound.onclick=()=>{media.muted=!media.muted;sound.textContent=media.muted?'เปิดเสียง':'ปิดเสียง';};
         }
       }
-      media.onerror=()=>el('span',status,'โหลดไม่ได้ · '+id+' v'+info.version);
+      const item={id,version:info.version,path:info.path,status:'loading'};
+      loaded.push(item);
+      media.addEventListener(tag==='img'?'load':'loadeddata',()=>{item.status='loaded';inspect();});
+      media.onerror=()=>{
+        item.status='error';inspect();
+        el('span',status,'โหลดไม่ได้ · '+id+' v'+info.version);
+      };
       media.src=info.path;media.alt=id;
-      loaded.push([id,info.version,info.path]);
     }
     mediaKey=fingerprint(shot);
     const panel=el('div',stage,null,'vn-panel');
@@ -57,9 +71,13 @@ export function player(root,story,resolve,debug=false,start) {
         state=engine.enter(c.to,c.after);
         route.push(c.to);render();
       };
+      if (!btn.disabled && !shot.choices.length && ['Transition','Animation'].includes(shot.type) &&
+          Number(shot.seconds)>0 && Number(shot.seconds)<86400) {
+        timer=setTimeout(()=>{if (btn.isConnected && root.contains(btn)) btn.click();},Number(shot.seconds)*1000);
+      }
     }
     if (!state.choices.length) el('button',actions,'จบ · เล่นอีกครั้ง').onclick=()=>reset();
-    if (debug) el('pre',root,JSON.stringify({route,before,after:state.vars,conditions:state.choices,media:loaded},null,2),'vn-debug');
+    if (debug) {inspector=el('pre',root,'','vn-debug');inspect();}
   }
   function reset(id) {
     state=engine.enter(id);before=state.before;route=[state.shot.id];render();

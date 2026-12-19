@@ -22,7 +22,10 @@ export function fixture() {
     update:(l,p,f)=>{const next=f(structuredClone(g)); if(next)g=structuredClone(next);return next;},
     bytes:(l,p,h)=>bytes.get(h),saveBytes:(l,p,b)=>{bytes.set(digest(b),b);return digest(b);}
   };
-  const providerFor=async(l,m)=>({type:'openai',gpuEndpoint:true,base:'https://private.example/v1',model:m.model,key:'private-key'});
+  const providerFor=async(l,m)=>{
+    remote.resolve?.(m);
+    return {type:'openai',gpuEndpoint:true,base:'https://private.example/v1',model:m.model,key:'private-key'};
+  };
   const remote={status:'completed',offline:false,disconnect:false};
   async function fetchImpl(url,init) {
     const route=new URL(url).pathname.slice(3);
@@ -165,4 +168,39 @@ test('reject a PNG whose decoded dimensions differ from the requested image',asy
   assert.equal(g.jobs[0].status,'Failed');
   assert.match(g.jobs[0].reason,/1344x768/);
   assert.equal(g.assets['station-rain'],undefined);
+});
+
+test('permission withdrawn between reservation and POST prevents dispatch',async()=>{
+  const f=fixture();f.configure('auto');f.send({op:'save',...station(),produce:true});
+  let reads=0;
+  f.remote.resolve=()=>{if (++reads===2) f.configure('auto',false);};
+  await f.step();await f.step();
+  assert.equal(f.submitted.length,0);
+  assert.equal(f.read().machine,null);
+  assert.equal(f.read().permissions.image,false);
+});
+test('a failed image provider does not block an independent text-to-video job',async()=>{
+  const f=fixture(),draft=station();
+  draft.plans.push({id:'clip',kind:'video',prompt:'Rain on glass',refs:[],path:'assets/clip.mp4'});
+  f.configure('auto');f.send({op:'save',...draft,produce:true});
+  f.remote.resolve=m=>{if (m.model==='qwen') throw Error('image offline');};
+  await f.step();await f.step();
+  assert.equal(f.submitted.length,1);
+  assert.equal(f.submitted[0].body.get('model'),'wan');
+  assert.equal(f.read().jobs[0].status,'Ready');
+  assert.equal(f.read().jobs.at(-1).status,'Review');
+});
+test('explicitly queued three versions finish in order, one PNG per key',async()=>{
+  const f=fixture();f.configure('auto');f.send({op:'save',...station()});
+  f.send({op:'generate',asset:'mina-calm',count:3});
+  for (let i=0;i<3;i++) {
+    f.remote.status='processing';await Promise.all([f.step(),f.step()]);
+    assert.equal(f.submitted.length,i+1);
+    assert.equal(JSON.parse(f.submitted[i].body).n,1);
+    f.remote.status='completed';await f.step();
+    assert.equal(f.read().assets['mina-calm'].selected,i+1);
+  }
+  const jobs=f.read().jobs;
+  assert.equal(new Set(jobs.map(j=>j.key)).size,3);
+  assert.ok(jobs.slice(1).every((job,i)=>job.remote.submissionStartedAt>=jobs[i].finished));
 });

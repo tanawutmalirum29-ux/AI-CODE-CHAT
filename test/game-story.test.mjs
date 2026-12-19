@@ -23,3 +23,16 @@ test('graph detects broken, unreachable and condition-blocked paths, disallows d
   end.shots[0].id=start.id;
   assert.throws(()=>validateStory(story),/ID/);
 });
+
+test('entry conditions, relationship ranges and linked world records are checked',()=>{
+  const {story}=station();
+  const [opening,ending]=story.chapters[0].scenes;
+  ending.shots[1].when={trust:{gte:1,lt:3}};
+  assert.deepEqual(storyGraph(story).issues,[]);
+  opening.when={trust:{gt:0}};
+  opening.shots[0].location='unknown';
+  assert.ok(storyGraph(story).issues.some(issue=>issue.includes('เข้าเกมไม่ได้')));
+  assert.ok(storyGraph(story).issues.some(issue=>issue.includes('ไม่พบสถานที่')));
+  ending.shots[1].when.trust={operation:'bad'};
+  assert.throws(()=>validateStory(story),/gte/);
+});

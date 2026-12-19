@@ -16,6 +16,8 @@ export function newGame(pid) {
     story:null,plans:[],assets:{},jobs:[],events:[],history:[],target:null,git:{},paused:false};
 }
 export function event(g,actor,action,detail={}) {
+  if (detail.commit && g.target && /^[a-f0-9]{40}$/.test(detail.commit))
+    detail.url='https://github.com/'+g.target.repository+'/commit/'+detail.commit;
   g.events.push({at:Date.now(),actor,action,revision:g.revision,...detail});
 }
 export function requirePermission(g,key) {
@@ -24,7 +26,8 @@ export function requirePermission(g,key) {
 export function publicGame(g) {
   const {history,lease,machine,publication,...data}=g;
   return {...data,history:history.map(({revision,at})=>({revision,at})),publishing:!!(publication?.until>Date.now()),publishingFiles:publication?.paths,
-    jobs:g.jobs.map(({remote,key,...j})=>({...j,remoteId:remote?.id,stage:remote?.remoteStatus}))};
+    jobs:g.jobs.map(({remote,key,...j})=>({...j,remoteId:remote?.id,stage:remote?.remoteStatus,
+      submitted:remote?.submissionStartedAt,lastContact:remote?.lastContactAt}))};
 }
 
 export function assetPath(path,kind) {

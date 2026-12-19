@@ -26,7 +26,10 @@ export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}
     const asset=g.assets[id],plan=g.plans.find(p=>p.id===id);
     const v=current(asset,s.versions?.[id] ?? asset?.selected);
     const entry=manifest[id] ||= {selected:asset?.selected,kind:plan.kind,role:plan.role,path:plan.path,versions:{}};
-    if (!v?.approved) continue;
+    if (!v?.approved) {
+      entry.status=g.jobs.findLast(j=>j.asset===id)?.status||'Draft';
+      continue;
+    }
     if (!compareImport && v.mime.startsWith('video/') && v.playback!=='decoded') throw Error('รอตรวจการเล่นวิดีโอ '+id);
     if (entry.versions[v.version]) continue;
     const path=v.version===asset.selected?plan.path:plan.path.replace(/(\.[^.]+)$/, '-v'+v.version+'$1');
@@ -39,7 +42,7 @@ export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}
   const [engine,player,css]=await Promise.all(['game-story.mjs','game-player.mjs','game-player.css'].map(source));
   const code=(engine+'\n'+player).replace(/^import .*;$/gm,'').replace(/^export /gm,'');
   add('game.js',code+'\nconst story='+story+', manifest='+media+';\n'+
-    'document.title=story.title;\nplayer(document.querySelector("main"),story,(id,v)=>manifest[id]?.versions[v ?? manifest[id].selected]);\n');
+    'document.title=story.title;\nplayer(document.querySelector("main"),story,(id,v)=>manifest[id]?.versions[v ?? manifest[id].selected] || {status:manifest[id]?.status});\n');
   add('game.css',css+'\nbody{background:#101625;margin:0}main{max-width:1100px;margin:4vh auto;padding:12px}');
   add('story.json',story);
   add('manifest.json',media);

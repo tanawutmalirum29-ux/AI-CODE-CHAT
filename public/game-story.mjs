@@ -10,10 +10,15 @@ export function validateStory(story) {
     if (!validId(node.id) || ids.has(node.id)) throw Error('ID ซ้ำหรือไม่ถูกต้อง '+node.id);
     ids.add(node.id);
   }
-  function variables(values = {}) {
+  function variables(values = {},condition=false) {
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw Error('ตัวแปรต้องเป็น object');
     for (const [k,v] of Object.entries(values)) {
-      if (!validId(k) || !['string','number','boolean'].includes(typeof v)) throw Error('ตัวแปรไม่ถูกต้อง '+k);
+      if (!validId(k)) throw Error('ตัวแปรไม่ถูกต้อง '+k);
+      if (condition && v && typeof v==='object' && !Array.isArray(v)) {
+        const tests=Object.entries(v);
+        if (!tests.length || tests.some(([op,n])=>!Object.hasOwn(comparisons,op) || !Number.isFinite(n)))
+          throw Error('เงื่อนไข '+k+' ใช้ gt, gte, lt, lte กับตัวเลข');
+      } else if (!['string','number','boolean'].includes(typeof v)) throw Error('ตัวแปรไม่ถูกต้อง '+k);
     }
   }
   variables(story.variables);
@@ -22,7 +27,7 @@ export function validateStory(story) {
     register(chapter);
     for (const scene of chapter.scenes) {
       register(scene);
-      variables(scene.when);
+      variables(scene.when,true);
       for (const shot of scene.shots) {
         register(shot);
         if (!shotTypes.includes(shot.type) || typeof shot.text !== 'string') throw Error('ตรวจชนิดและบทของ '+shot.id);
@@ -32,7 +37,7 @@ export function validateStory(story) {
         }
         if (!Array.isArray(shot.choices)) throw Error('choices ต้องเป็นรายการ');
         for (const step of [shot,...shot.choices]) {
-          variables(step.when); variables(step.set); variables(step.add);
+          variables(step.when,true); variables(step.set); variables(step.add);
           if (Object.values(step.add || {}).some(n => !Number.isFinite(n))) throw Error('add ต้องเป็นตัวเลข');
           if (step !== shot && (!step.label || !validId(step.to))) throw Error('ตัวเลือกต้องมีชื่อและปลายทาง');
         }
@@ -48,9 +53,16 @@ function apply(vars,step) {
   for (const [k,n] of Object.entries(step.add || {})) next[k] = (Number(next[k]) || 0) + n;
   return next;
 }
+const comparisons={gt:(a,b)=>a>b,gte:(a,b)=>a>=b,lt:(a,b)=>a<b,lte:(a,b)=>a<=b};
 function blocked(vars,when) {
-  return Object.entries(when || {}).filter(([k,v]) => vars[k] !== v)
-    .map(([k,v]) => k+' = '+(vars[k] ?? '∅')+' (ต้องเป็น '+v+')');
+  const failures=[];
+  for (const [key,expected] of Object.entries(when||{})) {
+    const value=vars[key];
+    const ok=expected && typeof expected==='object'?
+      Number.isFinite(value) && Object.entries(expected).every(([op,n])=>comparisons[op](value,n)):value===expected;
+    if (!ok) failures.push(key+' = '+(value??'∅')+' (ต้องเป็น '+JSON.stringify(expected)+')');
+  }
+  return failures;
 }
 
 export function gameEngine(story) {
@@ -72,7 +84,8 @@ export function gameEngine(story) {
       else reasons.push(...blocked(after,sceneByShot.get(dest.id).when),...blocked(after,dest.when));
       return {label:option.label,to:option.to,after,reasons};
     });
-    return {shot, before, vars, choices};
+    const entryReasons=[...blocked(before,sceneByShot.get(id).when),...blocked(before,shot.when)];
+    return {shot, before, vars, choices,entryReasons};
   }
   return {enter, shots};
 }
@@ -85,7 +98,13 @@ export function storyGraph(story) {
     edges.push({from:id,to:c.to,label:c.label});
     if (!shots.some(s => s.id === c.to)) issues.add(id+' → '+c.to+' ไม่มีปลายทาง');
   }
-  const todo = [enter()];
+  const start=enter(),todo = [start];
+  if (start.entryReasons.length) issues.add('เข้าเกมไม่ได้ '+start.entryReasons.join(', '));
+  for (const s of shots) {
+    if (s.character && !story.characters.some(c=>c.id===s.character)) issues.add(s.id+' ไม่พบตัวละคร '+s.character);
+    if (s.location && !story.locations.some(l=>l.id===s.location)) issues.add(s.id+' ไม่พบสถานที่ '+s.location);
+    if (s.ending && (s.choices.length||s.next)) issues.add(s.id+' มีปลายทางต่อจากตอนจบ');
+  }
   while (todo.length && visited.size < 2000) {
     const state = todo.pop(), id = state.shot.id;
     const key = JSON.stringify([id,state.vars]);

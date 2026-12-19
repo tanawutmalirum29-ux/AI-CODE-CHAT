@@ -138,8 +138,12 @@ async function videoStep(api,j,options,authorize,persist) {
   const url='/videos/'+state.id;
   const info=state.cancelRequested?await api(url+'/cancel',state.owner,new FormData()):await api(url,state.owner);
   if (info.id!==state.id) throw Error('รหัสงานวิดีโอไม่ตรงกัน');
-  state.remoteStatus=info.status;
+  state.lastContactAt=Date.now();
+  state.remoteStatus=info.cleanup_pending||info.stage==='cleanup_pending'?'cleanup_pending':info.status;
+  j.progress={text:state.remoteStatus==='cleanup_pending'?'รอคืนทรัพยากร GPU':'วิดีโอ · '+String(info.stage||info.status).slice(0,64),
+    progress:Number.isFinite(info.progress)?info.progress:null};
   await persist();
+  if (state.remoteStatus==='cleanup_pending') return;
   if (['failed','cancelled'].includes(info.status)) throw Error('วิดีโอ '+info.status);
   if (info.status==='completed') return [await api(url+'/content',state.owner,null,true)];
 }
@@ -176,7 +180,7 @@ function prepare(g,j,provider) {
   j.shots=shots.map(s=>s.id);
   j.model=provider.model;
   j.signature=signature(g,j.asset);
-  j.params={size,seed:plan.seed};
+  j.params={size,seed:plan.seed,...(j.kind==='image'?{n:1}:{seconds:plan.seconds})};
   if (j.kind==='image' && isLocalQwenModel(provider.model)) {
     j.note='Qwen ใช้ sampler, steps, CFG และการแก้ภาพของ Workflow โดยไม่ส่ง negative หรือ denoise';
   } else Object.assign(j.params,{negative:plan.negative,denoise:plan.denoise,steps:plan.steps,cfg:plan.cfg});
@@ -194,7 +198,11 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
     const read=()=>store.read(l,p), update=f=>store.update(l,p,f);
     const game=await read();
     if (!game || game.lease?.until>Date.now()) return;
-    const next=active(game) || game.jobs.find(j=>j.status==='Ready' && allowed(game,j));
+    const ready=game.jobs.filter(j=>j.status==='Ready' && allowed(game,j));
+    // A missing or offline provider must not prevent independent work on
+    // another machine. Maintain the original order within each media type.
+    const firstByKind=ready.filter((j,i)=>ready.findIndex(x=>x.kind===j.kind)===i);
+    const next=active(game) || firstByKind.sort((a,b)=>(a.lastAttempt||0)-(b.lastAttempt||0))[0];
     if (!next) return;
     const selection=game.models[next.kind];
     let provider,client;
@@ -214,10 +222,10 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
       }
     } catch(e) {
       const reason=redactSensitiveText(client?client.scrub(e.message):e.message).slice(0,320);
-      if (next.reason!==reason) await update(g=>{
+      if (next.reason!==reason || firstByKind.length>1) await update(g=>{
         const j=g?.jobs.find(x=>x.id===next.id);
         if (!j || j.finished || g.lease) return;
-        j.reason=reason; return g;
+        j.lastAttempt=Date.now();j.reason=reason; return g;
       });
       return;
     }
@@ -234,6 +242,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
           j.key=randomUUID();
           j.remote={owner:bridgeOwner(l,namespace),key:j.key,protocol:BRIDGE_IMAGE_PROTOCOL};
           j.endpoint=digest(provider.base);
+          delete j.reason;
           j.status='Queued'; g.machine=machineOf(provider);
           event(g,'queue','reserved',{job:j.id,asset:j.asset});
         }

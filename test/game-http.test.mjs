@@ -36,12 +36,17 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
       res.writeHead(404);return res.end();
     }
     const body=JSON.parse(raw);requests.push(body);
+    if (body.model==='no-tools') {
+      res.writeHead(400,{'content-type':'application/json'});
+      return res.end(JSON.stringify({error:{message:'This model does not support tools'}}));
+    }
     let delta={content:JSON.stringify(station())};
     if (body.tools) delta=body.messages.some(m=>m.role==='tool') ? {content:'queued'} : {
       tool_calls:[
         {index:0,id:'generate',type:'function',function:{name:'game_generate',arguments:JSON.stringify({revision:2,asset:'mina-calm',count:2})}},
         ...(unadvertised?[{index:1,id:'not-advertised',type:'function',function:{name:'project_restore_version',arguments:'{}'}}]:[])
       ]};
+    if (body.model==='fallback') delta={content:'fallback model answered'};
     res.writeHead(200,{'content-type':'text/event-stream'});
     res.end('data: '+JSON.stringify({choices:[{delta,finish_reason:delta.tool_calls?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
   });
@@ -80,6 +85,7 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   assert.equal(upload.status,200,await upload.clone().text());
   const src='/assets/mina-calm/1';
   assert.deepEqual(Buffer.from(await (await call(base+src)).arrayBuffer()),image);
+  assert.match((await call(base+src)).headers.get('cache-control'),/no-store/);
   assert.equal((await call('games/'+other+src)).status,404);
   assert.equal((await call(base,{op:'pause',revision:0})).status,409);
   const zip=await call(base+'/download');
@@ -133,4 +139,13 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   const reused=await (await call(second+'/upload',{revision:2,asset:'mina-worried',studioId:output.id})).json();
   assert.equal(reused.assets['mina-worried'].versions[1].approved,false);
   assert.equal(reused.assets['mina-worried'].selected,1);
+  const fallback=await call(base,{op:'configure',revision:4,mode:'plan',permissions:{read:true,edit:true},
+    models:{coding:{providerId:'model',model:'no-tools'},fallback:{providerId:'model',model:'fallback'}}});
+  assert.equal(fallback.status,200);
+  const answer=await call('chat',{provider,agent:'local',projectId:p,messages:[{role:'user',text:'inspect the game'}]});
+  assert.match(await answer.text(),/fallback model answered/);
+  assert.deepEqual(requests.slice(-2).map(r=>r.model),['no-tools','fallback']);
+  const otherTarget=await call('chat',{provider,agent:'local',projectId:other,
+    gameTarget:{...local.target,branch:'different'},messages:[{role:'user',text:'inspect'}]});
+  assert.equal(otherTarget.status,409);
 });
