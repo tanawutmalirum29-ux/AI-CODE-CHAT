@@ -1,0 +1,105 @@
+// Real app + browser. The generated PNG buffers below are file fixtures only.
+import {createRequire} from 'node:module';
+import {mkdtemp,rm,mkdir} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {encode} from 'fast-png';
+const require=createRequire(import.meta.url);
+const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES].filter(Boolean)}));
+const root=await mkdtemp(path.join(os.tmpdir(),'check-game-'));
+const password=randomUUID();
+Object.assign(process.env,{NODE_ENV:'test',STORAGE_DRIVER:'file',DATA_DIR:root,LOCAL_WORKSPACE_DIR:path.join(root,'workspaces'),
+  SESSION_SECRET:randomUUID(),ADMIN_PASSWORD:password,DATA_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
+const {app}=await import('../server.js');
+const server=app.listen(0,'127.0.0.1');
+await new Promise(resolve=>server.once('listening',resolve));
+const base='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
+try {
+  const context=await browser.newContext();
+  const login=await context.request.post(base+'/api/auth/admin/login',{data:{password}});
+  assert.equal(login.status(),200);
+  const page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(6000);
+  page.on('pageerror',error=>{errors.push(error);console.error(error);});
+  const click=async selector=>page.locator(selector).first().click();
+  const action=async name=>click('[data-do="'+name+'"]:visible');
+  const tab=async name=>click('nav [data-id="'+name+'"]');
+  const capture=async name=>{
+    if (process.env.AICC_UI_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.AICC_UI_ARTIFACT_DIR,name+'.png')});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+' overflow');
+  };
+  const play=async()=>{
+    await page.getByText('ขึ้นรถไฟ',{exact:true}).click();
+    await page.getByText(/ส่งข่าวมาด้วยนะ/).waitFor();
+    await page.getByText('จบ · เล่นอีกครั้ง').click();
+    await page.getByText('อยู่ต่อกับมีนา',{exact:true}).click();
+    await page.getByText(/ขอบคุณที่อยู่ด้วยกัน/).waitFor();
+  };
+  await page.goto(base+'/admin/game');
+  await page.locator('#welcome').waitFor();
+  await capture('welcome');
+  await action('sample');
+  await page.locator('.card').first().waitFor();
+  const pid=new URL(page.url()).searchParams.get('project');
+  assert.ok(pid);
+  for (const width of [1440,820,390]) {
+    await page.setViewportSize({width,height:900});
+    await tab('board');await capture('board-'+width);
+    await tab('preview');await action('reset');await play();await capture('play-'+width);
+    for (const view of ['story','bible','assets','git','logs']) {await tab(view);await capture(view+'-'+width);}
+    await action('settings');await capture('settings-'+width);await action('close');
+    if (width<=820) {
+      await tab('properties');await page.locator('#inspector').waitFor();
+      await tab('outline');await page.locator('#outline').waitFor();
+    }
+  }
+  await tab('board');await click('.card [data-do=edit]');
+  await page.locator('textarea[name=text]').fill('ข้อความที่แก้แล้ว');await click('#submit');
+  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.reload();await page.getByText('ข้อความที่แก้แล้ว',{exact:true}).waitFor();
+  const url=base+'/api/games/'+pid;
+  let data=await (await context.request.get(url)).json();
+  const post=async (obj,suffix='')=>{
+    const response=await context.request.post(url+suffix,{data:{...obj,revision:data.revision}});
+    assert.equal(response.status(),200,await response.text());
+    data=await response.json();
+  };
+  for (const [i,plan] of data.plans.entries()) {
+    const png=Buffer.from(encode({width:16,height:16,channels:4,data:new Uint8Array(1024).fill(90+i*45)}));
+    await post({asset:plan.id,data:png.toString('base64'),approve:true},'/upload');
+  }
+  await post({op:'rename',asset:'station-rain',path:'assets/backgrounds/night-platform.png'});
+  await page.reload();await tab('assets');
+  await page.locator('.asset img').first().waitFor();
+  assert.equal(await page.locator('.asset img').count(),3);
+  const zip=await context.request.get(url+'/download');
+  assert.equal(zip.status(),200);
+  const repo=path.join(root,'repo'),copy=path.join(root,'copy');
+  await mkdir(repo);
+  execFileSync('python3',['-c','import io,sys,zipfile;zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).extractall()'],{input:await zip.body(),cwd:repo});
+  const git=(...args)=>execFileSync('git',args,{cwd:repo});
+  git('init','-q');git('add','game');
+  git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','Play fixture');
+  git('clone','--quiet','--no-local',repo,copy);
+  await rm(repo,{recursive:true});
+  await context.setOffline(true);
+  // File navigation can be disabled by Chrome enterprise policy. Supply
+  // only bytes from the clean clone, without a running preview server.
+  await context.route('https://game.invalid/**',route=>{
+    const file=new URL(route.request().url()).pathname;
+    if (!/^\/game\/[\w/.-]+$/.test(file)||file.includes('..')) return route.abort();
+    return route.fulfill({path:path.join(copy,file)});
+  });
+  await page.goto('https://game.invalid/game/index.html');
+  await play();
+  assert.equal(await page.locator('.vn-stage img').count(),2);
+  await page.waitForFunction(()=>[...document.images].every(img=>img.naturalWidth===16));
+  assert.deepEqual(errors,[]);
+  console.log('Game Studio OK: 3 widths, editor, both routes and offline clone with fixture images');
+} finally {
+  await browser.close();server.close();await rm(root,{recursive:true,force:true});
+}
