@@ -137,6 +137,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
     let provider,client;
     try {
       provider=await providerFor(l,selection);
+      if (selection?.endpoint && digest(provider.base)!==selection.endpoint) throw Error('ปลายทาง Local AI เปลี่ยน รอเครื่องเดิม');
       if (!bridgeImageCandidate(provider) || !provider.key) throw Error('เลือก Local AI ของเจ้าของก่อน');
       client=localClient(provider,fetchImpl);
       if (next.key) {

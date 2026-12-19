@@ -87,7 +87,8 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       docs.push({file,text:(await client.readFile(g.target.repository,{ref:head,path:file,end_line:120})).content?.slice(0,6000)});
     return {head,creating,files:entries.map(e=>e.path),docs};
   }
-  async function publish(l,p,g,{automatic=false,pr=false}={}) {
+  async function publish(l,p,g,{automatic=false,pr=false,agent=false}={}) {
+    if (agent && g.mode!=='auto') throw forbidden('ปิดโหมดอัตโนมัติ');
     const keys=['edit','push'];
     if (g.plans.some(plan=>g.assets[plan.id]?.selected)) keys.push('upload');
     await scope(l,p,g,keys,automatic);
@@ -106,7 +107,7 @@ export function gameGithub({store,clientFor,assetsBinding,scrub=redactSensitiveT
       const authorize=async(method,path)=>{
         const isPR=path===root+'/pulls' && method==='POST';
         const state=await scope(l,p,g,isPR?['pr']:keys,automatic);
-        if (state.publication?.id!==id || (isPR && automatic && !state.autoPr)) throw conflict('หยุดการส่งงานแล้ว');
+        if ((agent && state.mode!=='auto') || state.publication?.id!==id || (isPR && automatic && !state.autoPr)) throw conflict('หยุดการส่งงานแล้ว');
       };
       const client=await clientFor(l,authorize);
       const files=await gameFiles(store,l,g,assetsBinding);

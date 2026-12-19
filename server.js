@@ -22,6 +22,7 @@ import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-ag
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
 import { registerStudioRoutes } from './studio.js';
+import { registerGameStudio, GAME_TOOLS } from './game-studio.mjs';
 import { registerMangaRoutes } from './manga-studio.mjs';
 import {
   createPublicAccessState, normalizePublicAccessState, createVisitorId, signVisitorCookie,
@@ -63,7 +64,7 @@ app.set('trust proxy', 1);
 // reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
-  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/manga.html' || p === '/index.html';
+  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/game.html' || p === '/manga.html' || p === '/index.html';
   const privateApi = p.startsWith('/api/') && !p.startsWith('/api/public/') && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
@@ -92,6 +93,7 @@ app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
+app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
 
 // Runtime version endpoint: no-store ensures the UI can verify the actually running server.
@@ -1136,7 +1138,7 @@ app.delete('/api/projects/:pid', async(req,res)=>{
   } catch(e){res.status(e.status||400).json({error:e.message});}
 });
 app.get('/api/projects/:pid/versions', async(req,res)=>{
-  try{const p=await getOwnedProject(req.login,req.params.pid); const versions=await store.listProjectVersions(req.login,p.id); res.json({project:publicProject(p),versions:versions.map(publicVersion)});}
+  try{const p=await getOwnedProject(req.login,req.params.pid); const versions=await store.listProjectVersions(req.login,p.id); res.json({project:publicProject(p),versions:versions.map(publicVersion),game:!!(await store.games.read(req.login,p.id))});}
   catch(e){res.status(404).json({error:e.message});}
 });
 app.post('/api/projects/:pid/snapshot', async(req,res)=>{
@@ -2133,6 +2135,34 @@ registerMangaRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
 });
 
+async function gameProvider(login,selection) {
+  const {providers=[]}=await loadSettings(login);
+  const saved=providers.find(item=>item.id===selection?.providerId);
+  if (!saved || !selection.model) throw new Error('เลือก Provider และ Model ใน Game Studio');
+  const provider=resolveProvider({...saved,model:selection.model},providers);
+  await assertPublic(provider.base,ALLOW_PRIVATE);
+  if (isSwapOnlyType(provider.type)) throw new Error('เลือกโมเดลที่รองรับงานนี้');
+  return provider;
+}
+const gameStudio=registerGameStudio(app,{
+  store:store.games, owned:getOwnedProject, worker:isWorker, assetsBinding:isWorker?runtimeEnv.ASSETS:null,
+  namespace:SECRET, memory:readProjectMemory, providerFor:gameProvider,
+  scrub:text=>redactDiagnosticText(redactSensitiveText(text),diagnosticSecretValues,{max:12000}),
+  clientFor:async(login,beforeMutation)=>{
+    const token=githubToken(await loadSettings(login),runtimeEnv);
+    if (!token) throw new Error('เชื่อม GitHub ใน Coding ก่อน');
+    diagnosticSecrets.add([token]);
+    return createGithubClient({token,beforeMutation:async(method,path)=>{
+      if (githubToken(await loadSettings(login),runtimeEnv)!==token) throw new Error('การเชื่อมต่อ GitHub เปลี่ยนแล้ว');
+      await beforeMutation?.(method,path);
+    }});
+  },
+  stream:async(provider,system,text)=>{
+    const result=await streamerOf(provider)(provider,system,[{role:'user',text}],null,AbortSignal.timeout(300000),()=>{});
+    return result.text;
+  }
+});
+
 const sig = () => ({});
 const psig = () => ({ redirect: 'error' }); // API stream อยู่ได้จนโมเดลจบหรือผู้ใช้กดหยุด; ป้องกัน key รั่วด้วย redirect:error
 async function fetchProvider(url, options) {
@@ -2608,11 +2638,14 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   // Always expose all Agent tools supported by this environment. The model
   // autonomously chooses their use; only host-disabled shell execution is hidden.
   const localTools = ctx.github && !ctx.projectId ? [] : LOCAL_TOOLS.filter(t => t.name !== 'local_run' || localRunEnabled);
-  const allTools = mode === 'off' ? null : [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
+  const allTools = mode === 'off' ? null : ctx.game ?
+    [...GAME_TOOLS, ...localTools.filter(t=>['project_memory_read','project_memory_append','project_chat_history','project_versions','project_file','local_read','local_tree','local_search'].includes(t.name)),
+     ...(ctx.game.target ? GITHUB_TOOLS.filter(t=>t.name!=='github_repositories') : [])] :
+    [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
   const tools = allTools ? stripRunOptions(allTools, localRunEnabled) : null;
   if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
-  const stream = streamerOf(p);
+  let stream = streamerOf(p), usedFallback = false;
   const conv = [...messages], tot = { in: null, out: null, cached: null }, meter = createRequestMeter();
   const c = { ...ctx, mode, signal };
   let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false, githubMutations = 0;
@@ -2637,6 +2670,14 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         );
         break;
       } catch (error) {
+        if (ctx.game && !usedFallback && /(?:tools?|function.call).{0,60}(?:unsupported|not support|not available|not allow)|(?:unsupported|does not support).{0,60}(?:tools?|function.call)/i.test(error.message)) {
+          if (!ctx.game.models.fallback) throw new Error('โมเดลไม่รองรับ Tool Calling โปรดเลือกโมเดลสำรองใน Game Studio');
+          usedFallback=true;
+          p=await gameProvider(ctx.login,ctx.game.models.fallback);
+          stream=streamerOf(p);
+          send({t:'โมเดลไม่รองรับ Tool Calling ใช้โมเดลสำรอง '+p.model+'\n'});
+          continue;
+        }
         if (!contextOverflow(error)) {
           if (error?.partialText && !signal.aborted) {
             const interruptedToolCall = error.partialToolCall
@@ -2703,12 +2744,20 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         if (isWrite(tc) && typeof c.assertProjectLock === 'function') await c.assertProjectLock();
         if (tc.bad) throw new Error('arguments ไม่ใช่ JSON ที่ถูกต้อง — แบ่งข้อมูลให้เหมาะสมหรือใช้ edits แล้วเรียกใหม่');
+        const gameTool = c.game && /^(game_|github_)/.test(tc.name);
+        if (c.game) {
+          const live=await store.games.read(c.login,c.projectId);
+          if (!live?.permissions.read || (isWrite(tc) && (!live.permissions.edit || live.paused))) throw new Error('สิทธิ์ Game Studio ถูกปิด');
+        }
         const githubTool = tc.name.startsWith('github_') && c.github;
-        if (!IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
+        if (!gameTool && !IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);
         const beforeToolManifest = tc.name === 'local_write_files' ? workspace.manifest(c.workspaceLogin || c.login) : null;
         c.onToolOutput = event => send({ toolProgress: { id: tc.id, output: event.text, stream: event.stream } });
         let toolOutput;
-        if (githubTool) {
+        if (gameTool) {
+          const {activityChanges,...value}=await c.game.execute(tc.name,tc.input,p.model);
+          toolOutput={content:JSON.stringify(value),activityChanges};
+        } else if (githubTool) {
           const value = await executeGithubTool(tc.name, tc.input, c.github);
           const { activityChanges: changes, ...data } = value || {};
           toolOutput = { content: JSON.stringify(data, null, 2), activityChanges: changes };
@@ -2800,7 +2849,8 @@ app.post('/api/chat', async (req, res) => {
       activeProjectAgents.add(projectKey(req.login, projectId));
       await ensureProjectWorkspace(req.login, projectId);
     }
-    const p = resolveProvider(provider, settings.providers);
+    const game=mode==='local' && !github ? await gameStudio.agent(req.login,projectId) : null;
+    const p = game?.models.coding ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
     const savedProvider = (settings.providers || []).find(x => x.id === provider?.id && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
     await assertPublic(p.base, ALLOW_PRIVATE);
@@ -2825,7 +2875,7 @@ app.post('/api/chat', async (req, res) => {
     const agentCtx = {
       login: req.login, chatId: req.body?.chatId || null,
       projectId: mode === 'local' ? projectId : null, workspaceLogin: wk,
-      github,
+      github,game,
       preloadComplete: projectContext?.preloadComplete === true,
       hasLinkedChats: projectContext?.hasLinkedChats === true,
       hasMemory: projectContext?.hasMemory === true,
@@ -2835,7 +2885,7 @@ app.post('/api/chat', async (req, res) => {
       } : null
     };
     const buildSystem = async () => (system || '')
-      + (mode === 'off' ? '' : github ? GITHUB_AGENT_NOTE : agentNote())
+      + (mode === 'off' ? '' : game ? '\n'+game.context : github ? GITHUB_AGENT_NOTE : agentNote())
       + (projectContext ? projectContext.text : '')
       + (github ? `\n[Selected GitHub repository]\n${JSON.stringify({ repository: github.repository, branch: github.branch, defaultBranch: githubRepository.default_branch, permissions: githubRepository.permissions, runtime: isWorker ? 'Cloudflare Worker: no local shell; use GitHub Actions for execution and inspect actual run/job results' : 'GitHub API workspace: use GitHub Actions for remote execution. Local shell tools apply only to a separately selected local ZIP workspace.' })}` : '')
       + (mode === 'off' ? '' : autonomy())

@@ -23,7 +23,7 @@ export function requirePermission(g,key) {
 }
 export function publicGame(g) {
   const {history,lease,machine,publication,...data}=g;
-  return {...data,history:history.map(({revision,at})=>({revision,at})),publishing:!!publication,
+  return {...data,history:history.map(({revision,at})=>({revision,at})),publishing:!!publication,publishingFiles:publication?.paths,
     jobs:g.jobs.map(({remote,key,...j})=>({...j,remoteId:remote?.id,stage:remote?.remoteStatus}))};
 }
 
@@ -94,7 +94,7 @@ function configure(g,a) {
   const models={};
   for (const role of roles) {
     const m=a.models?.[role];
-    if (m?.providerId && m.model) models[role]={providerId:String(m.providerId).slice(0,80),model:String(m.model).slice(0,160)};
+    if (m?.providerId && m.model) models[role]={providerId:String(m.providerId).slice(0,80),model:String(m.model).slice(0,160),...(m.endpoint?{endpoint:m.endpoint}:{})};
   }
   if (active(g) && JSON.stringify(models[active(g).kind])!==JSON.stringify(g.models[active(g).kind])) throw conflict('รอเครื่องเดิมคืนงานก่อนเปลี่ยน Provider');
   g.models=models;

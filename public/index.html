@@ -1143,6 +1143,7 @@ function paintUsageStats() {
 const DEFAULT_PROVIDERS = [];
 let providers = [];
 let cur = 0, history = [], chatRuns = [], files = [], images = [], blocks = [];
+let gameProjectId = null;
 let selectedProjectId = null, projectVersionRows = [], chatProjectVersionId = null;
 const githubWorkspace = createGithubWorkspace({
   api, mount: $('#githubWorkspace'), targetMount: $('#workspaceTarget'), zipSection: $('#zipProjectSection'),
@@ -1181,6 +1182,7 @@ async function refreshProjectDetails() {
       api(projectApi(selectedProjectId,'/memory')),
       api(projectApi(selectedProjectId,'/chats')).catch(()=>({chats:[]}))
     ]);
+    gameProjectId=v.game ? v.project.id : null;
     projectVersionRows=v.versions||[];
     const p=v.project||{};
     const opt=projectVersionRows.map(x=>`<option value="${esc(x.id)}">${esc(x.id)} · ${esc(x.label||x.reason||'Snapshot')} · ${new Date(x.created).toLocaleString('th-TH')}</option>`).join('');
@@ -2057,14 +2059,14 @@ async function send() {
       // previous chat; checking only the id can therefore resume against stale UI state.
       await refreshProjects(runProjectId);
       if (selectedProjectId !== runProjectId) return toast('ไม่พบโปรเจกต์เดิมของงานที่หยุดไว้ กรุณาตรวจสอบ Project ก่อนทำต่อ');
-      if (!projectVersionRows.length) return toast('ยังไม่พบ Workspace/Snapshot ของโปรเจกต์เดิม จึงไม่เริ่มงานเพื่อป้องกันการแก้ผิดโปรเจกต์');
+      if (!projectVersionRows.length && gameProjectId!==runProjectId) return toast('ยังไม่พบ Workspace/Snapshot ของโปรเจกต์เดิม จึงไม่เริ่มงานเพื่อป้องกันการแก้ผิดโปรเจกต์');
       githubWorkspace.restore(null);
       }
     }
     // Resume restores the original run mode in both the visible switch and saved settings.
     setMode(runMode); applyMode(); await saveSettings();
   }
-  if (runMode === 'local' && !runGithub && (!runProjectId || !projectVersionRows.length)) return add('err', 'เลือก Repository บน GitHub หรืออัปโหลด ZIP โปรเจกต์ก่อน แล้วจึงสั่งให้ AI แก้ไฟล์ได้');
+  if (runMode === 'local' && !runGithub && (!runProjectId || (!projectVersionRows.length && gameProjectId!==runProjectId))) return add('err', 'เลือก Repository บน GitHub หรืออัปโหลด ZIP โปรเจกต์ก่อน แล้วจึงสั่งให้ AI แก้ไฟล์ได้');
   let full = text;
   for (const f of files) full += `\n\n--- ${f.name} ---\n\`\`\`\n${f.text}\n\`\`\``;
   const keep = { files: files.slice(), images: images.slice() };
