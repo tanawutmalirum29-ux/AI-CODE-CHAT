@@ -358,6 +358,12 @@ test('Vault references reach Qwen edits, Veo first/last frames and FaceFusion in
 
 test('Picker limits use catalog capabilities and adapter-specific media types',async()=>{
   const {vaultInputs}=await import('../public/studio-utils.mjs');
+  assert.equal(vaultInputs({kind:'chat'}).max,0);
+  assert.ok(vaultInputs({kind:'chat',draft:true}).max>0);
+  assert.equal(vaultInputs({kind:'chat',draft:true,model:'text-only'}).max,0);
+  assert.equal(vaultInputs({kind:'chat',draft:true,meta:{vision:false}}).max,0);
+  assert.equal(vaultInputs({kind:'chat',draft:true,meta:{input_modalities:['text']}}).max,0);
+  assert.equal(vaultInputs({kind:'chat',draft:true,provider:{type:'facefusion'}}).max,0);
   assert.equal(vaultInputs({kind:'chat',model:'gpt-4o',meta:{input_modalities:['text']}}).max,0);
   assert.equal(vaultInputs({kind:'chat',model:'custom',meta:{input_modalities:['text','image'],max_images:3},used:1}).max,2);
   assert.equal(vaultInputs({kind:'video',model:'veo-3.1',provider:{type:'gemini'}}).max,2);

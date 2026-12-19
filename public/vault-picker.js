@@ -214,6 +214,12 @@
       ]);
       const options=context(slot);
       if (!options) return;
+      // Settings saves replace provider objects. Snapshot the destination by value,
+      // then validate the actual files against the latest model capabilities.
+      const destinationKey=({threadId,kind,provider})=>JSON.stringify([
+        threadId,kind,provider?.id,provider?.type,provider?.baseUrl || provider?.base || ''
+      ]);
+      const originalKey=destinationKey(options);
       const d=modal('Image Vault','iv-browser');
       d.innerHTML=`
         <div class="iv-head iv-row"><div><h2>Image Vault</h2><small></small></div><button type="button" aria-label="ปิดคลัง">✕</button></div>
@@ -239,7 +245,7 @@
       });
       detached.observe(document,{childList:true});
       let tab=read('tab','all'), page, list=[], cursor=null, busy=false, loading=false, maxImport=128*MiB;
-      let limit=48, restoring=read('scroll',0), retry=null, policy, timer;
+      let limit=48, restoring=read('scroll',0), retry=null, policy, policyFor, timer;
       if (!Object.hasOwn(tabs,tab)) tab='all';
       $('.iv-head small').textContent=label[slot]+' · '+space.textContent;
       $('.iv-head button').onclick=$('.iv-foot button').onclick=()=>d.close();
@@ -247,12 +253,12 @@
         $('.iv-foot span').textContent='เลือก '+selected.size+' / '+(policy?.max||0);
         confirm.disabled=busy || !selected.size;
       }
-      function problem(row) {
-        if (!policy?.max) return policy?.note || 'ยังไม่รองรับการแนบไฟล์';
-        if (!policy.types.includes(row.mime)) return 'ไฟล์ไม่รองรับในช่องนี้';
-        const bytes=row.mime.startsWith('video/') ? 128*MiB : policy.maxBytes;
+      function problem(row,limits=policy) {
+        if (!limits?.max) return limits?.note || 'ยังไม่รองรับการแนบไฟล์';
+        if (!limits.types.includes(row.mime)) return 'ไฟล์ไม่รองรับในช่องนี้';
+        const bytes=row.mime.startsWith('video/') ? 128*MiB : limits.maxBytes;
         const max=Math.min(bytes,slot==='chat' && maxImport===24*MiB ? 8*MiB : maxImport);
-        if (row.sizeBytes>max) return 'ไฟล์เกิน '+size(max);
+        if ((row.sizeBytes ?? row.size)>max) return 'ไฟล์เกิน '+size(max);
         return '';
       }
       function toggle(row) {
@@ -461,6 +467,23 @@
       more.onclick=()=>{ if (visible.length>limit) {limit+=48; render();} else void load(); };
       let position=restoring;
       scroll.onscroll=()=>{ if (d.open) position=scroll.scrollTop; advance(); };
+      function validate(rows) {
+        const current=context(slot);
+        let reason='';
+        if (!current || destinationKey(current)!==originalKey) {
+          reason='แชท โหมด หรือผู้ให้บริการเปลี่ยนแล้ว กรุณาเปิดคลังในแชทที่ต้องการ';
+        } else if (options.model!==current.model &&
+            (options.modelSelection===undefined || current.modelSelection!==options.modelSelection)) {
+          reason='เลือกโมเดลใหม่แล้ว กรุณาเปิดคลังอีกครั้งเพื่อตรวจไฟล์ที่รองรับ';
+        } else {
+          const latest=policyFor(current);
+          if (!latest.max) reason=latest.note || 'โมเดลนี้ไม่รองรับไฟล์ที่เลือก';
+          else if (rows.length>latest.max) reason='ตอนนี้แนบเพิ่มได้สูงสุด '+latest.max+' ไฟล์';
+          else reason=rows.map(row=>problem(row,latest)).find(Boolean);
+        }
+        if (!reason) return current;
+        throw Object.assign(Error(reason),{code:'VAULT_SELECTION_CHANGED'});
+      }
       async function commit() {
         if (busy || !selected.size) return;
         busy=true; count(); retry=null;
@@ -470,6 +493,7 @@
           const rows=[...selected.values()];
           const result=[];
           for (const [i,row] of rows.entries()) {
+            validate(rows);
             const text='กำลังส่งไฟล์ '+(i+1)+'/'+rows.length;
             status.textContent=text;
             if (!completed.has(row.id)) {
@@ -485,10 +509,20 @@
           }
           signal.throwIfAborted();
           if(!d.isConnected || !d.open)return;
-          options.onUse(result);
+          // The thread or the catalog may have changed during a slow import.
+          validate(result).onUse(result);
           save('recent',[...new Set([...selected.keys(),...recent])].slice(0,80));
           d.close();
-        } catch(e) { if (!signal.aborted) errorMessage(e,commit); }
+        } catch(e) {
+          if (signal.aborted) return;
+          if (e.code==='VAULT_SELECTION_CHANGED') {
+            // A stale destination can never be fixed by retrying the same selection.
+            d.close();
+            const notice=modal('Image Vault','iv-small');
+            notice.append(element('p','iv-msg',note(e)),button('ตกลง',()=>notice.close(),'iv-main'));
+            notice.showModal();
+          } else errorMessage(e,commit);
+        }
         finally { busy=false; count(); pump(); }
       }
       confirm.onclick=commit;
@@ -503,7 +537,8 @@
       more.hidden=confirm.disabled=true;
       import('/studio-utils.mjs').then(({vaultInputs})=>{
         if (!d.open) return;
-        policy=vaultInputs({...options,slot}); count(); changeTab(tab,true);
+        policyFor=target=>vaultInputs({...target,slot,draft:true});
+        policy=policyFor(options); count(); changeTab(tab,true);
       }).catch(e=>errorMessage(e,()=>{d.close();open(slot);}));
       void refresh().then(()=>{ $('.iv-head small').textContent=label[slot]+' · '+space.textContent; });
     }

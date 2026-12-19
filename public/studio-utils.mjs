@@ -275,7 +275,7 @@ export function buildPreservePrompt(prompt = '', { masked = false } = {}) {
 }
 
 // Only advertise inputs the selected adapter actually forwards.
-export function vaultInputs({kind,slot='reference',provider={},model='',meta={},used=0}={}) {
+export function vaultInputs({kind,slot='reference',provider={},model='',meta={},used=0,draft=false}={}) {
   provider ||= {};
   meta ||= {};
   const bridge = provider.gpuEndpoint || provider.envKey==='RUNPOD_IMAGE_API_KEY' ||
@@ -288,7 +288,10 @@ export function vaultInputs({kind,slot='reference',provider={},model='',meta={},
   if (kind==='chat') {
     const vision = Array.isArray(modalities) ? modalities.includes('image') :
       (meta.vision ?? meta.supports_vision ?? /gpt-4(?:o|[.][15]|-vision|-turbo)|gpt-5|^o[134](?:-|$)|claude-(?:[34]|opus|sonnet|haiku)|gemini-(?:[123]|pro-vision)|vision|llava|pixtral|qwen.*(?:vl|omni)|llama-4|gemma-3-/i.test(model));
-    if (textOnly || !vision || isSwapOnlyType(provider.type)) { max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน'; }
+    // A draft holds only private Vault IDs. Sending still requires a vision model.
+    const pending=draft && !model && !textOnly && meta.vision!==false && meta.supports_vision!==false && !isSwapOnlyType(provider.type);
+    if (pending) note='แนบไว้ก่อนได้ เลือกโมเดลที่รองรับภาพก่อนส่ง';
+    else if (textOnly || !vision || isSwapOnlyType(provider.type)) { max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน'; }
     maxBytes=(provider.type==='anthropic'?5:12)*1024*1024;
   } else if (textOnly || /imagen|dall-e-3/i.test(model) || provider.type==='anthropic') {
     max=0; note='โมเดลนี้ไม่รองรับภาพอ้างอิง';

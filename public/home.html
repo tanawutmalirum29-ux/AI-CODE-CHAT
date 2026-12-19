@@ -803,8 +803,7 @@
     const thread=state.threadId, kind=state.mode, provider=homeProvider(kind);
     const model=state.adminConfig?.modes?.[kind]?.model;
     const meta=provider?.studioModelMetadata?.find(m=>m.id===model);
-    return {kind,provider,model,meta,onUse(rows){
-      if (state.threadId!==thread || state.mode!==kind) throw Error('เปลี่ยนแชทแล้ว กรุณาเลือกไฟล์อีกครั้ง');
+    return {kind,threadId:thread,provider,model,meta,onUse(rows){
       if (slot==='reference') useReferences(rows);
       else {
         const [row]=rows;

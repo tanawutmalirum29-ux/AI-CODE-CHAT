@@ -847,7 +847,7 @@ import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, 
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { pendingStudioRequest, formatGpuDiagnostics } from "/studio-job-utils.mjs";
-import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
+import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -1916,6 +1916,14 @@ function setProjectControlsBusy(busy) { for (const id of projectControls) { cons
 async function send() {
   if (ctl) { ctl.abort(); return; }
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
+  if (images.some(image=>image.vaultId)) {
+    const provider=providers[cur], model=provider?.model;
+    const meta=provider?.studioModelMetadata?.find(m=>m.id===model);
+    const policy=vaultInputs({kind:'chat',provider,model,meta});
+    if (!model || !policy.max) return toast(policy.note || 'เลือกโมเดลแชทที่รองรับภาพก่อนส่ง');
+    if (images.length>policy.max || images.some(image=>image.vaultId && image.sizeBytes>policy.maxBytes))
+      return toast('จำนวนหรือขนาดภาพเกินที่โมเดลนี้รองรับ กรุณาปรับไฟล์แนบก่อนส่ง');
+  }
   const wantsResume = !files.length && !images.length && isResumeIntent(text);
   const resume = wantsResume ? pendingResumeState() : null;
   const runMode = resume ? resume.agentMode : $('#aMode').value;
@@ -2598,6 +2606,9 @@ new MutationObserver(stSetupSum).observe($('#stNote'), { childList: true, charac
 $('#stSetup').addEventListener('change', stSetupSum); $('#stSetup').addEventListener('input', stSetupSum);
 const STUDIO_MODEL_CACHE_MS = 5 * 60_000;
 const stAutoRefreshedProviders = new Set();
+// A background catalog refresh can fill a default while the picker is open.
+// Only an explicit model edit changes the user's selection.
+let stModelSelection = 0;
 function stGpuStatus(p, ok, text) {
   if (!isGpuEndpoint(p)) return;
   gpuStatuses.set(p.id, { ok, text });
@@ -2683,7 +2694,11 @@ async function stLoadModels(quiet = false, force = false) {
   finally { btn.disabled = false; }
 }
 $('#stModelCatalog').onchange = () => { if ($('#stModelCatalog').value) { $('#stModel').value = $('#stModelCatalog').value; $('#stModel').dispatchEvent(new Event('change')); } };
-$('#stModel').addEventListener('change', () => { save(stModelKey(), $('#stModel').value.trim()); stModelOverrideDraw(); stModelDefaults();  });
+$('#stModel').addEventListener('change', () => {
+  stModelSelection++;
+  save(stModelKey(), $('#stModel').value.trim());
+  stModelOverrideDraw(); stModelDefaults();
+});
 $('#stModel').addEventListener('input', () => { stModelOverrideDraw(); stModelDefaults(); });
 $('#stModelKindOverride').onchange = async () => {
   const p = stProv(), model = $('#stModel').value.trim(); if (!p || !model) return;
@@ -3348,13 +3363,20 @@ $('#promptApply').onclick = () => promptApplyValues({
   negativePrompt: $('#promptNegative').value
 });
 
+// The first draft can be opened with + before the server assigns its thread.
+let stInitialThreadId = '';
 async function stFetch() {
   if (window.AdminLock.leaving) return;
   try {
     const j = await api('studio/items');
     st.items = j.items || [];
     if (stArchiveAdmin) { for(const id of Object.keys(j.archives||{})) stArchiveDone.add(id); stArchiveUi(); }
-    if (j.threads?.length) { st.threads = j.threads; if (!st.threads.some(t => t.id === st.threadId)) st.threadId = st.threads[0].id; stThreadsDraw(); }
+    if (j.threads?.length) {
+      if (!st.threads.length && !st.threadId) stInitialThreadId = j.threads[0].id;
+      st.threads = j.threads;
+      if (!st.threads.some(t => t.id === st.threadId)) st.threadId = st.threads[0].id;
+      stThreadsDraw();
+    }
     stRender();
   } catch (e) { /* ลองใหม่รอบถัดไป */ }
   stSchedule();
@@ -3609,21 +3631,19 @@ $('#gpuSave').onclick = async () => {
 
 const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#stVaultSpace'),context(slot){
   if (!slot) return {slot:st.kind==='swap'?'swap':'reference'};
-  const thread=st.threadId, kind=st.kind;
   if (slot==='chat') {
-    const provider=providers[cur] || {}, model=provider.model, chat=chatId;
+    const provider=providers[cur] || {}, model=provider.model;
     const meta=provider.studioModelMetadata?.find(m=>m.id===model);
-    return {kind:'chat',provider,model,meta,used:images.length,onUse(rows){
-      if (chat!==chatId || providers[cur]!==provider || model!==provider.model) throw Error('เปลี่ยนแชทหรือโมเดลแล้ว กรุณาเลือกใหม่');
+    return {kind:'chat',threadId:chatId,provider,model,meta,used:images.length,onUse(rows){
       for (const {name,mime,vaultId,sizeBytes} of rows) {
         if (!images.some(img=>img.vaultId===vaultId)) images.push({name,mime,vaultId,sizeBytes});
       }
       chips(); toast('แนบภาพจาก Image Vault แล้ว');
     }};
   }
-  const provider=stProv(), model=$('#stModel').value.trim(), meta=stModelMetadata();
-  return {kind,provider,model,meta,used:slot==='reference'?st.refs.length:0,onUse(rows){
-    if (thread!==st.threadId || kind!==st.kind || model!==$('#stModel').value.trim() || provider?.id!==stProv()?.id) throw Error('เปลี่ยนแชทหรือโมเดลแล้ว กรุณาเลือกใหม่');
+  const kind=st.kind, provider=stProv(), model=$('#stModel').value.trim(), meta=stModelMetadata();
+  const threadId=st.threadId===stInitialThreadId ? '' : st.threadId;
+  return {kind,threadId,modelSelection:stModelSelection,provider,model,meta,used:slot==='reference'?st.refs.length:0,onUse(rows){
     const [first]=rows;
     if (slot==='target'||slot==='face') {
       st.swap[slot]=first; stSwapDraw();
@@ -3659,7 +3679,6 @@ $('#stLightArchive').onclick = event => {
 $('#stOpen').onclick = stOpen; $('#stOpenSide').onclick = stOpen; $('#stClose').onclick = stClose;
 $('#stKind').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) stSetKind(k); };
 $('#stProv').onchange = () => { save('studio.prov', $('#stProv').value); stFillModel(); stSwapDraw(); const p = stProv(); if (p && Date.now() - (Number(p.studioModelsFetchedAt) || 0) > STUDIO_MODEL_CACHE_MS) stLoadModels(true, true); };
-$('#stModel').onchange = () => save(stModelKey(), $('#stModel').value.trim());
 $('#stLoad').onclick = () => stLoadModels(false, true);
 $('#stAttach').onclick = () => stVault.source('reference',$('#stFile'));
 $('#stFile').onchange = e => { stAddFiles(e.target.files); e.target.value = ''; };
