@@ -6,7 +6,7 @@ bootstrap() {
   export GIT_TERMINAL_PROMPT=0
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root=/workspace/runpod ref="${1:-main}" src temp cmd
-  for cmd in git mountpoint flock realpath python3 curl nvidia-smi; do
+  for cmd in git mountpoint flock realpath python3 curl nvidia-smi ss timeout; do
     command -v "$cmd" >/dev/null || { echo "ต้องใช้ RunPod PyTorch GPU template ที่มี $cmd" >&2; return 1; }
   done
   mountpoint -q /workspace && [[ -w /workspace && "$(realpath -m "$root")" == "$root" ]] ||
@@ -33,6 +33,33 @@ bootstrap() {
   # No interactive prompts: stdin can be the curl pipe. Only idle image ports
   # are eligible, after checking the local listeners and the GPU queues.
   export RUNPOD_FORCE_PORTS="${RUNPOD_FORCE_PORTS:-1}"
+  # Release the requested image port before starting the installer.
+  if [[ -n "$(ss -H -lnt 'sport = :8001')" ]]; then
+    echo 'Clearing TCP port 8001'
+    if ss -H -lntp 'sport = :8001' | grep -q nginx; then
+      if command -v supervisorctl >/dev/null; then
+        timeout 10 supervisorctl stop nginx || true
+      fi
+      if command -v service >/dev/null; then
+        timeout 15 service nginx stop || true
+      fi
+      nginx -s stop 2>/dev/null || true
+      pkill -9 -x nginx || true
+    fi
+    local attempt pid pids
+    for attempt in {1..15}; do
+      pids="$(ss -H -lntp 'sport = :8001' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
+      for pid in $pids; do
+        [[ "$pid" != 1 && "$pid" != "$" ]] || continue
+        kill -9 "$pid" 2>/dev/null || true
+      done
+      [[ -n "$(ss -H -lnt 'sport = :8001')" ]] || break
+      sleep 1
+    done
+  fi
+  python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",8001)); s.listen(1); s.close()' ||
+    { ss -lntp 'sport = :8001'; echo 'FAILED: TCP port 8001 is not free' >&2; return 1; }
+  echo 'SUCCESS: PORT 8001 IS FREE'
   bash "$src/runpod/image_quickstart.sh" 9>&-
 }
 bootstrap "$@"
