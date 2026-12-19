@@ -69,7 +69,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
       ...(g.negative ? { negative_prompt: g.negative } : {}), ...(g.steps ? { steps: g.steps } : {}),
       ...(g.cfg !== undefined ? { cfg_scale: g.cfg } : {}), ...(g.seed !== undefined ? { seed: g.seed } : {})
     };
-    const body = { model: provider.model, prompt: options.prompt, memory_mode: provider.memoryMode || 'auto', allow_vae_tiling: provider.allowVaeTiling === true, ...(options.n > 1 ? { n: options.n } : {}), ...(size ? { size } : {}), ...extra };
+    const body = { model: provider.model, prompt: options.prompt, memory_mode: provider.memoryMode || 'auto', allow_vae_tiling: provider.allowVaeTiling === true, ...(options.single ? { n: 1 } : options.n > 1 ? { n: options.n } : {}), ...(size ? { size } : {}), ...extra };
     if (options.refs.length) {
       const form = new FormData();
       for (const [key, value] of Object.entries(body)) form.set(key, String(value));
@@ -114,6 +114,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
             if (state.cancelRequested && !state.submissionStartedAt) throw bridgeError('ยกเลิกงานแล้ว', 409, 'BRIDGE_CANCELLED');
             state.submissionStartedAt ||= Date.now(); await context.persist();
             const payload = bodyFor(provider, options);
+            if (context.authorize) await context.authorize();
             job = await request('/images/jobs', { method: 'POST', body: payload.body, headers: { ...payload.headers, 'Idempotency-Key': state.key } }, 'ส่งงานภาพเข้า GPU');
           }
           await remember(job); // persist remote ID before any polling or download
@@ -137,7 +138,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
           return outputs;
         }
       } catch (error) {
-        if (error.code === 'STUDIO_PERSISTENCE_FAILED' || error.code === 'BRIDGE_POLL_PAUSED' || error.code === 'BRIDGE_CANCELLED' || error.status === 422 || error.status === 410 || error.status === 409 || (error.responseReceived && !TRANSIENT.has(error.status) && !(error.status >= 500) && ![401, 403, 404].includes(error.status))) throw error;
+        if (error.code === 'GAME_STOPPED' || error.code === 'STUDIO_PERSISTENCE_FAILED' || error.code === 'BRIDGE_POLL_PAUSED' || error.code === 'BRIDGE_CANCELLED' || error.status === 422 || error.status === 410 || error.status === 409 || (error.responseReceived && !TRANSIENT.has(error.status) && !(error.status >= 500) && ![401, 403, 404].includes(error.status))) throw error;
         // A failed HTTP connection cannot determine a GPU job's outcome. Keep its ID,
         // reservation and recoverable state; never fall back to a synchronous POST.
         failures++;

@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {encode} from 'fast-png';
+import {gameQueue,inspectMedia} from '../game-queue.mjs';
+import {station} from '../public/game-station.mjs';
+import {command,newGame,active} from '../game-project.mjs';
+import {digest} from '../game-store.mjs';
+
+const png=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(165),channels:4}));
+export function fixture() {
+  let g=newGame('p');
+  const bytes=new Map(),calls=[],submitted=[];
+  const store={
+    read:()=>structuredClone(g),
+    update:(l,p,f)=>{const next=f(structuredClone(g)); if(next)g=structuredClone(next);return next;},
+    bytes:(l,p,h)=>bytes.get(h),saveBytes:(l,p,b)=>{bytes.set(digest(b),b);return digest(b);}
+  };
+  const providerFor=async(l,m)=>({type:'openai',gpuEndpoint:true,base:'https://private.example/v1',model:m.model,key:'private-key'});
+  const remote={status:'completed',offline:false,disconnect:false};
+  async function fetchImpl(url,init) {
+    const route=new URL(url).pathname.slice(3);
+    calls.push(route);
+    if(remote.offline) throw Error('offline');
+    if(route==='/capabilities')return Response.json({object:'bridge.capabilities',protocol:'ai-code-chat.image-jobs.v1',image_jobs:{version:1}});
+    if(route==='/models')return Response.json({data:[{id:'qwen',kind:'image'},{id:'wan',kind:'video'}]});
+    if(route==='/diagnostics') return Response.json({queue:{freeSlots:1}});
+    const id='job-'+submitted.length;
+    if(route==='/images/jobs'||route==='/videos') {
+      submitted.push({key:init.headers['Idempotency-Key'],body:init.body,owner:init.headers['X-Bridge-Owner']});
+      if(remote.disconnect) throw Error('lost after submit');
+      return Response.json({id:'job-'+submitted.length,status:'queued'});
+    }
+    if(route.endsWith('/content'))return new Response(Buffer.from('0000ftypisommoovmdat'));
+    if(route.endsWith('/result'))return Response.json({data:[{b64_json:png.toString('base64')}]});
+    if(route.includes('/jobs/') || route.includes('/videos/')) return Response.json({id,status:remote.status});
+    throw Error('unexpected route '+route);
+  }
+  const q=gameQueue({store,providerFor,fetchImpl,namespace:'test'});
+  const send=a=>command(g,{revision:g.revision,...a});
+  const configure=(mode,image=true)=>send({op:'configure',mode,permissions:{image,video:true},models:{image:{providerId:'local',model:'qwen'},video:{providerId:'local',model:'wan'}}});
+  return {send,configure,step:()=>q.step('l','p'),remote,calls,submitted,read:store.read,store};
+}
+test('two tabs, offline recovery, same-key lookup, cleanup, no billing and exact reference bytes',async()=>{
+  const f=fixture();
+  f.send({op:'save',...station(),produce:true});
+  await f.step(); f.configure('review'); await f.step();
+  assert.equal(f.calls.length,0);
+  f.configure('auto'); f.remote.offline=true;await f.step();
+  assert.equal(f.submitted.length,0);
+  Object.assign(f.remote,{offline:false,disconnect:true,status:'cleanup_pending'});
+  await Promise.all([f.step(),f.step()]);
+  assert.equal(f.submitted.length,1);
+  assert.equal(JSON.parse(f.submitted[0].body).n,1);
+  assert.equal(f.submitted[0].key,active(f.read()).key);
+  f.remote.disconnect=false;
+  await f.step(); await f.step();
+  assert.ok(f.calls.includes('/images/jobs/by-key/'+f.submitted[0].key));
+  assert.equal(f.submitted.length,1);
+  f.remote.status='completed';
+  await f.step();await f.step();await f.step();
+  assert.deepEqual(f.read().jobs.map(j=>j.status),['Completed','Completed','Completed']);
+  assert.equal(new Set(f.submitted.map(s=>s.key)).size,3);
+  const form=f.submitted[2].body;
+  assert.equal(form.get('n'),'1');
+  assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()),png);
+  assert.doesNotMatch(f.calls.join(' '),/credit|balance|billing/);
+  assert.equal(f.read().jobs[2].refs[0].version,1);
+  assert.equal(f.read().jobs[2].refs[0].id,'mina-calm');
+  assert.ok(f.calls.indexOf('/images/jobs/job-1/result')<f.calls.indexOf('/images/jobs',f.calls.indexOf('/images/jobs')+1));
+});
+test('cancel waits for terminal confirmation, late images after edits become unselected versions',async()=>{
+  const f=fixture();
+  f.configure('auto'); f.send({op:'save',...station(),produce:true});
+  f.remote.status='processing'; await f.step();
+  f.send({op:'job',action:'cancel',job:active(f.read()).id});
+  f.remote.status='cleanup_pending';await f.step();await f.step();
+  assert.equal(f.submitted.length,1);
+  f.remote.status='cancelled';await f.step();
+  assert.equal(f.read().jobs[0].status,'Cancelled');
+  f.remote.status='processing';await f.step();
+  const data=station();data.story.chapters[0].scenes[0].shots[0].text='edited';
+  f.send({op:'save',...data});
+  f.remote.status='completed';await f.step();
+  assert.equal(f.read().jobs[1].status,'Review');
+  assert.equal(f.read().assets['mina-calm'].selected,undefined);
+  await f.step();assert.equal(f.submitted.length,2);
+});
+test('video uses only ready image version and permission removal stops future jobs',async()=>{
+  const f=fixture(), data=station();
+  data.plans.splice(1,2,{kind:'video',id:'clip',path:'assets/clip.mp4',refs:['station-rain'],prompt:'Slow push in'});
+  for(const scene of data.story.chapters[0].scenes)for(const s of scene.shots)s.assets=['clip'];
+  f.configure('auto',false);f.send({op:'save',...data,produce:true});await f.step();
+  assert.equal(f.calls.length,0);
+  f.configure('auto');await f.step(); await f.step();
+  assert.equal(f.submitted[1].body.get('input_reference').size,png.length);
+  assert.equal(f.read().assets.clip.selected,1);
+  assert.throws(()=>inspectMedia(png.subarray(0,40),data.plans[0]));
+});
