@@ -17,8 +17,8 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   t.after(()=>local.restore());
   const requests=[],gpu=[];
   let unadvertised=false;
-  const pattern=(width,height)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(120),channels:4}));
-  const result=pattern(768,1024),background=pattern(1344,768);
+  const pattern=(width,height,value)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(value),channels:4}));
+  const calm=pattern(768,1024,80),worried=pattern(768,1024,160),background=pattern(1344,768,120);
   const model='qwen-rapid-aio-nsfw-v23';
   const ai=createServer(async(req,res)=>{
     let raw='';for await (const chunk of req) raw+=chunk;
@@ -31,7 +31,7 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
         gpu.push({raw,key:req.headers['idempotency-key']});
         return json({id:'fixture-'+gpu.length,status:'queued'});
       }
-      if(req.url.endsWith('/result'))return json({data:[{b64_json:(gpu.length===1?background:result).toString('base64')}]});
+      if(req.url.endsWith('/result'))return json({data:[{b64_json:(gpu.length===1?background:gpu.length===2?calm:worried).toString('base64')}]});
       if(req.url.startsWith('/v1/images/jobs/'))return json({id:req.url.split('/').at(-1),status:'completed'});
       res.writeHead(404);return res.end();
     }
@@ -124,7 +124,9 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   assert.deepEqual(completed.jobs.map(j=>j.status),['Completed','Completed','Completed'],JSON.stringify(completed.jobs));
   assert.equal(new Set(gpu.map(j=>j.key)).size,3);
   assert.match(gpu[2].raw,/name="image"/);
-  assert.deepEqual(Buffer.from(await (await call(second+'/assets/mina-worried/1')).arrayBuffer()),result);
+  assert.deepEqual(Buffer.from(await (await call(second+'/assets/mina-calm/1')).arrayBuffer()),calm);
+  assert.deepEqual(Buffer.from(await (await call(second+'/assets/mina-worried/1')).arrayBuffer()),worried);
+  assert.notEqual(completed.git.files['game/assets/characters/mina-calm.png'],completed.git.files['game/assets/characters/mina-worried.png']);
   assert.equal((await call(second+'/upload',{revision:2,asset:'mina-worried',studioId:'not-owned'})).status,400);
   const item=await call('studio/generate',{provider:bridge,kind:'image',model,prompt:'test image'});
   assert.equal(item.status,200,await item.clone().text());

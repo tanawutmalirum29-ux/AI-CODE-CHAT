@@ -98,6 +98,9 @@ test('cancel waits for terminal confirmation, late images after edits become uns
   assert.equal(f.read().jobs[1].status,'Review');
   assert.equal(f.read().assets['mina-calm'].selected,undefined);
   await f.step();assert.equal(f.submitted.length,2);
+  f.send({op:'select',asset:'mina-calm',version:1});
+  assert.equal(f.read().jobs[1].status,'Approved');
+  assert.equal(f.read().jobs[2].status,'Ready');
 });
 test('video uses only ready image version and permission removal stops future jobs',async()=>{
   const f=fixture(), data=station();

@@ -219,6 +219,8 @@ export function command(g,a,actor='user') {
       if (!v || asset.locked) throw conflict('ไม่พบเวอร์ชัน หรือ Asset ถูกล็อก');
       if (v.mime?.startsWith('video/') && v.playback!=='decoded') throw conflict('ตรวจการเล่นวิดีโอก่อนเลือก');
       v.approved=true;
+      const sourceJob=v.job && g.jobs.find(j=>j.id===v.job && j.version===v.version && j.asset===a.asset && j.finished);
+      if (sourceJob) {sourceJob.status='Approved';sourceJob.approvedAt=Date.now();}
       if (a.shot) {
         const s=usage(g,a.asset).find(s=>s.id===a.shot);
         if (!s) throw Error('ช็อตไม่ได้ใช้ Asset นี้');
@@ -232,6 +234,6 @@ export function command(g,a,actor='user') {
     default: throw Error('คำสั่งไม่ถูกต้อง');
   }
   settleWaiting(g);
-  event(g,actor,a.op,{asset:a.asset,version:a.version,job:a.job,actionDetail:a.action,from:a.from,path:a.path});
+  event(g,actor,a.op,{asset:a.asset,version:a.version,job:a.job,actionDetail:a.action,from:a.from,path:a.path,shot:a.shot});
   return g;
 }

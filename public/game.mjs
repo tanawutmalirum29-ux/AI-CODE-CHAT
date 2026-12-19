@@ -126,7 +126,7 @@ function renderCanvas() {
   if (tab==='git') return renderGit();
   if (tab==='logs') {
     node.innerHTML=`<div class="panel"><h2>ประวัติ</h2>${[...g.events].reverse().map(e=>`<div><small>r${e.revision} · ${dates(e.at)} · ${esc(e.actor)}</small>
-      <p>${esc([e.action,e.asset,e.id,e.actionDetail,e.playback,e.fields?.join(', '),e.job,e.remoteId,e.commit,e.reason,e.prompt,e.paths?.join(', ')].filter(Boolean).join(' · '))}</p>
+      <p>${esc([e.action,e.asset,e.version?'v'+e.version:'',e.id,e.shot,e.actionDetail,e.playback,e.fields?.join(', '),e.job,e.remoteId,e.commit,e.reason,e.prompt,e.paths?.join(', ')].filter(Boolean).join(' · '))}</p>
       ${e.commit&&e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">เปิด Commit</a>`:''}
       </div>`).join('')}</div><div class="panel"><h2>Snapshot ของบทและแผน</h2>
         ${[...g.history].reverse().map(h=>`<div class="row"><span>r${h.revision} · ${dates(h.at)}</span>
@@ -174,9 +174,13 @@ function renderAssets() {
       <div class="asset">${asset?.versions.map(v=>{
         const tag=v.mime.split('/')[0]==='image'?'img':v.mime.split('/')[0];
         const src=media(p.id,v.version).path;
+        const bound=used.filter(s=>(s.versions?.[p.id]??asset.selected)===v.version);
         const preview=tag==='img'?`<img src="${src}" alt="${esc(p.id)}">`:`<${tag} controls preload="metadata" src="${src}"></${tag}>`;
         return `<figure>${preview}
-          <figcaption>v${v.version} · ${v.version===asset.selected?'ใช้อยู่':v.approved?'อนุมัติแล้ว':'รอตรวจ'}<p>${v.width?v.width+'×'+v.height+' · ':''}${(v.bytes/1024).toFixed(1)} KB</p>
+          <figcaption>v${v.version} · ${v.approved?'อนุมัติแล้ว':'รอตรวจ'}${v.version===asset.selected?' · เวอร์ชันหลัก':''}
+          <p>${v.width?v.width+'×'+v.height+' · ':''}${(v.bytes/1024).toFixed(1)} KB</p>
+          <p>${esc(bound.length?'ใช้อยู่ใน '+bound.map(s=>s.name||s.id).join(', '):'ยังไม่ใช้ในช็อต')}</p>
+          <details><summary>ข้อมูลไฟล์</summary><pre>${esc(json(v))}</pre></details>
           ${v.playback?`<p>${v.playback==='decoded'?'ถอดรหัสสำเร็จ':v.playback==='pending'?'กำลังตรวจเฟรม':'เปิดวิดีโอไม่ได้'} ${v.seconds?Number(v.seconds).toFixed(1)+' วินาที':''}</p>`:''}
           ${v.playback==='failed'?btn('verifyVideo','ตรวจวิดีโออีกครั้ง',p.id+':'+v.version):''}
           <div class="row"><a href="${src}" target="_blank" rel="noopener">ดูไฟล์</a>${v.commit?esc(v.commit.slice(0,8)):''}${btn('select','เลือก',p.id+':'+v.version)}</div></figcaption></figure>`;
