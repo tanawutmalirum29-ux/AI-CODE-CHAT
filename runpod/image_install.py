@@ -62,6 +62,8 @@ def configure(fresh=False):
     if not re.search(r"(?m)^IMAGE_API_KEY=", config):
         config += "\nIMAGE_API_KEY=\n"
     config = re.sub(r"(?m)^IMAGE_PORT=.*$", f"IMAGE_PORT={BRIDGE_PORT}", config)
+    if not re.search(r"(?m)^IMAGE_PORT=", config):
+        config += f"\nIMAGE_PORT={BRIDGE_PORT}\n"
     updated = re.sub(r"(?m)^IMAGE_API_KEY=.*$", "IMAGE_API_KEY=" + shlex.quote(key), config)
     if not path.exists() or path.read_text() != updated:
         atomic_write(path, updated)
@@ -239,32 +241,8 @@ def fingerprint(runtime):
 
 
 def select_bridge_port(fresh, force):
-    global BRIDGE_PORT
-    from port_cleanup import ProtectedListener
-    env = HERE / ".env"
-    if not fresh and env.is_file() and not env.is_symlink():
-        saved = re.search(r"(?m)^IMAGE_PORT=(800[123])$", env.read_text())
-        if saved:
-            BRIDGE_PORT = int(saved[1])
-    try:
-        check_ports(force=force and BRIDGE_PORT == 8001)
-    except ProtectedListener as exc:
-        if BRIDGE_PORT != 8001 or running("bridge") or exc.port != BRIDGE_PORT:
-            raise
-        print(f"  {exc} — ไม่ปิดบริการนี้")
-        for port in (8002, 8003):
-            with socket.socket() as sock:
-                try:
-                    sock.bind(("0.0.0.0", port))
-                except OSError:
-                    continue
-            BRIDGE_PORT = port
-            break
-        else:
-            raise RuntimeError("พอร์ตสำรอง 8002 และ 8003 ไม่ว่าง") from exc
-        check_ports(force=force)
-    if BRIDGE_PORT != 8001:
-        print(f"  ใช้ Bridge พอร์ต {BRIDGE_PORT} • เปิด Expose HTTP Ports {BRIDGE_PORT} ใน RunPod")
+    # The public image API always uses 8001, including existing installations.
+    check_ports(force=force)
 
 
 def main():
