@@ -230,6 +230,25 @@ test('public/admin roles, invite rights, and public config persist without expos
   const allowedModes = (await (await get('/api/public/me', {}, freshCookie)).json()).config.modes;
   assert.deepEqual(allowedModes.image, { enabled: true, configured: true, authorized: true });
   assert.deepEqual(allowedModes.video, { enabled: false, configured: true, authorized: false });
+  const binary = {
+    method:'POST', headers:{'content-type':'image/png','x-upload-slot':'reference','x-upload-name':'test.png','x-upload-id':'http-test-001'},
+    body: Buffer.from(image,'base64')
+  };
+  const privateUpload = await get('/api/studio/upload',binary,adminCookie);
+  assert.equal(privateUpload.status,200);
+  const privateImage = await privateUpload.json();
+  const privateRead = await get('/api/studio/media/'+privateImage.id,{},adminCookie);
+  assert.deepEqual(Buffer.from(await privateRead.arrayBuffer()),binary.body);
+  assert.equal(moderationCalls,0,'a private attachment must never contact the provider');
+  const unavailable = await get('/api/public/studio/upload',binary,freshCookie);
+  assert.equal(unavailable.status,503);
+  assert.equal(unavailable.headers.get('retry-after'),'1');
+  const problem = await unavailable.json();
+  assert.equal(problem.code,'UPLOAD_SCANNER_UNAVAILABLE');
+  assert.equal(problem.retryable,true);
+  assert.doesNotMatch(problem.error,/scanner unavailable|test-key|127\.0\.0\.1/);
+  assert.equal(moderationCalls,1);
+  assert.equal((await (await get('/api/public/me',{},freshCookie)).json()).credits.available,15);
   moderationReady = true;
   const reference = await get('/api/public/studio/upload', {
     method: 'POST', headers: { 'content-type': 'application/json' },
@@ -250,7 +269,7 @@ test('public/admin roles, invite rights, and public config persist without expos
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   assert.equal(result.status, 'done', result.error);
-  assert.equal(moderationCalls, 2, 'public reference upload and generated output must be moderated');
+  assert.equal(moderationCalls, 3, 'failed and successful reference uploads plus generated output must be moderated');
   const delivered = await get(`/api/public/studio/media/${result.outputs[0].id}`, {}, freshCookie);
   assert.equal(delivered.status, 200); await delivered.arrayBuffer();
   const freshBalance = await (await get('/api/public/me', {}, freshCookie)).json();
@@ -328,6 +347,38 @@ test('public/admin roles, invite rights, and public config persist without expos
   assert.equal(combinedBalance.credits.spent, 10);
   const privateItemsAfterPublicGeneration = await (await get('/api/studio/items', {}, adminCookie)).json();
   assert.equal(privateItemsAfterPublicGeneration.items.some(item => item.id === secondPublicJobId), false);
+
+  // A removed generator and scanner used to leave nonempty IDs and fail
+  // every public upload. Repair the scanner independently of the generator.
+  const putProviders = providers => get('/api/settings',{
+    method:'PUT', headers:{'content-type':'application/json'},body:JSON.stringify({cur:0,sys:'',amode:'off',providers})
+  }, adminCookie);
+  const scanner = {id:'scanner-only',name:'scanner',type:'openai',baseUrl:providerBase,model:'gpt-4o',apiKey:'test-key'};
+  assert.equal((await putProviders([scanner])).status,200);
+  const stale = await get('/api/public/studio/upload',binary,combinedCookies);
+  assert.equal(stale.status,503);
+  const staleError = await stale.json();
+  assert.equal(staleError.code,'UPLOAD_SCANNER_CONFIG');
+  assert.equal(staleError.retryable,false);
+  assert.equal((await (await get('/api/public/me',{},freshCookie)).json()).config.modes.image.configured,false);
+  const repaired = await get('/api/admin/public-config',{
+    method:'PUT', headers:{'content-type':'application/json'},
+    body:JSON.stringify({scope:'scanner',moderationProviderId:scanner.id})
+  }, adminCookie);
+  assert.equal(repaired.status,200);
+  assert.deepEqual((await repaired.json()).config.modes,savedModes);
+  const uploadsBefore = moderationCalls;
+  const upload = await get('/api/public/studio/upload',binary,combinedCookies);
+  assert.equal(upload.status,201,await upload.clone().text());
+  assert.equal(moderationCalls,uploadsBefore+1);
+  const pubImage = await upload.json();
+  assert.notEqual(pubImage.id,privateImage.id);
+  const pubRead = await get('/api/public/studio/media/'+pubImage.id,{},freshCookie);
+  assert.deepEqual(Buffer.from(await pubRead.arrayBuffer()),binary.body);
+  assert.equal((await get('/api/public/studio/media/'+privateImage.id,{},combinedCookies)).status,404);
+  assert.equal((await get('/api/studio/media/'+pubImage.id,{},adminCookie)).status,404);
+  assert.equal((await (await get('/api/public/me',{},freshCookie)).json()).credits.spent,10);
+  assert.equal((await putProviders([scanner,{...scanner,id:'test-image-provider',model:'gpt-image-1'}])).status,200);
 
   await stopServer();
   const restartedBase = await startServer();

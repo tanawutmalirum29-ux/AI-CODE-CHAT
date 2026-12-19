@@ -27,6 +27,12 @@ try{
  for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),route+' must serve the original file byte-for-byte');
  }
+ for(const file of ['studio-upload.mjs','vendor/heic-to.mjs']){
+   const response=await call('/'+file);
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('content-type'),/javascript/);
+   assert.equal((await response.arrayBuffer()).byteLength,(await readFile(new URL('../public/'+file,import.meta.url))).length);
+ }
  assert.equal((await call('/api/settings')).status,401);
  const login=await call('/api/auth/admin/login','POST',{password:pw});
  assert.equal(login.status,200,await login.clone().text());
@@ -43,6 +49,30 @@ try{
  const project=(await manga.json()).project;
  const mangaList=await call('/api/manga/projects','GET',undefined,cookie);assert.equal(mangaList.status,200,await mangaList.clone().text());assert.ok((await mangaList.json()).projects.some(x=>x.id===project.id));
 
+ // An authenticated device upload must work before any provider is configured.
+ const uploadId=randomUUID(), filename='รูปทดสอบ.png';
+ const upload=(sid=cookie,origin=base,type='image/png',bytes=fixture.png)=>fetch(base+'/api/studio/upload',{
+   method:'POST',headers:{cookie:sid,origin,'content-type':type,'x-upload-id':uploadId,
+     'x-upload-name':encodeURIComponent(filename),'x-upload-slot':'reference'},body:bytes
+ });
+ assert.equal((await upload('')).status,401);
+ assert.equal((await upload(cookie,'https://unrelated.example')).status,403);
+ assert.equal((await upload(cookie,base,'image/jpeg')).status,415);
+ const [firstUpload,duplicate]=await Promise.all([upload(),upload()]);
+ assert.equal(firstUpload.status,200,await firstUpload.clone().text());
+ const ref=await firstUpload.json();
+ assert.deepEqual(await duplicate.json(),ref);
+ assert.equal(ref.name,filename);
+ const conflict=await upload(cookie,base,'image/png',Buffer.concat([fixture.png,Buffer.from([1])]));
+ assert.equal(conflict.status,409);
+ assert.equal((await conflict.json()).code,'UPLOAD_CONFLICT');
+ const readRef=async()=>{
+   const r=await call('/api/studio/media/'+ref.id,'GET',undefined,cookie);
+   assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),fixture.png);
+ };
+ await readRef();
+ assert.equal(fixture.calls.length,0);
+
  // Fake Bridge; real HTTP adapter, PostgreSQL checkpoints and request boundaries.
  const gpu={id:'ci-fake-gpu',name:'CI fake GPU Bridge',type:'openai',baseUrl:fixture.baseUrl,model:fixture.imageModel,gpuEndpoint:true,apiKey:fixture.key};
  const coding={id:'ci-fake-coding',name:'CI fake Coding',type:'openai',baseUrl:fixture.baseUrl,model:fixture.codingModel,chatOnly:true,apiKey:fixture.key,maxTokens:128};
@@ -51,7 +81,7 @@ try{
  assert.ok(saved.providers.some(provider=>provider.id===gpu.id&&provider.gpuEndpoint));
  assert.equal(JSON.stringify(saved).includes(fixture.key),false,'Saved provider keys must stay private.');
  const imageBody={kind:'image',model:gpu.model,prompt:'A garden from the fake CI provider',provider:{id:gpu.id,type:gpu.type,baseUrl:gpu.baseUrl},threadId:thread.id,requestId:randomUUID()};
- const generated=await jsonCall('/api/studio/generate','POST',imageBody,cookie,5000);
+ const generated=await jsonCall('/api/studio/generate','POST',{...imageBody,refIds:[ref.id]},cookie,5000);
  const generatedDiagnostic=JSON.stringify({item:generated.item,fixtureCalls:fixture.calls.slice(-12),fixtureErrors:fixture.errors.slice(-5)}).slice(0,8000);
  assert.equal(generated.item.status,'running',generatedDiagnostic);assert.equal(generated.item.stage,'processing',generatedDiagnostic);assert.equal(generated.item.progress,37,generatedDiagnostic);assert.equal(generated.item.finishedAt,null,generatedDiagnostic);
  assert.match(generated.item.statusText,/37%/);
@@ -59,6 +89,7 @@ try{
  fixture.complete([...fixture.jobs.keys()][0]);
  const recovered=await jsonCall('/api/studio/items','GET',undefined,cookie,5000);
  const done=recovered.items.find(item=>item.id===generated.item.id);
+ assert.deepEqual(done?.refIds,[ref.id]);await readRef();
  assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
  // Rendering several previews in parallel must neither acquire the writer lock
  // nor checkpoint the partial directory used by each read-only request.
@@ -81,7 +112,7 @@ try{
 
  // Fake OpenAI stream exercises the real Coding tool write/syntax/snapshot path.
  const codeProject=(await jsonCall('/api/projects','POST',{name:'CI fake Coding project'},cookie)).project;
- const chat=await call('/api/chat','POST',{agent:'local',projectId:codeProject.id,provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model:coding.model},messages:[{role:'user',text:'Create the small JavaScript fixture file.'}]},cookie);
+ const chat=await call('/api/chat','POST',{agent:'local',projectId:codeProject.id,provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model:coding.model},messages:[{role:'user',text:'Create the small JavaScript fixture file.',images:[{name:filename,mime:'image/png',data:fixture.png.toString('base64')}]}]},cookie);
  const chatText=await chat.text();assert.equal(chat.status,200,chatText);
  const events=chatText.trim().split('\n').map(line=>JSON.parse(line));
  assert.equal(events.some(event=>event.error),false,chatText);

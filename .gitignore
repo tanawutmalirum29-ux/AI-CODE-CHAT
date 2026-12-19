@@ -31,3 +31,7 @@ runpod/bridge/config/models.json
 .dev.vars
 .dev.vars.*
 .wrangler/
+
+# HEIC browser decoder copied from locked npm package during Worker build
+/public/vendor/heic-to.mjs
+/public/vendor/heic-to.LICENSE.txt

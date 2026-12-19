@@ -19,6 +19,7 @@ import { isSafeRunId } from './public/run-safety-utils.mjs';
 import { sseData } from './provider-stream.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
+import { UploadError } from './studio-upload.mjs';
 import { registerStudioRoutes } from './studio.js';
 import { registerMangaRoutes } from './manga-studio.mjs';
 import {
@@ -81,7 +82,11 @@ const ADMIN_PAGE_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('.
 const ADMIN_CODING_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/index.html', import.meta.url));
 const ADMIN_MANGA_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/manga.html', import.meta.url));
 app.get('/index.html', (_req, res) => res.redirect(302, '/'));
-if (!isWorker) app.use(express.static('public', { index: false }));
+if (!isWorker) {
+  app.use(express.static('public', { index: false }));
+  app.get('/vendor/heic-to.mjs', (_req,res) => res.type('application/javascript').sendFile(fileURLToPath(new URL('./node_modules/heic-to/dist/csp/heic-to.js', import.meta.url))));
+  app.get('/vendor/heic-to.LICENSE.txt', (_req,res) => res.sendFile(fileURLToPath(new URL('./node_modules/heic-to/LICENSE', import.meta.url))));
+}
 app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
@@ -688,6 +693,9 @@ if (isWorker) app.use('/api', async (req,res,next) => {
   // Vault routes check the admin session. Import takes its own short write
   // transaction after validating the original, without hydrating Studio/Manga.
   if (/^\/studio\/vault\//i.test(req.path)) return next();
+  // Private uploads append atomically. Public uploads acquire the media lock
+  // only after the required permission, file and moderation checks.
+  if (req.method === 'POST' && /^\/(?:public\/)?studio\/upload\/?$/i.test(req.path)) return next();
   if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
   try {
     const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
@@ -776,8 +784,21 @@ app.use('/api/public/studio/upload', (req, res, next) => {
   if (wait) { res.set('Retry-After', String(wait)); return res.status(429).json({ error: `อัปโหลดภาพถี่เกินไป — รอ ${wait} วินาที` }); }
   next();
 });
+// Raw uploads avoid Base64's extra memory. Auth, origin checks and public
+// throttling run first. JSON uploads remain supported for older pages.
+const imageTypes = ['image/png','image/jpeg','image/webp'];
+app.post('/api/studio/upload', express.raw({type:[...imageTypes,'video/mp4','video/webm'], limit:isWorker?'24mb':'128mb', inflate:false}));
+app.post('/api/public/studio/upload', express.raw({type:imageTypes, limit:'12mb', inflate:false}));
+app.use(['/api/studio/upload','/api/public/studio/upload'], (err,req,res,next) => {
+  if (!['entity.too.large','entity.parse.failed','encoding.unsupported','request.size.invalid'].includes(err.type)) return next(err);
+  const large = err.type === 'entity.too.large';
+  res.status(large ? 413 : 400).set('Cache-Control','no-store').json({
+    error: large ? 'ไฟล์ใหญ่เกินขนาดที่เซิร์ฟเวอร์รับได้' : 'ข้อมูลอัปโหลดไม่ครบหรือรูปแบบไม่ถูกต้อง',
+    code: large ? 'UPLOAD_TOO_LARGE' : 'UPLOAD_ENCODING', retryable:false
+  });
+});
 app.use('/api/public/studio', async (req, res, next) => {
-  if (req.method !== 'POST' || !['/generate', '/upload'].includes(req.path)) return next();
+  if (req.method !== 'POST' || req.path !== '/generate') return next();
   try {
     const settings = await loadSettings(SHARED_LOGIN);
     await store.updatePublicAccess(state => {
@@ -810,7 +831,7 @@ app.get('/api/public/me', async (req, res) => {
         enabled: true,
         modes: Object.fromEntries(['image', 'video', 'swap'].map(kind => {
           const mode = state.config.modes?.[kind] || (kind === 'image' ? state.config : null);
-          const configured = !!(mode?.providerId && mode?.model);
+          const configured = !!(mode?.providerId && mode?.model && settings.providers?.some(p => p.id === mode.providerId));
           return [kind, { enabled: configured && entitlements[kind] === true, configured, authorized: entitlements[kind] === true }];
         }))
       },
@@ -986,13 +1007,15 @@ app.put('/api/admin/public-config', async (req, res) => {
     const value = sourceModes[kind] && typeof sourceModes[kind] === 'object' ? sourceModes[kind] : {};
     return [kind, { providerId: String(value.providerId || '').slice(0, 80), model: String(value.model || '').trim().slice(0, 160) }];
   }));
+  const scannerOnly = body.scope === 'scanner';
   const moderationProviderId = String(body.moderationProviderId || modes.image.providerId || '').slice(0, 80);
-  for (const [kind, mode] of Object.entries(modes)) {
+  const changedModes = scannerOnly ? [] : Object.entries(modes);
+  for (const [kind, mode] of changedModes) {
     if ((mode.providerId && !mode.model) || (!mode.providerId && mode.model)) return res.status(400).json({ error: `เลือก Provider และโมเดลของโหมด${kind}ให้ครบ หรือเว้นว่างทั้งคู่` });
   }
   try {
     const settings = await loadSettings(SHARED_LOGIN);
-    for (const [kind, mode] of Object.entries(modes)) {
+    for (const [kind, mode] of changedModes) {
       if (!mode.providerId) continue;
       const provider = (settings.providers || []).find(item => item.id === mode.providerId);
       if (!provider) return res.status(400).json({ error: `ไม่พบ Provider สำหรับโหมด ${kind}` });
@@ -1015,6 +1038,12 @@ app.put('/api/admin/public-config', async (req, res) => {
       await assertPublic(moderationProvider.base, ALLOW_PRIVATE);
     }
     const config = await store.updatePublicAccess(state => {
+      // Repair a missing scanner without validating or overwriting unrelated
+      // generation settings, including a model whose provider was removed.
+      if (scannerOnly) {
+        state.config.moderationProviderId = moderationProviderId || state.config.modes.image.providerId;
+        return state.config;
+      }
       const savedModes = modes;
       state.config = {
         enabled, providerId: savedModes.image.providerId, model: savedModes.image.model,
@@ -2026,7 +2055,7 @@ function publicConfigWithDefaults(config = {}, settings = {}) {
 }
 
 // ---------- Studio: แชทเจนภาพ / เจนวิดีโอ / ภาพอ้างอิง ----------
-async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {}) {
+async function moderatePublicOutput(buffer, { provider, mime = 'image/png', purpose } = {}) {
   if (!provider?.base || !provider?.key) throw new Error('Provider นี้ไม่มีตัวตรวจภาพที่พร้อมใช้งาน');
   const isVideo = String(mime).startsWith('video/');
   const maxBytes = isVideo ? 40 * 1024 * 1024 : 20 * 1024 * 1024;
@@ -2043,7 +2072,19 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
         : { media_type: mime, image: buffer.toString('base64') })
     });
   } catch {
+    if (purpose === 'upload') throw new UploadError('ติดต่อบริการตรวจภาพไม่ได้ จึงยังไม่บันทึกไฟล์', 503, 'UPLOAD_SCANNER_UNAVAILABLE', true);
     throw new Error('เรียกตัวตรวจภาพที่ Provider ไม่ได้ — ต้องอัปเดต RunPod Bridge ก่อนเปิดเจนภาพสาธารณะ');
+  }
+  if (!response.ok && purpose === 'upload') {
+    await response.body?.cancel().catch(()=>{});
+    const transient = [408,429,500,502,503,504,522,524].includes(response.status);
+    const reason = [401,403].includes(response.status) ? 'ตัวตรวจภาพปฏิเสธสิทธิ์ ให้แอดมินตรวจคีย์'
+      : response.status === 404 ? 'ไม่พบ API ตรวจภาพ ให้แอดมินตรวจปลายทาง'
+      : 'บริการตรวจภาพไม่พร้อม จึงยังไม่บันทึกไฟล์';
+    const problem = new UploadError(reason + ' (HTTP ' + response.status + ')', 503, transient ? 'UPLOAD_SCANNER_UNAVAILABLE' : 'UPLOAD_SCANNER_CONFIG', transient);
+    const hint = response.headers.get('retry-after');
+    if (hint && /^\d{1,6}$/.test(hint)) problem.retryAfter = hint;
+    throw problem;
   }
   if (!response.ok && response.status === 404) {
     throw new Error(isRunPodBase(provider.base)
@@ -2052,7 +2093,9 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
   }
   if (!response.ok) throw new Error(`ตัวตรวจภาพไม่พร้อมหรือส่งข้อผิดพลาด HTTP ${response.status}`);
   const result = await response.json().catch(() => null);
-  if (!result || typeof result.safe !== 'boolean' || !Number.isFinite(Number(result.nsfw_probability))) {
+  const score = result?.nsfw_probability;
+  if (typeof result?.safe !== 'boolean' || !Number.isFinite(score) || score < 0 || score > 1) {
+    if (purpose === 'upload') throw new UploadError('ผลตรวจภาพไม่ถูกต้อง จึงยังไม่บันทึกไฟล์', 502, 'UPLOAD_SCANNER_RESPONSE');
     throw new Error('ตัวตรวจภาพส่งผลลัพธ์ไม่ถูกต้อง — ภาพไม่ถูกส่งและไม่หักเครดิต');
   }
   return { allowed: result.safe === true, probability: Number(result.nsfw_probability), threshold: Number(result.threshold) || null };

@@ -2,7 +2,8 @@
 // รองรับ OpenAI-compatible (images/generations, images/edits, videos), Google Gemini/Imagen/Veo
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
-import { isWorker, scopedMap, scopedSet, checkpointMedia, afterMediaResponse, MediaStorageError } from './worker-runtime.mjs';
+import { UploadError, parseUpload, existingUpload, uploadResult, uploadBody } from './studio-upload.mjs';
+import { isWorker, workerStudioUpload, prepareMedia, scopedMap, scopedSet, checkpointMedia, afterMediaResponse, MediaStorageError } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -473,7 +474,7 @@ export function createStudioStore({ dataDir }) {
   function removeMedia(entry, id, mime) { try { fs.unlinkSync(mediaFile(entry, id, mime)); } catch { /* ไฟล์หายไปแล้ว */ } }
   function findMedia(entry, id) {
     const up = entry.state.uploads.find(u => u.id === id);
-    if (up) return { id, mime: up.mime, isPublic: up.isPublicUpload === true, isPublicUpload: up.isPublicUpload === true, permission: up.permission || null, expiresAt: Number(up.expiresAt) || null };
+    if (up) return { id, mime: up.mime, isPublic: up.isPublicUpload === true, isPublicUpload: up.isPublicUpload === true, nsfwRestricted: up.nsfwRestricted === true, permission: up.permission || null, expiresAt: Number(up.expiresAt) || null };
     for (const it of entry.state.items) {
       const o = (it.outputs || []).find(x => x.id === id);
       if (o) return { id, mime: o.mime, isPublic: it.isPublic === true, permission: it.kind || null, nsfwRestricted: it.nsfwRestricted === true, expiresAt: Number(it.expiresAt) || null };
@@ -531,8 +532,8 @@ export function createStudioStore({ dataDir }) {
     }
     const used = referenced(entry);
     entry.state.uploads = entry.state.uploads.filter(u => {
-      if (used.has(u.id) || Date.now() - (u.createdAt || 0) < 86400_000) return true;
-      return false; // ล้างอัปโหลดที่ไม่มีงานอ้างอิงและเก่ากว่า 1 วัน
+      // Creating a new job must not delete unrelated private files or draft masks.
+      return !u.isPublicUpload || used.has(u.id) || Date.now() - (u.createdAt || 0) < 86400_000;
     });
     sweepOrphanFiles(entry);
   }
@@ -646,60 +647,68 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
   }
 
   function upload(login, body = {}, access = {}) {
-    const entry = store.load(login);
-    const { name, data, slot = '', nsfwAllowed: requestedNsfw = false } = body || {};
-    const perform = nsfwUploadAllowed => {
-    store.pruneExpiredPublic(entry);
-    if (access.public && !['face', 'target', 'reference'].includes(slot)) throw new StudioError('ช่องอัปโหลดสำหรับผู้ใช้ทั่วไปไม่ถูกต้อง', 400);
-    const raw = String(data || '').replace(/^data:[^,]*,/, '');
-    const imageLimit = access.public ? STUDIO_LIMITS.maxUploadBytes : STUDIO_LIMITS.maxAdminUploadBytes;
-    const roughMax = slot === 'target' ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
-    if (raw.length > Math.ceil(roughMax * 4 / 3) + 8) throw new StudioError(`ไฟล์ใหญ่เกิน ${Math.round(roughMax / 1048576)} MB`, 413);
-    const buffer = Buffer.from(raw, 'base64');
-    const mime = sniffMedia(buffer);
-    const allowed = slot === 'target' ? SWAP_TARGET_MIMES : REF_MIMES;
-    const maxBytes = slot === 'target' && mime?.startsWith('video/') ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
-    if (buffer.length > maxBytes) throw new StudioError(`ไฟล์ใหญ่เกิน ${Math.round(maxBytes / 1048576)} MB`, 413);
-    if (!allowed.has(mime)) throw new StudioError(slot === 'target' ? 'รองรับภาพ PNG, JPG, WebP หรือวิดีโอ MP4, WebM ในช่องภาพเป้าหมาย' : 'รองรับภาพอ้างอิงเฉพาะ PNG, JPG, WebP', 400);
-    if (access.public && !mime?.startsWith('image/')) throw new StudioError('สลับหน้าในหน้าสาธารณะรับเฉพาะไฟล์ภาพ ไม่รับวิดีโอ', 400);
-    const saveUpload = () => {
-      const id = store.writeMedia(entry, buffer, mime);
-      const now = Date.now();
-      entry.state.uploads.push({
-        id, mime, name: clip(name, 120), size: buffer.length, createdAt: now,
-        ...(access.public ? {
-          isPublicUpload: true, permission: slot === 'reference' ? 'reference' : 'swap',
-          expiresAt: now + PUBLIC_CREDIT_POLICY.imageTtlMs
-        } : {})
-      });
-      // Public uploads keep the rolling storage cap; private/admin uploads are retained
-      // until normal age/reference cleanup instead of being dropped at an arbitrary count.
-      if (access.public) store.pruneUploads(entry);
-      store.persist(entry);
-      return { id, mime, name: clip(name, 120), size: buffer.length };
-    };
-    if (!access.public || nsfwUploadAllowed) return saveUpload();
-    return (async () => {
-      if (typeof moderatePublicOutput !== 'function' || !access.provider?.base || !access.provider?.key) {
-        throw new StudioError('ตัวตรวจความปลอดภัยไม่พร้อม — ไม่บันทึกไฟล์', 503);
+    function save({bytes, record}, restricted = false) {
+      if (isWorker && access.httpUpload && !access.public) {
+        return workerStudioUpload(login, record, MEDIA_EXT[record.mime], bytes);
       }
-      let verdict;
-      try { verdict = await moderatePublicOutput(buffer, { provider: access.provider, mime, purpose: 'upload' }); }
-      catch { throw new StudioError('เรียกตัวตรวจความปลอดภัยไม่ได้ — ไม่บันทึกไฟล์', 503); }
-      if (verdict?.allowed !== true) throw new StudioError('ภาพอัปโหลดถูกปิดกั้นโดยตัวตรวจความปลอดภัย — ไม่บันทึกไฟล์', 422);
-      return saveUpload();
-    })();
-    };
-    if (!access.public) return perform(false);
+      const entry = store.load(login);
+      store.pruneExpiredPublic(entry);
+      const previous = existingUpload(entry.state, record);
+      if (previous) {
+        if (fs.statSync(store.mediaFile(entry, previous.id, previous.mime), {throwIfNoEntry:false})?.size !== record.size)
+          throw new UploadError('ไม่พบไฟล์อัปโหลดเดิมครบถ้วน กรุณาเลือกไฟล์ใหม่', 409, 'UPLOAD_MISSING');
+        return uploadResult(previous);
+      }
+      const id = store.writeMedia(entry, bytes, record.mime);
+      const now = Date.now();
+      const row = { ...record, id, createdAt: now, ...(access.public ? {
+        isPublicUpload: true, permission: body.slot === 'reference' ? 'reference' : 'swap',
+        nsfwRestricted: restricted, expiresAt: now + PUBLIC_CREDIT_POLICY.imageTtlMs
+      } : {}) };
+      entry.state.uploads.push(row);
+      try {
+        if (access.public) store.pruneUploads(entry);
+        store.persist(entry);
+      } catch (error) {
+        entry.state.uploads = entry.state.uploads.filter(u => u.id !== id);
+        store.removeMedia(entry, id, record.mime);
+        throw error;
+      }
+      return uploadResult(row);
+    }
+    // Private uploads and internal Manga copies never resolve a provider.
+    if (!access.public) return save(parseUpload(body, false));
     return (async () => {
       if (!publicAccessStore || !access.visitorId) throw new StudioError('ไม่พบตัวตนผู้ใช้ทั่วไป กรุณารีโหลดหน้าเว็บ', 401);
-      const entitlements = publicEntitlements(await publicAccessStore.getPublicAccess(), access.visitorId);
-      const authorized = slot === 'reference'
-        ? entitlements.image === true || entitlements.video === true
-        : entitlements.swap === true;
-      if (!authorized) throw new StudioError('รหัสเชิญนี้ยังไม่ได้รับสิทธิ์ใช้โหมดที่เลือก', 403);
-      const nsfwUploadAllowed = slot === 'reference' && requestedNsfw === true && entitlements.nsfw === true;
-      return perform(nsfwUploadAllowed);
+      const {slot} = body;
+      if (!['face', 'target', 'reference'].includes(slot)) throw new StudioError('ช่องอัปโหลดสำหรับผู้ใช้ทั่วไปไม่ถูกต้อง', 400);
+      const checkRights = state => {
+        const rights = publicEntitlements(state, access.visitorId);
+        if (!(slot === 'reference' ? rights.image || rights.video : rights.swap))
+          throw new StudioError('รหัสเชิญนี้ยังไม่ได้รับสิทธิ์ใช้โหมดที่เลือก', 403);
+        return slot === 'reference' && body.nsfwAllowed === true && rights.nsfw === true;
+      };
+      const state = await publicAccessStore.getPublicAccess();
+      const restricted = checkRights(state);
+      const file = parseUpload(body, true);
+      if (!restricted) {
+        const provider = access.getScanner ? await access.getScanner(state) : access.provider;
+        if (typeof moderatePublicOutput !== 'function' || !provider?.base || !provider?.key) {
+          throw new UploadError('ยังไม่มีผู้ให้บริการตรวจภาพที่พร้อมใช้ ให้แอดมินตรวจการตั้งค่าตัวตรวจความปลอดภัย', 503, 'UPLOAD_SCANNER_CONFIG');
+        }
+        let verdict;
+        try { verdict = await moderatePublicOutput(file.bytes, { provider, mime:file.record.mime, purpose:'upload' }); }
+        catch (error) {
+          if (error instanceof UploadError) throw error;
+          throw new UploadError('ติดต่อบริการตรวจภาพไม่ได้ จึงยังไม่บันทึกไฟล์', 503, 'UPLOAD_SCANNER_UNAVAILABLE', true);
+        }
+        if (verdict?.allowed !== true) throw new UploadError('ภาพอัปโหลดถูกปิดกั้นโดยตัวตรวจความปลอดภัย — ไม่บันทึกไฟล์', 422, 'UPLOAD_BLOCKED');
+      }
+      // Never hold the owner's media lock while waiting for moderation.
+      if (isWorker && access.httpUpload) await prepareMedia(login);
+      if (!checkRights(await publicAccessStore.getPublicAccess()) && restricted)
+        throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน', 403);
+      return save(file, restricted);
     })();
   }
 
@@ -844,6 +853,8 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
         throw new StudioError('โมเดลนี้ไม่รองรับมาสก์',400);
       }
     }
+    if (publicMode && !adminBypass && !nsfwAllowed && refIds.some(id => store.findMedia(entry,id)?.nsfwRestricted))
+      throw new StudioError('ภาพนี้ต้องใช้สิทธิ์ผู้ใหญ่ที่ยังใช้งานได้',403);
     const refs = kind === 'swap'
       ? [...loadRefs(entry, [refIds[0]]), ...loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
       : loadRefs(entry, refIds); // swap: refs[0] = ใบหน้าต้นทาง, refs[1] = ภาพ/วิดีโอเป้าหมาย
@@ -901,6 +912,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           throw new StudioError('สิทธิ์ใช้โหมดนี้หมดอายุหรือถูกเพิกถอน — ไม่ส่งงาน', 403);
         }
         const latestNsfwAllowed = kind !== 'swap' && latestEntitlements.nsfw && b.nsfwAllowed === true;
+        if (nsfwAllowed && !latestNsfwAllowed) throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน', 403);
         nsfwAllowed = latestNsfwAllowed;
         item.nsfwRestricted = latestNsfwAllowed;
         if (!checkPublicPrompt(prompt, { nsfwAllowed: latestNsfwAllowed }).allowed) {
@@ -1260,23 +1272,43 @@ export function registerStudioRoutes(app, deps) {
   const fail = (res, e) => res.status(Number.isInteger(e?.status) && e.status >= 400 && e.status < 600 ? e.status : 400).json({ error: e?.message || 'เกิดข้อผิดพลาด', ...(e?.balance ? { credits: e.balance } : {}) });
   const visitorLogin = req => `public:${req.publicVisitorId}`;
   const publicModerationProvider = async access => {
-    const settings = await deps.loadSettings(deps.publicSettingsLogin || access.settingsLogin);
-    const providers = settings.providers || [];
-    const config = access.config || {};
-    const source = providers.find(provider => provider.id === config.moderationProviderId)
-      || providers.find(provider => provider.id === config.providerId)
-      || providers.find(provider => provider.id === config.modes?.image?.providerId);
-    if (!source) return null;
-    return deps.resolveProvider({
-      ...source,
-      model: source.model || config.model || config.modes?.image?.model || 'gpt-image-1'
-    }, providers);
+    try {
+      const settings = await deps.loadSettings(deps.publicSettingsLogin || access.settingsLogin);
+      const providers = settings.providers || [];
+      const config = access.config || {};
+      // Match the existing public policy for a removed scanner. Only the
+      // configured image provider may supply the missing moderation endpoint.
+      // A scanner error or rejection is final and never triggers a fallback.
+      const source = providers.find(p => p.id === config.moderationProviderId)
+        || providers.find(p => p.id === (config.modes?.image?.providerId || config.providerId));
+      return source ? deps.resolveProvider(source, providers) : null;
+    } catch (error) {
+      if (error instanceof MediaStorageError) throw error;
+      throw new UploadError('อ่านการตั้งค่าตัวตรวจภาพไม่ได้ ให้แอดมินตรวจผู้ให้บริการและคีย์', 503, 'UPLOAD_SCANNER_CONFIG');
+    }
+  };
+  const handleUpload = isPublic => async (req,res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const access = isPublic ? { public:true, visitorId:req.publicVisitorId, getScanner:publicModerationProvider } : {};
+      const saved = await studio.upload(isPublic ? visitorLogin(req) : req.login, uploadBody(req), {...access, httpUpload:true});
+      res.status(isPublic ? 201 : 200).json(saved);
+    } catch (error) {
+      const known = error instanceof StudioError || error instanceof UploadError || error instanceof MediaStorageError;
+      const status = known ? error.status : 500;
+      const retryable = error.retryable === true || error.code === 'STUDIO_MEDIA_BUSY';
+      if (retryable) res.set('Retry-After',error.retryAfter || '1');
+      res.status(status).json({
+        error: known ? error.message : 'บันทึกไฟล์ใน Studio ไม่สำเร็จ กรุณาตรวจพื้นที่และสิทธิ์จัดเก็บ',
+        code: known && error.code || 'UPLOAD_FAILED', retryable
+      });
+    }
   };
   app.get('/api/studio/items', async (req, res) => { try { if(isWorker)await studio.recover(req.login); res.set('Cache-Control', 'no-store').json({ items: studio.list(req.login), threads: studio.threads(req.login), ...(req.admin===true?{archives:studio.archiveStatus(req.login)}:{}) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads', (req, res) => { try { res.json({ thread: studio.createThread(req.login, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads/:id/rename', (req, res) => { try { res.json({ thread: studio.renameThread(req.login, req.params.id, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/threads/:id', (req, res) => { try { studio.removeThread(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });
-  app.post('/api/studio/upload', async (req, res) => { try { res.json(await studio.upload(req.login, req.body || {})); } catch (e) { fail(res, e); } });
+  app.post('/api/studio/upload', handleUpload(false));
   app.post('/api/studio/generate', async (req, res) => { try { res.json({ item: await studio.generate(req.login, req.body) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/items', (req, res) => { try { res.set('Cache-Control', 'no-store').json({ ok: true, ...studio.removeAll(req.login) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/items/:id/cancel', async (req, res) => { try { res.set('Cache-Control', 'no-store').json({ item: await studio.cancel(req.login, req.params.id) }); } catch (e) { fail(res, e); } });
@@ -1385,33 +1417,7 @@ export function registerStudioRoutes(app, deps) {
       res.set('Cache-Control', 'no-store').json({ item });
     } catch (e) { fail(res, e); }
   });
-  app.post('/api/public/studio/upload', async (req, res) => {
-    try {
-      const visitorId = req.publicVisitorId, login = visitorLogin(req);
-      const access = await deps.publicAccessStore.getPublicAccess();
-      const slot = String(req.body?.slot || '');
-      const entitlements = publicEntitlements(access, visitorId);
-      const authorized = slot === 'reference'
-        ? entitlements.image === true || entitlements.video === true
-        : entitlements.swap === true;
-      if (!authorized) return res.status(403).json({ error: 'รหัสเชิญนี้ยังไม่ได้รับสิทธิ์ใช้โหมดที่เลือก' });
-      const swapConfig = access.config?.modes?.swap;
-      const imageConfig = access.config?.modes?.image;
-      const videoConfig = access.config?.modes?.video;
-      const referenceReady = !!(imageConfig?.providerId && imageConfig?.model) || !!(videoConfig?.providerId && videoConfig?.model);
-      const swapReady = !!(swapConfig?.providerId && swapConfig?.model);
-      if (slot === 'reference' ? !referenceReady : !swapReady) {
-        return res.status(503).json({ error: slot === 'reference' ? 'ยังไม่ได้ตั้งค่าโมเดลภาพหรือวิดีโอ' : 'ยังไม่ได้ตั้งค่าโมเดลสลับหน้า' });
-      }
-      const requestedNsfw = req.body?.nsfwAllowed === true && entitlements.nsfw === true && slot === 'reference';
-      const moderationProvider = requestedNsfw ? null : await publicModerationProvider(access);
-      const uploaded = await studio.upload(login, req.body || {}, {
-        public: true, visitorId, settingsLogin: deps.publicSettingsLogin || req.login,
-        nsfwAllowed: requestedNsfw, provider: moderationProvider
-      });
-      res.set('Cache-Control', 'no-store').status(201).json(uploaded);
-    } catch (e) { fail(res, e); }
-  });
+  app.post('/api/public/studio/upload', handleUpload(true));
   app.get('/api/public/studio/media/:id', async (req, res) => {
     try {
       const login = visitorLogin(req);

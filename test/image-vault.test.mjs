@@ -483,3 +483,14 @@ test('Private binding lists and imports from every fixture album across catalog 
   }while(cursor);
   assert.equal(expected.size,0);
 });
+
+test('Vault identifies known missing bindings and hides untrusted upstream details',async t=>{
+  for(const [error,match] of [
+    ['R2 bucket binding is missing',/IMAGE_BUCKET/],
+    ['Storage quota binding is missing; writes disabled',/VAULT_QUOTA/],
+    ['internal URL with sensitive info',/ไม่พร้อมใช้งานชั่วคราว/]
+  ]){
+    const {studio}=setup(t,{imageVaultService:{fetch:async()=>Response.json({error},{status:503})}});
+    await assert.rejects(studio.createAlbum('shared','fixture'), e=>e.status===503 && match.test(e.message) && !e.message.includes('sensitive'));
+  }
+});

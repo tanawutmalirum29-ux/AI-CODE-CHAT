@@ -57,7 +57,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     // Retry reads once before consuming bytes, never a mutation, auth failure,
     // missing cover or an application conflict. Share one deadline across attempts.
     const retry=method==='GET' && !target.pathname.endsWith('/thumbnail');
-    let response;
+    let response, unavailable;
     for(let attempt=0;attempt<2;attempt++){
       try{
         response=await request(target.href,options);
@@ -65,7 +65,17 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
         if(deadline.aborted || !retry || attempt)break;
       }
       if(response?.ok || (stream && response?.status===416))return response;
-      await response?.body?.cancel().catch(()=>{});
+      if (response?.status===503) {
+        // Only expose known storage failures. A proxy body can include URLs,
+        // identifiers or HTML and must never be forwarded to the browser.
+        const detail = await vaultJson(response,4096).catch(()=>null);
+        unavailable = new Map([
+          ['R2 bucket binding is missing','Image Vault ยังไม่ได้เชื่อมพื้นที่ R2 (IMAGE_BUCKET)'],
+          ['Storage quota binding is missing; writes disabled','Image Vault ยังไม่ได้เชื่อมระบบตรวจพื้นที่ (VAULT_QUOTA)'],
+          ['ไม่สามารถตรวจสอบหรือบันทึกพื้นที่คลังได้','Image Vault ตรวจสอบหรือบันทึกโควตาพื้นที่ไม่ได้']
+        ]).get(detail?.error);
+        if (unavailable) break;
+      } else await response?.body?.cancel().catch(()=>{});
       if(!retry || attempt || (response && ![408,429,500,502,503,504,522,524].includes(response.status)))break;
       const hint=response?.headers.get('retry-after');
       const ms=hint ? (/^\d+$/.test(hint) ? Number(hint)*1000 : Date.parse(hint)-Date.now()) : 300;
@@ -79,7 +89,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     if(!response)throw new StudioError('ติดต่อคลังภาพไม่ได้ กรุณาลองใหม่',502);
     const errors = {401:'คลังภาพปฏิเสธ token',403:'คลังภาพปฏิเสธสิทธิ์',404:'ไม่พบไฟล์ อัลบั้ม หรือ API กรุณาตรวจรุ่น Worker',
       409:'ข้อมูลไฟล์ขัดแย้งกัน กรุณาลองใหม่',413:'ไฟล์มีขนาดเกินกำหนด',415:'ไม่รองรับชนิดไฟล์',
-      429:'ส่งคำขอไปยังคลังภาพถี่เกินไป กรุณารอแล้วลองใหม่',503:'บริการคลังภาพไม่พร้อมใช้งานชั่วคราว',507:'พื้นที่ Cloud เต็มหรือไม่พอ'};
+      429:'ส่งคำขอไปยังคลังภาพถี่เกินไป กรุณารอแล้วลองใหม่',503:unavailable || 'บริการคลังภาพไม่พร้อมใช้งานชั่วคราว',507:'พื้นที่ Cloud เต็มหรือไม่พอ'};
     const error=new StudioError(errors[response.status] || 'การเชื่อมต่อคลังภาพล้มเหลว', [404,409,413,415,429,503,507].includes(response.status) ? response.status : 502);
     if(response.status===429)error.retryAfter=response.headers.get('retry-after') || '2';
     throw error;

@@ -21,14 +21,28 @@ export async function createWorkerTestProvider() {
         return json({ object: 'bridge.capabilities', protocol: 'ai-code-chat.image-jobs.v1', image_jobs: { version: 1 } });
       }
       if (req.method === 'POST' && ['/v1/images/jobs', '/v1/chat/completions'].includes(url.pathname)) {
-        let raw = '';
-        for await (const chunk of req) { raw += chunk; assert.ok(raw.length <= 1024 * 1024, 'Fixture request too large.'); }
-        const body = JSON.parse(raw);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const raw = Buffer.concat(chunks);
+        assert.ok(raw.length <= 1024 * 1024, 'Fixture request too large.');
+        const multipart = req.headers['content-type']?.startsWith('multipart/form-data');
+        const body = multipart
+          ? Object.fromEntries(await new Response(raw,{headers:{'content-type':req.headers['content-type']}}).formData())
+          : JSON.parse(raw);
+        if (multipart) {
+          assert.ok(body.prompt);
+          assert.deepEqual(Buffer.from(await body.image.arrayBuffer()),png);
+        }
         if (url.pathname === '/v1/chat/completions') {
           assert.equal(body.model, codingModel); assert.equal(body.stream, true);
           assert.ok(body.tools.some(tool => tool.function.name === 'local_write_files'));
           assert.ok(body.tools.every(tool => tool.function.name !== 'local_run'), 'Workers must keep shell execution disabled.');
           const followup = body.messages.some(message => message.role === 'tool');
+          if (!followup) {
+            const message = body.messages.find(m=>m.role==='user');
+            assert.ok(message.content.some(c=>c.type==='text' && c.text.includes('fixture file')));
+            assert.ok(message.content.some(c=>c.image_url?.url==='data:image/png;base64,'+png.toString('base64')));
+          }
           const delta = followup ? { content: 'Fake coding fixture finished.' } : { tool_calls: [{
             index: 0, id: 'ci-write-file', type: 'function', function: {
               name: 'local_write_files', arguments: JSON.stringify({ files: [codingFile], done: true })
@@ -41,6 +55,7 @@ export async function createWorkerTestProvider() {
         const requestKey = req.headers['idempotency-key']; assert.ok(requestKey);
         const slot = owner + ':' + requestKey;
         let job = byKey.get(slot);
+        if (!jobs.size) assert.ok(multipart, 'The first job must carry its reference');
         if (!job) { job = { id: randomUUID(), owner, status: 'processing' }; jobs.set(job.id, job); byKey.set(slot, job); }
         return json(snapshot(job), 202);
       }
