@@ -52,6 +52,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 | บริการหยุด | ตัวดูแลเริ่มโปรเซสใหม่และเพิ่มเวลารอสูงสุด 60 วินาที ดู `/workspace/logs/comfyui.log` และ `/workspace/logs/bridge.log` งานที่ถูกตัดกลางการประมวลผลอาจต้องส่งใหม่ |
 | รีสตาร์ตเอง | รอคิวว่าง ใช้ `bash /workspace/runpod/source/runpod/stop.sh image` แล้ววางบรรทัดติดตั้งเดิม การหยุดแบบนี้ไม่แตะบริการแชต |
 | HTTP 401/403 | ตรวจว่าใส่ API Key ของ Bridge ถูกเครื่อง โดยแยกจาก RunPod API Key และ HF_TOKEN |
+| Proxy ตอบ HTTP 403 | หากใช้รุ่นเก่าที่ส่งชื่อไคลเอนต์ Python เริ่มต้น ให้รัน Bootstrap จาก main อีกครั้ง หากยังเกิดปัญหา ตรวจสิทธิ์เข้าถึง HTTP Proxy ของ Pod |
 | Proxy ไม่ตอบ | ตรวจว่า Pod ทำงานและเปิด HTTP 8001 แล้ว รันซ้ำเพื่อทดสอบอีกครั้ง หากพอร์ตชน สคริปต์จะไม่หยุดโปรเซสที่ไม่รู้จัก |
 
 ## ดูความคืบหน้าระหว่างติดตั้ง

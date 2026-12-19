@@ -129,7 +129,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def get(url, key=None):
     local = url.startswith("http://127.0.0.1:")
     opener = urllib.request.build_opener(NoRedirect(), *([urllib.request.ProxyHandler({})] if local else []))
-    req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+    req = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "AI-Code-Chat/1.0"})
     if key:
         req.add_unredirected_header("Authorization", "Bearer " + key)
     with opener.open(req, timeout=8) as response:
@@ -158,10 +158,17 @@ def check_proxy(base):
         try:
             ready(base)
             return
-        except (OSError, ValueError, RuntimeError, AttributeError):
-            if attempt < 11:
-                time.sleep(3)
-    raise RuntimeError("RunPod Proxy ติดต่อ Bridge ไม่ได้ ตรวจ HTTP Port 8001 และ Pod ID แล้วรันคำสั่งเดิม")
+        except urllib.error.HTTPError as error:
+            reason = f"HTTP {error.code}"
+            error.close()
+            if error.code == 403:
+                raise RuntimeError("RunPod Proxy ตอบ HTTP 403 ตรวจสิทธิ์เข้าถึง Proxy และอัปเดต Bootstrap") from None
+        except (OSError, ValueError, RuntimeError, AttributeError) as error:
+            reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+        print(f"  Proxy {attempt + 1}/12 — {reason}")
+        if attempt < 11:
+            time.sleep(3)
+    raise RuntimeError(f"RunPod Proxy ติดต่อ Bridge ไม่ได้ ({reason}) ตรวจ HTTP Port 8001 และ Pod ID แล้วรันคำสั่งเดิม")
 
 
 def running(name):

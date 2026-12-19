@@ -206,3 +206,40 @@ def test_local_venv_reused_and_legacy_preserved(tmp_path):
     assert resolve("prepare") == str(tmp_path / "venvs")
     legacy.unlink()
     assert resolve("prepare") == resolve("use") == str(opt / "runpod-image-venvs")
+
+
+def test_proxy_identifies_client_without_sending_key():
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Authorization")))
+            if self.headers.get("User-Agent") != "AI-Code-Chat/1.0":
+                self.send_error(403)
+            elif self.path == "/health":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok","comfyui":true}')
+            else:
+                self.send_error(401)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            install.check_proxy(f"http://127.0.0.1:{server.server_port}")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert requests == [("/health", None), ("/v1/models", None)]
+
+
+def test_proxy_rejection_shows_http_status(monkeypatch):
+    from urllib.error import HTTPError
+
+    def forbidden(base):
+        raise HTTPError(base, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(install, "ready", forbidden)
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        install.check_proxy("https://example.invalid")
