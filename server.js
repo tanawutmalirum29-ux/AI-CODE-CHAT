@@ -2638,11 +2638,12 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   // Always expose all Agent tools supported by this environment. The model
   // autonomously chooses their use; only host-disabled shell execution is hidden.
   const localTools = ctx.github && !ctx.projectId ? [] : LOCAL_TOOLS.filter(t => t.name !== 'local_run' || localRunEnabled);
-  const allTools = mode === 'off' ? null : ctx.game ?
+  const allTools = mode === 'off' ? null : [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
+  // Game projects expose only the workspace reads and scoped writes their policy permits.
+  const catalog = ctx.game && allTools ?
     [...GAME_TOOLS, ...localTools.filter(t=>['project_memory_read','project_memory_append','project_chat_history','project_versions','project_file','local_read','local_tree','local_search'].includes(t.name)),
-     ...(ctx.game.target ? GITHUB_TOOLS.filter(t=>t.name!=='github_repositories') : [])] :
-    [...localTools, ...(ctx.github ? GITHUB_TOOLS : [])];
-  const tools = allTools ? stripRunOptions(allTools, localRunEnabled) : null;
+     ...(ctx.game.target ? GITHUB_TOOLS.filter(t=>t.name!=='github_repositories') : [])] : allTools;
+  const tools = catalog ? stripRunOptions(catalog, localRunEnabled) : null;
   if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
   let stream = streamerOf(p), usedFallback = false;
