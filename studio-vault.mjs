@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { isWorker, scopedMap } from './worker-runtime.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isWorker, scopedMap, workerVaultImport } from './worker-runtime.mjs';
 import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs } from './public/studio-utils.mjs';
 
 const MiB = 1024 * 1024;
@@ -44,22 +45,44 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
   }
   const userPath = login => '/internal/v1/users/' + vaultOwner(login);
   const filePath = (login,id) => userPath(login) + '/images/' + uuid(id);
-  async function vaultGet(pathname, {method='GET',headers={},body,signal,stream=false} = {}) {
+  async function vaultGet(pathname, {method='GET',headers={},body,signal,stream=false,timeoutMs} = {}) {
     const {endpoint,token}=vaultEndpoint();
     const target = new URL(pathname,endpoint);
     if (target.origin !== endpoint.origin || !target.pathname.startsWith('/internal/v1/')) throw new StudioError('ปลายทางคลังภาพไม่ถูกต้อง',502);
-    const timeout = AbortSignal.timeout(stream ? 20*60_000 : 45_000);
+    const timeout=AbortSignal.timeout(timeoutMs ?? (stream ? 20*60_000 : 45_000));
+    const deadline=signal ? AbortSignal.any([signal,timeout]) : timeout;
+    const request=service ? (url,init)=>service.fetch(url,init) : fetchImpl;
+    const options={method,body,redirect:'error',cache:'no-store',signal:deadline,
+      headers:service ? headers : {...headers,Authorization:'Bearer '+token}};
+    // Retry reads once before consuming bytes, never a mutation, auth failure,
+    // missing cover or an application conflict. Share one deadline across attempts.
+    const retry=method==='GET' && !target.pathname.endsWith('/thumbnail');
     let response;
-    try {
-      const request = service ? (url,init)=>service.fetch(url,init) : fetchImpl;
-      response = await request(target.href,{method, body, redirect:'error', cache:'no-store',
-        signal:signal ? AbortSignal.any([signal,timeout]) : timeout, headers:service ? headers : {...headers, Authorization:'Bearer '+token}});
-    } catch { throw new StudioError('ติดต่อคลังภาพไม่ได้ กรุณาลองใหม่',502); }
-    if (response.ok || (stream && response.status === 416)) return response;
-    await response.body?.cancel().catch(()=>{});
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        response=await request(target.href,options);
+      }catch{
+        if(deadline.aborted || !retry || attempt)break;
+      }
+      if(response?.ok || (stream && response?.status===416))return response;
+      await response?.body?.cancel().catch(()=>{});
+      if(!retry || attempt || (response && ![408,429,500,502,503,504,522,524].includes(response.status)))break;
+      const hint=response?.headers.get('retry-after');
+      const ms=hint ? (/^\d+$/.test(hint) ? Number(hint)*1000 : Date.parse(hint)-Date.now()) : 300;
+      if(!Number.isFinite(ms) || ms>3000)break;
+      await delay(Math.max(200,ms)+Math.floor(Math.random()*150),undefined,{signal:deadline}).catch(()=>{});
+      if(deadline.aborted)break;
+      response=undefined;
+    }
+    if(signal?.aborted)throw new StudioError('ยกเลิกการรับไฟล์แล้ว',499);
+    if(timeout.aborted || [408,504,522,524].includes(response?.status))throw new StudioError('คลังภาพตอบช้าเกินกำหนด กรุณาลองใหม่',504);
+    if(!response)throw new StudioError('ติดต่อคลังภาพไม่ได้ กรุณาลองใหม่',502);
     const errors = {401:'คลังภาพปฏิเสธ token',403:'คลังภาพปฏิเสธสิทธิ์',404:'ไม่พบไฟล์ อัลบั้ม หรือ API กรุณาตรวจรุ่น Worker',
-      409:'ข้อมูลไฟล์ขัดแย้งกัน กรุณาลองใหม่',413:'ไฟล์มีขนาดเกินกำหนด',415:'ไม่รองรับชนิดไฟล์',507:'พื้นที่ Cloud เต็มหรือไม่พอ'};
-    throw new StudioError(errors[response.status] || 'การเชื่อมต่อคลังภาพล้มเหลว', [404,409,413,415,507].includes(response.status) ? response.status : 502);
+      409:'ข้อมูลไฟล์ขัดแย้งกัน กรุณาลองใหม่',413:'ไฟล์มีขนาดเกินกำหนด',415:'ไม่รองรับชนิดไฟล์',
+      429:'ส่งคำขอไปยังคลังภาพถี่เกินไป กรุณารอแล้วลองใหม่',503:'บริการคลังภาพไม่พร้อมใช้งานชั่วคราว',507:'พื้นที่ Cloud เต็มหรือไม่พอ'};
+    const error=new StudioError(errors[response.status] || 'การเชื่อมต่อคลังภาพล้มเหลว', [404,409,413,415,429,503,507].includes(response.status) ? response.status : 502);
+    if(response.status===429)error.retryAfter=response.headers.get('retry-after') || '2';
+    throw error;
   }
   async function vaultStorage() {
     const response=await vaultGet('/internal/v1/storage');
@@ -129,7 +152,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
   }
   // Read only from the signed-in owner's private prefix. An aborted copy never enters Studio history.
   async function readOriginal(login,id,{slot,signal,progress,remaining},write) {
-    const response = await vaultGet(filePath(login,id)+'/file',{stream:true,signal});
+    const response = await vaultGet(filePath(login,id)+'/file',{stream:true,signal,timeoutMs:isWorker?60_000:undefined});
     const mime = response.headers.get('content-type')?.split(';')[0];
     const allowed = slot==='target' ? SWAP_TARGET_MIMES : REF_MIMES;
     const total = Number(response.headers.get('content-length') || 0);
@@ -178,16 +201,24 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
   }
   async function vaultImport(login,id,slot='reference',signal,progress) {
     if (!['reference','mask','face','target'].includes(slot)) throw new StudioError('ช่องแนบไฟล์ไม่ถูกต้อง',400);
-    const entry = store.load(login), localId = crypto.randomUUID();
-    const previous=entry.state.uploads.findLast(u=>u.vaultSource===id && u.vaultRevision && !u.isPublic);
-    if (previous && (slot==='target'?SWAP_TARGET_MIMES:REF_MIMES).has(previous.mime)) {
-      // Revalidate ownership and revision before reusing an unchanged Studio copy.
+    uuid(id);
+    const verify=async previous=>{
+      if(!(slot==='target'?SWAP_TARGET_MIMES:REF_MIMES).has(previous.mime))return false;
       const info=await vaultJson(await vaultGet(filePath(login,id)+'/info',{signal}));
+      return info.id===id && info.etag===previous.vaultRevision && info.mime===previous.mime && info.sizeBytes===previous.size;
+    };
+    if(isWorker){
+      return workerVaultImport(login,id,MEDIA_EXT,async()=>{
+        const chunks=[];
+        const data=await readOriginal(login,id,{slot,signal,progress},chunk=>chunks.push(chunk));
+        return {...data,bytes:Buffer.concat(chunks,data.size)};
+      },verify,signal);
+    }
+    const entry = store.load(login), localId = crypto.randomUUID();
+    const previous=entry.state.uploads.findLast(u=>u.vaultSource===id && u.vaultRevision && !u.isPublic && !u.isPublicUpload);
+    if (previous && await verify(previous)) {
       const {id:local,mime,size,name}=previous;
-      if (info.id===id && info.etag===previous.vaultRevision && info.mime===mime && info.sizeBytes===size &&
-          fs.statSync(store.mediaFile(entry,local,mime),{throwIfNoEntry:false})?.size===size) {
-        return {id:local,mime,size,name};
-      }
+      if(fs.statSync(store.mediaFile(entry,local,mime),{throwIfNoEntry:false})?.size===size)return {id:local,mime,size,name};
     }
     fs.mkdirSync(entry.dir,{recursive:true,mode:0o700});
     let handle, file;

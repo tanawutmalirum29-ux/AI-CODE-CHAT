@@ -127,6 +127,64 @@ try {
   await coding.locator('#chips b').first().waitFor();
   await coding.locator('#chips .chip-remove').click();
   assert.equal(await coding.locator('#chips b').count(),0);
+  // A slow album scan must not block the first selection or flood the API
+  // with thumbnails. The only automatic POST retry is a rolled-back import.
+  const albums=Array.from({length:101},(_,n)=>({id:crypto.randomUUID(),name:'album-'+n}));
+  const many=Array.from({length:1000},(_,n)=>({...items[0],id:crypto.randomUUID(),name:'photo-'+n+'.png'}));
+  const imported=crypto.randomUUID();
+  let active=0,peak=0,attempts=0,pagesRead=0;
+  let releasePage;
+  const slowPage=new Promise(resolve=>{releasePage=resolve;});
+  const albumRoute=async route=>{
+    const url=new URL(route.request().url()),cursor=url.searchParams.get('cursor');
+    if(url.pathname.endsWith('/albums'))return route.fulfill({json:cursor?
+      {items:albums.slice(100)}:{items:albums.slice(0,100),cursor:'next'}});
+    if(url.pathname.endsWith('/items') && url.searchParams.has('album')){
+      if(url.searchParams.get('album')===albums.at(-1).id)return route.fulfill({json:{items:[items[2]]}});
+      const start=Number(cursor||0);
+      if(start===20)await slowPage;
+      pagesRead++;
+      return route.fulfill({json:{items:many.slice(start,start+20),cursor:start<980?String(start+20):null}});
+    }
+    if(url.pathname.endsWith('/thumbnail')){
+      active++; peak=Math.max(active,peak);
+      await new Promise(resolve=>setTimeout(resolve,100));
+      active--;
+      return route.fulfill({body:png,contentType:'image/png'});
+    }
+    if(url.pathname.endsWith('/import')){
+      assert.equal(route.request().postDataJSON().slot,'reference');
+      if(!attempts++)return route.fulfill({status:409,headers:{'Retry-After':'1'},json:{code:'STUDIO_MEDIA_BUSY',error:'busy'}});
+      return route.fulfill({json:{id:imported,mime:'image/png',size:png.length}});
+    }
+    return route.fallback();
+  };
+  await coding.route('**/api/studio/vault/**',albumRoute);
+  await coding.route('**/api/models',r=>r.fulfill({json:{models:['gpt-4o']}}));
+  await coding.route('**/api/studio/media/'+imported,r=>r.fulfill({body:png,contentType:'image/png'}));
+  await coding.locator('#stOpen').click();
+  if(await coding.locator('#stOptionsPanel').isHidden())await coding.locator('#stOptionsToggle').click();
+  await coding.locator('#stVaultOpen').click();
+  await coding.locator('[data-tab=albums]').click();
+  await coding.getByText('photo-0.png',{exact:true}).waitFor();
+  assert.equal(pagesRead,1);
+  assert.equal(await coding.locator('.iv-album option').count(),102);
+  await coding.waitForTimeout(250);
+  releasePage();
+  await coding.waitForFunction(()=>document.querySelector('.iv-msg')?.textContent.includes('1000'));
+  assert.equal(pagesRead,50);
+  assert.ok(peak>0 && peak<=4,'max simultaneous thumbnails: '+peak);
+  await coding.locator('.iv-album select').selectOption(albums.at(-1).id);
+  await coding.getByText(items[2].name,{exact:true}).waitFor();
+  await coding.locator('.iv-pick').click();
+  await coding.locator('.iv-foot .iv-main').click();
+  await coding.getByText(/รอ Studio บันทึกข้อมูล/).waitFor();
+  await coding.locator('#stRefs [data-id="'+imported+'"]').waitFor();
+  assert.equal(attempts,2);
+  assert.equal(originals,0);
+  await coding.locator('#stClose').click();
+  await coding.unroute('**/api/studio/vault/**',albumRoute);
+  console.log('Studio passed: 101 albums, 1000 metadata rows, delayed page, bounded thumbnails, busy retry.');
   await openVault();
   await coding.locator('[data-tab=favorites]').click();
   await coding.getByText('fixture-59.png',{exact:true}).waitFor();
