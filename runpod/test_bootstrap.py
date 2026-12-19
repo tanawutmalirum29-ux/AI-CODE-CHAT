@@ -147,3 +147,37 @@ if p.stat().st_size > 1: time.sleep(30)
     assert not (tmp_path / "fixture.child.pid").exists()
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+@pytest.mark.parametrize("ignore_term", [False, True])
+def test_force_releases_only_conflicting_listener(monkeypatch, tmp_path, ignore_term):
+    code = """
+import signal, socket, sys, time
+if sys.argv[1] == "True":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sock = socket.socket()
+sock.bind(('127.0.0.1', 0))
+sock.listen()
+print(sock.getsockname()[1], flush=True)
+time.sleep(30)
+"""
+    monkeypatch.setattr(install, "STATE", tmp_path)
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        child = subprocess.Popen([sys.executable, "-c", code, str(ignore_term)], stdout=subprocess.PIPE)
+        try:
+            port = int(child.stdout.readline())
+            monkeypatch.setattr(install, "BRIDGE_PORT", port)
+            monkeypatch.setattr(install, "COMFY_PORT", 0)
+            with pytest.raises(RuntimeError, match=str(port)):
+                install.check_ports()
+            assert child.poll() is None
+            install.check_ports(force=True)
+            assert child.wait(timeout=3) == (-9 if ignore_term else -15)
+            with socket.create_connection(other.getsockname(), timeout=1):
+                pass
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()

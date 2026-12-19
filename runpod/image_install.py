@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -168,7 +169,7 @@ def running(name):
         return False
 
 
-def check_ports():
+def check_ports(force=False):
     for name, port in (("bridge", BRIDGE_PORT), ("comfyui", COMFY_PORT)):
         if running(name):
             continue
@@ -176,8 +177,14 @@ def check_ports():
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(("0.0.0.0", port))
-            except OSError:
-                raise RuntimeError(f"พอร์ต {port} ถูกใช้งานโดยบริการอื่น ไม่หยุดโปรเซสที่ไม่รู้จัก") from None
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+                if not force:
+                    raise RuntimeError(f"พอร์ต {port} ถูกใช้งานโดยบริการอื่น ตรวจเจ้าของพอร์ตหรือใช้ RUNPOD_FORCE_PORTS=1") from None
+                from port_cleanup import release
+                release(port)
+                sock.bind(("0.0.0.0", port))
 
 
 def preflight():
@@ -228,7 +235,7 @@ def main():
             raise RuntimeError("ตำแหน่งไฟล์อยู่นอก Network Volume")
     key = configure()
     os.environ.pop("IMAGE_API_KEY", None)
-    check_ports()
+    check_ports(force=os.environ.pop("RUNPOD_FORCE_PORTS", "") == "1")
     # Use the same GPU index as setup.sh and start.sh, without sourcing shell here.
     gpu_line = re.search(r"(?m)^GPU_INDEX=(.+)$", (HERE / ".env").read_text())
     if gpu_line:
