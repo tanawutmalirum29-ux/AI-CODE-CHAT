@@ -10,10 +10,10 @@
 ## วางใน Terminal เพียงบรรทัดเดียว
 
 ```bash
-ref=main; curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/runpod/bootstrap.sh" | bash -s -- "$ref"
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
 ```
 
-ก่อนรวม PR ให้ใช้ `ref=codex/runpod-image-bootstrap` แทน `ref=main` ที่ต้นบรรทัด ใช้คำสั่งเดียวกันเมื่อหยุดแล้วเปิด Pod อีกครั้งหรือย้ายไปใช้ Volume เดิม ไม่ต้องอัปโหลด ZIP
+ใช้คำสั่งเดียวกันเมื่อหยุดแล้วเปิด Pod อีกครั้งหรือย้ายไปใช้ Volume เดิม ไม่ต้องอัปโหลด ZIP
 
 1. สคริปต์ตรวจ mount และใช้ lock กันการติดตั้งพร้อมกัน ดึง GitHub ไปที่ `/workspace/runpod/source` การอัปเดตใช้ fast-forward และหยุดหากพบไฟล์ที่แก้ไขใน Git ทำงานแยกจากโฟลเดอร์เดิม `/workspace/AI-CODE-CHAT`
 2. ตรวจ GPU, VRAM, RAM ตามข้อจำกัด container, CUDA kernel, Python, พื้นที่และพอร์ต

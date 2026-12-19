@@ -9,10 +9,10 @@
 วางบรรทัดนี้ใน Terminal ของ Pod ใช้ซ้ำได้ทั้งเครื่องใหม่และเครื่องเดิม
 
 ```bash
-ref=main; curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/runpod/bootstrap.sh" | bash -s -- "$ref"
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
 ```
 
-ระหว่างทดสอบสาขา PR ให้เปลี่ยน `ref=main` เป็น `ref=codex/runpod-image-bootstrap` คำสั่งดึงโค้ด ติดตั้ง ComfyUI และ Bridge ดาวน์โหลด Qwen Rapid AIO v23 และตรวจ SHA-256 ให้อัตโนมัติ โดยไม่ดาวน์โหลด Wan
+คำสั่งดึงโค้ด ติดตั้ง ComfyUI และ Bridge ดาวน์โหลด Qwen Rapid AIO v23 และตรวจ SHA-256 ให้อัตโนมัติ โดยไม่ดาวน์โหลด Wan
 
 1. ใน **Studio → ตั้งค่าโมเดล → เชื่อม GPU** ใส่ Pod ID เพื่อดูความคืบหน้า
 2. รอ Terminal ตรวจบริการและ RunPod Proxy ผ่าน แล้วคัดลอก API Key ลงช่อง Key กด **ทดสอบ / รีเฟรชโมเดล**
