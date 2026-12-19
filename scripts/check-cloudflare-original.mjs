@@ -1,3 +1,4 @@
+import {encode} from 'fast-png';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,7 +38,7 @@ try{
  let ready=false;
  for(let i=0;i<90;i++){if(worker.error)throw worker.error;if(child.exitCode!==null||child.signalCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
  assert.ok(ready,'Worker startup failed');
- for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
+ for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),route+' must serve the original file byte-for-byte');
  }
  for(const file of ['studio-upload.mjs','vendor/heic-to.mjs']){
@@ -63,6 +64,22 @@ try{
  const manga=await call('/api/manga/projects','POST',{name:'CI Manga'},cookie);assert.equal(manga.status,201,await manga.clone().text());
  const project=(await manga.json()).project;
  const mangaList=await call('/api/manga/projects','GET',undefined,cookie);assert.equal(mangaList.status,200,await mangaList.clone().text());assert.ok((await mangaList.json()).projects.some(x=>x.id===project.id));
+
+ // Use real Worker request scopes and PostgreSQL for game state and binaries.
+ const gameProject=await jsonCall('/api/projects','POST',{name:'CI Game'},cookie);
+ const gamePath='/api/games/'+gameProject.project.id;
+ assert.equal((await call(gamePath)).status,401);
+ const demo=await jsonCall(gamePath,'POST',{op:'director',template:true,prompt:'station',revision:0},cookie);
+ assert.deepEqual(demo.jobs.map(j=>j.status),['Draft','Draft','Draft']);
+ const gamePng=Buffer.from(encode({width:2,height:2,channels:4,data:new Uint8Array(16).fill(188)}));
+ const imported=await jsonCall(gamePath+'/upload','POST',{revision:1,asset:'station-rain',approve:true,data:gamePng.toString('base64')},cookie);
+ assert.equal(imported.assets['station-rain'].selected,1);
+ const media=await call(gamePath+'/assets/station-rain/1','GET',undefined,cookie);
+ assert.deepEqual(Buffer.from(await media.arrayBuffer()),gamePng);
+ const gameZip=await call(gamePath+'/download','GET',undefined,cookie);
+ assert.equal(gameZip.status,200,gameZip.ok?'':await gameZip.text());
+ assert.equal(Buffer.from(await gameZip.arrayBuffer()).readUInt32LE(0),0x04034b50);
+ assert.equal((await call(gamePath,'POST',{op:'pause',revision:0},cookie)).status,409);
 
  // An authenticated device upload must work before any provider is configured.
  const storage=()=>jsonCall('/api/studio/storage','GET',undefined,cookie);
@@ -133,7 +150,7 @@ try{
  const previews=await Promise.all(Array.from({length:3},()=>call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie)));
  for (const media of previews) {
    assert.equal(media.status,200);
-   assert.deepEqual(Buffer.from(await media.arrayBuffer()),fixture.png);
+   assert.deepEqual(Buffer.from(await media.arrayBuffer()),gamePng);
  }
  const retained=await jsonCall('/api/studio/items','GET',undefined,cookie);
  assert.ok(retained.threads.some(x=>x.id===thread.id));
