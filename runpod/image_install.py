@@ -10,6 +10,7 @@ import re
 import secrets
 import shlex
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import qwen_download as weights
+import pod_runtime
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/workspace")
@@ -36,9 +38,9 @@ def atomic_write(path, text):
     os.replace(f.name, path)
 
 
-def configure():
+def configure(fresh=False):
     path = HERE / ".env"
-    for candidate in (path, ROOT / "AI-CODE-CHAT/runpod/.env"):
+    for candidate in (() if fresh else (path, ROOT / "AI-CODE-CHAT/runpod/.env")):
         if candidate.is_symlink():
             raise RuntimeError("ปฏิเสธ .env ที่เป็น symlink")
         if not candidate.is_file():
@@ -181,6 +183,10 @@ def running(name):
         return False
 
 
+def ensure_idle():
+    pod_runtime.check_idle(STATE, BRIDGE_PORT, COMFY_PORT, get)
+
+
 def check_ports(force=False):
     for name, port in (("bridge", BRIDGE_PORT), ("comfyui", COMFY_PORT)):
         if running(name):
@@ -193,9 +199,10 @@ def check_ports(force=False):
                 if exc.errno != errno.EADDRINUSE:
                     raise
                 if not force:
-                    raise RuntimeError(f"พอร์ต {port} ถูกใช้งานโดยบริการอื่น ตรวจเจ้าของพอร์ตหรือใช้ RUNPOD_FORCE_PORTS=1") from None
+                    raise RuntimeError(f"พอร์ต {port} ถูกใช้งานและปิดการคืนพอร์ตอัตโนมัติไว้") from None
                 from port_cleanup import release
-                release(port)
+                print(f"  ตรวจคิวและคืนพอร์ต {port} ใน Pod นี้")
+                release(port, check_idle=ensure_idle)
                 sock.bind(("0.0.0.0", port))
 
 
@@ -245,30 +252,42 @@ def main():
     for folder in (STATE, ROOT / "venvs", ROOT / ".cache", target.parent):
         if not folder.resolve().is_relative_to(ROOT):
             raise RuntimeError("ตำแหน่งไฟล์อยู่นอก Network Volume")
-    key = configure()
-    os.environ.pop("IMAGE_API_KEY", None)
-    check_ports(force=os.environ.pop("RUNPOD_FORCE_PORTS", "") == "1")
+    active = running("comfyui") or running("bridge")
+    fresh = pod_runtime.replacing(STATE, pod, active)
+    # A cached bootstrap.sh still fetches the new installer before invoking it.
+    check_ports(force=os.environ.pop("RUNPOD_FORCE_PORTS", "1") == "1")
+    if fresh:
+        print("  พบ Pod ใหม่ ตรวจ Volume และเตรียมสร้างชุดรันภาพใหม่")
+        ensure_idle()
+    else:
+        key = configure()
     # Use the same GPU index as setup.sh and start.sh, without sourcing shell here.
-    gpu_line = re.search(r"(?m)^GPU_INDEX=(.+)$", (HERE / ".env").read_text())
+    config = HERE / (".env.example" if fresh else ".env")
+    gpu_line = re.search(r"(?m)^GPU_INDEX=(.+)$", config.read_text())
     if gpu_line:
         os.environ["GPU_INDEX"] = gpu_line[1].strip().strip("\"'")
     runtime = preflight()
     stamp = STATE / "image-runtime.sha256"
-    revision = fingerprint(runtime)
+    revision = None if fresh else fingerprint(runtime)
     part = target.with_suffix(target.suffix + ".part")
     remaining = weights.SIZE - min(weights.SIZE, max(weights.length(target), weights.length(part)))
-    unchanged = stamp.exists() and stamp.read_text() == revision
+    unchanged = not fresh and stamp.exists() and stamp.read_text() == revision
     weights.check_space(ROOT, remaining, (2 if unchanged else 10) * GIB)
-    active = running("comfyui") or running("bridge")
     progress = Progress()
     # Validate live weights before making any changes to the running service.
     reuse = active and unchanged and weights.verified(target, progress)
     if active and not reuse:
-        if running("comfyui"):
-            queue = get(f"http://127.0.0.1:{COMFY_PORT}/queue")
-            if queue["queue_running"] or queue["queue_pending"]:
-                raise RuntimeError("ยังมีงาน GPU อยู่ ให้รันซ้ำเมื่อคิวว่างเพื่ออัปเดตอย่างปลอดภัย")
+        ensure_idle()
         subprocess.run(["bash", HERE / "stop.sh", "image"], check=True)
+    if fresh:
+        ensure_idle()
+        pod_runtime.archive(STATE, HERE)
+        key = configure(fresh=True)
+        revision = fingerprint(runtime)
+    os.environ.pop("IMAGE_API_KEY", None)
+    # Mark a prepared runtime before pip/download so an interrupted retry resumes
+    # in place instead of archiving another venv or rotating the key again.
+    atomic_write(STATE / "image-pod-id", pod)
     with contextlib.nullcontext() if running("bridge") else progress.serve():
         print("[3/6] ตรวจ ComfyUI, โหนด Qwen และ Bridge")
         subprocess.run(["bash", HERE / "setup.sh"], check=True)
@@ -292,5 +311,5 @@ if __name__ == "__main__":
         main()
     except urllib.error.HTTPError as error:
         sys.exit(f"ตรวจบริการไม่ผ่าน HTTP {error.code} ตรวจ Key, โหนด และ /workspace/logs")
-    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError) as error:
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, sqlite3.Error) as error:
         sys.exit(f"ติดตั้งไม่ผ่าน — {error}")

@@ -30,6 +30,9 @@ bootstrap() {
     git -C "$src" merge --ff-only FETCH_HEAD
   fi
   git -C "$src" log -1 --format='Git %h'
+  # No interactive prompts: stdin can be the curl pipe. Only idle image ports
+  # are eligible, after checking the local listeners and the GPU queues.
+  export RUNPOD_FORCE_PORTS="${RUNPOD_FORCE_PORTS:-1}"
   bash "$src/runpod/image_quickstart.sh" 9>&-
 }
 bootstrap "$@"
