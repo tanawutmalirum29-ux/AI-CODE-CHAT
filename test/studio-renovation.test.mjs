@@ -22,7 +22,7 @@ test('coding Studio view-only and options toggles preserve draft and update acce
   const $ = id => { if (!nodes.has(id)) { const classes=new Set(); nodes.set(id,{hidden:false,open:false,value:'draft',textContent:'',attrs:{},style:{setProperty(){}},setAttribute(k,v){this.attrs[k]=v},classList:{toggle(k,on){on?classes.add(k):classes.delete(k)},contains:k=>classes.has(k)},getBoundingClientRect:()=>({top:300}),blur(){},focus(){},addEventListener(){}}); } return nodes.get(id); };
   $('#stOptionsPanel').hidden=true;
   const src=index.slice(index.indexOf('function stFitOptions()'),index.indexOf('function stSetKind(k)'));
-  vm.runInNewContext(src,{$,ResizeObserver:class {observe(){}},window:{addEventListener(){}}});
+  vm.runInNewContext(src,{$,stWide:{matches:false},stPlaceOptions(){},ResizeObserver:class {observe(){}},window:{addEventListener(){}}});
   $('#stOptionsToggle').onclick(); assert.equal($('#stOptionsPanel').hidden,false); assert.equal($('#stOptionsToggle').attrs['aria-expanded'],'true');
   $('#stViewToggle').onclick(); assert.equal($('#stOptionsPanel').hidden,true); assert.equal($('#studio').classList.contains('st-view-only'),true);
   $('#stViewToggle').onclick(); assert.equal($('#studio').classList.contains('st-view-only'),false); assert.equal($('#stPrompt').value,'draft');

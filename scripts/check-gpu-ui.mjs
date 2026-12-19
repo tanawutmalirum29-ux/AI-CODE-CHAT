@@ -64,6 +64,7 @@ try {
     assert.equal(await locator.evaluate(node => node.open), true);
   };
   await openDetails(page.locator('#stSetup'));
+  await page.locator('#stGpuLink').click();
   await openDetails(page.locator('#gpuBox'));
   const row = page.locator('#gpuEndpoints .gpu-endpoint[data-id="test-gpu"]');
   await row.waitFor({ state: 'visible' });

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="th">
+<html lang="th" class="console">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
@@ -522,18 +522,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 
 </style>
-<link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
+<link rel="icon" href="/admin-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/studio-system.css">
 <link rel="stylesheet" href="/studio-renovation.css">
 <link rel="stylesheet" href="/coding-workspace.css">
 <link rel="stylesheet" href="/github-workspace.css">
 <link rel="stylesheet" href="/vault-picker.css">
 <script src="/admin-lock.js"></script>
+<link rel="stylesheet" href="/admin-design.css">
+<link rel="stylesheet" href="/code-desk.css">
+<script defer src="/admin-hub.js"></script>
 </head>
 <body data-workspace-view="chat">
 <div id="ov"></div>
 <div id="passwordGate" role="dialog" aria-modal="true" aria-labelledby="gateTitle"><div class="gate-box">
-  <span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">AI Code Chat</span>
+  <span class="studio-logo"><img src="/admin-mark.svg" width="34" height="34" alt="">AI Code Chat</span>
   <h2 id="gateTitle">เข้าสู่ระบบแอดมิน</h2>
   <p>เปิดพื้นที่แชทและจัดการโปรเจกต์โค้ดของคุณ</p>
   <form id="passwordForm">
@@ -544,16 +547,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <a href="/">กลับไป Studio</a>
 </div></div>
 <aside id="codingNav" aria-label="โปรเจกต์และเครื่องมือ">
-  <div class="brand"><img class="coding-mark" src="/studio-mark.svg" width="36" height="36" alt=""><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">GitHub &amp; ZIP · AI coding</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span><button id="codingNavClose" class="g" type="button" aria-label="ปิดเมนู">×</button></div>
+  <div class="brand"><img class="coding-mark" src="/admin-mark.svg" width="36" height="36" alt=""><div class="brand-copy"><div class="brand-heading"><div class="brand-title">AI Code Chat</div><button class="app-version pending" id="appVersion" type="button" title="กำลังตรวจสอบเวอร์ชันจากเซิร์ฟเวอร์"><span class="version-dot" aria-hidden="true"></span><span id="appVersionText">ตรวจเวอร์ชัน…</span></button></div><div class="brand-sub">พื้นที่เขียนโค้ด</div></div><span class="guest-tag" id="me">พื้นที่ส่วนกลาง</span><button id="codingNavClose" class="g" type="button" aria-label="ปิดเมนู">×</button></div>
   <div id="sharedUser"><span id="sharedName"></span><button class="g" id="lockApp" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg> ล็อก</button></div>
-  <div class="workspace-links"><a href="/admin">ศูนย์ควบคุม</a><a href="/admin/studio">Studio ภาพและวิดีโอ</a></div>
-  <div class="side-actions"><button id="sideNew" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg> แชทใหม่</button><button class="g" id="stOpenSide" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg> Studio ในแชท</button></div>
-
-  <details class="sec" data-sec="chat">
-    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg></span><span class="sec-t">แชท</span><span class="sec-s" id="secChatSum"></span></summary>
-    <div class="sec-body">
-      <select id="cSel" aria-label="เลือกแชท"></select>
-      <div class="row tools"><button class="g" id="cRen" type="button">✎ เปลี่ยนชื่อ</button><button class="danger" id="cDel" type="button">🗑 ลบแชทนี้</button></div>
+  <nav class="desk-links" aria-label="สลับพื้นที่">
+    <a href="/admin"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg>ศูนย์ควบคุม</a><button class="g" data-jump><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg>ค้นหาเมนู</button>
+  </nav>
+  <div class="desk-tabs">
+    <button id="chatPaneBtn" aria-controls="chatPane" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>แชท</button>
+    <button id="projectPaneBtn" aria-controls="projectPane" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg>โปรเจกต์</button>
+  </div>
+  <section id="chatPane" aria-label="รายการแชท">
+    <button id="sideNew" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg>เริ่มแชทใหม่</button>
+    <label class="desk-search"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input id="findChat" aria-label="ค้นหาแชท" placeholder="ค้นหาแชท" type="search"></label>
+    <select id="cSel" aria-label="เลือกแชท" hidden></select>
+    <div id="chatRows"></div>
+    <details class="sub history-tools"><summary>จัดการแชทและส่งออก</summary>
+      <div class="row tools"><button class="g" id="cRen" type="button">เปลี่ยนชื่อ</button><button class="danger" id="cDel" type="button">ลบแชทนี้</button></div>
       <div class="row" id="cRenRow" hidden><input id="cRenIn" placeholder="ชื่อแชท" maxlength="200"><button id="cRenOk" type="button">บันทึก</button></div>
       <small id="cStat" class="err-note"></small>
       <details class="sub"><summary>ส่งออกประวัติ</summary>
@@ -561,9 +570,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
         <small class="note">ZIP รวม Markdown, JSON และ CSV สำหรับเก็บประวัติ</small>
       </details>
       <details class="sub"><summary>สถิติการใช้งาน AI ในแชทนี้</summary><small id="chatUsage" class="note">ยังไม่มีข้อมูลการเรียกโมเดล</small></details>
-    </div>
-  </details>
-
+    </details>
+  </section>
+  <section id="projectPane" aria-label="ไฟล์โปรเจกต์" hidden>
   <div id="githubWorkspace"></div>
   <details class="sec" id="zipProjectSection" data-sec="project" open>
     <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg></span><span class="sec-t">โปรเจกต์</span><span class="sec-s" id="secProjSum"></span></summary>
@@ -589,74 +598,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </details>
     </div>
   </details>
-
-  <details class="sec" id="publicAdminSection" hidden>
-    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg></span><span class="sec-t">ผู้ใช้ทั่วไป · รหัสเชิญ</span></summary>
-    <div class="sec-body">
-      <small class="note">หน้าผู้ใช้ทั่วไปเปิดตลอด ใช้ Provider/คีย์ฝั่งเซิร์ฟเวอร์ชุดเดียวกับแอดมิน · ตั้งค่าเฉพาะโมเดลที่เปิดให้ใช้</small>
-      <div style="display:grid;gap:9px;margin-top:8px">
-        <div><b>ตัวตรวจความปลอดภัย</b><select id="publicModerationProvider" aria-label="Provider ตรวจความปลอดภัย" style="margin-top:5px"><option value="">เลือก Provider ที่มี /v1/moderation</option></select></div>
-        <div><b>ภาพ</b><div class="row"><select id="publicImageProvider" aria-label="Provider ภาพ"><option value="">เลือก Provider</option></select><input id="publicImageModel" list="publicImageModels" placeholder="โมเดลภาพ" autocomplete="off"></div><datalist id="publicImageModels"></datalist></div>
-        <div><b>วิดีโอ</b><div class="row"><select id="publicVideoProvider" aria-label="Provider วิดีโอ"><option value="">เลือก Provider</option></select><input id="publicVideoModel" list="publicVideoModels" placeholder="โมเดลวิดีโอ" autocomplete="off"></div><datalist id="publicVideoModels"></datalist></div>
-        <div><b>สลับหน้า</b><div class="row"><select id="publicSwapProvider" aria-label="Provider สลับหน้า"><option value="">เลือก Provider</option></select><input id="publicSwapModel" list="publicSwapModels" placeholder="โมเดลสลับหน้า" autocomplete="off"></div><datalist id="publicSwapModels"></datalist></div>
-      </div>
-      <button class="g" id="publicConfigSave" type="button" style="width:100%;margin-top:8px">บันทึกการตั้งค่าหน้าสาธารณะ</button>
-      <small class="note">ผู้ใช้ทั่วไปเห็นเฉพาะโหมดที่ตั้งค่าไว้ ไม่เห็น Provider หรือคีย์ · วิดีโอคิด 5 เครดิต/5 วินาที · โหมดภาพ/วิดีโอต้องใช้ RunPod Bridge รุ่นที่มีตัวตรวจสื่อ</small>
-      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
-      <b>สร้างรหัสเชิญ</b>
-      <input id="inviteLabel" maxlength="80" placeholder="ชื่อรหัส เช่น ผู้ทดสอบกลุ่ม A" style="margin-top:6px">
-      <div class="row" style="margin-top:6px"><input id="inviteBonus" type="number" min="0" max="300" value="15" placeholder="เครดิต/วัน"><input id="inviteDuration" type="number" min="1" max="8760" value="24" title="อายุสิทธิ์เป็นชั่วโมง" placeholder="อายุสิทธิ์ (ชั่วโมง)"></div>
-      <div class="row" style="margin-top:6px"><input id="inviteRedeemHours" type="number" min="1" max="8760" value="168" title="อายุรหัสก่อนกดใช้ เป็นชั่วโมง" placeholder="รหัสใช้ได้ (ชั่วโมง)"><input id="inviteMaxUses" type="number" min="1" max="100000" placeholder="จำนวนคนใช้ (ว่าง = ไม่จำกัด)"></div>
-      <label style="display:flex;align-items:center;gap:8px;margin:7px 0"><input id="inviteNsfw" type="checkbox" style="width:auto">ให้สิทธิ์ภาพสำหรับผู้ใหญ่</label>
-      <button id="inviteCreate" type="button" style="width:100%">＋ สร้างรหัสเชิญ</button>
-      <div id="inviteCreated" class="note" hidden style="margin-top:7px;word-break:break-word"></div>
-      <div id="inviteList" style="display:grid;gap:7px;margin-top:10px"></div>
-      <small class="note">ปิดหรือลบรหัสจะเพิกถอนสิทธิ์ที่รหัสนั้นให้ไว้ทันที รหัสเต็มจะแสดงครั้งเดียวตอนสร้าง</small>
-    </div>
-  </details>
-
-  <details class="sec" data-sec="ai">
-    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg></span><span class="sec-t">AI Provider</span><span class="sec-s" id="secAiSum"></span></summary>
-    <div class="sec-body">
-      <input id="qKey" type="password" placeholder="🔑 วางคีย์ API ตรงนี้ — ระบบตรวจจับ ทดสอบ เลือกโมเดล และบันทึกให้เอง" autocomplete="off">
-      <div id="qOut" class="note" style="white-space:pre-wrap"></div>
-      <select id="pSel" aria-label="เลือก Provider"></select>
-      <div class="row"><input id="pModel" list="mList" placeholder="Model (เปลี่ยนได้ / กด 'โหลด' ดูรายการ)" autocomplete="off"><button class="g" id="pLoad" type="button" style="white-space:nowrap">โหลด</button></div>
-      <datalist id="mList"></datalist>
-      <small id="mStat" class="note"></small>
-      <button class="g wide" id="cfgOpen" type="button">⚙ จัดการ/ลบคีย์ที่บันทึกไว้</button>
-      <details class="sub"><summary>ตั้งค่า Provider เอง (ขั้นสูง)</summary>
-        <select id="pPreset" style="margin-top:6px"></select>
-        <input id="pName" placeholder="ชื่อ เช่น My Claude">
-        <select id="pType" aria-label="ประเภท Provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini (native — รองรับคีย์ AQ. และ AIza)</option><option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Groq, Ollama ฯลฯ)</option><option value="replicate">Replicate (Studio: สลับหน้า)</option><option value="fal">fal.ai (Studio: สลับหน้า)</option><option value="facefusion">FaceFusion Cloud GPU (Studio: สลับภาพ/วิดีโอ)</option></select>
-        <input id="pUrl" placeholder="Base URL (เว้นว่าง = ค่าเริ่มต้น)">
-        <input id="pKey" type="password" placeholder="API Key (หรือเว้นว่างแล้วตั้งใน env)">
-        <input id="pEnv" placeholder="ชื่อ env บนเซิร์ฟเวอร์ เช่น GEMINI_API_KEY (ไม่บังคับ)">
-        <div class="row"><input id="pCreditRate" type="number" min="0" step="0.01" placeholder="เครดิต / Request (ใช้ประเมินเท่านั้น)"><input id="pMaxTokens" type="number" min="1" step="1" value="65536" placeholder="Max output tokens"></div>
-        <small class="note">เครดิตใช้แสดงยอดประมาณการเท่านั้น ไม่มีเพดานเครดิต/Request/จำนวนขั้นตอนมาหยุดงาน · Output Tokens คือเพดานต่อคำตอบที่ส่งให้ Provider: ตั้งให้ตรงกับค่าสูงสุดจริงของโมเดล (ไม่มีเพดานตัวเลขภายในแอป) หากถึงเพดาน ระบบจะให้โมเดลต่อจากจุดเดิมอัตโนมัติ</small>
-        <div class="row"><button id="pSave" type="button">บันทึก</button><button class="g" id="pAdd" type="button">+ เพิ่มใหม่</button><button class="danger" id="pDel" type="button">ลบ</button></div>
-      </details>
-    </div>
-  </details>
-
-  <details class="sec" data-sec="adv">
-    <summary><span class="sec-ic"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg></span><span class="sec-t">คำสั่งระบบ</span><span class="sec-s">ขั้นสูง</span></summary>
-    <div class="sec-body">
-      <small class="note">คำสั่งพื้นฐานที่ส่งให้ AI ทุกครั้ง ปรับได้ตามต้องการ</small>
-      <textarea id="sys" rows="6" style="margin-top:8px">ทำงานให้ถูกต้อง ครบถ้วน และมีคุณภาพสูงสุดตามโจทย์ ไม่ลดคุณภาพหรือข้ามขั้นตอนที่จำเป็นเพื่อประหยัด Token, Request หรือเวลา ใช้ภาษาไทย ตรวจโครงสร้างและโค้ดจริงก่อนแก้ วิเคราะห์ผลกระทบและความเชื่อมโยงของระบบ แก้ให้ครบทุกจุดที่เกี่ยวข้อง ใช้เครื่องมือ/อ่านไฟล์/เรียก API ได้ตามความจำเป็นโดยไม่จำกัดจำนวนรอบ ตรวจผลหลังแก้ด้วยการรันทดสอบหรือคำสั่งจริงเมื่อ Environment อนุญาต หากรันไม่ได้ให้ระบุอย่างตรงไปตรงมา ห้ามอ้างผลทดสอบที่ไม่ได้ทำ ระบุไฟล์และผลการเปลี่ยนแปลงให้ชัดเจน อธิบายรายละเอียดเท่าที่จำเป็นต่อการตรวจสอบและใช้งานจริง ห้ามจบงานก่อนทำครบตามคำขอหรือก่อนแจ้งข้อจำกัดที่ยังเหลือ</textarea>
-    </div>
-  </details>
+  </section>
+  <nav class="desk-tools" aria-label="เครื่องมือและการเชื่อมต่อ">
+    <button id="stOpenSide" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg>สร้างภาพและวิดีโอ<svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></button>
+    <button id="cfgOpen" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>จัดการ API และโมเดล</button>
+    <a href="#gpu"><svg class="icon" aria-hidden="true"><use href="/icons.svg#gpu"></use></svg>GPU และ RunPod</a>
+    <a href="#instructions"><svg class="icon" aria-hidden="true"><use href="/icons.svg#prompt"></use></svg>คำสั่งระบบ</a>
+    <a href="#diagnostics"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>วินิจฉัยระบบ</a>
+  </nav>
 </aside>
 <main class="empty">
-  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-controls="codingNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></button><select id="qModel" title="เลือกโมเดล/คีย์ — จำไว้ให้"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
+  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-controls="codingNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></button><a href="#providers" id="manageModels" aria-label="จัดการ API" title="จัดการ API และโมเดล"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg> API</a><select id="qModel" title="เลือกโมเดล/คีย์ — จำไว้ให้"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
   <section id="empty" aria-labelledby="codeWelcome">
     <div class="code-intro">
-      <span class="code-glyph"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg></span>
-      <h1 id="codeWelcome">เริ่มแชทกับโปรเจกต์</h1>
-      <p>เชื่อม GitHub หรืออัปโหลด ZIP ให้ AI อ่านโค้ด แก้ไขไฟล์ และติดตามผลการทำงานไปกับคุณ</p>
+      <img class="desk-art" src="/art/stack.svg" alt=""><span class="desk-label">AI CODE CHAT</span>
+      <h1 id="codeWelcome">วันนี้จะเขียนอะไรดี</h1>
+      <p>ถาม AI ได้ทันที หรือเลือกโปรเจกต์เพื่อให้ช่วยอ่านและแก้ไขโค้ด</p>
     </div>
-    <button type="button" id="emptyGithub"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg><span><strong>เปิดโปรเจกต์จาก GitHub</strong><small>เลือก Repository และ Branch แล้วสั่งให้ AI ลงมือทำ</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+    <div class="project-sources"><button type="button" id="emptyGithub"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg><span><strong>เปิดโปรเจกต์จาก GitHub</strong><small>เลือก Repository และ Branch แล้วสั่งให้ AI ลงมือทำ</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
     <button type="button" id="emptyUpload"><svg class="icon" aria-hidden="true"><use href="/icons.svg#upload"></use></svg><span><strong>อัปโหลดโปรเจกต์ ZIP</strong><small>เลือกไฟล์หรือลากมาวางที่นี่</small></span><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+    </div>
     <div class="qp" role="group" aria-label="พรอมต์เริ่มต้น">
       <button class="g" type="button" data-q="วิเคราะห์โครงสร้างโปรเจกต์นี้และอธิบายส่วนสำคัญ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>วิเคราะห์โครงสร้าง</button>
       <button class="g" type="button" data-q="ตรวจหาบั๊กและจุดเสี่ยงสำคัญในโปรเจกต์นี้"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg>ตรวจบั๊ก</button>
@@ -691,32 +652,43 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div class="st-seg" id="stKind" role="group" aria-label="ประเภทงาน"><button type="button" data-k="image" class="on">ภาพ</button><button type="button" data-k="video">วิดีโอ</button><button type="button" data-k="swap">สลับหน้า</button></div>
     <span class="st-sp"></span>
     <button class="g st-view-toggle" id="stViewToggle" type="button" aria-pressed="false" title="ซ่อนแถบพิมพ์เพื่อดูภาพ">ดูภาพ</button>
-    <button class="g" id="stClose" type="button" aria-label="ปิด Studio"><span class="lbl">ปิด </span>✕</button>
+    <button class="g" id="stClose" type="button" aria-label="ปิด Studio"><svg class="icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg><span class="lbl">กลับแชท</span></button>
   </header>
-  <div id="stThreads" role="group" aria-label="แชทภาพ"><div id="stThreadList"></div><button class="g" id="stThreadNew" type="button" title="เริ่มแชทภาพใหม่ (ความจำแยกจากแชทอื่น)">＋ แชทใหม่</button><button class="g" id="stThreadRename" type="button" title="เปลี่ยนชื่อแชทนี้" aria-label="เปลี่ยนชื่อแชทนี้">✎</button><button class="g" id="stThreadDel" type="button" title="ลบแชทนี้" aria-label="ลบแชทนี้">🗑</button></div>
-  <details id="stSetup">
-  <summary><span id="stSetupSum">⚙ ตั้งค่าโมเดล</span></summary>
-  <div class="st-bar">
-    <select id="stProv" title="Provider / คีย์ที่ใช้เจน"></select>
-    <input id="stModel" list="stModels" placeholder="โมเดลเจนภาพ (พิมพ์เองได้)" autocomplete="off">
-    <datalist id="stModels"></datalist>
-    <select id="stModelCatalog" title="เลือกโมเดลจากรายการ"><option value="">รายการโมเดลทั้งหมด</option></select>
-    <button class="g" id="stLoad" type="button">รีเฟรชโมเดล</button>
-    <select id="stModelKindOverride" title="กำหนดประเภทโมเดลเอง"><option value="">ประเภท: อัตโนมัติ</option><option value="image">ภาพ</option><option value="video">วิดีโอ</option><option value="chat">แชท</option></select>
+  <div id="stThreads" role="group" aria-label="แชทภาพ">
+    <div class="thread-heading"><b>ประวัติงาน</b><button id="stThreadNew" type="button" title="แชทภาพใหม่"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg><span>งานใหม่</span></button></div>
+    <label class="desk-search"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input id="findThread" aria-label="ค้นหาแชทภาพ" placeholder="ค้นหางาน" type="search"></label>
+    <div id="stThreadList"></div>
+    <div class="thread-tools"><button class="g" id="stThreadRename" type="button">เปลี่ยนชื่อ</button><button class="g" id="stThreadDel" type="button" aria-label="ลบแชทนี้" title="ลบแชทนี้"><svg class="icon" aria-hidden="true"><use href="/icons.svg#trash"></use></svg></button></div>
   </div>
-  <details id="gpuBox">
-    <summary>🔌 เชื่อม GPU <span id="gpuSum"></span></summary>
-    <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
-    <div id="gpuEndpoints"></div>
-    <div class="gpu-row"><button class="g" id="gpuAdd" type="button">＋ เพิ่ม GPU Endpoint</button><button id="gpuSave" type="button">บันทึกทั้งหมด</button><small id="gpuMsg" aria-live="polite"></small></div>
-  </details>
+  <div id="stInspector">
+    <div id="stInspectorTabs" class="desk-tabs">
+      <button type="button" id="stModelTab" aria-controls="stSetup" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>โมเดล</button>
+      <button type="button" id="stOptionsTab" aria-controls="stOptionsPanel" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg>ตั้งค่า</button>
+    </div>
+  <details id="stSetup">
+  <summary><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg><span id="stSetupSum">⚙ ตั้งค่าโมเดล</span></summary>
+  <div id="stConnect">
+    <span><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg></span>
+    <strong>เชื่อมต่อโมเดล</strong>
+    <p>ใช้คีย์ของผู้ให้บริการ หรือเชื่อมเครื่อง RunPod ด้วย Pod ID</p>
+  </div>
+  <div class="st-bar">
+    <label>ผู้ให้บริการ<select id="stProv" title="Provider / คีย์ที่ใช้เจน"></select></label>
+    <label>รหัสโมเดล<input id="stModel" list="stModels" placeholder="โมเดลเจนภาพ (พิมพ์เองได้)" autocomplete="off"></label>
+    <datalist id="stModels"></datalist>
+    <label>เลือกจากรายการ<select id="stModelCatalog" title="เลือกโมเดลจากรายการ"><option value="">รายการโมเดลทั้งหมด</option></select></label>
+    <button class="g" id="stLoad" type="button">รีเฟรชโมเดล</button>
+    <label>ประเภทโมเดล<select id="stModelKindOverride" title="กำหนดประเภทโมเดลเอง"><option value="">ประเภท: อัตโนมัติ</option><option value="image">ภาพ</option><option value="video">วิดีโอ</option><option value="chat">แชท</option></select></label>
+  </div>
+  <div class="st-links"><a href="#providers"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>จัดการ API</a><a id="stGpuLink" href="#gpu"><svg class="icon" aria-hidden="true"><use href="/icons.svg#gpu"></use></svg>GPU / RunPod</a></div>
   <small id="stNote"></small>
   </details>
+  </div>
   <div id="stFeed" aria-live="polite"></div>
   <div id="stComposer">
     <div id="stOptionsPanel" hidden aria-label="ตั้งค่าการสร้าง">
       <div class="st-options-head"><strong>ตั้งค่าการสร้าง</strong><button class="g" id="stOptionsDone" type="button">เสร็จ ✓</button></div>
-    <div id="stVaultTools" hidden class="vault-tools"><button type="button" class="g" id="stVaultOpen">☁ Image Vault</button><span id="stVaultSpace" role="status"></span></div>
+    <div id="stVaultTools" hidden class="vault-tools"><button type="button" class="g" id="stVaultOpen">Image Vault</button><span id="stVaultSpace" role="status"></span></div>
     <div class="st-swap" id="stSwap">
       <div class="st-slot" id="stFace" data-slot="face" role="button" tabindex="0" aria-label="เลือกใบหน้าต้นทาง"></div>
       <div class="st-slot" id="stTarget" data-slot="target" role="button" tabindex="0" aria-label="เลือกภาพเป้าหมาย"></div>
@@ -724,15 +696,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <label class="st-consent" id="stConsentRow"><input type="checkbox" id="stConsent"><span>ฉันเป็นเจ้าของ/ได้รับอนุญาตจากเจ้าของใบหน้าในภาพทั้งสอง และจะไม่ใช้เพื่อหลอกลวง ปลอมตัว ล่วงละเมิด หรือสร้างภาพอนาจาร</span></label>
     <div class="st-opts">
       <div class="st-optscroll">
-        <button class="g" id="stPromptLibraryOpen" type="button">📚 คลังพรอมต์</button>
-        <select id="stAspect" title="สัดส่วนภาพ"><option value="auto">สัดส่วน: อัตโนมัติ</option><option value="1:1">1:1 จัตุรัส</option><option value="16:9">16:9 แนวนอน</option><option value="9:16">9:16 แนวตั้ง</option><option value="4:3">4:3</option><option value="3:4">3:4</option></select>
-        <input id="stSize" type="text" maxlength="16" placeholder="ขนาด WxH (ไม่บังคับ)" title="ขนาดกำหนดเอง WxH">
-        <select id="stCount" title="จำนวนภาพ"><option value="1">1 ภาพ</option><option value="2">2 ภาพ</option><option value="3">3 ภาพ</option><option value="4">4 ภาพ</option></select>
-        <input id="stSec" type="number" min="1" max="180" step="1" placeholder="วินาที: ค่าเริ่มต้น" title="ความยาววิดีโอ" hidden>
+
+        <label>สัดส่วน<select id="stAspect" title="สัดส่วนภาพ"><option value="auto">สัดส่วน: อัตโนมัติ</option><option value="1:1">1:1 จัตุรัส</option><option value="16:9">16:9 แนวนอน</option><option value="9:16">9:16 แนวตั้ง</option><option value="4:3">4:3</option><option value="3:4">3:4</option></select></label>
+        <label>ขนาดภาพ<input id="stSize" type="text" maxlength="16" placeholder="ขนาด WxH (ไม่บังคับ)" title="ขนาดกำหนดเอง WxH"></label>
+        <label>จำนวน<select id="stCount" title="จำนวนภาพ"><option value="1">1 ภาพ</option><option value="2">2 ภาพ</option><option value="3">3 ภาพ</option><option value="4">4 ภาพ</option></select></label>
+        <label>วินาที<input id="stSec" type="number" min="1" max="180" step="1" placeholder="วินาที: ค่าเริ่มต้น" title="ความยาววิดีโอ" hidden></label>
       </div>
     </div>
     <details id="stAdv">
-      <summary>⚙ ตั้งค่าขั้นสูง (Steps · CFG · Seed · Negative · Denoise)</summary>
+      <summary>ตัวเลือกขั้นสูง · Steps, CFG และ Seed</summary>
       <textarea id="stNeg" rows="2" maxlength="4000" placeholder="Negative prompt — สิ่งที่ไม่ต้องการในภาพ (ไม่บังคับ)"></textarea>
       <div class="st-grid">
         <label>Steps<input id="stSteps" type="number" inputmode="numeric" min="1" max="150" step="1" placeholder="ค่าเริ่มต้น"></label>
@@ -748,8 +720,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <small id="stAdvInfo">เว้นว่าง = ใช้ค่าเริ่มต้นของ Provider · Mask: สีขาว/โปร่งใส = แก้ไข, สีดำ/ทึบ = คงเดิม · เครื่องมือนี้ออกแบบสำหรับตัวละครสมมติที่เป็นผู้ใหญ่</small>
     </details>
     </div>
+    <div class="st-shortcuts">
+      <button class="g" id="stPromptLibraryOpen" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg>คลังพรอมต์</button>
+      <button class="g" id="stQuickVault" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg>Image Vault</button>
+    </div>
     <div id="stRefs"></div>
-    <div class="st-promptrow"><textarea id="stPrompt" rows="1" aria-label="พรอมต์สำหรับ Studio" placeholder="บอกสิ่งที่อยากให้เจน…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง">＋</button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
+    <div class="st-promptrow"><textarea id="stPrompt" rows="1" aria-label="พรอมต์สำหรับ Studio" placeholder="อธิบายภาพหรือวิดีโอที่อยากสร้าง…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
     <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp" hidden>
     <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
     <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp" hidden>
@@ -813,11 +789,85 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <footer class="st-editor-footer"><span id="stEditDimensions"></span><button id="stEditSaveMask" type="button">เสร็จ</button><button id="stEditConfirmCrop" type="button">เสร็จ</button></footer>
   </section>
 </div>
-<div id="cfg" role="dialog" aria-modal="true" aria-labelledby="configTitle"><div class="box">
-  <div class="row" style="align-items:center"><h2 style="flex:1" id="configTitle">การเชื่อมต่อ AI ที่บันทึกไว้</h2><button class="g" id="cfgClose">ปิด ✕</button></div>
-  <div class="sub">คีย์เก็บแบบเข้ารหัสบนเซิร์ฟเวอร์ ไม่ถูกส่งกลับมาที่เบราว์เซอร์ (แสดงเฉพาะ 4 ตัวท้าย) ลบแล้วกู้คืนไม่ได้ ต้องวางคีย์ใหม่</div>
-  <div id="cfgList"></div>
-  <div class="row" style="flex-wrap:wrap;margin-top:6px"><button id="cfgAdd">＋ เพิ่มคีย์ใหม่</button><button class="danger" id="cfgDelAll">🗑 ลบคีย์ทั้งหมด</button></div>
+<div id="cfg" role="dialog" aria-modal="true" aria-labelledby="configTitle">
+  <div class="cfg-sidebar">
+    <button class="g" id="cfgClose"><svg class="icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg><span>กลับแชท</span></button>
+    <h2 id="configTitle">ตั้งค่าพื้นที่ทำงาน</h2>
+    <nav aria-label="การตั้งค่า">
+      <a href="#providers"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>API และโมเดล</a>
+      <a href="#gpu"><svg class="icon" aria-hidden="true"><use href="/icons.svg#gpu"></use></svg>GPU / RunPod</a>
+      <a href="#instructions"><svg class="icon" aria-hidden="true"><use href="/icons.svg#prompt"></use></svg>คำสั่งระบบ</a>
+      <a href="#diagnostics"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>วินิจฉัยระบบ</a>
+    </nav>
+    <a href="/admin"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg>ศูนย์ควบคุม</a>
+  </div>
+  <div id="cfgBody">
+  <section data-settings="providers" hidden>
+    <div class="desk-label">CONNECTIONS</div>
+    <div class="cfg-heading"><h1>API และโมเดล</h1><button id="cfgAdd"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg>เพิ่ม API</button></div>
+    <p>เลือกโมเดลประจำแชท หรือทดสอบการเชื่อมต่อแต่ละรายการ คีย์ที่บันทึกแล้วจะแสดงเฉพาะ 4 ตัวท้าย</p>
+    <div id="providerBar" class="cfg-bar">
+      <label class="desk-search"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input id="findProvider" type="search" aria-label="ค้นหา API" placeholder="ค้นหาชื่อ โมเดล หรือโดเมน"></label>
+      <select id="providerFilter" aria-label="กรองการเชื่อมต่อ"><option value="all">ทุกสถานะ</option><option value="configured">มีคีย์</option><option value="missing">ไม่มีคีย์</option></select>
+    </div>
+    <div id="cfgList"></div>
+    <div class="cfg-form" id="cfgStart" hidden>
+      <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg>เริ่มต้นเชื่อมต่อ</h3>
+      <p>เพิ่มผู้ให้บริการสำหรับแชทและสร้างภาพ หากใช้เครื่อง RunPod ให้กรอก Pod ID ที่หน้า GPU</p>
+      <div class="cfg-bar"><a href="#add-key">เพิ่ม API Key →</a><a href="#gpu">เชื่อม GPU →</a></div>
+    </div>
+    <p id="cfgEmpty" hidden>ไม่พบการเชื่อมต่อที่ตรงกัน</p>
+    <details class="cfg-danger"><summary>จัดการคีย์ทั้งหมด</summary><p>การลบคีย์จะทำให้โมเดลที่อาศัยคีย์เหล่านี้เชื่อมต่อไม่ได้</p><button class="danger" id="cfgDelAll">ลบคีย์ทั้งหมด</button></details>
+  </section>
+  <section data-settings="add-key" hidden>
+    <a href="#providers">← API และโมเดล</a>
+    <h1>เพิ่ม API</h1>
+    <div class="cfg-form">
+      <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>ตรวจหาผู้ให้บริการอัตโนมัติ</h3>
+      <p>เมื่อกดปุ่ม ระบบจะตรวจสอบคีย์และโมเดล บันทึกคีย์แบบเข้ารหัส และตั้งให้เป็นตัวที่ใช้งาน การทดสอบอาจใช้เครดิตของผู้ให้บริการ</p>
+      <label>API Key<input id="qKey" type="password" placeholder="วาง API Key" autocomplete="off"></label>
+      <button id="qSubmit" type="button">ตรวจสอบและเชื่อมต่อ</button>
+      <div id="qOut" role="status"></div>
+    </div>
+    <a class="manual-link" href="#manual"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg>ตั้งค่าเองด้วย Base URL และ Model ID <svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
+  </section>
+  <section data-settings="manual" hidden>
+    <a href="#providers">← API และโมเดล</a>
+    <h1 id="manualTitle">เชื่อมต่อด้วยตัวเอง</h1>
+    <div class="cfg-form">
+      <div class="cfg-grid">
+        <label>รายการที่แก้ไข<select id="pSel" aria-label="เลือก Provider"></select></label><label>ใช้ค่าตั้งต้นจาก<select id="pPreset"></select></label>
+        <label>ชื่อที่แสดง<input id="pName" placeholder="ชื่อ เช่น My Claude"></label><label>ประเภท API<select id="pType" aria-label="ประเภท Provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini (native — รองรับคีย์ AQ. และ AIza)</option><option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Groq, Ollama ฯลฯ)</option><option value="replicate">Replicate (Studio: สลับหน้า)</option><option value="fal">fal.ai (Studio: สลับหน้า)</option><option value="facefusion">FaceFusion Cloud GPU (Studio: สลับภาพ/วิดีโอ)</option></select></label>
+      </div>
+      <label>Base URL<input id="pUrl" placeholder="Base URL (เว้นว่าง = ค่าเริ่มต้น)"></label>
+      <div class="cfg-grid"><label>API Key<input id="pKey" type="password" autocomplete="new-password" placeholder="API Key"></label><label>ตัวแปรเซิร์ฟเวอร์ (ถ้ามี)<input id="pEnv" placeholder="ชื่อ env บนเซิร์ฟเวอร์ เช่น GEMINI_API_KEY (ไม่บังคับ)"></label></div>
+      <label>Model ID<div class="cfg-bar"><input id="pModel" list="mList" placeholder="ป้อนรหัสหรือโหลดรายการโมเดล" autocomplete="off"><button class="g" id="pLoad">โหลดโมเดล</button></div></label>
+      <datalist id="mList"></datalist><small id="mStat" role="status"></small>
+      <details><summary>เครดิตและจำนวนโทเคน</summary>
+        <div class="cfg-grid"><label>เครดิตโดยประมาณต่อคำขอ<input id="pCreditRate" type="number" min="0" step="0.01" placeholder="เครดิต / Request (ใช้ประเมินเท่านั้น)"></label><label>Output tokens สูงสุด<input id="pMaxTokens" type="number" min="1" step="1" value="65536" placeholder="Max output tokens"></label></div>
+      </details>
+      <div class="cfg-bar"><button id="pSave">บันทึกการแก้ไข</button><button id="pAdd">เพิ่มและใช้งาน</button><a href="#providers">ยกเลิก</a></div>
+    </div>
+  </section>
+  <section data-settings="gpu" hidden>
+    <div class="desk-label">COMPUTE</div>
+    <h1>GPU และ RunPod</h1>
+  <details id="gpuBox" open>
+    <summary>การเชื่อมต่อ GPU <span id="gpuSum"></span></summary>
+    <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
+    <div id="gpuEndpoints"></div>
+    <div class="gpu-row"><button class="g" id="gpuAdd" type="button">＋ เพิ่ม GPU Endpoint</button><button id="gpuSave" type="button">บันทึกทั้งหมด</button><small id="gpuMsg" aria-live="polite"></small></div>
+  </details>
+  </section>
+  <section data-settings="instructions" hidden>
+    <div class="desk-label">AI CODE CHAT</div><h1>คำสั่งระบบ</h1>
+    <p>คำสั่งนี้จะถูกส่งพร้อมทุกข้อความใน AI Code Chat</p>
+    <label>คำสั่งพื้นฐาน
+      <textarea id="sys" rows="6" style="margin-top:8px">ทำงานให้ถูกต้อง ครบถ้วน และมีคุณภาพสูงสุดตามโจทย์ ไม่ลดคุณภาพหรือข้ามขั้นตอนที่จำเป็นเพื่อประหยัด Token, Request หรือเวลา ใช้ภาษาไทย ตรวจโครงสร้างและโค้ดจริงก่อนแก้ วิเคราะห์ผลกระทบและความเชื่อมโยงของระบบ แก้ให้ครบทุกจุดที่เกี่ยวข้อง ใช้เครื่องมือ/อ่านไฟล์/เรียก API ได้ตามความจำเป็นโดยไม่จำกัดจำนวนรอบ ตรวจผลหลังแก้ด้วยการรันทดสอบหรือคำสั่งจริงเมื่อ Environment อนุญาต หากรันไม่ได้ให้ระบุอย่างตรงไปตรงมา ห้ามอ้างผลทดสอบที่ไม่ได้ทำ ระบุไฟล์และผลการเปลี่ยนแปลงให้ชัดเจน อธิบายรายละเอียดเท่าที่จำเป็นต่อการตรวจสอบและใช้งานจริง ห้ามจบงานก่อนทำครบตามคำขอหรือก่อนแจ้งข้อจำกัดที่ยังเหลือ</textarea>
+    </label><button id="saveSys">บันทึกคำสั่ง</button>
+  </section>
+  <section data-settings="diagnostics" hidden>
+    <div class="desk-label">DIAGNOSTICS</div>
   <section class="diag-panel" id="diagPanel" aria-labelledby="diagTitle">
     <h3 id="diagTitle">วินิจฉัยระบบ</h3>
     <div class="sub">รวบรวมเวอร์ชัน สถานะ Provider, ข้อมูล RunPod, GPU, Node และข้อผิดพลาด เพื่อให้ AI วิเคราะห์ได้ตรงจุด รายงานไม่ดึงข้อมูล Pod เองจนกดสร้างรายงาน</div>
@@ -830,6 +880,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div id="diagExportActions" class="diag-actions" hidden><button class="g" id="diagCopy" type="button">คัดลอก .md</button><button class="g" id="diagMd" type="button">ดาวน์โหลด .md</button><button class="g" id="diagJson" type="button">ดาวน์โหลด .json</button></div>
     <pre class="diag-preview" id="diagPreview" hidden></pre>
     <div class="sub">ความเป็นส่วนตัว: ไม่รวม API Key, .env, เนื้อหาแชต, ประวัติ, โค้ดโปรเจกต์, พิกเซลภาพ หรือพิกเซลมาสก์ แม้เปิดตัวเลือกข้างต้น ระบบจะตัดข้อมูลท้ายรายงานเมื่อเกิน 1 MB และควรเปิดอ่านรายงานก่อนแชร์ทุกครั้ง</div>
+  </section>
   </section>
 </div></div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -894,9 +945,87 @@ let stArchiveAdmin = false;
   $('#sharedName').textContent = me.login || 'แอดมิน';
   $('#lockApp').onclick = window.AdminLock.lock;
 }
+// Keep open chat and Studio drafts mounted as the user moves between pages.
+let pendingEdit = -1, settingsChanged = false, configOpener;
+function showProjectPane(projects) {
+  $('#projectPane').hidden = !projects;
+  $('#chatPane').hidden = projects;
+  $('#projectPaneBtn').setAttribute('aria-pressed', String(projects));
+  $('#chatPaneBtn').setAttribute('aria-pressed', String(!projects));
+}
+$('#projectPaneBtn').onclick = () => showProjectPane(true);
+$('#chatPaneBtn').onclick = () => showProjectPane(false);
+function renderHistory() {
+  const needle = $('#findChat').value.trim().toLowerCase(), frag = document.createDocumentFragment();
+  for (const option of $('#cSel').options) {
+    if (!option.text.toLowerCase().includes(needle)) continue;
+    const item = document.createElement('button');
+    item.className = 'g';
+    item.textContent = item.title = option.text;
+    item.setAttribute('aria-pressed', String(option.selected));
+    item.onclick = () => { closeNav(); if (!option.selected) openChat(option.value); };
+    frag.append(item);
+  }
+  $('#chatRows').replaceChildren(frag.childElementCount ? frag : 'ไม่พบแชท');
+}
+$('#findChat').oninput = renderHistory;
+function filterThreads() {
+  const needle = $('#findThread').value.trim().toLowerCase();
+  for (const item of document.querySelectorAll('#stThreadList button')) item.hidden = !item.textContent.toLowerCase().includes(needle);
+}
+$('#findThread').oninput = filterThreads;
+function routeDesk() {
+  const route = location.hash.slice(1);
+  const pages = Array.from(document.querySelectorAll('#cfg [data-settings]'));
+  const page = pages.find(section => section.dataset.settings === route);
+  const from = pages.find(section => !section.hidden)?.dataset.settings;
+  const studioOpen = $('#studio').classList.contains('on');
+  if (from === 'gpu') gpuCaptureEdits();
+  if (from === 'manual' || from === 'add-key') {
+    $('#pKey').value = $('#qKey').value = '';
+    resetCatalog();
+  }
+  for (const section of pages) section.hidden = section !== page;
+  if (page) {
+    if (!from) configOpener = document.activeElement;
+    closeNav();
+    $('#cfg').classList.add('on');
+    $('#cfgClose span').textContent = studioOpen ? 'กลับ Studio' : 'กลับแชท';
+    for (const link of document.querySelectorAll('.cfg-sidebar nav a')) {
+      const active = link.hash === '#' + (['manual','add-key'].includes(route) ? 'providers' : route);
+      if (active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
+    }
+    if (route === 'providers') drawCfg();
+    if (route === 'gpu') gpuDraw();
+    if (route === 'manual') {
+      drawProviders();
+      for (const option of $('#pSel').options) option.hidden = !!providers[+option.value] && isGpuEndpoint(providers[+option.value]);
+      editProvider(pendingEdit); pendingEdit = -1;
+    }
+    if (route === 'add-key' && !$('#qSubmit').disabled) $('#qOut').textContent = '';
+    $('#cfgBody').scrollTop = 0;
+    syncDialogLayers();
+    $('.cfg-sidebar [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    $('#cfgClose').focus({ preventScroll:true });
+    return;
+  }
+  $('#cfg').classList.remove('on');
+  syncDialogLayers();
+  if (from && configOpener?.checkVisibility?.()) configOpener.focus({ preventScroll:true });
+  if (route === 'studio') {
+    if (!studioOpen) void stOpen();
+    else if (settingsChanged) { stDrawProviders(); stSetupSum(); }
+  } else {
+    if (studioOpen) stClose();
+    if (route === 'projects') { showProjectPane(true); openNav(); }
+  }
+  settingsChanged = false;
+}
+
+
 const drawerMedia = matchMedia('(max-width: 1100px)');
 // Dialogs are siblings. Only the top visible layer should receive keyboard input.
-const workspaceDialogs = ['dlg', 'promptLibrary', 'stEditModal', 'stLight', 'studio', 'cfg'].map(id => $('#' + id));
+const workspaceDialogs = ['dlg', 'promptLibrary', 'stEditModal', 'stLight', 'cfg', 'studio'].map(id => $('#' + id));
 function syncDialogLayers() {
   const top = workspaceDialogs.find(dialog => dialog.getClientRects().length);
   for (const dialog of workspaceDialogs) dialog.inert = !!top && dialog !== top;
@@ -906,106 +1035,6 @@ function syncDialogLayers() {
 const dialogObserver = new MutationObserver(syncDialogLayers);
 for (const dialog of workspaceDialogs) dialogObserver.observe(dialog, { attributes: true, attributeFilter: ['class', 'hidden'] });
 
-async function initPublicAdminPanel() {
-  let providers = [];
-  const modeNames = ['image', 'video', 'swap'];
-  const fillModels = (kind, selected = '') => {
-    const providerSelect = $(`#public${kind[0].toUpperCase()}${kind.slice(1)}Provider`);
-    const modelInput = $(`#public${kind[0].toUpperCase()}${kind.slice(1)}Model`);
-    const modelList = $(`#public${kind[0].toUpperCase()}${kind.slice(1)}Models`);
-    const provider = providers.find(item => item.id === providerSelect.value);
-    modelList.replaceChildren();
-    const models = [...new Set([...(provider?.models || []), ...(provider?.recommendedModels || [])].filter(Boolean))];
-    for (const model of models) {
-      const option = document.createElement('option'); option.value = model; modelList.append(option);
-    }
-    if (selected) modelInput.value = selected;
-  };
-  const loadInvites = async () => {
-    const list = $('#inviteList'), data = await api('admin/invites');
-    list.replaceChildren();
-    for (const invite of data.invites || []) {
-      const row = document.createElement('div');
-      row.style.cssText = 'padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--bg)';
-      const info = document.createElement('div'); info.style.cssText = 'font-size:12px;line-height:1.5;white-space:pre-wrap';
-      const remaining = invite.maxUses == null ? 'ไม่จำกัด' : `${invite.useCount}/${invite.maxUses}`;
-      const expiry = invite.redeemUntil ? new Date(invite.redeemUntil).toLocaleString() : '—';
-      info.textContent = `${invite.label} · ${invite.enabled ? 'เปิด' : 'ปิด'} · ใช้ ${remaining}\nเครดิต ${invite.dailyBonusCredits}/วัน · NSFW ${invite.nsfw ? 'ได้' : 'ไม่ได้'} · สิทธิ์ ${Math.round(invite.durationMs / 3600000)} ชม.\nรหัสใช้ได้ถึง ${expiry}`;
-      const actions = document.createElement('div'); actions.className = 'row'; actions.style.marginTop = '6px';
-      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'g'; toggle.textContent = invite.enabled ? 'ปิดรหัส' : 'เปิดรหัส';
-      toggle.onclick = async () => {
-        try { await api(`admin/invites/${encodeURIComponent(invite.id)}`, { method: 'PATCH', body: JSON.stringify({ enabled: !invite.enabled }) }); await loadInvites(); }
-        catch (error) { toast(error.message); }
-      };
-      const del = document.createElement('button'); del.type = 'button'; del.className = 'danger'; del.textContent = 'ลบทิ้ง';
-      del.onclick = async () => {
-        if (!await askConfirm('ลบรหัสนี้และเพิกถอนสิทธิ์ที่รหัสนี้ให้ไว้ทันที?', { danger: true, ok: 'ลบและเพิกถอน' })) return;
-        try { await api(`admin/invites/${encodeURIComponent(invite.id)}`, { method: 'DELETE' }); await loadInvites(); }
-        catch (error) { toast(error.message); }
-      };
-      actions.append(toggle, del); row.append(info, actions); list.append(row);
-    }
-    if (!(data.invites || []).length) { const empty = document.createElement('small'); empty.className = 'note'; empty.textContent = 'ยังไม่มีรหัสเชิญ'; list.append(empty); }
-  };
-  try {
-    const data = await api('admin/public-config');
-    providers = (data.providers || []).filter(item => item.type !== 'anthropic');
-    const moderationProviderSelect = $('#publicModerationProvider');
-    for (const provider of providers) {
-      const option = new Option(`${provider.name || provider.type}${provider.hasKey || provider.hasEnvKey ? '' : ' · ยังไม่มีคีย์'}`, provider.id);
-      moderationProviderSelect.add(option);
-    }
-    moderationProviderSelect.value = data.config?.moderationProviderId || data.config?.providerId || '';
-    for (const kind of modeNames) {
-      const providerSelect = $(`#public${kind[0].toUpperCase()}${kind.slice(1)}Provider`);
-      providerSelect.replaceChildren(new Option('ไม่ได้เปิดโหมดนี้', ''));
-      for (const provider of providers) {
-        const option = new Option(`${provider.name || provider.type}${provider.hasKey || provider.hasEnvKey ? '' : ' · ยังไม่มีคีย์'}`, provider.id);
-        providerSelect.add(option);
-      }
-      const saved = data.config?.modes?.[kind] || (kind === 'image' ? data.config : {});
-      providerSelect.value = saved?.providerId || '';
-      fillModels(kind, saved?.model || '');
-      providerSelect.addEventListener('change', () => fillModels(kind, ''));
-    }
-    $('#publicConfigSave').onclick = async () => {
-      const button = $('#publicConfigSave'); button.disabled = true;
-      const modes = Object.fromEntries(modeNames.map(kind => {
-        const suffix = kind[0].toUpperCase() + kind.slice(1);
-        return [kind, {
-          providerId: $(`#public${suffix}Provider`).value,
-          model: $(`#public${suffix}Model`).value.trim()
-        }];
-      }));
-      try {
-        const saved = await api('admin/public-config', { method: 'PUT', body: JSON.stringify({
-          modes, moderationProviderId: moderationProviderSelect.value
-        }) });
-        toast('บันทึกโหมดสำหรับผู้ใช้ทั่วไปแล้ว');
-      } catch (error) { toast(error.message); }
-      finally { button.disabled = false; }
-    };
-    $('#inviteCreate').onclick = async () => {
-      const button = $('#inviteCreate'), maxUsesValue = $('#inviteMaxUses').value.trim();
-      button.disabled = true;
-      try {
-        const created = await api('admin/invites', { method: 'POST', body: JSON.stringify({
-          label: $('#inviteLabel').value, dailyBonusCredits: Number($('#inviteBonus').value) || 0,
-          durationHours: Number($('#inviteDuration').value) || 24, redeemHours: Number($('#inviteRedeemHours').value) || 168,
-          maxUses: maxUsesValue ? Number(maxUsesValue) : null, nsfw: $('#inviteNsfw').checked
-        }) });
-        const box = $('#inviteCreated'); box.hidden = false; box.replaceChildren();
-        const note = document.createElement('span'); note.textContent = 'คัดลอกรหัสนี้ก่อนปิดหน้าต่าง (แสดงครั้งเดียว): ';
-        const code = document.createElement('code'); code.textContent = created.code;
-        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'g'; copy.textContent = 'คัดลอก';
-        copy.onclick = async () => { try { await navigator.clipboard.writeText(created.code); toast('คัดลอกรหัสแล้ว'); } catch { toast('เบราว์เซอร์ไม่อนุญาตคัดลอก — เลือกรหัสแล้วคัดลอกเอง'); } };
-        box.append(note, code, copy); $('#inviteLabel').value = ''; await loadInvites();
-      } catch (error) { toast(error.message); }
-      finally { button.disabled = false; }
-    };
-    await loadInvites();
-  } catch (error) { toast(`โหลดการตั้งค่าผู้ใช้ทั่วไปไม่สำเร็จ: ${error.message}`); }
-}
 // Public access and invite administration now live in the dedicated control center.
 const fmt = s => String(s).trim() ? `<div class="md">${markdownToHtml(s)}</div>` : '';
 // ---- กล่องยืนยัน/กรอกข้อความแบบ CSS (ไม่ใช้ confirm/prompt/alert ของเบราว์เซอร์ เพราะบล็อกสคริปต์) ----
@@ -1117,7 +1146,7 @@ const githubWorkspace = createGithubWorkspace({
   getZipLabel: () => selectedProjectId ? $('#projectSelect').selectedOptions[0]?.textContent || selectedProjectId : '',
   beforeChange: async () => { if (history.length || chatRuns.length) { if (!await persist()) throw new Error('บันทึกแชทเดิมไม่สำเร็จ กรุณาลองใหม่ก่อนเปลี่ยนโปรเจกต์'); newChat(); } },
   onChange: ({ source }) => { save('codeSource', source); githubWorkspace.refreshBadge(); },
-  reveal: () => openNav()
+  reveal: () => { showProjectPane(true); openNav(); }
 });
 // ---- Persistent Project Memory & Version Vault ----
 const projectApi = (id, suffix='') => `projects/${encodeURIComponent(id)}${suffix}`;
@@ -1320,12 +1349,13 @@ const DEFAULT_SYS = $('#sys').value;
 function drawProviders() {
   $('#pSel').innerHTML = providers.length
     ? providers.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('')
-    : '<option value="0">ยังไม่มี Provider · กด “เพิ่มใหม่”</option>';
+    : '';
   if (cur >= providers.length) cur = 0;
-  $('#pSel').value = cur; fillForm(); badge();
+  $('#pSel').prepend(new Option('เพิ่มรายการใหม่', '-1'));
+  $('#pSel').value = providers.length ? cur : '-1'; fillForm(); badge();
 }
 function fillForm() {
-  const p = providers[cur] || {};
+  const p = providers[+$('#pSel').value] || {};
   $('#pName').value = p.name || ''; $('#pType').value = p.type || 'anthropic'; $('#pUrl').value = p.baseUrl || '';
   $('#pModel').value = p.model || ''; $('#pKey').value = ''; $('#pKey').placeholder = p.hasKey ? '✓ บันทึกบนเซิร์ฟเวอร์แล้ว (เว้นว่าง = ใช้ค่าเดิม)' : 'API Key (หรือเว้นว่างแล้วตั้งใน env)'; $('#pEnv').value = p.envKey || '';
   $('#pCreditRate').value = p.model && p.modelRates && p.modelRates[p.model] != null ? p.modelRates[p.model] : '';
@@ -1333,7 +1363,24 @@ function fillForm() {
   $('#pUrl').placeholder = p.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
 }
 
-$('#pSel').onchange = e => { cur = +e.target.value; saveSettings(); fillForm(); $('#mList').innerHTML = ''; $('#mStat').textContent = ''; };
+let modelCatalog;
+function resetCatalog() {
+  modelCatalog = undefined;
+  $('#mList').replaceChildren();
+  $('#mStat').textContent = '';
+}
+function editProvider(index) {
+  $('#pSel').value = String(index);
+  const adding = index < 0;
+  $('#manualTitle').textContent = adding ? 'เชื่อมต่อด้วยตัวเอง' : 'แก้ไขการเชื่อมต่อ';
+  $('#pSave').hidden = adding;
+  $('#pAdd').hidden = !adding;
+  $('#pPreset').parentElement.hidden = !adding;
+  resetCatalog();
+  fillForm();
+}
+$('#pSel').onchange = () => editProvider(Number($('#pSel').value));
+for (const id of ['pType','pUrl','pKey','pEnv']) $('#' + id).addEventListener('input', resetCatalog);
 $('#pType').onchange = () => { $('#pUrl').placeholder = $('#pType').value === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)'; };
 const PRESETS = [
   { label: '— เติมค่าจากเทมเพลต —' },
@@ -1370,10 +1417,10 @@ const PRESETS = [
 ];
 $('#pPreset').innerHTML = PRESETS.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join('');
 $('#pPreset').onchange = e => {
-  const x = PRESETS[+e.target.value]; if (!x.type) return;
+  resetCatalog(); const x = PRESETS[+e.target.value]; if (!x.type) return;
   $('#pName').value = x.name; $('#pType').value = x.type; $('#pUrl').value = x.baseUrl;
   $('#pUrl').placeholder = x.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
-  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey; $('#pCreditRate').value = ''; $('#pMaxTokens').value = x.maxTokens || 65536;
+  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey || ''; $('#pCreditRate').value = ''; $('#pMaxTokens').value = x.maxTokens || 65536;
   $('#mList').innerHTML = ''; $('#mStat').textContent = x.hint || 'ใส่ API Key (หรือใช้ env บนเซิร์ฟเวอร์) แล้วกด "โหลด" เพื่อดูรายการโมเดล';
   e.target.value = '0';
 };
@@ -1450,79 +1497,99 @@ async function loadModels() {
   if (hasPodPlaceholder($('#pUrl').value)) { $('#mStat').textContent = POD_ID_MSG; return toast(POD_ID_MSG); }
   $('#mStat').textContent = 'กำลังโหลดรายการโมเดล…';
   try {
-    const j = await api('models', { method: 'POST', body: JSON.stringify({ provider: { ...formProvider(), id: providers[cur]?.id } }) });
+    const provider = { ...formProvider(), id: providers[+$('#pSel').value]?.id };
+    $('#pLoad').disabled = true;
+    const j = await api('models', { method: 'POST', body: JSON.stringify({ provider }) });
+    if (provider.id !== providers[+$('#pSel').value]?.id || provider.baseUrl !== formProvider().baseUrl || provider.type !== $('#pType').value) return;
     const providerDraft = { baseUrl: $('#pUrl').value, model: $('#pModel').value.trim(), models: j.models, recommendedModels: j.recommendedModels || [] };
     const suggested = isKobForm() ? (j.recommendedModels?.length ? j.recommendedModels : modelChoicesForProvider(providerDraft, j.models)) : j.models;
     $('#mList').innerHTML = suggested.map(m => `<option value="${esc(m)}" label="${isKobForm() ? (isKobFlagshipModel(m) ? 'โมเดลเรือธง' : 'โมเดลโค้ด / เหตุผล') : ''}">`).join('');
-    if (providers[cur]) { providers[cur].models = j.models; providers[cur].recommendedModels = (j.recommendedModels || []).slice(0, 10); saveSettings(true); }
+    modelCatalog = { models: j.models, recommendedModels: (j.recommendedModels || []).slice(0, 10) };
     $('#mStat').textContent = isKobForm()
       ? `เชื่อมต่อได้ · พบ ${j.models.length} โมเดล · แนะนำ ${suggested.length} รุ่น: Claude Opus/Sonnet, GPT Sol/Terra/Luna, DeepSeek V4 Pro และ GLM 5.2 (พิมพ์ Model ID อื่นเองได้)`
       : `พบ ${j.models.length} โมเดล — ลบข้อความในช่อง Model แล้วคลิกเพื่อดูทั้งหมด หรือพิมพ์ค้นหา`;
     if (!$('#pModel').value && j.models[0] && $('#pType').value === 'anthropic') $('#pModel').value = j.models[0]; // Anthropic เรียงใหม่สุดก่อน
   } catch (e) { $('#mStat').textContent = 'โหลดรายการไม่ได้: ' + e.message + ' — พิมพ์ชื่อโมเดลเองก็ได้'; }
+  finally { $('#pLoad').disabled = false; }
 }
 $('#pLoad').onclick = loadModels;
 $('#pModel').onchange = () => {
-  const p = providers[cur]; if (!p) return;
-  const oldModel = p.model || '', rawRate = $('#pCreditRate').value.trim(), rate = rawRate === '' ? null : Number(rawRate);
-  p.modelRates = { ...(p.modelRates || {}) };
-  if (oldModel) {
-    if (rate === null) delete p.modelRates[oldModel];
-    else if (Number.isFinite(rate) && rate >= 0 && rate <= 1000000) p.modelRates[oldModel] = rate;
-  }
-  p.model = $('#pModel').value.trim();
-  $('#pCreditRate').value = p.model && p.modelRates[p.model] != null ? p.modelRates[p.model] : '';
-  saveSettings(); badge();
-};
-$('#pCreditRate').onchange = () => {
-  const p = providers[cur], model = $('#pModel').value.trim(); if (!p || !model) return;
-  const raw = $('#pCreditRate').value.trim(), rate = raw === '' ? null : Number(raw);
-  p.modelRates = { ...(p.modelRates || {}) };
-  if (rate === null) delete p.modelRates[model];
-  else if (Number.isFinite(rate) && rate >= 0 && rate <= 1000000) p.modelRates[model] = rate;
-  else { toast('กรุณาใส่เครดิตต่อ Request เป็นตัวเลขตั้งแต่ 0 ขึ้นไป'); return; }
-  saveSettings(); badge();
-};
-$('#pMaxTokens').onchange = () => {
-  const p = providers[cur]; if (!p) return;
-  const raw = $('#pMaxTokens').value.trim(), value = raw === '' ? 65536 : Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) { toast('Max output tokens ต้องเป็นจำนวนเต็มมากกว่า 0'); return; }
-  p.maxTokens = value; saveSettings();
+  const p = providers[+$('#pSel').value];
+  if (p?.modelRates) $('#pCreditRate').value = p.modelRates[$('#pModel').value.trim()] ?? '';
 };
 const withId = (f, old = {}) => ({ ...f, id: old.id || uid(), hasKey: !!(f.apiKey || old.hasKey) });
-async function saveSettings(redraw, strict = false) {
+async function saveSettings(redraw, strict = false, sys = systemPrompt) {
   try {
-    const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys: $('#sys').value, amode: $('#aMode').value }) });
+    const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys, amode: $('#aMode').value }) });
     providers = st.providers; if (cur >= providers.length) cur = 0;
   } catch (e) { if (strict) throw e; toast('บันทึกการตั้งค่าไม่สำเร็จ: ' + e.message); }
   if (redraw) drawProviders();
 }
-$('#pSave').onclick = () => { providers[cur] = withId(formProvider(providers[cur]), providers[cur]); saveSettings(true); };
-$('#pAdd').onclick = () => { providers.push(withId(formProvider(null))); cur = providers.length - 1; saveSettings(true); };
+async function submitProvider() {
+  const index = Number($('#pSel').value), old = providers[index];
+  if (index >= 0 && !old) return;
+  const previous = providers, previousCur = cur;
+  try {
+    const updated = { ...old, ...withId(formProvider(old), old), ...modelCatalog };
+    if (!$('#pName').value.trim()) throw new Error('กรุณาตั้งชื่อการเชื่อมต่อ');
+    if (old && (old.baseUrl !== updated.baseUrl || old.type !== updated.type) && !modelCatalog) {
+      delete updated.models;
+      delete updated.recommendedModels;
+    }
+    $('#pSave').disabled = $('#pAdd').disabled = true;
+    providers = [...providers];
+    if (old) providers[index] = updated;
+    else { providers.push(updated); cur = providers.length - 1; }
+    await saveSettings(true, true);
+    settingsChanged = true;
+    $('#findProvider').value = '';
+    $('#providerFilter').value = 'all';
+    location.hash = 'providers';
+    toast('บันทึกการเชื่อมต่อแล้ว');
+  } catch (e) {
+    providers = previous; cur = previousCur;
+    toast(e.message);
+  } finally { $('#pSave').disabled = $('#pAdd').disabled = false; }
+}
+$('#pSave').onclick = $('#pAdd').onclick = submitProvider;
 // ---- หน้าตั้งค่า: คีย์ที่บันทึกไว้ ----
 const DEF_HOST = { anthropic: 'api.anthropic.com', gemini: 'generativelanguage.googleapis.com', openai: 'api.openai.com', replicate: 'api.replicate.com', fal: 'queue.fal.run' };
 const hostOf = p => { try { return new URL(p.baseUrl || 'https://' + DEF_HOST[p.type]).hostname; } catch { return p.baseUrl || ''; } };
 function drawCfg() {
   $('#cfgList').innerHTML = providers.length ? providers.map((p, i) => `<div class="kc ${i === cur ? 'cur' : ''}" data-id="${esc(p.id)}">
-    <div class="t"><b>${esc(p.name)}</b>${i === cur ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
+    <div class="kc-copy"><div class="t"><b>${esc(p.name)}</b>${i === cur ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
     <small>${esc(p.type)} · ${esc(hostOf(p))}</small>
     <small>โมเดล: ${esc(p.model || '(ยังไม่เลือก)')}</small>
-    <small>🔑 ${p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.envKey ? 'ไม่มีคีย์ในบัญชี — ใช้ env บนเซิร์ฟเวอร์: ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
-    <small class="st"></small>
-    <div class="row"><button class="g" data-a="use">ใช้ตัวนี้</button><button class="g" data-a="test">ทดสอบ</button>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></div>`).join('') : '<small style="color:var(--mute)">ยังไม่มีรายการ</small>';
+    <small>${p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.hasEnvKey ? 'ใช้คีย์จากเซิร์ฟเวอร์' : p.envKey ? 'ตัวแปรเซิร์ฟเวอร์ · ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
+    <small class="st" role="status"></small></div>
+    <div class="kc-tools"><button class="g" data-a="edit">แก้ไข</button><button class="g" data-a="test">ทดสอบ</button><button class="g" data-a="use">เลือกใช้</button>
+      <details><summary aria-label="ตัวเลือกการลบ">•••</summary><div>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></details></div></div>`).join('') : '';
   $('#cfgDelAll').disabled = !providers.some(p => p.hasKey);
+  filterProviders();
 }
-let configOpener;
-const openCfg = () => {
-  configOpener = document.activeElement;
-  drawCfg(); closeNav(); $('#cfg').classList.add('on'); syncDialogLayers(); $('#cfgClose').focus();
-};
-const closeCfg = () => {
-  if (!$('#cfg').classList.contains('on')) return;
-  $('#cfg').classList.remove('on'); syncDialogLayers();
-  (configOpener?.checkVisibility?.({ visibilityProperty: true }) ? configOpener : $('#menu')).focus();
-};
-const applyServerSettings = st => { providers = st.providers || []; cur = st.cur || 0; if (cur >= providers.length) cur = 0; drawProviders(); drawCfg(); };
+function filterProviders() {
+  const query = $('#findProvider').value.toLowerCase().trim();
+  const filter = $('#providerFilter').value;
+  let total = 0;
+  document.querySelectorAll('#cfgList .kc').forEach((card,i) => {
+    const p = providers[i], configured = !!(p.hasKey || p.hasEnvKey);
+    card.hidden = ![p.name,p.type,p.model,hostOf(p)].join(' ').toLowerCase().includes(query)
+      || (filter !== 'all' && configured !== (filter === 'configured'));
+    if (!card.hidden) total++;
+    const use = card.querySelector('[data-a="use"]');
+    use.disabled = i === cur;
+    use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
+    if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
+  });
+  $('#cfgEmpty').hidden = !!total || !providers.length;
+  $('#cfgStart').hidden = !!providers.length;
+  $('.cfg-danger').hidden = !providers.some(p => p.hasKey);
+  $('#providerBar').hidden = !providers.length;
+}
+$('#findProvider').oninput = $('#providerFilter').onchange = filterProviders;
+const openCfg = () => { location.hash = 'providers'; };
+const closeCfg = () => { location.hash = $('#studio').classList.contains('on') ? 'studio' : 'chat'; };
+const applyServerSettings = st => { settingsChanged = true; providers = st.providers || []; cur = st.cur || 0; if (cur >= providers.length) cur = 0; drawProviders(); drawCfg(); };
 const isRunpodQwenProvider = p => String(p?.model || '') === 'ai-code-chat-fiction'
   || String(p?.name || '').trim().toLowerCase() === 'runpod qwen chat';
 async function removeProvider(id) {
@@ -1530,6 +1597,7 @@ async function removeProvider(id) {
   if (!provider) return false;
   const qwen = isRunpodQwenProvider(provider);
   if (ctl) { toast('หยุดงานปัจจุบันก่อนลบ Provider'); return false; }
+  if (!qwen && !await askConfirm('ลบการเชื่อมต่อ ' + provider.name + ' พร้อมคีย์ที่บันทึกไว้หรือไม่?', { danger: true, ok: 'ลบรายการ' })) return false;
   if (qwen) {
     const ok = await askConfirm(
       'ลบ RunPod Qwen Chat และลบเฉพาะรอบที่ใช้โมเดลนี้อย่างถาวร? คำตอบของโมเดลอื่นจะเก็บไว้ รวมถึงคำถามที่ใช้ร่วมกัน คีย์และ Provider สำหรับสร้างภาพจะไม่ถูกลบ',
@@ -1609,9 +1677,9 @@ $('#diagCopy').onclick = async () => {
 };
 $('#diagMd').onclick = () => diagDownload('AI-CODE-CHAT-diagnostics.md', diagMarkdown, 'text/markdown;charset=utf-8');
 $('#diagJson').onclick = () => diagDownload('AI-CODE-CHAT-diagnostics.json', buildDiagnosticsJson(diagCurrentReport), 'application/json;charset=utf-8');
-$('#cfgAdd').onclick = () => { closeCfg(); openNav(); document.querySelector('details[data-sec=ai]').open = true; $('#qKey').focus(); };
+$('#cfgAdd').onclick = () => { location.hash = 'add-key'; };
 $('#cfgDelAll').onclick = async () => {
-  
+  if (!await askConfirm('ลบคีย์ที่บันทึกไว้ทั้งหมด รวมถึงคีย์ GPU หรือไม่?', { danger: true, ok: 'ลบคีย์ทั้งหมด' })) return;
   try { applyServerSettings(await api('keys', { method: 'DELETE' })); toast('ลบคีย์ทั้งหมดแล้ว'); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); }
 };
 $('#cfgList').onclick = async e => {
@@ -1619,7 +1687,11 @@ $('#cfgList').onclick = async e => {
   const card = b.closest('.kc'), id = card.dataset.id, i = providers.findIndex(p => p.id === id), p = providers[i]; if (!p) return;
   const st = card.querySelector('.st'), say = (m, c) => { st.textContent = m; st.style.color = c || 'var(--mute)'; };
   try {
-    if (b.dataset.a === 'use') { cur = i; await saveSettings(true); drawCfg(); toast('ใช้ ' + p.name + ' แล้ว'); }
+    if (b.dataset.a === 'edit') {
+      if (isGpuEndpoint(p)) { location.hash = 'gpu'; return; }
+      pendingEdit = i; location.hash = 'manual'; return;
+    }
+    if (b.dataset.a === 'use') { const previous = cur; cur = i; try { await saveSettings(true, true); } catch (error) { cur = previous; throw error; } drawCfg(); toast('ใช้ ' + p.name + ' แล้ว'); }
     else if (b.dataset.a === 'test') {
       say('⏳ กำลังทดสอบ…'); b.disabled = true;
       try { const j = await api('models', { method: 'POST', body: JSON.stringify({ provider: { id: p.id, name: p.name, type: p.type, baseUrl: p.baseUrl, model: p.model, envKey: p.envKey } }) }); say(`✓ ใช้งานได้ — พบ ${j.models.length} โมเดล`, 'var(--ok)'); }
@@ -1627,6 +1699,7 @@ $('#cfgList').onclick = async e => {
       b.disabled = false;
     }
     else if (b.dataset.a === 'delkey') {
+      if (!await askConfirm('ลบคีย์ของ ' + p.name + ' หรือไม่?', { danger: true, ok: 'ลบคีย์' })) return;
       
       applyServerSettings(await api('providers/' + encodeURIComponent(id) + '/key', { method: 'DELETE' })); toast('ลบคีย์แล้ว');
     }
@@ -1635,8 +1708,16 @@ $('#cfgList').onclick = async e => {
     }
   } catch (er) { say('✗ ' + er.message, 'var(--bad)'); toast(er.message); }
 };
-$('#pDel').onclick = async () => { if (providers.length > 1) { try { await removeProvider(providers[cur]?.id); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); } } };
-$('#sys').onchange = () => saveSettings();
+let systemPrompt = DEFAULT_SYS;
+$('#saveSys').onclick = async () => {
+  const value = $('#sys').value;
+  $('#saveSys').disabled = true;
+  try {
+    await saveSettings(false, true, value);
+    systemPrompt = value; toast('บันทึกคำสั่งระบบแล้ว');
+  } catch (error) { toast(error.message); }
+  finally { $('#saveSys').disabled = false; }
+};
 // ---- แนบไฟล์ ----
 $('#attach').onclick = () => stVault.source('chat',$('#file'));
 $('#file').onchange = async e => {
@@ -2091,7 +2172,7 @@ async function send() {
   };
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: providers[cur], system: $('#sys').value, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: providers[cur], system: systemPrompt, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
@@ -2318,7 +2399,7 @@ let persistChain = Promise.resolve(true);
 function drawChats() {
   const list = metas.some(m => m.id === chatId) ? metas : [{ id: chatId, title: chatTitle || '(แชทใหม่)' }, ...metas];
   $('#cSel').innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('');
-  $('#cSel').value = chatId; $('#ttl').textContent = chatTitle || metas.find(m => m.id === chatId)?.title || 'แชทใหม่';
+  $('#cSel').value = chatId; renderHistory(); $('#ttl').textContent = chatTitle || metas.find(m => m.id === chatId)?.title || 'แชทใหม่';
 }
 async function refreshMetas() { metas = (await metaAll()).sort((a, b) => b.updated - a.updated); drawChats(); }
 async function persist(refresh = true) {
@@ -2386,23 +2467,26 @@ async function doRename() {
 }
 $('#cRenOk').onclick = doRename;
 $('#cRenIn').onkeydown = e => { if (e.key === 'Enter') doRename(); else if (e.key === 'Escape') $('#cRenRow').hidden = true; };
-$('#cDel').onclick = async () => { if (ctl || (!history.length && !chatRuns.length)) return; await chatDel(chatId); newChat(); await refreshMetas(); };
+$('#cDel').onclick = async () => { if (ctl || (!history.length && !chatRuns.length)) return; if (!await askConfirm('ลบแชทนี้อย่างถาวรหรือไม่?', { danger: true, ok: 'ลบแชท' })) return; await chatDel(chatId); newChat(); await refreshMetas(); };
 
 async function quickKey() {
-  const key = $('#qKey').value.trim(), out = $('#qOut'); if (!key) return;
+  const key = $('#qKey').value.trim(), out = $('#qOut'); if (!key) { out.textContent = 'กรุณาวางคีย์ก่อนเชื่อมต่อ'; return; }
+  if ($('#qSubmit').disabled) return;
+  $('#qSubmit').disabled = $('#qKey').disabled = true;
   out.style.color = 'var(--mute)'; out.textContent = '⏳ กำลังตรวจจับผู้ให้บริการ ตรวจ API key และคัดเลือกโมเดล…';
   try {
     const r = await api('quick-key', { method: 'POST', body: JSON.stringify({ key }) });
     $('#qKey').value = '';
-    providers = r.settings.providers; cur = r.settings.cur; drawProviders(); $('#mList').innerHTML = ''; $('#mStat').textContent = '';
+    providers = r.settings.providers; cur = r.settings.cur; drawProviders(); settingsChanged = true; $('#mList').innerHTML = ''; $('#mStat').textContent = '';
     out.style.color = r.test.ok ? '#7ee2a0' : '#ffb86b';
     const testText = r.test.skipped
       ? 'โหลดรายการโมเดลสำเร็จ · ยังไม่ได้ทดสอบการตอบจริงของโมเดล'
       : (r.test.ok ? `ทดสอบเรียกจริงผ่าน (${(r.test.ms / 1000).toFixed(1)} วิ)` : 'ทดสอบเรียกจริงไม่ผ่าน — ' + r.test.error);
     out.textContent = `✓ ตรวจพบ: ${r.name} (${r.host})\n• โมเดลที่ใช้ได้ ${r.models} ตัว · เลือกให้: ${r.model}\n• ${testText}\n• บันทึกคีย์แบบเข้ารหัสบนเซิร์ฟเวอร์ ใช้ข้ามเครื่องได้ และตั้งเป็นตัวที่ใช้อยู่ตอนนี้แล้ว\n• วางคีย์เพิ่มได้อีกหลายตัว · เปลี่ยนโมเดลได้ที่เมนูมุมขวาบนของแชท (จำไว้ให้)`;
   } catch (e) { out.style.color = '#ff8a8a'; out.textContent = '✗ ' + e.message; }
+  finally { $('#qSubmit').disabled = $('#qKey').disabled = false; }
 }
-$('#qKey').addEventListener('paste', () => setTimeout(quickKey, 60));
+$('#qSubmit').onclick = quickKey;
 $('#qKey').addEventListener('keydown', e => { if (e.key === 'Enter') quickKey(); });
 async function oldChats() { // ย้ายแชทเก่าที่อยู่ในเบราว์เซอร์ขึ้นเซิร์ฟเวอร์ (ครั้งเดียว)
   return new Promise(ok => { const q = indexedDB.open('aicc', 1); q.onupgradeneeded = () => { q.result.createObjectStore('chats', { keyPath: 'id' }); q.result.createObjectStore('meta', { keyPath: 'id' }); };
@@ -2422,7 +2506,7 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
     const old = ls('providers', null);
     const legacy = (old?.length ? old : DEFAULT_PROVIDERS).filter(p => !(st.qwenChatRetired && isRunpodQwenProvider(p)));
     providers = legacy.map(p => ({ ...p, id: uid(), hasKey: !!p.apiKey }));
-    const savedSys = ls('sys', DEFAULT_SYS); $('#sys').value = savedSys === LEGACY_DEFAULT_SYS ? DEFAULT_SYS : savedSys; setMode(ls('amode', 'local')); cur = ls('cur', 0);
+    const savedSys = ls('sys', DEFAULT_SYS); $('#sys').value = savedSys === LEGACY_DEFAULT_SYS ? DEFAULT_SYS : savedSys; systemPrompt = $('#sys').value; setMode(ls('amode', 'local')); cur = ls('cur', 0);
     await saveSettings();
     if (old && !providers.some(p => p.apiKey)) localStorage.removeItem('providers');
     try {
@@ -2430,7 +2514,10 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
       providers = st.providers || []; cur = st.cur || 0; cleanupWarning = st.cleanupWarning || cleanupWarning;
     } catch (error) { cleanupWarning = 'ล้างรายการ Provider อัตโนมัติไม่ได้: ' + error.message; }
   } else { providers = st.providers; cur = st.cur || 0; $('#sys').value = !st.sys || st.sys === LEGACY_DEFAULT_SYS ? DEFAULT_SYS : st.sys; setMode(st.amode ?? ls('amode', 'local')); }
+  systemPrompt = $('#sys').value;
   drawProviders(); paintUsageStats(); applyMode();
+  window.addEventListener('hashchange', routeDesk);
+  routeDesk();
   if (cleanupWarning) toast(cleanupWarning);
   if (!ls('chatsMigrated', false)) {
     const olds = await oldChats();
@@ -2483,9 +2570,9 @@ const setWorkspaceView = view => {
     if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   });
 };
-$('#mobileChatView').onclick = () => { closeNav(); setWorkspaceView('chat'); };
+$('#mobileChatView').onclick = () => { showProjectPane(false); closeNav(); setWorkspaceView('chat'); };
 $('#mobileFilesView').onclick = () => {
-  setWorkspaceView('files'); openNav();
+  setWorkspaceView('files'); showProjectPane(true); openNav();
   if (githubWorkspace.source === 'github') { $('#githubWorkspace .github-panel').open = true; $('#githubWorkspace [data-repository]').focus({ preventScroll: true }); return; }
   const project = document.querySelector('[data-sec="project"]'); if (project) project.open = true;
   const fileDetails = $('#fileBrowserDetails'); if (fileDetails) fileDetails.open = true;
@@ -2587,6 +2674,7 @@ const stProv = () => { const list = stProviders(); return list.find(p => p.id ==
 const stModelKey = () => `studio.model.${st.kind}.${stProv()?.id || ''}`;
 
 function stDrawProviders() {
+  $('#stSetup').classList.toggle('needs-provider', !stProviders().length);
   const list = stProviders(), sel = $('#stProv'), want = ls('studio.prov', '') || providers[cur]?.id;
   sel.innerHTML = list.length ? list.map(p => `<option value="${esc(p.id)}">${esc(p.name || p.baseUrl || p.type)}</option>`).join('') : '<option value="">ยังไม่มี Provider ที่เจนภาพได้</option>';
   if (list.some(p => p.id === want)) sel.value = want;
@@ -2594,12 +2682,17 @@ function stDrawProviders() {
 }
 function stSetupSum() {
   const p = stProv(), name = $('#stProv').selectedOptions[0]?.textContent || '', model = $('#stModel').value.trim();
-  $('#stSetupSum').textContent = p ? `⚙ ${name}${model ? ' · ' + model : ''}` : '⚙ ตั้งค่า Provider / โมเดล';
+  $('#stSetupSum').textContent = p ? `${name}${model ? ' · ' + model : ''}` : 'เลือกผู้ให้บริการและโมเดล';
 }
+const stWide = matchMedia('(min-width: 1024px)');
+stWide.addEventListener('change', () => {
+  if (!stWide.matches) $('#stSetup').open = false;
+  stPlaceOptions();
+});
 let stSetupInit = false;
 function stSetupOpenDefault() {
   const box = $('#stSetup'); if (!stSetupInit) { stSetupInit = true; box.open = false; }
-  if (!stProv()) box.open = true;
+  if (stWide.matches && $('#stOptionsPanel').hidden) box.open = true;
   stSetupSum();
 }
 new MutationObserver(stSetupSum).observe($('#stNote'), { childList: true, characterData: true, subtree: true });
@@ -2663,14 +2756,14 @@ function stFillModel() {
   $('#stModel').value = m;
   stModelOverrideDraw(); stModelDefaults();
   if (st.kind === 'swap') {
-    $('#stNote').textContent = !p ? 'ใส่ลิงก์ + Key ของ FaceFusion ที่กล่อง “🔌 เชื่อม GPU” ด้านบนก่อน (หรือใช้ Replicate / fal.ai ที่แถบตั้งค่า)'
+    $('#stNote').textContent = !p ? 'ใช้ FaceFusion ผ่าน GPU หรือเลือก API สำหรับสลับหน้า'
       : swapBridgeError(p) || (p.type === 'facefusion' ? 'FaceFusion Cloud GPU · ใบหน้าต้นทางเป็นภาพ · เป้าหมายรองรับภาพหรือวิดีโอ MP4/WebM สูงสุด 128 MB · ประมวลผลบน GPU Worker ของคุณ'
       : isSwapOnlyType(p.type) ? 'โมเดลสลับหน้าเฉพาะทาง · ใบหน้าต้นทาง → วางลงบนภาพเป้าหมาย (ช่องข้อความไม่จำเป็น)'
       : 'ใช้โมเดลแก้ภาพ AI สลับหน้า — ผลอาจไม่เหมือนเป๊ะ และบางรุ่นอาจปฏิเสธภาพคน · ใส่คำสั่งเพิ่มเติมได้');
     return;
   }
   const counts = Object.fromEntries(['image','video','chat','other'].map(k => [k, mediaModelsOf(k, all, overrides).length]));
-  $('#stNote').textContent = !p ? 'ใส่ GPU Endpoint หรือเลือก Provider ที่แถบด้านข้างก่อน' : `รายการโมเดล: ภาพ ${counts.image} · วิดีโอ ${counts.video} · แชท ${counts.chat} · อื่นๆ ${counts.other} — พิมพ์ชื่อโมเดลเองได้เสมอ`;
+  $('#stNote').textContent = !p ? 'แนบภาพและเตรียมพรอมต์ได้ก่อนเชื่อมต่อ' : `รายการโมเดล: ภาพ ${counts.image} · วิดีโอ ${counts.video} · แชท ${counts.chat} · อื่นๆ ${counts.other} — พิมพ์ชื่อโมเดลเองได้เสมอ`;
 }
 async function stLoadModels(quiet = false, force = false) {
   const p = stProv(); if (!p) return;
@@ -2708,6 +2801,18 @@ $('#stModelKindOverride').onchange = async () => {
   await saveSettings(false); stFillModel(); $('#stModel').value = model;
 };
 
+function stPlaceOptions() {
+  const panel = $('#stOptionsPanel');
+  const parent = stWide.matches ? $('#stInspector') : $('#stComposer');
+  if (panel.parentElement !== parent) {
+    if (stWide.matches) parent.append(panel); else parent.prepend(panel);
+  }
+  $('#stModelTab').setAttribute('aria-pressed', String(panel.hidden));
+  $('#stOptionsTab').setAttribute('aria-pressed', String(!panel.hidden));
+  if (stWide.matches) $('#stSetup').open = panel.hidden;
+}
+$('#stModelTab').onclick = () => stSetOptions(false);
+$('#stOptionsTab').onclick = () => stSetOptions(true);
 function stFitOptions() {
   const space = $('#stComposer').getBoundingClientRect().top - $('#studio').getBoundingClientRect().top - 12;
   $('#stOptionsPanel').style.setProperty('--st-panel-space', `${Math.max(60, space)}px`);
@@ -2716,12 +2821,13 @@ function stSetOptions(open) {
   $('#stOptionsPanel').hidden = !open;
   $('#stOptionsToggle').setAttribute('aria-expanded', String(open));
   if (open) { $('#stSetup').open = false; stFitOptions(); }
+  stPlaceOptions();
 }
 function stSetViewOnly(on) {
   $('#studio').classList.toggle('st-view-only', on);
   $('#stViewToggle').setAttribute('aria-pressed', String(on));
   $('#stViewToggle').textContent = on ? 'กลับไปสร้าง' : 'ดูภาพ';
-  if (on) { stSetOptions(false); $('#stSetup').open = false; $('#stPrompt').blur(); }
+  if (on) { stSetOptions(false); if (!stWide.matches) $('#stSetup').open = false; $('#stPrompt').blur(); }
 }
 $('#stViewToggle').onclick = () => stSetViewOnly(!$('#studio').classList.contains('st-view-only'));
 $('#stOptionsToggle').onclick = () => stSetOptions($('#stOptionsPanel').hidden);
@@ -2742,13 +2848,14 @@ function stSetKind(k) {
   $('#stSwap').classList.toggle('on', swap); $('#stConsentRow').classList.toggle('on', swap); $('#stAdv').hidden = st.kind !== 'image';
   $('#stModel').placeholder = st.kind === 'video' ? 'โมเดลเจนวิดีโอ (พิมพ์เองได้)' : swap ? 'โมเดลสลับหน้า' : 'โมเดลเจนภาพ (พิมพ์เองได้)';
   $('#stSize').hidden = swap; $('#stModelCatalog').hidden = swap; $('#stModelKindOverride').hidden = swap;
-  $('#stPrompt').placeholder = swap ? 'คำสั่งเพิ่มเติม (ไม่บังคับ) เช่น คงทรงผมและเสื้อผ้าเดิม' : 'บอกสิ่งที่อยากให้เจน…';
-  $('#stSend').textContent = swap ? 'สลับหน้า' : 'เจน';
-  $('#stOptionsToggle').textContent = swap ? 'ภาพ' : '⚙';
+  $('#stPrompt').placeholder = swap ? 'คำสั่งเพิ่มเติม (ไม่บังคับ) เช่น คงทรงผมและเสื้อผ้าเดิม' : 'อธิบายภาพหรือวิดีโอที่อยากสร้าง…';
+  $('#stSend').textContent = swap ? 'สลับหน้า' : st.kind === 'video' ? 'สร้างวิดีโอ' : 'สร้างภาพ';
+  $('#stOptionsToggle').textContent = swap ? 'เลือกภาพ' : 'ตั้งค่า';
   $('#stOptionsToggle').setAttribute('aria-label', swap ? 'เลือกภาพต้นทางและเป้าหมาย' : 'ตั้งค่าการสร้าง');
   $('#stOptionsToggle').title = swap ? 'เลือกภาพต้นทางและเป้าหมาย' : 'ตั้งค่าการสร้าง';
   stDrawProviders(); stRefsDraw(); stSwapDraw();
   if (swap) stSetOptions(true);
+  stRender();
 }
 
 // ---- ภาพอ้างอิง ----
@@ -3161,6 +3268,18 @@ function stItemHtml(it) {
   }
   return `<div class="st-user">${refs}${esc(it.prompt)}<small>${esc(meta)}</small></div><div class="st-ai">${body}</div>`;
 }
+const stIdeas = {
+  image: [
+    ['ทิวทัศน์', 'ทะเลสาบใสสะท้อนท้องฟ้ายามค่ำ ดาวเคราะห์สีเขียวเหนือเทือกเขา ป่าสนเป็นเงาดำ ภาพประกอบแฟนตาซีมุมกว้าง'],
+    ['ภาพสินค้า', 'แจกันเซรามิกสีงาช้างบนแท่นหิน แสงเช้านุ่ม ๆ เงาใบไม้บนผนังสีทราย ภาพถ่ายสินค้าแบบมินิมอล'],
+    ['มังงะ', 'ถนนในเมืองยามฝนตก ร้านหนังสือเล็ก ๆ เปิดไฟสีอุ่น ภาพมังงะลายเส้นหมึก รายละเอียดประณีต']
+  ],
+  video: [
+    ['แพนกล้อง', 'กล้องแพนช้า ๆ จากป่าสนสู่ทะเลสาบ เห็นพระอาทิตย์ขึ้นเหนือเทือกเขา หมอกบางเคลื่อนผ่านผิวน้ำ'],
+    ['ซูมเข้า', 'กล้องเคลื่อนเข้าใกล้หยดน้ำบนกลีบดอกไม้ แสงเช้าสะท้อนเป็นประกาย ฉากหลังเบลอ'],
+    ['ไทม์แลปส์', 'ไทม์แลปส์เมืองริมแม่น้ำจากเย็นถึงกลางคืน กล้องนิ่ง ไฟตามตึกทยอยสว่างขึ้น']
+  ]
+};
 function stRender() {
   const feed = $('#stFeed'), near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160;
   const have = new Map([...feed.querySelectorAll('.st-turn')].map(e => [e.dataset.id, e]));
@@ -3176,18 +3295,35 @@ function stRender() {
   }
   for (const el of have.values()) el.remove();
   if (!items.length) {
-    const title = { image: 'สร้างภาพในแชทนี้', video: 'สร้างวิดีโอในแชทนี้', swap: 'สลับหน้าในแชทนี้' }[st.kind];
-    const hint = st.kind === 'swap' ? 'เลือกภาพใบหน้าและภาพเป้าหมาย แล้วยืนยันสิทธิ์การใช้ภาพในแผงตั้งค่า' : 'เลือกโมเดลในแผงตั้งค่า แล้วพิมพ์คำบรรยายที่ช่องด้านล่างเพื่อเริ่มงาน';
-    feed.innerHTML = `<div class="st-hint"><b>${title}</b>${hint}</div>`;
+    const title = { image: 'เริ่มสร้างภาพ', video: 'เริ่มสร้างวิดีโอ', swap: 'เลือกภาพเพื่อสลับหน้า' }[st.kind];
+    const hint = st.kind === 'swap' ? 'ใส่ใบหน้าต้นทางและภาพเป้าหมาย แล้วยืนยันสิทธิ์ในแผงตั้งค่า' : 'เขียนพรอมต์หรือแนบภาพอ้างอิง แล้วเลือกโมเดลที่ต้องการ';
+    feed.innerHTML = '<div class="st-hint"><img alt="" src="/art/atlas.svg"><b>' + title + '</b>' + hint + '</div>';
+    const ideas = document.createElement('div');
+    ideas.className = 'st-ideas';
+    for (const [label,text] of stIdeas[st.kind] || []) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'g';
+      button.textContent = '+ ' + label;
+      button.title = text;
+      button.onclick = () => {
+        const input = $('#stPrompt');
+        input.value += (input.value ? '\n' : '') + text;
+        input.dispatchEvent(new Event('input', { bubbles:true }));
+        input.focus();
+      };
+      ideas.append(button);
+    }
+    feed.firstElementChild.append(ideas);
   }
-  if (grew || near) feed.scrollTop = feed.scrollHeight;
+  if (items.length && (grew || near)) feed.scrollTop = feed.scrollHeight;
 }
 // ---- แชทภาพหลายเธรด: ฟีด ภาพที่ต่อกัน รูปแนบ กรอบ Mask และข้อความที่ค้างอยู่ แยกกันทีละแชท ----
 const stThreadItems = () => st.items.filter(i => i.threadId === st.threadId);
 function stThreadsDraw() {
   $('#stThreadList').innerHTML = st.threads.map(t => `<button type="button" class="g ${t.id === st.threadId ? 'on' : ''}" data-thread="${esc(t.id)}" aria-pressed="${t.id === st.threadId}" title="${esc(t.name)}">${esc(t.name)}</button>`).join('');
   $('#stThreadDel').hidden = st.threads.length <= 1;
-  $('#stThreadList .on')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  filterThreads();
+  $('#stThreadList .on:not([hidden])')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
 }
 function stDraftSave() {
   if (st.threadId) st.drafts[st.threadId] = { refs: st.refs.slice(), crop: st.crop, mask: st.mask, prompt: $('#stPrompt').value };
@@ -3378,7 +3514,7 @@ async function stFetch() {
       stThreadsDraw();
     }
     stRender();
-  } catch (e) { /* ลองใหม่รอบถัดไป */ }
+  } catch (e) { toast('โหลดประวัติงานไม่สำเร็จ · ' + e.message); }
   stSchedule();
 }
 function stSchedule() {
@@ -3402,7 +3538,11 @@ async function stSubmit(body) {
   if (st.sending) return;
   body.threadId = body.threadId || st.threadId;
   if (stArchiveAdmin) body.vaultSave=stVault.autoSave();
-  if (!body.provider) return toast('ยังไม่มี Provider ที่เจนภาพได้ — วางคีย์ที่แถบด้านข้างก่อน');
+  if (!body.provider) {
+    stSetOptions(false);
+    $('#stSetup').open = true;
+    return toast('ยังไม่มีโมเดลสำหรับสร้างสื่อ กรุณาเพิ่ม API หรือเชื่อมต่อ GPU ก่อน');
+  }
   if (hasPodPlaceholder(body.provider.baseUrl)) return toast(POD_ID_MSG);
   if (body.kind === 'swap') {
     const incompatibility = swapBridgeError({ ...body.provider, gpuEndpoint: providers.find(p => p.id === body.provider.id)?.gpuEndpoint === true });
@@ -3468,17 +3608,18 @@ function gpuDraw() {
   $('#gpuEndpoints').innerHTML = data.map(p => {
     const draft = !p.id, id = p.id || p.draftKey, edit = gpuEdits.get(id) || {};
     return `<section class="gpu-endpoint" data-id="${esc(id)}">
+      <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#gpu"></use></svg>${esc(p.name || 'Endpoint ใหม่')}</h3>
       <div class="gpu-fields">
-        <input data-field="name" aria-label="ชื่อ Endpoint" placeholder="ชื่อที่แสดง เช่น RTX 6000 · Image + Video" value="${esc(edit.name ?? p.name ?? '')}">
-        <input data-field="url" aria-label="ลิงก์หรือ Pod ID" placeholder="ลิงก์ https://… หรือ Pod ID" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(edit.baseUrl ?? p.baseUrl ?? '')}">
-        <input data-field="port" aria-label="พอร์ต Pod" type="number" min="1" max="65535" placeholder="พอร์ต (8001)" value="${Number(edit.gpuPort ?? p.gpuPort) || 8001}">
-        <input data-field="key" aria-label="API Key" type="password" autocomplete="new-password" placeholder="${p.hasKey ? '✓ Key บันทึกแล้ว (เว้นว่างเพื่อใช้เดิม)' : 'API Key (ไม่บังคับถ้าไม่ใช้ Auth)'}" value="${esc(edit.key || '')}">
-        <input data-field="timeout" aria-label="Provider timeout นาที" type="number" min="1" max="120" placeholder="Timeout นาที (20)" value="${Number(edit.timeout ?? (Number(p.studioTimeoutMs) / 60000)) || 20}">
-        <input data-field="pixels" aria-label="เพดานขนาดภาพ MP" type="number" min="0.262" max="67.1" step="0.1" placeholder="เพดานภาพ MP (16)" value="${Number(edit.pixels ?? (Number(p.studioMaxPixels) / 1000000)) || 16.8}">
-        <input data-field="steps" aria-label="Steps สูงสุด" type="number" min="1" max="1000" placeholder="Steps สูงสุด (150)" value="${Number(edit.steps ?? p.studioStepsMax) || 150}">
-        <input data-field="cfg" aria-label="CFG สูงสุด" type="number" min="0" max="1000" placeholder="CFG สูงสุด (100)" value="${Number(edit.cfg ?? p.studioCfgMax ?? 100)}">
-        <input data-field="seconds" aria-label="วิดีโอยาวสูงสุด" type="number" min="1" max="600" placeholder="วินาทีสูงสุด (180)" value="${Number(edit.seconds ?? p.studioSecondsMax) || 180}">
-      </div>
+        <label>ชื่อที่แสดง<input data-field="name" aria-label="ชื่อ Endpoint" placeholder="ชื่อที่แสดง เช่น RTX 6000 · Image + Video" value="${esc(edit.name ?? p.name ?? '')}"></label>
+        <label>URL หรือ Pod ID<input data-field="url" aria-label="ลิงก์หรือ Pod ID" placeholder="ลิงก์ https://… หรือ Pod ID" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(edit.baseUrl ?? p.baseUrl ?? '')}"></label>
+        <label>พอร์ต<input data-field="port" aria-label="พอร์ต Pod" type="number" min="1" max="65535" placeholder="พอร์ต (8001)" value="${Number(edit.gpuPort ?? p.gpuPort) || 8001}"></label>
+        <label>API Key<input data-field="key" aria-label="API Key" type="password" autocomplete="new-password" placeholder="${p.hasKey ? '✓ Key บันทึกแล้ว (เว้นว่างเพื่อใช้เดิม)' : 'API Key (ไม่บังคับถ้าไม่ใช้ Auth)'}" value="${esc(edit.key || '')}"></label>
+        </div><details class="gpu-limits"><summary>เวลารอและขีดจำกัดการสร้าง</summary><div class="gpu-fields"><label>Timeout (นาที)<input data-field="timeout" aria-label="Provider timeout นาที" type="number" min="1" max="120" placeholder="Timeout นาที (20)" value="${Number(edit.timeout ?? (Number(p.studioTimeoutMs) / 60000)) || 20}"></label>
+        <label>ขนาดภาพ (MP)<input data-field="pixels" aria-label="เพดานขนาดภาพ MP" type="number" min="0.262" max="67.1" step="0.1" placeholder="เพดานภาพ MP (16)" value="${Number(edit.pixels ?? (Number(p.studioMaxPixels) / 1000000)) || 16.8}"></label>
+        <label>Steps สูงสุด<input data-field="steps" aria-label="Steps สูงสุด" type="number" min="1" max="1000" placeholder="Steps สูงสุด (150)" value="${Number(edit.steps ?? p.studioStepsMax) || 150}"></label>
+        <label>CFG สูงสุด<input data-field="cfg" aria-label="CFG สูงสุด" type="number" min="0" max="1000" placeholder="CFG สูงสุด (100)" value="${Number(edit.cfg ?? p.studioCfgMax ?? 100)}"></label>
+        <label>วิดีโอ (วินาที)<input data-field="seconds" aria-label="วิดีโอยาวสูงสุด" type="number" min="1" max="600" placeholder="วินาทีสูงสุด (180)" value="${Number(edit.seconds ?? p.studioSecondsMax) || 180}"></label>
+      </div></details>
       <details class="gpu-memory-settings"><summary>Memory Management · ตั้งค่าขั้นสูง</summary>
         <label>นโยบายหน่วยความจำ <select data-field="memoryMode" aria-label="Memory Management">${[['auto','Auto (ค่าเริ่มต้น)'],['maximum_compatibility','Maximum Compatibility'],['balanced','Balanced'],['maximum_performance','Maximum Performance']].map(([value,label]) => `<option value="${value}" ${(edit.memoryMode ?? p.studioMemoryMode ?? 'auto') === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
         <label><input type="checkbox" data-field="vaeTiling" ${(edit.vaeTiling ?? p.studioAllowVaeTiling) === true ? 'checked' : ''}> ยินยอมให้ใช้ VAE Tiling เมื่อจำเป็น (อาจมีความต่างของพิกเซลหรือรอยต่อเล็กน้อย)</label>
@@ -3539,10 +3680,12 @@ async function gpuPersistAndTest(targetId = '') {
     rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
     if (!rec.models.includes(rec.model)) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
   }
-  const previous = providers;
+  const previous = providers, previousIndex = cur;
   providers = [...providers.filter(p => !isGpuEndpoint(p)), ...next];
+  cur = Math.max(0, providers.findIndex(p => p.id === previous[previousIndex]?.id));
   try { await saveSettings(false, true); }
-  catch (error) { providers = previous; throw error; }
+  catch (error) { providers = previous; cur = previousIndex; throw error; }
+  badge();
   for (const rec of tests) {
     st.models[rec.id] = rec.studioModelMetadata;
     const text = `ต่อได้ ✓ · พบ ${rec.models.length} โมเดล · อัปเดต ${new Date(rec.studioModelsFetchedAt).toLocaleTimeString('th-TH')}`;
@@ -3602,7 +3745,7 @@ async function gpuRefreshTelemetry(row) {
   finally { row.dataset.telemetryBusy = ''; }
 }
 setInterval(() => {
-  if (window.AdminLock.leaving || document.hidden || !$('#studio')?.classList.contains('on') || !$('#gpuBox').open || !$('#stSetup').open) return;
+  if (window.AdminLock.leaving || document.hidden || !$('#cfg').classList.contains('on') || location.hash !== '#gpu' || !$('#gpuBox').open) return;
   for (const row of gpuRows()) {
     gpuInstallStatus(row);
     const saved = providers.find(p => p.id === row.dataset.id);
@@ -3614,9 +3757,19 @@ $('#gpuEndpoints').addEventListener('click', async event => {
   const row = button.closest('.gpu-endpoint'), id = row?.dataset.id; if (!id) return;
   if (button.dataset.action === 'telemetry') { await gpuRefreshTelemetry(row); return; }
   if (button.dataset.action === 'remove') {
-    const i = providers.findIndex(p => p.id === id); if (i >= 0) providers.splice(i, 1);
+    const i = providers.findIndex(p => p.id === id);
+    if (i >= 0 && !await askConfirm('นำ GPU นี้ออกจากรายการเชื่อมต่อหรือไม่?', { danger: true, ok: 'นำออก' })) return;
+    gpuCaptureEdits();
+    if (i >= 0) {
+      const previous = providers, previousIndex = cur;
+      providers = providers.filter(p => p.id !== id);
+      cur = Math.max(0, providers.findIndex(p => p.id === previous[previousIndex]?.id));
+      try { await saveSettings(false, true); }
+      catch (error) { providers = previous; cur = previousIndex; toast(error.message); return; }
+      badge();
+    }
     const d = gpuDrafts.findIndex(p => p.draftKey === id); if (d >= 0) gpuDrafts.splice(d, 1);
-    gpuEdits.delete(id); await saveSettings(false); gpuDraw(); stDrawProviders(); return;
+    gpuEdits.delete(id); gpuDraw(); stDrawProviders(); return;
   }
   button.disabled = true;
   try { await gpuPersistAndTest(providers.find(p => p.id === id)?.id || ''); }
@@ -3658,9 +3811,10 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   }};
 }});
 async function stOpen() {
-  closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); gpuDraw(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
+  closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
+  $('#stQuickVault').hidden = $('#stVaultTools').hidden = !stArchiveAdmin;
   await stFetch();
-  $('#stVaultTools').hidden = !stArchiveAdmin; if(stArchiveAdmin) void stVault.refresh();
+  if(stArchiveAdmin) void stVault.refresh();
   const p = stProv();
   const isRunpod = !!(p?.gpuEndpoint || isRunPodBase(p?.baseUrl));
   if (p && ((isRunpod && !stAutoRefreshedProviders.has(p.id))
@@ -3676,7 +3830,9 @@ $('#stLightArchive').onclick = event => {
   void stArchiveImage(stLightId).then(()=>stVault.refresh());
 };
 
-$('#stOpen').onclick = stOpen; $('#stOpenSide').onclick = stOpen; $('#stClose').onclick = stClose;
+$('#stQuickVault').onclick = () => $('#stVaultOpen').click();
+$('#stOpen').onclick = $('#stOpenSide').onclick = () => { location.hash = 'studio'; };
+$('#stClose').onclick = () => { location.hash = 'chat'; };
 $('#stKind').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) stSetKind(k); };
 $('#stProv').onchange = () => { save('studio.prov', $('#stProv').value); stFillModel(); stSwapDraw(); const p = stProv(); if (p && Date.now() - (Number(p.studioModelsFetchedAt) || 0) > STUDIO_MODEL_CACHE_MS) stLoadModels(true, true); };
 $('#stLoad').onclick = () => stLoadModels(false, true);
@@ -3752,12 +3908,13 @@ document.addEventListener('keydown', e => {
   if (!$('#promptLibrary').hidden) return promptLibraryClose();
   if ($('#stLight').classList.contains('on')) return $('#stLight').classList.remove('on');
   if (!$('#stEditModal').hidden) { $('#stEditModal').hidden = true; return; }
+  if ($('#cfg').classList.contains('on')) return closeCfg();
   if ($('#studio').classList.contains('on')) {
     if (!$('#stOptionsPanel').hidden) { stSetOptions(false); return; }
-    if ($('#stSetup').open) { $('#stSetup').open = false; return; }
+    if ($('#stSetup').open && !stWide.matches) { $('#stSetup').open = false; return; }
     if ($('#studio').classList.contains('st-view-only')) { stSetViewOnly(false); return; }
-    stClose();
-  } else if ($('#cfg').classList.contains('on')) closeCfg();
+    $('#stClose').click();
+  }
   else closeNav();
 });
 </script>
@@ -3773,8 +3930,6 @@ document.addEventListener('keydown', e => {
   const sum = () => {
     if (window.AdminLock.leaving) return;
     const proj = sel('projectSelect'); $('secProjSum').textContent = proj && !/ยังไม่มี/.test(proj) ? proj : '';
-    const ttl = ($('ttl').textContent || '').trim(); $('secChatSum').textContent = ttl && ttl !== 'แชทใหม่' ? ttl : '';
-    const model = ($('pModel').value || '').trim() || sel('qModel'); $('secAiSum').textContent = model || 'ยังไม่ได้ตั้งค่า';
   };
   sum(); setInterval(sum, 1200);
 })();

@@ -42,7 +42,7 @@ function setProjectRail(open) {
 }
 function setTab(tab) {
   state.tab = tab;
-  for (const key of ['assets', 'scenes', 'gallery']) $(key + 'Tab').hidden = key !== tab;
+  for (const key of ['assets', 'scenes', 'gallery', 'settings']) $(key + 'Tab').hidden = key !== tab;
   document.querySelectorAll('[data-tab]').forEach(item => {
     const selected = item.dataset.tab === tab;
     item.classList.toggle('active', selected);
@@ -98,17 +98,21 @@ async function loadProjects(preferredId = state.project?.id) {
 }
 function renderProjectList() {
   const list = $('projectList'); list.replaceChildren();
+  const search = $('projectSearch').value.trim().toLowerCase();
   for (const project of state.projects) {
+    if (!project.name.toLowerCase().includes(search)) continue;
     const item = button('', `project-row${state.project?.id === project.id ? ' active' : ''}`, () => openProject(project.id));
     item.append(node('strong', '', project.name), node('small', '', `${project.archivedAt ? 'เก็บถาวร · ' : ''}${project.assets?.length || 0} Assets · ${project.scenes?.length || 0} ฉาก`));
     list.append(item);
   }
+  if (state.projects.length && !list.children.length) list.append(node('p', 'muted', 'ไม่พบโปรเจกต์'));
   if (!state.projects.length) list.append(node('p', 'muted', 'ยังไม่มีโปรเจกต์'));
 }
 async function openProject(projectId) {
   try {
     const data = await api(projectPath(projectId)); state.project = data.project;
     state.currentAssetId = ''; state.showArchivedAssets = false;
+    $('assetFilter').value = '';
     clearAssetForm(); resetSceneForm();
     $('welcome').hidden = true; $('projectView').hidden = false;
     renderProjectList(); renderProject(); setTab(state.tab);
@@ -133,7 +137,7 @@ function renderProject() {
   syncProjectControls($('projectView'));
 }
 function syncProjectControls(root) {
-  const editable = 'button:not([data-tab], .scene-row, #archiveProject, #toggleArchivedAssets), input, select, textarea';
+  const editable = 'button:not([data-tab], .scene-row, #archiveProject, #toggleArchivedAssets), input, select:not(#assetFilter), textarea';
   for (const control of root.querySelectorAll(editable)) {
     control.disabled = !!state.project.archivedAt || (control.id === 'assetKind' && !!state.editingAssetId);
   }
@@ -144,8 +148,10 @@ async function refreshCurrentProject() {
 }
 function renderAssets() {
   const list = $('assetList'); list.replaceChildren();
-  const assets = state.project.assets.filter(asset => state.showArchivedAssets ? !!asset.archivedAt : !asset.archivedAt);
+  const filter = $('assetFilter').value;
+  const assets = state.project.assets.filter(asset => (!filter || asset.kind === filter) && !!asset.archivedAt === state.showArchivedAssets);
   $('toggleArchivedAssets').textContent = state.showArchivedAssets ? 'กลับไป Asset ที่ใช้งาน' : 'ดู Asset ที่เก็บถาวร';
+  if (!assets.length && filter) { list.append(node('div','empty-state','ไม่มีองค์ประกอบประเภทนี้')); return; }
   if (!assets.length) { list.append(node('div', 'empty-state', state.showArchivedAssets ? 'ไม่มี Asset ที่เก็บถาวร' : 'ยังไม่มี Asset เพิ่มตัวละคร สถานที่ หรือสิ่งของจากแบบฟอร์มด้านซ้าย')); return; }
   for (const asset of assets) list.append(renderAsset(asset));
   syncProjectControls(list);
@@ -203,6 +209,7 @@ function renderAsset(asset) {
   return card;
 }
 function editAsset(asset) {
+  $('assetEditor').open = true;
   state.editingAssetId = asset.id;
   $('assetFormTitle').textContent = `แก้ไข ${asset.name}`;
   $('assetKind').value = asset.kind; $('assetKind').disabled = true;
@@ -215,6 +222,7 @@ function editAsset(asset) {
   $('assetForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function clearAssetForm() {
+  $('assetEditor').open = false;
   state.editingAssetId = ''; $('assetForm').reset(); $('assetKind').disabled = false;
   $('outfitsLabel').hidden = $('assetKind').value !== 'character';
   $('assetFormTitle').textContent = 'เพิ่ม Asset'; $('assetCancelEdit').hidden = true; $('assetSave').textContent = '＋ บันทึก Asset';
@@ -250,7 +258,7 @@ async function generateAsset(asset) {
 }
 function checkEngine() {
   if (!$('providerSelect').value || !$('modelSelect').value) {
-    $('projectSettings').open = true;
+    setTab('settings');
     ($('providerSelect').value ? $('modelSelect') : $('providerSelect')).focus();
     notify('เลือก Provider และโมเดลภาพก่อนสร้าง', true);
     return false;
@@ -490,6 +498,8 @@ $('archiveProject').addEventListener('click', async () => {
 });
 $('toggleArchivedProjects').addEventListener('click', async () => { state.showArchivedProjects = !state.showArchivedProjects; state.project = null; await loadProjects(); });
 $('toggleArchivedAssets').addEventListener('click', () => { state.showArchivedAssets = !state.showArchivedAssets; renderAssets(); });
+$('projectSearch').addEventListener('input', renderProjectList);
+$('assetFilter').addEventListener('change', renderAssets);
 $('assetForm').addEventListener('submit', saveAsset);
 $('assetCancelEdit').addEventListener('click', clearAssetForm);
 $('assetKind').addEventListener('change', () => { $('outfitsLabel').hidden = $('assetKind').value !== 'character'; });

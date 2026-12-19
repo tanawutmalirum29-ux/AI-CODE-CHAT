@@ -93,6 +93,7 @@ try {
   const errors = [];
   page.on('pageerror', error => { errors.push(error.message); process.stderr.write(`Browser error: ${error.message}\n`); });
   await page.goto(`${origin}/admin/coding`);
+  await page.locator('#projectPaneBtn').click();
   await page.locator('[data-repository]').fill('https://github.com/example/coding-project.git');
   await page.locator('[data-branch]').fill(githubTarget.branch);
   await page.locator('[data-token]').fill(fixtureToken);

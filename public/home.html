@@ -12,6 +12,18 @@
   <link rel="stylesheet" href="/studio-renovation.css">
 <link rel="stylesheet" href="/vault-picker.css">
 <script src="/admin-lock.js"></script>
+<script>
+  if (/^\/admin\/studio\/?$/.test(location.pathname)) {
+    document.documentElement.classList.add('console');
+    document.querySelector('link[rel=icon]').href='/admin-mark.svg';
+    for (const file of ['admin-design','admin-media']) {
+      const style=document.createElement('link');
+      style.rel='stylesheet'; style.href='/'+file+'.css'; document.head.append(style);
+    }
+    const hub=document.createElement('script');
+    hub.src='/admin-hub.js'; document.head.append(hub);
+  }
+</script>
 </head>
 <body>
 <a class="skip-link" href="#homeMain">ข้ามไปพื้นที่ทำงาน</a>
@@ -48,6 +60,10 @@
   <div class="home-main" id="homeMain" tabindex="-1">
   <section id="adminThreadPicker" class="panel admin-thread-picker hidden" aria-labelledby="adminThreadTitle">
     <div class="admin-thread-heading"><div><h1 id="adminThreadTitle" tabindex="-1">แชทใน Studio</h1><p>เลือกแชทเพื่อเปิดดูผลงาน หรือเริ่มแชทใหม่</p></div><button id="adminThreadNew" type="button" class="thread-new" disabled>＋ แชทใหม่</button></div>
+    <div class="thread-tools">
+      <label><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input type="search" aria-label="ค้นหาชื่อแชท" id="threadQuery" placeholder="ค้นหาชื่อแชท"></label>
+      <button type="button" id="threadRunning" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>กำลังทำงาน</button>
+    </div>
     <div id="adminThreadStatus" class="status" role="status" aria-live="polite"></div>
     <div id="adminThreadList" class="admin-thread-list"></div>
   </section>
@@ -177,6 +193,23 @@
   const adminRoute = location.pathname.replace(/\/+$/, '') === '/admin/studio';
   if (adminRoute) { document.querySelector('.studio-home').classList.add('home-admin-picker'); $('homeWorkspace').classList.add('hidden'); $('adminThreadPicker').classList.remove('hidden'); }
   const studio = document.querySelector('.studio-home');
+  if (adminRoute) {
+    document.title = 'Media Studio · Studio Admin';
+    const top = studio.querySelector('.top');
+    top.insertAdjacentHTML('afterbegin','<a class="studio-logo" href="/admin" aria-label="กลับไปศูนย์ควบคุม"><img src="/admin-mark.svg" alt="">Media Studio</a>');
+    top.querySelector('.top-actions').insertAdjacentHTML('beforeend','<button type="button" class="switch-space" data-jump aria-label="ค้นหาเมนู"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><span>ค้นหาเมนู</span></button>');
+    $('adminThreadTitle').textContent = 'แชทของฉัน';
+    $('adminThreadTitle').nextElementSibling.textContent = 'สร้างภาพ วิดีโอ และสลับหน้า โดยเก็บผลงานแยกในแต่ละแชท';
+    $('homeWorkspace').before(studio.querySelector('.rail-nav'));
+    $('homeLibrary').querySelector('span').textContent = 'ผลงาน';
+    $('homeVaultOpen').innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg> Image Vault';
+    for (const option of document.querySelectorAll('#count option,#seconds option')) option.textContent = option.textContent.split(' · ')[0];
+    $('threadQuery').oninput = renderThreadPicker;
+    $('threadRunning').onclick = () => {
+      $('threadRunning').setAttribute('aria-pressed', String($('threadRunning').getAttribute('aria-pressed') !== 'true'));
+      renderThreadPicker();
+    };
+  }
   const modeCopy = {
     image: { name: 'สร้างภาพ', title: 'สตูดิโอสร้างภาพ', description: 'เปลี่ยนคำบรรยายให้เป็นภาพในแบบของคุณ', placeholder: 'บรรยายสิ่งที่อยากเห็น เช่น บ้านไม้ริมทะเลตอนเย็น แสงอบอุ่น โทนภาพยนตร์' },
     video: { name: 'สร้างวิดีโอ', title: 'สตูดิโอสร้างวิดีโอ', description: 'เล่าฉาก การเคลื่อนไหว และจังหวะที่อยากเห็น', placeholder: 'บรรยายฉากและการเคลื่อนไหว เช่น กล้องเลื่อนผ่านเนินทรายอย่างช้า ๆ' },
@@ -291,20 +324,28 @@
     const threads = [...state.threads].sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     const running = new Set(state.items.filter(item => item.status === 'running').map(item => item.threadId));
     if (state.submitting && state.jobThreadId) running.add(state.jobThreadId);
-    const key = JSON.stringify([threads, [...running], state.threadBusy]);
+    const query = $('threadQuery').value.toLowerCase().trim();
+    const onlyRunning = $('threadRunning').getAttribute('aria-pressed') === 'true';
+    const visible = threads.filter(t => (!onlyRunning || running.has(t.id)) && (t.name || 'แชทภาพ').toLowerCase().includes(query));
+    const key = JSON.stringify([threads, [...running], state.threadBusy, query, onlyRunning]);
     if (state.threadListKey === key) return;
     state.threadListKey = key;
-    list.replaceChildren(...threads.map(thread => {
+    list.replaceChildren(...visible.map(thread => {
       const row = document.createElement('div'); row.className = 'admin-thread-row';
       const open = document.createElement('button'); open.type = 'button'; open.className = 'admin-thread-open'; open.dataset.threadOpen = thread.id; open.disabled = state.threadBusy;
-      const icon = document.createElement('span'); icon.className = 'thread-icon'; icon.textContent = '▤'; icon.setAttribute('aria-hidden', 'true');
+      const icon = document.createElement('span'); icon.className = 'thread-icon'; icon.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>'; icon.setAttribute('aria-hidden', 'true');
       const info = document.createElement('span'); info.className = 'thread-info';
       const name = document.createElement('strong'); name.textContent = thread.name || 'แชทภาพ';
       const meta = document.createElement('small'); meta.textContent = `${thread.count || 0} งาน${thread.updatedAt ? ' · ' + new Date(thread.updatedAt).toLocaleString('th-TH') : ''}${running.has(thread.id) ? ' · กำลังทำงาน' : ''}`;
       info.append(name, meta); const arrow = document.createElement('span'); arrow.className = 'thread-arrow'; arrow.textContent = '›'; arrow.setAttribute('aria-hidden', 'true'); open.append(icon, info, arrow); row.append(open);
-      const del = document.createElement('button'); del.type = 'button'; del.className = 'admin-thread-delete'; del.textContent = 'ลบ'; del.dataset.threadDelete = thread.id; del.setAttribute('aria-label', 'ลบแชท ' + name.textContent); del.disabled = state.threadBusy || threads.length <= 1 || running.has(thread.id); row.append(del);
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'admin-thread-delete'; del.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#trash"></use></svg>'; del.title = 'ลบแชท'; del.dataset.threadDelete = thread.id; del.setAttribute('aria-label', 'ลบแชท ' + name.textContent); del.disabled = state.threadBusy || threads.length <= 1 || running.has(thread.id); row.append(del);
       return row;
     }));
+    if (!visible.length && threads.length) {
+      const hint = document.createElement('p'); hint.className = 'thread-empty';
+      hint.textContent = query ? 'ไม่พบแชทที่ค้นหา' : 'ไม่มีงานที่กำลังทำอยู่';
+      list.append(hint);
+    }
     if (!threads.length) { const hint = document.createElement('p'); hint.className = 'thread-empty'; hint.textContent = state.me ? 'ยังไม่มีแชท · กดแชทใหม่เพื่อเริ่ม' : 'กำลังโหลดแชท…'; list.append(hint); }
   }
   function openThread(id) {
@@ -361,7 +402,7 @@
     const copy = modeCopy[mode];
     studio.dataset.mode = mode;
     setGalleryView(false);
-    homeSettings.open = mode === 'swap';
+    homeSettings.open = mode === 'swap' || (state.admin && !compactLayout.matches);
     $('coverTitle').textContent = copy.title;
     $('coverDescription').textContent = copy.description;
     $('coverPrompt').hidden = mode === 'swap';
@@ -400,6 +441,7 @@
       : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ใช้รหัสเชิญเพื่อเพิ่มเครดิต' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
       : '';
     $('noticeRedeem').hidden = !state.me || state.me.admin || (authorized && credits >= estimatedCost());
+    if (state.admin) $('configureMode').href = '/admin?mode=' + state.mode + '#public';
     $('configureMode').hidden = !state.me?.admin || configured;
     if (state.mode === 'video' && credits < estimatedCost()) $('generate').title = 'เครดิตไม่พอสำหรับความยาวนี้';
     else $('generate').removeAttribute('title');

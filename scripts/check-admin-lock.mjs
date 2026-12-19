@@ -1,6 +1,7 @@
 // Real browser layout smoke test. Uses an isolated local server and fixture credentials.
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
 import assert from 'node:assert/strict';
+import { checkAdminDesign } from './check-admin-design.mjs';
 import { checkVaultContext } from './check-vault-context.mjs';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -76,6 +77,7 @@ try {
   assert.equal(await publicPage.locator('[data-extra-dim],#extraDimToggle').count(),0);
   await coding.locator('#extraDimDone').tap();
   await coding.setViewportSize({width:768,height:1024});
+  await coding.waitForFunction(()=>document.querySelector("#adminQuickLock").getBoundingClientRect().x>360);
   const start = await button.boundingBox();
   await coding.mouse.move(start.x+24, start.y+24);
   await coding.mouse.down();
@@ -92,6 +94,7 @@ try {
   await coding.setViewportSize({width:1024,height:768});
   // Exercise the real picker with two local catalog pages and an interrupted request.
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  await checkAdminDesign(browser,base,await context.storageState());
   await checkVaultContext(browser,base,await context.storageState(),png);
   const items=Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),mime:'image/png',sizeBytes:png.length,
     name:'fixture-'+i+'.png',createdAt:Date.now()-i*1000}));
