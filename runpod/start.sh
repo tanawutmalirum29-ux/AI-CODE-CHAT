@@ -39,8 +39,8 @@ fi
 : "${IMAGE_JOB_DIR:=$STORAGE_PATH/runpod/jobs/images}"
 : "${VIDEO_JOB_DIR:=$STORAGE_PATH/runpod/jobs/videos}"
 
-[[ "$IMAGE_PORT" == "8001" && "$COMFYUI_PORT" == "8188" ]] \
-  || die "เพื่อให้ตรงกับสัญญา RunPod ให้ใช้ IMAGE_PORT=8001 และ COMFYUI_PORT=8188"
+[[ "$IMAGE_PORT" =~ ^800[123]$ && "$COMFYUI_PORT" == "8188" ]] \
+  || die "เพื่อให้ตรงกับสัญญา RunPod ให้ใช้ IMAGE_PORT=8001/8002/8003 และ COMFYUI_PORT=8188"
 
 PID_DIR="$STORAGE_PATH/runpod/pids"
 LOG_DIR="$STORAGE_PATH/logs"

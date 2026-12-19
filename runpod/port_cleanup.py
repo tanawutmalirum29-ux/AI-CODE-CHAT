@@ -5,6 +5,15 @@ import time
 from pathlib import Path
 
 
+class ProtectedListener(RuntimeError):
+    """Shared services must remain running."""
+
+    def __init__(self, port, proc, bound):
+        self.port = port
+        name = (proc / "comm").read_text().strip()
+        super().__init__(f"พอร์ต {port} สงวนไว้ให้ PID {proc.name} ({name}) พอร์ต {sorted(bound)}")
+
+
 def sockets(state="0A"):
     ports = {}
     for name in ("tcp", "tcp6"):
@@ -75,7 +84,7 @@ def release(port, grace=4, check_idle=None):
                 os.close(handles.pop(proc))
                 continue
             if protected(proc, bound):
-                raise RuntimeError(f"พอร์ต {port} เป็นของบริการระบบหรือ Terminal (PID {proc.name}) จึงไม่ปิด")
+                raise ProtectedListener(port, proc, bound)
         if not handles:
             raise RuntimeError(f"ระบุเจ้าของพอร์ต {port} ใน Pod ไม่ได้ จึงไม่ส่งสัญญาณ")
         for sig, delay in ((signal.SIGTERM, grace), (signal.SIGKILL, 2)):

@@ -61,6 +61,7 @@ def configure(fresh=False):
     config = path.read_text() if path.exists() else (HERE / ".env.example").read_text()
     if not re.search(r"(?m)^IMAGE_API_KEY=", config):
         config += "\nIMAGE_API_KEY=\n"
+    config = re.sub(r"(?m)^IMAGE_PORT=.*$", f"IMAGE_PORT={BRIDGE_PORT}", config)
     updated = re.sub(r"(?m)^IMAGE_API_KEY=.*$", "IMAGE_API_KEY=" + shlex.quote(key), config)
     if not path.exists() or path.read_text() != updated:
         atomic_write(path, updated)
@@ -170,7 +171,7 @@ def check_proxy(base):
         print(f"  Proxy {attempt + 1}/12 — {reason}")
         if attempt < 11:
             time.sleep(3)
-    raise RuntimeError(f"RunPod Proxy ติดต่อ Bridge ไม่ได้ ({reason}) ตรวจ HTTP Port 8001 และ Pod ID แล้วรันคำสั่งเดิม")
+    raise RuntimeError(f"RunPod Proxy ติดต่อ Bridge ไม่ได้ ({reason}) ตรวจ HTTP Port {BRIDGE_PORT} และ Pod ID แล้วรันคำสั่งเดิม")
 
 
 def running(name):
@@ -237,6 +238,35 @@ def fingerprint(runtime):
     return digest.hexdigest()
 
 
+def select_bridge_port(fresh, force):
+    global BRIDGE_PORT
+    from port_cleanup import ProtectedListener
+    env = HERE / ".env"
+    if not fresh and env.is_file() and not env.is_symlink():
+        saved = re.search(r"(?m)^IMAGE_PORT=(800[123])$", env.read_text())
+        if saved:
+            BRIDGE_PORT = int(saved[1])
+    try:
+        check_ports(force=force and BRIDGE_PORT == 8001)
+    except ProtectedListener as exc:
+        if BRIDGE_PORT != 8001 or running("bridge") or exc.port != BRIDGE_PORT:
+            raise
+        print(f"  {exc} — ไม่ปิดบริการนี้")
+        for port in (8002, 8003):
+            with socket.socket() as sock:
+                try:
+                    sock.bind(("0.0.0.0", port))
+                except OSError:
+                    continue
+            BRIDGE_PORT = port
+            break
+        else:
+            raise RuntimeError("พอร์ตสำรอง 8002 และ 8003 ไม่ว่าง") from exc
+        check_ports(force=force)
+    if BRIDGE_PORT != 8001:
+        print(f"  ใช้ Bridge พอร์ต {BRIDGE_PORT} • เปิด Expose HTTP Ports {BRIDGE_PORT} ใน RunPod")
+
+
 def main():
     os.umask(0o077)
     pod = os.environ.get("RUNPOD_POD_ID", "")
@@ -255,7 +285,7 @@ def main():
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
-    check_ports(force=os.environ.pop("RUNPOD_FORCE_PORTS", "1") == "1")
+    select_bridge_port(fresh, force=os.environ.pop("RUNPOD_FORCE_PORTS", "1") == "1")
     if fresh:
         print("  พบ Pod ใหม่ ตรวจ Volume และเตรียมสร้างชุดรันภาพใหม่")
         ensure_idle()
