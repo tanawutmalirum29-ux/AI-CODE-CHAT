@@ -2762,7 +2762,8 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         const gameTool = c.game && /^(game_|github_)/.test(tc.name);
         if (c.game) {
           const live=await store.games.read(c.login,c.projectId);
-          if (!live?.permissions.read || (isWrite(tc) && (!live.permissions.edit || live.paused))) throw new Error('สิทธิ์ Game Studio ถูกปิด');
+          if (!live?.permissions.read || live.paused || (isWrite(tc) && !live.permissions.edit) ||
+              JSON.stringify(c.game.target)!==JSON.stringify(live.target)) throw new Error('สิทธิ์หรือปลายทาง Game Studio เปลี่ยนแล้ว');
         }
         const githubTool = tc.name.startsWith('github_') && c.github;
         if (!gameTool && !IMPL[tc.name] && !githubTool) throw new Error('ไม่มีเครื่องมือชื่อ ' + tc.name);

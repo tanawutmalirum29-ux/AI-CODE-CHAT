@@ -52,7 +52,7 @@ export async function importGame({client,store,login,game,snapshot,assetsBinding
   const next=command({...game,assets},{op:'save',revision:game.revision,story,plans});
   await authorize();
   for (const buffer of files) await store.saveBytes(login,game.pid,buffer);
-  const generated=await gameFiles(store,login,next,assetsBinding);
+  const generated=await gameFiles(store,login,next,assetsBinding,{compareImport:true});
   const managed={};
   for (const file of generated) {
     const sha=createHash('sha1').update('blob '+file.bytes.length+'\0').update(file.bytes).digest('hex');

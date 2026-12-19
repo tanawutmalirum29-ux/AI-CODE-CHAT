@@ -1,6 +1,7 @@
 import {shotsOf,storyGraph,shotTypes} from './game-story.mjs';
 import {stationPrompt} from './game-station.mjs';
 import {player} from './game-player.mjs';
+import {checkVideo,nextVideo} from './game-video.mjs';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
@@ -144,7 +145,7 @@ function renderCanvas() {
   }
   if (tab==='story') {
     const graph=storyGraph(story);
-    node.innerHTML=`<div class="panel"><h2>Story Graph</h2><pre>${esc(json(story.variables))}</pre>
+    node.innerHTML=`<div class="panel"><div class="row"><h2>Story Graph</h2>${btn('check','ตรวจบทและไฟล์จริง')}</div><pre>${esc(json(story.variables))}</pre>
       ${graph.edges.map(e=>`<div class="row">${btn('pick',e.from,e.from)} ${esc(e.label)} → ${btn('pick',e.to,e.to)}</div>`).join('')}
       <p class="${graph.issues.length?'bad':'good'}">${esc(graph.issues.join(' · ')||'ตรวจเส้นทางแล้ว ไม่มีลิงก์ขาด')}</p>${btn('source','แก้บท ฉาก และเงื่อนไข JSON')}</div>`;
     return;
@@ -178,6 +179,8 @@ function renderAssets() {
         const preview=tag==='img'?`<img src="${src}" alt="${esc(p.id)}">`:`<${tag} controls preload="metadata" src="${src}"></${tag}>`;
         return `<figure>${preview}
           <figcaption>v${v.version} · ${v.version===asset.selected?'ใช้อยู่':v.approved?'อนุมัติแล้ว':'รอตรวจ'}<p>${v.width?v.width+'×'+v.height+' · ':''}${(v.bytes/1024).toFixed(1)} KB</p>
+          ${v.playback?`<p>${v.playback==='decoded'?'ถอดรหัสสำเร็จ':v.playback==='pending'?'กำลังตรวจเฟรม':'เปิดวิดีโอไม่ได้'} ${v.seconds?Number(v.seconds).toFixed(1)+' วินาที':''}</p>`:''}
+          ${v.playback==='failed'?btn('verifyVideo','ตรวจวิดีโออีกครั้ง',p.id+':'+v.version):''}
           <div class="row"><a href="${src}" target="_blank" rel="noopener">ดูไฟล์</a>${v.commit?esc(v.commit.slice(0,8)):''}${btn('select','เลือก',p.id+':'+v.version)}</div></figcaption></figure>`;
       }).join('')||''}</div></section>`;
     }).join('');
@@ -354,6 +357,11 @@ async function act(action,id) {
     case 'rename':return modal('ย้ายสื่อ',input('พาธใหม่','path',g.plans.find(p=>p.id===id).path)+`<p>ช็อตที่ใช้ร่วมกัน · ${esc(shots().filter(s=>s.assets.includes(id)).map(s=>s.name).join(', '))}</p>`,f=>change({op:'rename',asset:id,path:f.path}));
     case 'generate':return modal('สร้างเวอร์ชัน',input('จำนวนงาน · ส่งทีละภาพ','count',1,'number'),f=>change({op:'generate',asset:id,count:Number(f.count)}),'เข้าคิว');
     case 'lock':return change({op:'lock',asset:id,value:!g.assets[id].locked});
+    case 'verifyVideo': {
+      const [asset,number]=id.split(':'),version=Number(number),{hash}=media(asset,version);
+      const ok=await checkVideo(pid,{asset,version,hash});
+      message(ok?'ตรวจเฟรมวิดีโอผ่าน':'เปิดวิดีโอไม่ได้',!ok);return;
+    }
     case 'select': {
       const [asset,v]=id.split(':');
       const uses=shots().filter(s=>s.assets.includes(asset));
@@ -387,6 +395,7 @@ async function act(action,id) {
       link.download='game-studio.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);return;
     }
     case 'gpu':return modal('สถานะ Local AI',`<pre>${esc(json(await api(base()+'/gpu')))}</pre>`);
+    case 'check':return modal('ผลตรวจบทและไฟล์',`<pre>${esc(json(await api(base()+'/check')))}</pre>`);
     case 'jobinfo':return modal('รายละเอียดงาน',`<pre>${esc(json(g.jobs.find(j=>j.id===id)))}</pre>`);
     case 'pause':return change({op:'pause',value:!g.paused});
     case 'retry':return change({op:'retry',job:id});
@@ -438,6 +447,8 @@ async function refresh() {
     const advance=g.jobs.some(j=>!j.finished && ['Ready','Queued','Generating'].includes(j.status));
     const data=advance?await api(base()+'/tick',{}):await api(base());
     if (pending || pid!==id || previous!==g) return;
+    const video=nextVideo(data);
+    if (video) checkVideo(id,video).catch(e=>message(e.message,true));
     if (data.autoPublish && data.dirty && !data.git.error && !data.publishing && data.mode==='auto' && !data.paused && data.target && data.permissions.push) {
       api(base()+'/auto',{}).catch(e=>message(e.message,true));
     }

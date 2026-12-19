@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {encode} from 'fast-png';
-import {gameQueue,inspectMedia} from '../game-queue.mjs';
+import {gameQueue,inspectMedia,videoPlayback} from '../game-queue.mjs';
 import {station} from '../public/game-station.mjs';
 import {command,newGame,active} from '../game-project.mjs';
 import {digest} from '../game-store.mjs';
 
 const png=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(165),channels:4}));
+// Structural fixture only. A real decoded WebM is exercised in Chromium.
+function box(name,payload) {
+  const bytes=Buffer.alloc(8+payload.length);
+  bytes.writeUInt32BE(bytes.length);bytes.write(name,4);bytes.write(payload,8);return bytes;
+}
+const mp4=Buffer.concat([box('ftyp','isom'),box('moov','trakvideostsd'),box('mdat','samples')]);
 export function fixture() {
   let g=newGame('p');
   const bytes=new Map(),calls=[],submitted=[];
@@ -30,7 +36,7 @@ export function fixture() {
       if(remote.disconnect) throw Error('lost after submit');
       return Response.json({id:'job-'+submitted.length,status:'queued'});
     }
-    if(route.endsWith('/content'))return new Response(Buffer.from('0000ftypisommoovmdat'));
+    if(route.endsWith('/content'))return new Response(mp4);
     if(route.endsWith('/result'))return Response.json({data:Array(remote.count||1).fill({b64_json:png.toString('base64')})});
     if(route.includes('/jobs/') || route.includes('/videos/')) return Response.json({id,status:remote.status});
     throw Error('unexpected route '+route);
@@ -93,7 +99,16 @@ test('video uses only ready image version and permission removal stops future jo
   assert.equal(f.calls.length,0);
   f.configure('auto');await f.step(); await f.step();
   assert.equal(f.submitted[1].body.get('input_reference').size,png.length);
+  assert.equal(f.read().assets.clip.selected,undefined);
+  assert.equal(f.read().jobs[1].status,'Review');
+  const verify=a=>f.store.update('l','p',g=>videoPlayback(g,{asset:'clip',version:1,hash:digest(mp4),...a}));
+  assert.throws(()=>verify({hash:'wrong',decoded:true}),{status:409});
+  verify({decoded:false});
+  assert.equal(f.read().assets.clip.selected,undefined);
+  verify({decoded:true,width:640,height:480,seconds:2});
   assert.equal(f.read().assets.clip.selected,1);
+  assert.equal(f.read().assets.clip.versions[0].seconds,2);
+  assert.throws(()=>inspectMedia(mp4.subarray(0,-1),data.plans[1]));
   assert.throws(()=>inspectMedia(png.subarray(0,40),data.plans[0]));
 });
 

@@ -184,6 +184,8 @@ export function describeToolCall(toolCall) {
   const input = objectInput(toolCall?.input);
   switch (toolCall?.name) {
     case 'game_state': return 'อ่านบท คลังสื่อ และสถานะคิว GPU';
+    case 'game_check': return 'ตรวจเส้นทางและไฟล์ของเกม';
+    case 'game_patch': return `${input.preview===false?'แก้ไข':'ตรวจผลกระทบ'} · ${input.kind || ''} ${input.id || ''}`;
     case 'game_save': return `บันทึกบทและแผนจาก r${input.revision ?? ''}${input.produce ? ' · เข้าคิวเฉพาะสื่อที่ขาด' : ''}`;
     case 'game_generate': return `${input.asset || ''} · ${input.count || 1} งาน เรียงทีละเวอร์ชัน`;
     case 'game_move': return `${input.asset || ''} → ${input.path || ''}`;

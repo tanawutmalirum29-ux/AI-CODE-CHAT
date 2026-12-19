@@ -4,7 +4,7 @@ import {assetBytes} from './game-queue.mjs';
 import {storyGraph,shotsOf} from './public/game-story.mjs';
 import {redactSensitiveText} from './data-crypto.js';
 
-export async function gameFiles(store,l,g,assetsBinding) {
+export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}) {
   if (!g.story) throw Error('ยังไม่มีบท');
   const {issues}=storyGraph(g.story);
   if (issues.length) throw Error(issues.join('\n'));
@@ -27,6 +27,7 @@ export async function gameFiles(store,l,g,assetsBinding) {
     const v=current(asset,s.versions?.[id] ?? asset?.selected);
     const entry=manifest[id] ||= {selected:asset?.selected,kind:plan.kind,role:plan.role,path:plan.path,versions:{}};
     if (!v?.approved) continue;
+    if (!compareImport && v.mime.startsWith('video/') && v.playback!=='decoded') throw Error('รอตรวจการเล่นวิดีโอ '+id);
     if (entry.versions[v.version]) continue;
     const path=v.version===asset.selected?plan.path:plan.path.replace(/(\.[^.]+)$/, '-v'+v.version+'$1');
     add(path,await assetBytes(store,l,g.pid,v));

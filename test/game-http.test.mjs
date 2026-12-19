@@ -13,6 +13,7 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
     ADMIN_PASSWORD:'fixture-game-password',SESSION_SECRET:'game-session'.repeat(4),ALLOW_PRIVATE_URLS:'1',
     NVIDIA_API_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
   const requests=[],gpu=[];
+  let unadvertised=false;
   const result=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(120),channels:4}));
   const model='qwen-rapid-aio-nsfw-v23';
   const ai=createServer(async(req,res)=>{
@@ -33,7 +34,10 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
     const body=JSON.parse(raw);requests.push(body);
     let delta={content:JSON.stringify(station())};
     if (body.tools) delta=body.messages.some(m=>m.role==='tool') ? {content:'queued'} : {
-      tool_calls:[{index:0,id:'generate',type:'function',function:{name:'game_generate',arguments:JSON.stringify({revision:2,asset:'mina-calm',count:2})}}]};
+      tool_calls:[
+        {index:0,id:'generate',type:'function',function:{name:'game_generate',arguments:JSON.stringify({revision:2,asset:'mina-calm',count:2})}},
+        ...(unadvertised?[{index:1,id:'not-advertised',type:'function',function:{name:'project_restore_version',arguments:'{}'}}]:[])
+      ]};
     res.writeHead(200,{'content-type':'text/event-stream'});
     res.end('data: '+JSON.stringify({choices:[{delta,finish_reason:delta.tool_calls?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
   });
@@ -63,6 +67,9 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   assert.match(text,/"ok":true/);
   assert.ok(requests[1].tools.some(t=>t.function.name==='game_generate'));
   assert.doesNotMatch(JSON.stringify(requests),/fake-private-test-key/);
+  unadvertised=true;
+  const denied=await call('chat',{provider,agent:'local',projectId:p,messages:[{role:'user',text:'use unavailable tool'}]});
+  assert.match(await denied.text(),/unavailable in this run/);
   assert.equal((await (await call(base)).json()).jobs.length,5);
   const image=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16),channels:4}));
   const upload=await call(base+'/upload',{revision:3,asset:'mina-calm',data:image.toString('base64'),approve:true});

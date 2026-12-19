@@ -84,6 +84,36 @@ try {
   await page.reload();await tab('assets');
   await page.locator('.asset img').first().waitFor();
   assert.equal(await page.locator('.asset img').count(),3);
+  // Make a short, local VP8 test pattern. No external provider or real
+  // customer content is involved. Verify actual frame decode before use.
+  const webm=await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=96;canvas.height=64;
+    const stream=canvas.captureStream(12),parts=[];
+    const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+    recorder.ondataavailable=e=>parts.push(e.data);
+    const stopped=new Promise(resolve=>{recorder.onstop=resolve;});
+    recorder.start();
+    for (let i=0;i<8;i++) {
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle=i%2?'#281a40':'#49a6bf';ctx.fillRect(0,0,96,64);
+      await new Promise(r=>setTimeout(r,100));
+    }
+    recorder.stop();await stopped;stream.getTracks().forEach(track=>track.stop());
+    const bytes=await new Blob(parts).arrayBuffer();
+    return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  });
+  data.plans.push({kind:'video',id:'clip',path:'assets/platform.webm',refs:['station-rain'],prompt:'Test clip'});
+  data.story.chapters[0].scenes[0].shots[0].assets.push('clip');
+  await post({op:'save',plans:data.plans,story:data.story});
+  await post({asset:'clip',data:webm,approve:true},'/upload');
+  assert.equal(data.assets.clip.selected,undefined);
+  await page.reload();await tab('assets');
+  await page.getByText(/ถอดรหัสสำเร็จ/).waitFor({timeout:18000});
+  data=await (await context.request.get(url)).json();
+  assert.equal(data.assets.clip.versions[0].width,96);
+  await post({op:'select',asset:'clip',version:1});
+  assert.equal((await (await context.request.get(url+'/check')).json()).ready,true);
   await tab('outline');
   await action('coding');
   await page.waitForURL('**/admin/coding?game='+pid);
@@ -108,11 +138,14 @@ try {
     return route.fulfill({path:path.join(copy,file)});
   });
   await page.goto('https://game.invalid/game/index.html');
+  await page.waitForFunction(()=>document.querySelector('.vn-stage video')?.videoWidth===96);
+  await page.getByRole('button',{name:'เปิดเสียง'}).click();
+  assert.equal(await page.locator('.vn-stage video').evaluate(v=>v.muted),false);
   await play();
   assert.equal(await page.locator('.vn-stage img').count(),2);
   await page.waitForFunction(()=>[...document.images].every(img=>img.naturalWidth===16));
   assert.deepEqual(errors,[]);
-  console.log('Game Studio OK: 3 widths, editor, both routes and offline clone with fixture images');
+  console.log('Game Studio OK: 3 widths, import, editor, both routes, decoded WebM and PNG from offline clone');
 } finally {
   await browser.close();server.close();await rm(root,{recursive:true,force:true});
 }

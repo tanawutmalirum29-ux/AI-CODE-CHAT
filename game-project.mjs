@@ -214,6 +214,7 @@ export function command(g,a,actor='user') {
     case 'select': {
       const v=current(asset,a.version);
       if (!v || asset.locked) throw conflict('ไม่พบเวอร์ชัน หรือ Asset ถูกล็อก');
+      if (v.mime?.startsWith('video/') && v.playback!=='decoded') throw conflict('ตรวจการเล่นวิดีโอก่อนเลือก');
       v.approved=true;
       if (a.shot) {
         const s=usage(g,a.asset).find(s=>s.id===a.shot);

@@ -892,6 +892,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <script type="module">
 import { isResumeIntent, findPendingResume, buildResumeInstruction } from "/resume-utils.mjs"
 import { createGithubWorkspace } from "/github-workspace.mjs";
+import { checkVideo } from "/game-video.mjs";
 import { normalizeAgentMode, getAgentModeUi } from "/mode-utils.mjs";
 import { appendAssistantDelta, classifyToolActivity, explainProviderFailure, finishToolActivities, formatActivityDuration, getActivitySilenceSeconds, isActivityActive, isTerminalRequestFailure, recoverOpenRunStatus, toolDisplayState } from "/activity-utils.mjs";
 import { codeBlockHtml, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
@@ -1168,6 +1169,7 @@ async function refreshGameQueue() {
     const q=await api(prefix+'/tick',{method:'POST',body:JSON.stringify({summary:true})});
     if (pid!==gameProjectId) return;
     link.textContent=['Game Studio',q.done+' / '+q.total,q.asset,q.status,q.reason,q.commit?.slice(0,8)].filter(Boolean).join(' · ');
+    if (q.video) await checkVideo(pid,q.video);
     if (q.publish) await api(prefix+'/auto',{method:'POST',body:'{}'});
   } catch(e) { if (pid===gameProjectId) link.textContent='Game Studio · '+e.message; }
   finally {gamePolls.delete(pid);}

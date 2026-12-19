@@ -7,6 +7,29 @@ import {active,continuity,current,event,settleWaiting,signature,usage} from './g
 import {digest,conflict} from './game-store.mjs';
 import {redactSensitiveText} from './data-crypto.js';
 
+function validVideo(bytes,mime) {
+  if (mime==='video/webm') {
+    return bytes.includes('webm') && ['18538067','1654ae6b','1f43b675'].every(tag=>bytes.includes(Buffer.from(tag,'hex')));
+  }
+  // ISO BMFF boxes cannot point beyond EOF. Require actual video samples
+  // and a track description, then let the client verify codec playback.
+  let offset=0,track=false,samples=false;
+  while (offset+8<=bytes.length) {
+    let length=bytes.readUInt32BE(offset),header=8;
+    const kind=bytes.toString('ascii',offset+4,offset+8);
+    if (length===1) {
+      if (offset+16>bytes.length) return false;
+      length=Number(bytes.readBigUInt64BE(offset+8));header=16;
+    } else if (!length) length=bytes.length-offset;
+    if (length<header || offset+length>bytes.length) return false;
+    const box=bytes.subarray(offset+header,offset+length);
+    if (kind==='moov' && box.includes('trak') && box.includes('vide') && box.includes('stsd')) track=true;
+    if (kind==='mdat' && box.length) samples=true;
+    offset+=length;
+  }
+  return offset===bytes.length && track && samples;
+}
+
 export function inspectMedia(bytes,plan) {
   const mime=sniffMedia(bytes);
   if (plan.kind==='music'||plan.kind==='audio') {
@@ -19,9 +42,8 @@ export function inspectMedia(bytes,plan) {
   }
   if (!mime || !plan.path.endsWith('.'+MEDIA_EXT[mime])) throw Error('ผลลัพธ์ไม่ตรงกับชนิดไฟล์ที่วางแผน');
   if (plan.kind==='video') {
-    if (mime==='video/mp4' ? !bytes.includes('moov') || !bytes.includes('mdat') : !bytes.includes('webm'))
-      throw Error('วิดีโอไม่สมบูรณ์');
-    return {mime,bytes:bytes.length,seconds:plan.seconds};
+    if (!validVideo(bytes,mime)) throw Error('วิดีโอไม่สมบูรณ์');
+    return {mime,bytes:bytes.length,playback:'pending'};
   }
   if (bytes.length<45 || bytes.readUInt32BE(16)*bytes.readUInt32BE(20)>16777216) throw Error('ขนาดภาพไม่ถูกต้อง');
   const {width,height,channels,data}=decode(bytes,{checkCrc:true});
@@ -39,6 +61,7 @@ export async function assetBytes(store,l,p,v) {
 }
 
 export function bindVersion(g,plan,metadata,approved,job) {
+  if (metadata.playback==='pending') approved=false;
   const id=plan.id;
   const asset=g.assets[id] ||= {id,kind:plan.kind,versions:[]};
   const version=asset.versions.reduce((n,v)=>Math.max(n,v.version),0)+1;
@@ -49,6 +72,27 @@ export function bindVersion(g,plan,metadata,approved,job) {
   }
   settleWaiting(g);
   return version;
+}
+
+export function videoPlayback(g,a) {
+  const asset=g.assets[a.asset],v=current(asset,a.version);
+  if (!v || !v.mime.startsWith('video/') || v.hash!==a.hash || v.version!==a.version) throw conflict('ไฟล์วิดีโอเปลี่ยนแล้ว');
+  if (v.playback==='decoded') return;
+  const job=v.job && g.jobs.find(j=>j.id===v.job);
+  if (a.decoded===true) {
+    if (![a.width,a.height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=65536)) throw Error('ตรวจขนาดวิดีโอ');
+    Object.assign(v,{playback:'decoded',width:a.width,height:a.height});
+    if (Number.isFinite(a.seconds) && a.seconds>0) v.seconds=a.seconds;
+    if (job?.autoAfterDecode && !asset.locked && allowed(g,job) && job.signature===signature(g,job.asset)) {
+      asset.selected=v.version;v.approved=true;g.dirty=true;job.status='Completed';settleWaiting(g);
+    }
+    if (job) delete job.reason;
+  } else {
+    v.playback='failed';
+    if (job) job.reason='เปิดวิดีโอไม่ได้ ลองตรวจไฟล์เดิมอีกครั้งที่คลังสื่อ';
+  }
+  event(g,'browser','playback',{asset:a.asset,version:a.version,playback:v.playback});
+  return g;
 }
 
 function localClient(provider,fetchImpl) {
@@ -246,7 +290,9 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
       if (result) {
         const approve=!j.cancel && allowed(g,j) && !g.assets[j.asset]?.locked && signature(g,j.asset)===j.signature;
         j.version=bindVersion(g,j.plan,result,approve,j.id);
-        outcome=approve?'Completed':'Review';
+        if (result.playback==='pending') {
+          j.autoAfterDecode=approve;j.reason='รอเบราว์เซอร์ตรวจเฟรมวิดีโอ';outcome='Review';
+        } else outcome=approve?'Completed':'Review';
       }
       j.status=outcome;j.finished=Date.now();
       g.machine=null;
