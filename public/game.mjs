@@ -12,9 +12,9 @@ const area=(label,name,v,rows=4)=>`<label>${esc(label)}<textarea name="${name}" 
 const check=(label,name,value)=>`<label><input type="checkbox" name="${name}" ${value?'checked':''}>${esc(label)}</label>`;
 const select=(label,name,options,v)=>`<label>${esc(label)}<select name="${name}">${options.map(([id,title])=>`<option value="${esc(id)}" ${id===v?'selected':''}>${esc(title)}</option>`).join('')}</select></label>`;
 const dates=t=>new Date(t).toLocaleString('th-TH');
-const uid=()=>crypto.randomUUID();
+const uid=()=>crypto.randomUUID?.()||'s'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 let pid='',g,tab='board',picked='',play,debug=false,screen='',providers=[],pending=0,noticeTimer,uploadId,formSubmit;
-const pages={board:'Storyboard',story:'บทและเงื่อนไข',bible:'ตัวละครและสถานที่',assets:'สื่อและแผนผลิต',preview:'▶ ทดลองเล่น',git:'GitHub',logs:'ประวัติ'};
+const pages={board:'Storyboard',story:'บทและเงื่อนไข',bible:'ตัวละครและสถานที่',assets:'สื่อและแผนผลิต',preview:'▷ ทดลองเล่น',git:'GitHub',logs:'ประวัติ'};
 const roles={director:'AI Director',writer:'เขียนบท',coding:'เขียนโค้ด',fallback:'โค้ดสำรอง',continuity:'ตรวจความต่อเนื่อง',prompt:'ออกแบบพรอมป์',image:'ภาพ · Local AI',video:'วิดีโอ · Local AI'};
 const rights={read:'อ่านไฟล์',edit:'แก้ไขเกม',image:'สร้างภาพ',video:'สร้างวิดีโอ',upload:'อัปโหลดสื่อ',push:'Push',pr:'เปิด PR',merge:'Merge'};
 const modes={plan:'วางแผน',review:'รออนุมัติ',auto:'อัตโนมัติ'};
@@ -100,7 +100,7 @@ function render() {
   $('#director').hidden=tab!=='board';
   $('#outline').innerHTML=`<small>PROJECT &nbsp; / &nbsp; r${g.revision}</small><h2>${esc(g.story?.title||$('#project').selectedOptions[0]?.textContent)}</h2>
    ${g.story?.chapters.map((c,i)=>`<div><h3>${i+1}. ${esc(c.name)}</h3>${c.scenes.map(scene=>`<p>${esc(scene.name)}</p>${scene.shots.map((s,n)=>btn('pick',String(n+1).padStart(2,'0')+'   '+(s.name||s.id),s.id,'shot'+(s.id===picked?' selected':''))).join('')}`).join('')}</div>`).join('')||'<p>เริ่มจาก AI Director หรือเพิ่มช็อตแรก</p>'}
-   ${btn('add','＋ เพิ่มช็อต')}${btn('import','นำเข้า JSON')}${g.story?btn('backup','สำรองบทและแผน')+`<a class="btn" href="${base()}/download">↓ ดาวน์โหลดเกม ZIP</a>`:''}${btn('coding','เปิด Coding ↗')}`;
+   ${btn('add','＋ เพิ่มช็อต')}${btn('import','นำเข้า JSON')}${g.story?btn('backup','สำรองบทและแผน')+`<a class="btn" href="${base()}/download">↓ ดาวน์โหลดเกม ZIP</a>`:''}${btn('coding','เปิด Coding')}`;
   renderInspector();renderCanvas();renderQueue();
 }
 function renderInspector() {
@@ -110,7 +110,7 @@ function renderInspector() {
     <p>${esc([s.speaker,s.emotion,s.location,s.time].filter(Boolean).join(' · '))}</p>
     ${btn('edit','แก้ไขช็อต',picked,'primary')}
     <div class="row">${btn('duplicate','ทำสำเนา')}${btn('delete','ลบ')}${btn('move','↑','-1')}${btn('move','↓','1')}</div>
-    ${btn('start','▶ เล่นจากช็อตนี้',s.id)}
+    ${btn('start','▷ เล่นจากช็อตนี้',s.id)}
     <h3>แผนสื่อ</h3>
     ${s.assets.map(id=>{const p=g.plans.find(p=>p.id===id),v=media(id,s.versions?.[id]);return `<div><b>${esc(id)}</b> · ${v.version?'v'+v.version:esc(v.status)}<p>${esc(p.prompt.slice(0,120))}</p><p>${p.refs.length?'ต้นแบบ '+esc(p.refs.join(', ')):''}</p>${btn('plan','แก้แผน',id,'mini')}</div>`;}).join('')}
     ${btn('plan','＋ เพิ่มสื่อ')}${g.history.length?btn('undo','ย้อนการแก้บท'):''}`;
@@ -151,7 +151,7 @@ function renderCanvas() {
     shots().map((s,i)=>`<article class="panel card ${s.id===picked?'focus':''}" draggable="true" data-do="pick" data-id="${s.id}" tabindex="0">
       ${thumbnail(s)}<div><small>${String(i+1).padStart(2,'0')} / ${esc(s.type)}</small>
       <h3>${esc(s.name)} ${s.ending?'· จบ':''}</h3><p>${esc(s.text)}</p>${s.choices.map(c=>`<span class="tag">${esc(c.label)} → ${esc(c.to)}</span>`).join('')}
-      <div class="row">${btn('edit','แก้ไข',s.id)}${btn('start','▶ เล่น',s.id)}</div></div></article>`).join('');
+      <div class="row">${btn('edit','แก้ไข',s.id)}${btn('start','▷ เล่น',s.id)}</div></div></article>`).join('');
   for (const card of node.querySelectorAll('.card')) {
     card.onkeydown=e=>{if(e.key==='Enter'&&e.target===card)card.click();};
     card.ondragstart=e=>e.dataTransfer.setData('text/plain',card.dataset.id);
@@ -168,7 +168,7 @@ function renderAssets() {
       <p>ใช้งาน · ${esc(used.map(s=>s.name).join(', ')||'ยังไม่มี')}<br>ต้นแบบ · ${esc(p.refs.join(', ')||'—')}</p>
       <details><summary>พรอมป์และค่าที่วางแผน</summary><pre>${esc(json(p))}</pre></details>
       <div class="row">${btn('plan','แก้แผน',p.id)}${btn('rename','ย้ายไฟล์',p.id)}${btn('upload','นำเข้าไฟล์',p.id)}
-      ${['image','video'].includes(p.kind)?btn('generate','สร้างเวอร์ชัน',p.id):''}
+      ${['image','video'].includes(p.kind)?btn('generate','สร้างเวอร์ชัน',p.id)+btn('library','เลือกจาก Studio',p.id):''}
       ${asset?btn('lock',asset.locked?'ปลดล็อก':'ล็อก',p.id):''}</div>
       <div class="asset">${asset?.versions.map(v=>{
         const tag=v.mime.split('/')[0]==='image'?'img':v.mime.split('/')[0];
@@ -344,6 +344,27 @@ async function act(action,id) {
       const [asset,v]=id.split(':');
       const uses=shots().filter(s=>s.assets.includes(asset));
       return modal('อนุมัติ v'+v,select('แทนที่ใน','shot',[['','ทุกจุด'],...uses.map(s=>[s.id,s.name])],''),f=>change({op:'select',asset,version:Number(v),shot:f.shot}));
+    }
+    case 'library': {
+      const project=pid,plan=g.plans.find(p=>p.id===id);
+      const {items}=await api('/api/studio/items');
+      if(project!==pid) return;
+      const outputs=items.filter(item=>item.kind===plan.kind).flatMap(item=>item.outputs
+        .filter(o=>plan.path.endsWith('.'+o.mime.split('/')[1]))
+        .map(o=>[o.id,dates(item.createdAt)+' · '+item.model+' · '+o.id.slice(0,8)]));
+      if (!outputs.length) throw Error('ไม่มีผลงานชนิดเดียวกับพาธนี้ใน Studio');
+      modal('นำผลงานส่วนตัวจาก Studio',select('เลือกรายการ','studioId',outputs,outputs[0][0])+
+        '<div id="studioPreview" class="asset"></div><p>ไฟล์จะรออนุมัติก่อนใช้ในเกม</p>',
+        f=>change({asset:id,studioId:f.studioId},'/upload'),'นำเข้าเวอร์ชัน');
+      const selector=$('[name=studioId]');
+      selector.onchange=()=>{
+        const node=document.createElement(plan.kind==='image'?'img':'video');
+        node.src='/api/studio/media/'+encodeURIComponent(selector.value);
+        node.controls=true;
+        $('#studioPreview').replaceChildren(node);
+      };
+      selector.onchange();
+      return;
     }
     case 'upload':uploadId={id,pid};$('#mediaFile').click();return;
     case 'import':$('#importFile').click();return;

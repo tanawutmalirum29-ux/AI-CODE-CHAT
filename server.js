@@ -2152,6 +2152,15 @@ async function gameProvider(login,selection) {
 const gameStudio=registerGameStudio(app,{
   store:store.games, owned:getOwnedProject, worker:isWorker, assetsBinding:isWorker?runtimeEnv.ASSETS:null,
   namespace:SECRET, memory:readProjectMemory, providerFor:gameProvider,
+  studioBytes:async(login,id)=>{
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('รหัสสื่อไม่ถูกต้อง');
+    if (isWorker) await prepareMedia(login,id);
+    const source=studioDiagnostics.list(login).find(item=>item.outputs.some(output=>output.id===id));
+    if (!source || !['image','video'].includes(source.kind)) throw Error('ไม่พบผลงานใน Studio');
+    const media=await studioDiagnostics.openMedia(login,id);
+    if (!media || media.isPublic) throw Error('ไม่พบไฟล์ส่วนตัว');
+    return fs.readFileSync(media.file);
+  },
   scrub:text=>redactDiagnosticText(redactSensitiveText(text),diagnosticSecretValues,{max:12000}),
   clientFor:async(login,beforeMutation)=>{
     const token=githubToken(await loadSettings(login),runtimeEnv);

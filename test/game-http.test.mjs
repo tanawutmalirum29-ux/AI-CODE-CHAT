@@ -12,9 +12,24 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   Object.assign(process.env,{NODE_ENV:'test',STORAGE_DRIVER:'file',DATA_DIR:dir,LOCAL_WORKSPACE_DIR:path.join(dir,'workspaces'),
     ADMIN_PASSWORD:'fixture-game-password',SESSION_SECRET:'game-session'.repeat(4),ALLOW_PRIVATE_URLS:'1',
     NVIDIA_API_KEY:'',GITHUB_TOKEN:'',RUNPOD_IMAGE_API_KEY:'',RUNPOD_IMAGE_BASE_URL:''});
-  const requests=[];
+  const requests=[],gpu=[];
+  const result=Buffer.from(encode({width:2,height:2,data:new Uint8Array(16).fill(120),channels:4}));
+  const model='qwen-rapid-aio-nsfw-v23';
   const ai=createServer(async(req,res)=>{
     let raw='';for await (const chunk of req) raw+=chunk;
+    if (req.url!=='/v1/chat/completions') {
+      const json=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+      if(req.url==='/v1/capabilities')return json({object:'bridge.capabilities',protocol:'ai-code-chat.image-jobs.v1',image_jobs:{version:1}});
+      if(req.url==='/v1/models')return json({data:[{id:model,kind:'image'}]});
+      if(req.url==='/v1/diagnostics')return json({queue:{freeSlots:1}});
+      if(req.url==='/v1/images/jobs') {
+        gpu.push({raw,key:req.headers['idempotency-key']});
+        return json({id:'fixture-'+gpu.length,status:'queued'});
+      }
+      if(req.url.endsWith('/result'))return json({data:[{b64_json:result.toString('base64')}]});
+      if(req.url.startsWith('/v1/images/jobs/'))return json({id:req.url.split('/').at(-1),status:'completed'});
+      res.writeHead(404);return res.end();
+    }
     const body=JSON.parse(raw);requests.push(body);
     let delta={content:JSON.stringify(station())};
     if (body.tools) delta=body.messages.some(m=>m.role==='tool') ? {content:'queued'} : {
@@ -34,7 +49,8 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   const login=await call('auth/admin/login',{password:process.env.ADMIN_PASSWORD});
   cookie=login.headers.get('set-cookie').split(';')[0];
   const provider={id:'model',type:'openai',name:'Fixture',baseUrl:'http://127.0.0.1:'+ai.address().port+'/v1',model:'fixture',apiKey:'fake-private-test-key'};
-  assert.equal((await call('settings',{providers:[provider],cur:0,sys:'',amode:'local'},'PUT')).status,200);
+  const bridge={...provider,id:'bridge',gpuEndpoint:true,model,name:'Local fixture'};
+  assert.equal((await call('settings',{providers:[provider,bridge],cur:0,sys:'',amode:'local'},'PUT')).status,200);
   async function create(name) {return (await (await call('projects',{name})).json()).project.id;}
   const p=await create('Game'), other=await create('Other'), base='games/'+p;
   await call(base,{op:'configure',revision:0,models:{director:{providerId:'model',model:'fixture'}},mode:'plan',permissions:{read:true,edit:true}});
@@ -58,4 +74,33 @@ test('authenticated API, simulated director and Coding tools, cross-project isol
   const zip=await call(base+'/download');
   assert.equal(zip.status,200);
   assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0,2).toString(),'PK');
+
+  const second='games/'+other;
+  assert.equal(gpu.length,0);
+  const configured=await call(second,{op:'configure',revision:0,mode:'auto',
+    models:{director:{providerId:'model',model:'fixture'},image:{providerId:'bridge',model}},
+    permissions:{read:true,edit:true,image:true}});
+  assert.equal(configured.status,200,await configured.clone().text());
+  const started=await call(second,{op:'director',prompt:stationPrompt,revision:1});
+  assert.equal(started.status,200,await started.clone().text());
+  let completed;
+  for(let i=0;i<3;i++) completed=await (await call(second+'/tick',{})).json();
+  assert.deepEqual(completed.jobs.map(j=>j.status),['Completed','Completed','Completed'],JSON.stringify(completed.jobs));
+  assert.equal(new Set(gpu.map(j=>j.key)).size,3);
+  assert.match(gpu[2].raw,/name="image"/);
+  assert.deepEqual(Buffer.from(await (await call(second+'/assets/mina-worried/1')).arrayBuffer()),result);
+  assert.equal((await call(second+'/upload',{revision:2,asset:'mina-worried',studioId:'not-owned'})).status,400);
+  const item=await call('studio/generate',{provider:bridge,kind:'image',model,prompt:'test image'});
+  assert.equal(item.status,200,await item.clone().text());
+  const {item:{id}}=await item.json();
+  let output;
+  for(let i=0;!output && i<50;i++) {
+    const items=(await (await call('studio/items')).json()).items;
+    output=items.find(item=>item.id===id).outputs[0];
+    if (!output) await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.ok(output?.id);
+  const reused=await (await call(second+'/upload',{revision:2,asset:'mina-worried',studioId:output.id})).json();
+  assert.equal(reused.assets['mina-worried'].versions[1].approved,false);
+  assert.equal(reused.assets['mina-worried'].selected,1);
 });

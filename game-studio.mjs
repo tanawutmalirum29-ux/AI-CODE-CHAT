@@ -134,12 +134,13 @@ export function registerGameStudio(app,deps) {
   app.post(base+'/upload',route(async(l,p,g,{body:a})=>{
     const plan=g.plans.find(v=>v.id===a.asset);
     if (!plan) throw Error('เลือก Asset ก่อน');
-    const bytes=Buffer.from(a.data,'base64');
+    if (a.revision!==g.revision) throw conflict('แผนเปลี่ยนแล้ว');
+    const bytes=a.studioId ? await deps.studioBytes(l,String(a.studioId)) : Buffer.from(a.data,'base64');
     const metadata=inspectMedia(bytes,plan);
     const hash=await store.saveBytes(l,p,bytes);
     return publicGame(await store.update(l,p,state=>{
       if (state.revision!==a.revision) throw conflict('แผนเปลี่ยนแล้ว');
-      const version=bindVersion(state,plan,{...metadata,hash},a.approve===true);
+      const version=bindVersion(state,plan,{...metadata,hash,studioId:a.studioId?String(a.studioId):undefined},!a.studioId && a.approve===true);
       state.revision++;event(state,'user','upload',{asset:plan.id,version});return state;
     }));
   }));
@@ -164,7 +165,10 @@ export function registerGameStudio(app,deps) {
     const state=async()=>{
       const live=await read(l,p);
       requirePermission(live,'read');
-      const gpu=await probe(l,live);
+      // An offline GPU must not block Coding while its full network timeout elapses.
+      let timer;
+      const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve({status:'ไม่ตอบใน 3 วินาที รอเครื่องเดิม'}),3000);});
+      const gpu=await Promise.race([probe(l,live),timeout]).finally(()=>clearTimeout(timer));
       const data=publicGame(live);
       return {...data,gpu,events:data.events.slice(-12),files:Object.keys(live.git.files||{}),
         shots:live.story?shotsOf(live.story).map(s=>s.id):[]};
@@ -181,6 +185,7 @@ export function registerGameStudio(app,deps) {
         if (name==='game_state') return state();
         if (name==='game_publish') {
           if (a.revision!==live.revision || live.mode!=='auto') throw forbidden('ตรวจเวอร์ชันและโหมดก่อนส่ง');
+          if (a.pr) requirePermission(live,'pr');
           await github.publish(l,p,live,{pr:a.pr===true,agent:true});
           return (await read(l,p)).git;
         }

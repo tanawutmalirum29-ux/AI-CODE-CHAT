@@ -23,7 +23,7 @@ export function requirePermission(g,key) {
 }
 export function publicGame(g) {
   const {history,lease,machine,publication,...data}=g;
-  return {...data,history:history.map(({revision,at})=>({revision,at})),publishing:!!publication,publishingFiles:publication?.paths,
+  return {...data,history:history.map(({revision,at})=>({revision,at})),publishing:!!(publication?.until>Date.now()),publishingFiles:publication?.paths,
     jobs:g.jobs.map(({remote,key,...j})=>({...j,remoteId:remote?.id,stage:remote?.remoteStatus}))};
 }
 
@@ -40,6 +40,10 @@ function checkPlans(g) {
     assetPath(p.path,p.kind);
     if (paths.has(p.path.toLowerCase())) throw conflict('ชื่อไฟล์ซ้ำ '+p.path);
     if (!Array.isArray(p.refs) || !p.refs.every(validId) || typeof p.prompt!=='string') throw Error('ตรวจ prompt และ refs ของ '+p.id);
+    if (p.refVersions && Object.entries(p.refVersions).some(([id,n])=>!p.refs.includes(id)||!Number.isSafeInteger(n)||n<1))
+      throw Error('ตรวจเวอร์ชันต้นแบบ '+p.id);
+    if (g.assets[p.id]?.versions.some(v=>v.mime && !p.path.endsWith('.'+(v.mime==='audio/mpeg'?'mp3':v.mime.split('/')[1]))))
+      throw conflict('นามสกุลไม่ตรงกับไฟล์ที่มีอยู่');
     if (g.assets[p.id] && g.assets[p.id].kind!==p.kind) throw conflict('ห้ามเปลี่ยนประเภท Asset เดิม');
     paths.add(p.path.toLowerCase()); plans.set(p.id,p);
   }
@@ -71,7 +75,7 @@ function enqueue(g,p) {
 export function settleWaiting(g) {
   for (const j of g.jobs) {
     if (j.finished || j.key || j.status==='Paused') continue;
-    const waiting=j.plan.refs.filter(id=>!current(g.assets[id],j.plan.refVersions?.[id] ?? g.assets[id]?.selected));
+    const waiting=j.plan.refs.filter(id=>!current(g.assets[id],j.plan.refVersions?.[id] ?? g.assets[id]?.selected)?.approved);
     j.waiting=waiting;
     j.status=g.mode==='plan' || (g.mode==='review'&&!j.approved) ? 'Draft' :
       waiting.length ? 'Waiting for Dependency' : 'Ready';
@@ -87,7 +91,7 @@ function configure(g,a) {
   if (target?.repository.toLowerCase()==='tanawutmalirum29-ux/ai-code-chat') throw Error('แยก Repository เกมออกจากตัวแอป');
   if (JSON.stringify(target)!==JSON.stringify(g.target)) {
     if (g.publication || active(g) || g.jobs.some(j=>!j.finished && g.target)) throw conflict('หยุดและยกเลิกงานเดิมก่อนเปลี่ยน GitHub');
-    g.target=target; g.git={};
+    g.target=target; g.git={};g.dirty=!!g.story;
   }
   g.mode=a.mode;
   g.permissions=Object.fromEntries(permissions.map(k=>[k,a.permissions?.[k]===true]));
@@ -98,6 +102,7 @@ function configure(g,a) {
   }
   if (active(g) && JSON.stringify(models[active(g).kind])!==JSON.stringify(g.models[active(g).kind])) throw conflict('รอเครื่องเดิมคืนงานก่อนเปลี่ยน Provider');
   g.models=models;
+  if (!g.autoPublish && a.autoPublish && g.story) g.dirty=true;
   g.autoPublish=a.autoPublish===true;
   g.autoPr=a.autoPr===true;
 }
@@ -107,6 +112,11 @@ function replace(g,{story,plans},produce) {
   g.plans=plans;
   checkPlans(g);
   for (const j of g.jobs) if (!j.finished && !j.key && JSON.stringify(j.plan)!==JSON.stringify(plans.find(p=>p.id===j.asset))) {
+    const latest=plans.find(p=>p.id===j.asset);
+    if (latest && JSON.stringify({...j.plan,path:latest.path})===JSON.stringify(latest)) {
+      j.plan.path=latest.path;
+      continue;
+    }
     j.status='Cancelled'; j.finished=Date.now(); j.reason='มีแผนเวอร์ชันใหม่';
   }
   if (produce) for (const p of plans) {
@@ -119,6 +129,7 @@ export function command(g,a,actor='user') {
   if (a.revision!==g.revision) throw conflict('ข้อมูลเปลี่ยนแล้ว โปรดโหลดเวอร์ชันล่าสุดก่อนแก้');
   if (actor!=='user') {
     requirePermission(g,'read'); requirePermission(g,'edit');
+    if (g.paused) throw forbidden('โปรเจกต์พักอยู่');
     if (!['save','generate','rename'].includes(a.op)) throw forbidden('เครื่องมือไม่มีสิทธิ์นี้');
   }
   const plan=g.plans.find(p=>p.id===a.asset), asset=plan && g.assets[a.asset];
@@ -141,6 +152,7 @@ export function command(g,a,actor='user') {
       replace(g,next,false); break;
     }
     case 'generate':
+      if (!['image','video'].includes(plan?.kind)) throw Error('รองรับแผนสร้างภาพและวิดีโอ');
       if (!plan || !Number.isSafeInteger(a.count) || a.count<1 || a.count>100) throw Error('ระบุแผนและจำนวนเวอร์ชัน 1–100 ต่อคำขอ');
       for(let i=0;i<a.count;i++) enqueue(g,plan);
       break;
@@ -158,6 +170,7 @@ export function command(g,a,actor='user') {
       else throw Error('คำสั่งงานไม่ถูกต้อง');
       break;
     case 'retry':
+      if (!g.plans.some(p=>p.id===job?.asset)) throw conflict('ไม่พบแผนของงานนี้');
       if (!job?.finished || !['Failed','Cancelled'].includes(job.status)) throw conflict('ยังไม่ได้ยืนยันว่า GPU หยุดงานแล้ว');
       enqueue(g,g.plans.find(p=>p.id===job.asset)); break;
     case 'lock':
