@@ -46,3 +46,49 @@ dialog::backdrop { background: #060706bc; backdrop-filter: blur(5px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* A modal or fullscreen player paints in a separate layer above the page.
+   A non-interactive shade on each keeps fixed controls in viewport coordinates. */
+:root[data-extra-dim] {
+  --canvas: #000; --rail: #000; --surface: #080908; --raised: #141613;
+  --field: #030403; --border: #454942; --ink: #eef0eb; --quiet: #c0c4bb;
+  --lime: #b4cf93; --tint: #182213; --on-lime: #071006;
+  background: #000; color-scheme: dark;
+}
+:root[data-extra-dim] :is(body, dialog[open])::after,
+:root[data-extra-dim] :fullscreen::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483645;
+  background: rgb(0 0 0 / calc(1 - var(--screen-light))); pointer-events: none;
+}
+:root[data-extra-dim] :is(video, img):fullscreen { filter: brightness(var(--screen-light)); }
+:root[data-extra-dim] #adminQuickLock {
+  color: #d0a6a2; background: #461719; border-color: #955451; box-shadow: 0 0 0 2px #000b;
+}
+:root[data-extra-dim] #adminQuickLock:hover { background: #572225; }
+
+#extraDim {
+  position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px;
+  z-index: 2147483646; width: 44px; height: 44px; color-scheme: dark;
+  color: #bcc3b7; font: 500 14px/1.5 var(--interface); text-align: left;
+}
+#extraDim[hidden], #extraDim [hidden] { display: none !important; }
+#extraDim button {
+  box-sizing: border-box; display: inline-grid; place-items: center; cursor: pointer;
+  color: inherit; background: #161815; border: 1px solid #41473d; border-radius: 11px;
+  margin: 0; padding: 0 12px; min-height: 44px; font: inherit; white-space: nowrap;
+}
+#extraDim #extraDimToggle {
+  width: 44px; height: 44px; padding: 0; border-radius: 50%;
+  background: #222420; color: #d7dbd2; border-color: #62665d; box-shadow: 0 2px 12px #0005;
+}
+#extraDim #extraDimToggle[aria-pressed="true"] { background: #0e140a; color: #94ae73; border-color: #536342; }
+#extraDim #extraDimToggle[aria-pressed="true"] svg { fill: currentColor; }
+#extraDimPanel {
+  box-sizing: border-box; position: fixed; margin: 0; width: min(244px, 100vw - 16px);
+  max-height: calc(100dvh - 16px); overflow: auto; padding: 14px; border-radius: 18px;
+  background: #090b09; border: 1px solid #323930; box-shadow: 0 10px 36px #000b;
+}
+#extraDimPanel label, #extraDimPanel > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0; color: inherit; font: inherit; }
+#extraDimPanel output { font-variant-numeric: tabular-nums; color: #a4be85; }
+#extraDim #extraDimLevel { display: block; width: 100%; height: 44px; padding: 0; border: 0; margin: 2px 0 6px; cursor: pointer; accent-color: #8ca66d; background: none; }
+#extraDim #extraDimDone { color: #b2ca98; background: #1b2712; border-color: #3b4d2f; }

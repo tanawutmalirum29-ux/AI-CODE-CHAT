@@ -11,6 +11,121 @@
   let button, leaving = false, channel;
   try { channel = new BroadcastChannel(marker); } catch {}
 
+  // Restore before the first paint, only on private routes. The public Studio
+  // shares this script, but must never inherit an admin's display preferences.
+  const privatePage = /^\/(?:admin(?:\/|$)|(?:admin|index|manga)\.html$)/.test(location.pathname);
+  const dimKey = 'studio.admin.extraDim';
+  const theme = document.querySelector('meta[name="theme-color"]');
+  const normalColor = theme?.content;
+  let dimmed = false, brightness = 25, controls;
+
+  function applyDim() {
+    const root = document.documentElement;
+    root.toggleAttribute('data-extra-dim', dimmed);
+    root.style.setProperty('--screen-light', String(brightness / 100));
+    if (theme) theme.content = dimmed ? '#000000' : normalColor;
+    controls?.update();
+  }
+  function restoreDim() {
+    let pref;
+    try { pref = JSON.parse(read(dimKey)); } catch {}
+    dimmed = pref?.enabled === true;
+    brightness = Number.isInteger(pref?.level) && pref.level >= 5 && pref.level <= 60 ? pref.level : 25;
+    applyDim();
+  }
+  function setDim(enabled, level = brightness) {
+    dimmed = enabled;
+    brightness = level;
+    applyDim();
+    write(dimKey, JSON.stringify({ enabled, level }));
+  }
+  if (privatePage) {
+    restoreDim();
+    window.addEventListener('storage', e => {
+      if (!leaving && (e.key === dimKey || e.key === null)) restoreDim();
+    });
+    // Let someone who left a very low setting restore it before signing in.
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!leaving && !controls) controls = dimControls();
+    }, { once:true });
+  }
+
+  function dimControls() {
+    const dock = document.createElement('div');
+    dock.id = 'extraDim';
+    dock.innerHTML = `
+      <button type="button" id="extraDimToggle" aria-label="โหมดมืดพิเศษ" title="โหมดมืดพิเศษ" aria-controls="extraDimPanel" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 14.1A9 9 0 0 1 9.9 3.4a7.2 7.2 0 0 0 10.7 10.7Z"/><path d="M17 3v5m-2.5-2.5h5"/></svg>
+      </button>
+      <div id="extraDimPanel" role="group" aria-label="โหมดมืดพิเศษ" hidden>
+        <label for="extraDimLevel">ความสว่างในเว็บ <output for="extraDimLevel"></output></label>
+        <input type="range" id="extraDimLevel" min="5" max="60" step="5">
+        <div><button type="button" id="extraDimOff">ปิดโหมดมืด</button><button type="button" id="extraDimDone">เสร็จ</button></div>
+      </div>`;
+    const toggle = dock.querySelector('#extraDimToggle'), panel = dock.querySelector('#extraDimPanel');
+    const slider = dock.querySelector('input'), value = dock.querySelector('output');
+    function close(focus = false) {
+      panel.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      if (focus && !dock.hidden) toggle.focus({preventScroll:true});
+    }
+    function update() {
+      dock.hidden = !button && !dimmed;
+      toggle.setAttribute('aria-pressed', String(dimmed));
+      slider.value = String(brightness);
+      slider.setAttribute('aria-valuetext', brightness + '%');
+      value.value = brightness + '%';
+      if (!dimmed) close();
+    }
+    function layout() {
+      if (panel.hidden) return;
+      const box = toggle.getBoundingClientRect(), view = window.visualViewport;
+      const left = view?.offsetLeft || 0, top = view?.offsetTop || 0;
+      const width = view?.width || innerWidth, height = view?.height || innerHeight;
+      const w = panel.offsetWidth, h = panel.offsetHeight;
+      // Keep the lock reachable on either edge, even after rotation.
+      const fitLeft = box.left - left >= w + 16;
+      const fitRight = left + width - box.right >= w + 16;
+      const x = fitLeft ? box.left - w - 8 : box.right + 8;
+      let y = box.top - 12;
+      if (!fitLeft && !fitRight) {
+        const lockBox = button?.getBoundingClientRect() || box;
+        const above = Math.min(box.top,lockBox.top), below = Math.max(box.bottom,lockBox.bottom);
+        y = above - top > top + height - below ? above - h - 8 : below + 8;
+      }
+      panel.style.left = Math.max(left + 8, Math.min(x, left + width - w - 8)) + 'px';
+      panel.style.top = Math.max(top + 8, Math.min(y, top + height - h - 8)) + 'px';
+    }
+    toggle.onclick = () => {
+      if (!panel.hidden) return close();
+      if (!dimmed) setDim(true);
+      toggle.setAttribute('aria-expanded', 'true');
+      panel.hidden = false;
+      layout();
+      slider.focus({preventScroll:true});
+    };
+    slider.oninput = () => setDim(true, slider.valueAsNumber);
+    slider.onkeydown = e => e.stopPropagation();
+    dock.querySelector('#extraDimOff').onclick = () => { setDim(false); close(true); };
+    dock.querySelector('#extraDimDone').onclick = () => close(true);
+    dock.addEventListener('click', e => e.stopPropagation());
+    document.addEventListener('pointerdown', e => { if (!panel.hidden && !dock.contains(e.target)) close(); }, true);
+    window.addEventListener('keydown', e => {
+      if (!panel.hidden && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    }, true);
+    window.addEventListener('resize', layout);
+    document.body.append(dock);
+    update();
+    return {update, mount(host) {
+      if (dock.parentNode !== host) { close(); host.append(dock); }
+      update();
+    }, place(x,y,top) {
+      dock.style.left = (x + 2) + 'px';
+      dock.style.top = (y - top >= 52 ? y - 52 : y + 56) + 'px';
+      layout();
+    }};
+  }
+
   function curtain() {
     // Hide native dialogs, full-screen previews and the page before any network work.
     document.documentElement.style.setProperty('display', 'none', 'important');
@@ -42,6 +157,8 @@
       button {background:#c5f36c;color:#202818;border:0;border-radius:12px;min-height:48px;
         padding:10px 20px;width:100%;font:inherit;font-weight:600;cursor:pointer}
       button:disabled {opacity:.65;cursor:wait}`;
+    if (dimmed) style.textContent += `
+      :root {background:black} main {filter:brightness(${Math.max(.35, brightness/100)})}`;
     document.head.append(viewport,style);
     const main=document.createElement('main');
     main.id='adminLocalLock';
@@ -128,6 +245,7 @@
       #adminQuickLock:hover {background:#bf3438} #adminQuickLock:focus-visible{outline:3px solid #ffc451;outline-offset:3px}
       #adminQuickLock svg {pointer-events:none}`;
     document.head.append(style);
+    if (!controls) controls = dimControls();
     let point;
     try { point = JSON.parse(read(position)); } catch {}
     if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) point = {x:1,y:0.68};
@@ -141,8 +259,10 @@
       const w = Math.max(1, (view?.width || innerWidth) - 48 - Math.max(8,gap('r')) - Math.max(8,gap('l')));
       const h = Math.max(1, (view?.height || innerHeight) - 48 - Math.max(8,gap('b')) - Math.max(8,gap('t')));
       if (x !== undefined) point = {x:clamp((x-left)/w),y:clamp((y-top)/h)};
-      button.style.left = Math.round(left + w * clamp(point.x)) + 'px';
-      button.style.top = Math.round(top + h * clamp(point.y)) + 'px';
+      const bx = Math.round(left + w * clamp(point.x)), by = Math.round(top + h * clamp(point.y));
+      button.style.left = bx + 'px';
+      button.style.top = by + 'px';
+      controls.place(bx, by, top);
     }
     // A modal makes elements outside it inert, even with a higher z-index.
     const modals = [];
@@ -152,6 +272,7 @@
       for (let i=modals.length-1;i>=0;i--) if (!modals[i].open || !modals[i].isConnected) modals.splice(i,1);
       const host = document.fullscreenElement || modals.at(-1) || document.body;
       if (button.parentNode !== host) host.append(button);
+      controls.mount(host);
       place();
     }
     mount();
