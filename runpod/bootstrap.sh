@@ -33,6 +33,31 @@ bootstrap() {
   # No interactive prompts: stdin can be the curl pipe. Only idle image ports
   # are eligible, after checking the local listeners and the GPU queues.
   export RUNPOD_FORCE_PORTS="${RUNPOD_FORCE_PORTS:-1}"
+  # Stop previous local image services, including legacy bridge ports.
+  bash "$src/runpod/stop.sh" image 9>&-
+  python3 - <<'PY'
+import os, signal, time
+from pathlib import Path
+def old_services():
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            args = (p / "cmdline").read_bytes().split(b"\0")
+            if any(a.startswith(b"/workspace/") and a.endswith((b"/runpod/bridge/main.py", b"/ComfyUI/main.py")) for a in args):
+                yield int(p.name)
+        except OSError:
+            pass
+for sig in (signal.SIGTERM, signal.SIGKILL):
+    for pid in list(old_services()):
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+    time.sleep(2)
+if list(old_services()):
+    raise SystemExit("Old image services still running")
+PY
   # Release the requested image port before starting the installer.
   if [[ -n "$(ss -H -lnt 'sport = :8001')" ]]; then
     echo 'Clearing TCP port 8001'
