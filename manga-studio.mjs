@@ -1,6 +1,6 @@
 // Manga Studio: private, durable project/asset/scene storage layered over the existing Studio image service.
 import fs from 'node:fs';
-import { scopedMap } from './worker-runtime.mjs';
+import { scopedMap, materializeMedia, removedMediaFile } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, classifyMediaModel } from './public/studio-utils.mjs';
@@ -244,15 +244,23 @@ export function createMangaStore({ dataDir }) {
   }
   function removeMediaFile(entry, project, media) {
     if (!project || !media || !UUID_RE.test(media.id) || !EXT[media.mime]) return;
-    try { fs.unlinkSync(path.join(mediaDir(entry, project.id), `${media.id}.${EXT[media.mime]}`)); } catch { /* already absent */ }
+    const file=path.join(mediaDir(entry, project.id), `${media.id}.${EXT[media.mime]}`);
+    removedMediaFile(file);
+    try { fs.unlinkSync(file); } catch { /* already absent */ }
   }
-  function mediaFile(login, projectId, mediaId) {
+  function mediaFile(login, projectId, mediaId, includeStored=false) {
     const entry = load(login), project = findProject(entry, projectId);
     ensureId(mediaId, 'รหัสภาพ');
     const media = project.media.find(row => row.id === mediaId);
     if (!media || !EXT[media.mime]) return null;
     const file = path.join(mediaDir(entry, project.id), `${media.id}.${EXT[media.mime]}`);
-    return fs.existsSync(file) ? { file, mime: media.mime, size: media.size, id: media.id } : null;
+    return includeStored || fs.existsSync(file) ? { file, mime: media.mime, size: media.size, id: media.id } : null;
+  }
+  async function openMedia(login,projectId,mediaId) {
+    const stored=mediaFile(login,projectId,mediaId,true);
+    if (!stored) return null;
+    await materializeMedia(stored.file);
+    return fs.existsSync(stored.file) ? stored : null;
   }
   function masterFor(asset) {
     if (!asset?.activeMasterVersionId) return null;
@@ -344,7 +352,7 @@ export function createMangaStore({ dataDir }) {
     const uploadedRefs = [];
     try {
       for (const ref of refs) {
-        const file = mediaFile(login, projectId, ref.mediaId);
+        const file = await openMedia(login, projectId, ref.mediaId);
         if (!file || !IMAGE_MIMES.has(file.mime)) throw new MangaError('ภาพอ้างอิงไม่อยู่ในโปรเจกต์นี้หรือไฟล์เสียหาย', 404);
         const buffer = fs.readFileSync(file.file);
         const uploaded = studio.upload(login, { name: `${ref.assetName || 'manga-reference'}.${EXT[file.mime]}`, slot: 'reference', data: `data:${file.mime};base64,${buffer.toString('base64')}` });
@@ -422,7 +430,7 @@ export function createMangaStore({ dataDir }) {
     listProjects, createProject, updateProject, archiveProject, restoreProject, getProject,
     createAsset, updateAsset, archiveAsset, restoreAsset, createScene, updateScene,
     previewScene, generateAsset, generateScene, approveMaster, restoreMaster,
-    mediaFile, store: { load, persist }
+    mediaFile, openMedia, store: { load, persist }
   };
 }
 
@@ -544,8 +552,8 @@ export function registerMangaRoutes(app, deps) {
     const result = await service.generateScene(req.login, req.params.projectId, req.params.sceneId, req.body || {}, { studio: deps.studio, loadSettings: deps.loadSettings });
     res.status(202).json(result);
   }));
-  app.get('/api/manga/projects/:projectId/media/:mediaId', wrap((req, res) => {
-    const media = service.mediaFile(req.login, req.params.projectId, req.params.mediaId);
+  app.get('/api/manga/projects/:projectId/media/:mediaId', wrap(async (req, res) => {
+    const media = await service.openMedia(req.login, req.params.projectId, req.params.mediaId);
     if (!media) return res.status(404).json({ error: 'ไม่พบภาพในโปรเจกต์นี้' });
     res.set({ 'Content-Type': media.mime, 'Content-Length': String(media.size), 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' });
     if (req.query.download === '1') res.attachment(`manga-${media.id.slice(0, 8)}.${EXT[media.mime]}`);

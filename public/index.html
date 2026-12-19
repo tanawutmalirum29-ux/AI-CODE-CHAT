@@ -689,6 +689,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div id="stOptionsPanel" hidden aria-label="ตั้งค่าการสร้าง">
       <div class="st-options-head"><strong>ตั้งค่าการสร้าง</strong><button class="g" id="stOptionsDone" type="button">เสร็จ ✓</button></div>
     <div id="stVaultTools" hidden class="vault-tools"><button type="button" class="g" id="stVaultOpen">Image Vault</button><span id="stVaultSpace" role="status"></span></div>
+    <div id="stSwapNotice" role="status" hidden></div>
     <div class="st-swap" id="stSwap">
       <div class="st-slot" id="stFace" data-slot="face" role="button" tabindex="0" aria-label="เลือกใบหน้าต้นทาง"></div>
       <div class="st-slot" id="stTarget" data-slot="target" role="button" tabindex="0" aria-label="เลือกภาพเป้าหมาย"></div>
@@ -912,7 +913,7 @@ async function api(path, o = {}) {
   return j;
 }
 // ---- ต้องผ่านรหัสผ่านก่อนโหลดข้อมูลแอป ----
-let stArchiveAdmin = false;
+let stArchiveAdmin = false, storeChatImages = false;
 {
   const me = await fetch('/api/me', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
   if (!me.loggedIn || window.AdminLock.locked()) {
@@ -943,6 +944,7 @@ let stArchiveAdmin = false;
     await new Promise(() => {});
   }
   stArchiveAdmin = me.loggedIn === true && me.role === 'admin' && /^\/admin\/coding\/?$/.test(location.pathname);
+  storeChatImages = stArchiveAdmin && me.studioStorage === 'r2';
   if (!window.AdminLock.enable()) await new Promise(() => {});
   $('#sharedName').textContent = me.login || 'แอดมิน';
   $('#lockApp').onclick = window.AdminLock.lock;
@@ -1741,7 +1743,14 @@ $('#file').onchange = async e => {
             reader.readAsDataURL(blob);
           });
           if (chatId!==current) break;
-          images.push({ name:imageName(f,blob), mime:blob.type, sizeBytes:blob.size, data });
+          const name=imageName(f,blob);
+          // Store a private copy for history. Provider input remains inline
+          // and never includes the storage key or a signed URL.
+          const stored = storeChatImages && await uploadMedia(blob, {
+            name,slot:'chat',progress:text=>{ $('#fileProgress').textContent=text; }
+          });
+          if (chatId!==current) break;
+          images.push({ name, mime:blob.type, sizeBytes:blob.size, data, mediaId:stored?.id });
         } else {
           const text = await f.text();
           if (chatId!==current) break;
@@ -2068,8 +2077,12 @@ async function send() {
   // A resumed/completed Run must not leave an old button that can be clicked again.
   document.querySelectorAll('#log .resume-action').forEach(panel => panel.remove());
   const visibleChips = $('#chips').textContent + (resume ? `\n↻ ต่อจาก Run ${resume.run.id} · คำสั่งและโหมดเดิม` : '');
-  add('user', esc(text) + (visibleChips ? '\n<small>' + esc(visibleChips) + '</small>' : ''), text);
-  view.push({ r: 'u', at: Date.now(), text, chips: visibleChips });
+  const userView = { r: 'u', at: Date.now(), text, chips: visibleChips };
+  if (storeChatImages && !resume && images.length) {
+    userView.attachments = images.map(i=>i.vaultId ? {vaultId:i.vaultId} : {mediaId:i.mediaId});
+  }
+  renderUserMessage(userView);
+  view.push(userView);
   history.push(msg); $('#msg').value = ''; $('#msg').style.height = ''; files = []; images = []; chips();
   const wait = add('', DOTS);
   ctl = new AbortController(); setProjectControlsBusy(true); $('#send').textContent = 'หยุด'; $('#send').classList.add('stop');
@@ -2438,10 +2451,24 @@ async function persist(refresh = true) {
   if (ok && refresh) await refreshMetas();
   return ok;
 }
+function renderUserMessage(v) {
+  const text = v.text ?? '';
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+  const links = (Array.isArray(v.attachments) ? v.attachments : []).slice(0,32).map((row,index)=>{
+    const isVault = typeof row?.vaultId === 'string' && uuid.test(row.vaultId);
+    const id = isVault ? row.vaultId : row?.mediaId;
+    if (typeof id !== 'string' || !uuid.test(id)) return '';
+    const url = isVault ? '/api/studio/vault/'+id+'/file' : '/api/studio/media/'+id;
+    const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : url;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${preview}" loading="lazy" width="80" height="80" style="object-fit:cover;border-radius:8px" alt="ดูภาพแนบ ${index+1}"></a>`;
+  }).join('');
+  add('user', esc(text) + (v.chips ? '\n<small>' + esc(v.chips) + '</small>' : '') +
+    (links ? '<div class="chat-photos">'+links+'</div>' : ''), text);
+}
 function paintChat() {
   blocks = []; $('#log').innerHTML = '';
   for (const v of view) {
-    if (v.r === 'u') add('user', esc(v.text) + (v.chips ? '\n<small>' + esc(v.chips) + '</small>' : ''), v.text);
+    if (v.r === 'u') renderUserMessage(v);
     else {
       const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
       add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
@@ -3233,19 +3260,26 @@ async function stPrepareFrame(body) {
 
 // ---- สลับหน้า: ช่องเลือก ใบหน้าต้นทาง / ภาพเป้าหมาย ----
 const SLOT_LABEL = { face: ['① ใบหน้าต้นทาง', 'ใบหน้าที่จะนำไปใช้'], target: ['② ภาพเป้าหมาย', 'ภาพที่จะถูกเปลี่ยนใบหน้า'] };
+const stSwapBlock = () => st.kind === 'swap' ? swapBridgeError(stProv() || {}) : '';
 function stSwapDraw() {
+  const reason = stSwapBlock();
+  $('#stSwapNotice').hidden = !reason;
+  $('#stSwapNotice').textContent = reason;
   for (const [slot, el] of [['face', $('#stFace')], ['target', $('#stTarget')]]) {
     const v = st.swap[slot], [title, sub] = SLOT_LABEL[slot];
+    el.setAttribute('aria-disabled',String(!!reason && !v));
+    el.title = reason;
     const isVideo = v?.mime?.startsWith('video/');
     const hint = slot === 'target' && stProv()?.type === 'facefusion' ? 'ภาพหรือวิดีโอ MP4 / WebM' : sub;
     el.classList.toggle('has', !!v && !v.busy); el.classList.toggle('busy', !!v?.busy);
     el.innerHTML = v && !v.busy
       ? `${isVideo ? `<video src="${stMedia(v.id)}" muted playsinline preload="metadata"></video>` : `<img src="${stMedia(v.id)}" data-lb="${esc(v.id)}" alt="${esc(title)}">`}<button class="x" type="button" data-clear="${slot}" aria-label="เอาออก">✕</button><span class="cap">${esc(title)}${isVideo ? ' · วิดีโอ' : ''}</span>${stArchiveButton(v.id, v.mime)}`
-      : `<b>${esc(title)}</b><span>${v?.busy ? 'กำลังอัปโหลด…' : esc(hint)}</span><span>${v?.busy ? '' : '＋ แตะเพื่อเลือกไฟล์'}</span>`;
+      : `<b>${esc(title)}</b><span>${v?.busy ? 'กำลังอัปโหลด…' : esc(hint)}</span><span>${v?.busy ? '' : reason ? 'ต้องใช้บริการที่รับภาพสองใบ' : '＋ แตะเพื่อเลือกไฟล์'}</span>`;
   }
 }
 async function stSetSlot(slot, file) {
   if (!file) return;
+  if (stSwapBlock()) return toast(stSwapBlock());
   const faceImage = isImageFile(file);
   const fusionVideo = slot === 'target' && stProv()?.type === 'facefusion' && /^video\/(mp4|webm)$/.test(file.type);
   if (!faceImage && !fusionVideo) return toast(slot === 'target' && stProv()?.type === 'facefusion' ? 'เป้าหมายรองรับ PNG, JPG, WebP, MP4 หรือ WebM; ใบหน้าต้นทางต้องเป็นภาพ' : 'รองรับภาพ PNG, JPG, WebP เท่านั้น');
@@ -3263,9 +3297,10 @@ $('#stSwap').onclick = e => {
   const lb = e.target.closest('[data-lb]'); if (lb) return stLight(lb.dataset.lb);
   const clr = e.target.closest('[data-clear]'); if (clr) { st.swap[clr.dataset.clear] = null; return stSwapDraw(); }
   const slot = e.target.closest('[data-slot]')?.dataset.slot; if (!slot) return;
+  if (stSwapBlock()) return toast(stSwapBlock());
   st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile'));
 };
-$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
+$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); if (stSwapBlock()) return toast(stSwapBlock()); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
 $('#stSlotFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (st.slotPick) stSetSlot(st.slotPick, f); };
 for (const el of [$('#stFace'), $('#stTarget')]) {
   ['dragenter', 'dragover'].forEach(t => el.addEventListener(t, e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); } }));

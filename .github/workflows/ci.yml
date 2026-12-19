@@ -24,7 +24,7 @@ jobs:
         with:
           repository: tanawutmalirum29-ux/image-save
           # Reviewed Worker revision for reproducible integration tests.
-          ref: c92b06f1c1b6cc7b2d8f667bdd1f4c52fdfc7550
+          ref: 6ad2990e19a603946b0f368110dc48e99104d8fc
           path: image-save
           persist-credentials: false
       - uses: actions/setup-node@v6

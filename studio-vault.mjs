@@ -315,7 +315,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     return bytes;
   }
   async function archiveMedia(login,id,signal,progress) {
-    const m=media(login,id);
+    const m=await media(login,id);
     if (!m || m.isPublic) throw new StudioError('ไม่พบภาพของบัญชีนี้',404);
     if (!Object.hasOwn(MEDIA_EXT,m.mime)) throw new StudioError('ชนิดไฟล์นี้ไม่รองรับในคลังภาพ',415);
     const entry=store.load(login);

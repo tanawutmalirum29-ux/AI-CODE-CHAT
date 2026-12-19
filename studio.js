@@ -3,7 +3,7 @@
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
 import { UploadError, parseUpload, existingUpload, uploadResult, uploadBody } from './studio-upload.mjs';
-import { isWorker, workerStudioUpload, prepareMedia, scopedMap, scopedSet, checkpointMedia, afterMediaResponse, MediaStorageError } from './worker-runtime.mjs';
+import { isWorker, workerStudioUpload, prepareMedia, readMediaBytes, materializeMedia, removedMediaFile, knownMediaSize, usingStudioR2, scopedMap, scopedSet, checkpointMedia, afterMediaResponse, MediaStorageError } from './worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -471,7 +471,11 @@ export function createStudioStore({ dataDir }) {
     fs.writeFileSync(mediaFile(entry, id, mime), buffer, { mode: 0o600 });
     return id;
   }
-  function removeMedia(entry, id, mime) { try { fs.unlinkSync(mediaFile(entry, id, mime)); } catch { /* ไฟล์หายไปแล้ว */ } }
+  function removeMedia(entry, id, mime) {
+    const file=mediaFile(entry,id,mime);
+    removedMediaFile(file);
+    try { fs.unlinkSync(file); } catch { /* ไฟล์หายไปแล้ว */ }
+  }
   function findMedia(entry, id) {
     const up = entry.state.uploads.find(u => u.id === id);
     if (up) return { id, mime: up.mime, isPublic: up.isPublicUpload === true, isPublicUpload: up.isPublicUpload === true, nsfwRestricted: up.nsfwRestricted === true, permission: up.permission || null, expiresAt: Number(up.expiresAt) || null };
@@ -518,14 +522,14 @@ export function createStudioStore({ dataDir }) {
     const keep = [], drop = [];
     const extra = entry.state.uploads.length - maxUploadsPerUser;
     let removed = 0;
-    for (const u of entry.state.uploads) { if (removed < extra && !used.has(u.id)) { drop.push(u); removed++; } else keep.push(u); }
+    for (const u of entry.state.uploads) { if (removed < extra && (!usingStudioR2() || u.isPublicUpload) && !used.has(u.id)) { drop.push(u); removed++; } else keep.push(u); }
     for (const u of drop) removeMedia(entry, u.id, u.mime);
     entry.state.uploads = keep;
   }
   function pruneItems(entry) {
     const { maxItemsPerUser } = STUDIO_LIMITS;
     while (entry.state.items.length > maxItemsPerUser) {
-      const idx = entry.state.items.findIndex(i => i.status !== 'running' && i.mangaJob !== true);
+      const idx = entry.state.items.findIndex(i => (!usingStudioR2() || i.isPublic === true) && i.status !== 'running' && i.mangaJob !== true);
       if (idx < 0) break;
       const [gone] = entry.state.items.splice(idx, 1);
       for (const o of gone.outputs || []) removeMedia(entry, o.id, o.mime);
@@ -533,7 +537,9 @@ export function createStudioStore({ dataDir }) {
     const used = referenced(entry);
     entry.state.uploads = entry.state.uploads.filter(u => {
       // Creating a new job must not delete unrelated private files or draft masks.
-      return !u.isPublicUpload || used.has(u.id) || Date.now() - (u.createdAt || 0) < 86400_000;
+      if (!u.isPublicUpload || used.has(u.id) || Date.now() - (u.createdAt || 0) < 86400_000) return true;
+      removeMedia(entry, u.id, u.mime);
+      return false;
     });
     sweepOrphanFiles(entry);
   }
@@ -708,11 +714,15 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       if (isWorker && access.httpUpload) await prepareMedia(login);
       if (!checkRights(await publicAccessStore.getPublicAccess()) && restricted)
         throw new StudioError('สิทธิ์ผู้ใหญ่หมดอายุหรือถูกเพิกถอน', 403);
+      if (isWorker && access.httpUpload) {
+        const entry = store.load(login), previous = existingUpload(entry.state, file.record);
+        if (previous) await materializeMedia(store.mediaFile(entry,previous.id,previous.mime));
+      }
       return save(file, restricted);
     })();
   }
 
-  function loadRefs(entry, ids, allowedMimes = REF_MIMES, { allowExpired = false } = {}) {
+  async function loadRefs(entry, ids, allowedMimes = REF_MIMES, { allowExpired = false } = {}) {
     const refs = [];
     for (const id of ids) {
       if (!ID_RE.test(id)) throw new StudioError('รหัสภาพอ้างอิงไม่ถูกต้อง', 400);
@@ -722,7 +732,11 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       // FaceFusion is the only adapter that accepts a video target. Stream it
       // from disk on Node rather than duplicating a large input in memory.
       if (!isWorker && m.mime.startsWith('video/') && typeof fs.openAsBlob==='function') refs.push({ id, mime:m.mime, file });
-      else refs.push({ id, mime:m.mime, buffer:fs.readFileSync(file) });
+      else {
+        const buffer = await readMediaBytes(file);
+        if (!buffer) throw new StudioError('ไม่พบไฟล์ภาพอ้างอิงในคลัง',404);
+        refs.push({ id, mime:m.mime, buffer });
+      }
     }
     return refs;
   }
@@ -856,8 +870,8 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     if (publicMode && !adminBypass && !nsfwAllowed && refIds.some(id => store.findMedia(entry,id)?.nsfwRestricted))
       throw new StudioError('ภาพนี้ต้องใช้สิทธิ์ผู้ใหญ่ที่ยังใช้งานได้',403);
     const refs = kind === 'swap'
-      ? [...loadRefs(entry, [refIds[0]]), ...loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
-      : loadRefs(entry, refIds); // swap: refs[0] = ใบหน้าต้นทาง, refs[1] = ภาพ/วิดีโอเป้าหมาย
+      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
+      : await loadRefs(entry, refIds); // swap: refs[0] = ใบหน้าต้นทาง, refs[1] = ภาพ/วิดีโอเป้าหมาย
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);
     const params = kind !== 'swap' ? normalizeGenParams(b, { maxPixels: p.maxPixels, stepsMax: p.stepsMax, cfgMax: p.cfgMax, secondsMax: Math.min(Number(b.maxSeconds) || p.secondsMax || 180, p.secondsMax || 600) }) : {};
@@ -873,7 +887,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     let mask = null;
     if (kind === 'image' && b.maskId) {
       if (!refs.length) throw new StudioError('Inpainting ต้องแนบภาพต้นฉบับอย่างน้อย 1 ภาพพร้อมมาสก์', 400);
-      mask = loadRefs(entry, [String(b.maskId)])[0];
+      mask = (await loadRefs(entry, [String(b.maskId)]))[0];
       if (b.fictionalAdultOnly !== true) {
         throw new StudioError('Inpainting รองรับเฉพาะตัวละครสมมติที่เป็นผู้ใหญ่ และต้องยืนยันก่อนส่งงาน', 400);
       }
@@ -1022,6 +1036,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           prepared.push({ buf, mime });
         }
         // Reuse durable staged files after a crash between writing media and binding credits.
+        for (const output of item.stagedOutputs || []) await materializeMedia(store.mediaFile(entry,output.id,output.mime));
         if (item.stagedOutputs?.length === prepared.length && item.stagedOutputs.every(output => fs.existsSync(store.mediaFile(entry, output.id, output.mime)))) generatedOutputs.push(...item.stagedOutputs);
         else for (const { buf, mime } of prepared) generatedOutputs.push({ id: store.writeMedia(entry, buf, mime), mime });
         item.stagedOutputs = generatedOutputs;
@@ -1117,7 +1132,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           keysSeen.add(p.key); p.memoryMode = job.memoryMode || 'auto'; p.allowVaeTiling = job.allowVaeTiling === true;
           const moderationInput = (settings.providers || []).find(provider => provider.id === job.moderationProviderId) || input;
           const moderationProvider = item.isPublic && !item.nsfwRestricted ? resolveProvider({ ...moderationInput, model: moderationInput.model || item.model }, settings.providers || []) : null;
-          const refs = loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true }), mask = item.maskId ? loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true })[0] : null;
+          const refs = await loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true }), mask = item.maskId ? (await loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true }))[0] : null;
           const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!mask }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
           const execution=executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted });
           if (isWorker) await execution;
@@ -1221,7 +1236,15 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     } : null;
   }
 
-  const vault = createVault({store, media, fetchImpl, service:imageVaultService, imageVaultToken, imageVaultUrl, ID_RE, REF_MIMES, SWAP_TARGET_MIMES});
+  async function openMedia(login,id) {
+    const entry=store.load(login);
+    const m=ID_RE.test(id) && store.findMedia(entry,id);
+    if (m && !(m.isPublic && m.expiresAt && m.expiresAt <= Date.now()))
+      await materializeMedia(store.mediaFile(entry,id,m.mime));
+    return media(login,id);
+  }
+
+  const vault = createVault({store, media:openMedia, fetchImpl, service:imageVaultService, imageVaultToken, imageVaultUrl, ID_RE, REF_MIMES, SWAP_TARGET_MIMES});
 
   async function mediaDelivered(login, visitorId, id) {
     const entry = store.load(login), media = store.findMedia(entry, id);
@@ -1254,16 +1277,16 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           const m = store.findMedia(entry, id);
           if (!m) return { id: String(id).slice(0, 40), available: false };
           const file = store.mediaFile(entry, id, m.mime);
-          let sizeBytes = null;
+          let sizeBytes = knownMediaSize(file) ?? null;
           try { sizeBytes = fs.statSync(file).size; } catch {}
-          return { id: String(id).slice(0, 40), mime: m.mime, sizeBytes, available: fs.existsSync(file), role: id === it.maskId ? 'mask' : 'reference' };
+          return { id: String(id).slice(0, 40), mime: m.mime, sizeBytes, available: sizeBytes !== null, role: id === it.maskId ? 'mask' : 'reference' };
         });
       }
       return row;
     });
   }
 
-  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, ...vault, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, openMedia, ...vault, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------
@@ -1385,9 +1408,9 @@ export function registerStudioRoutes(app, deps) {
       if (res.headersSent) res.destroy(); else fail(res,vaultError(e));
     }
   });
-  app.get('/api/studio/media/:id', (req, res) => {
+  app.get('/api/studio/media/:id', async (req, res) => {
     try {
-      const m = studio.media(req.login, req.params.id);
+      const m = await studio.openMedia(req.login, req.params.id);
       if (!m) return res.status(404).json({ error: 'ไม่พบไฟล์' });
       res.set({ 'Content-Type': m.mime, 'Cache-Control': 'private, no-store, max-age=0', 'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
       if (req.query.download === '1') res.attachment(`studio-${req.params.id.slice(0, 8)}.${MEDIA_EXT[m.mime]}`);
@@ -1421,7 +1444,7 @@ export function registerStudioRoutes(app, deps) {
   app.get('/api/public/studio/media/:id', async (req, res) => {
     try {
       const login = visitorLogin(req);
-      const media = studio.media(login, req.params.id);
+      const media = await studio.openMedia(login, req.params.id);
       if (!media || !media.isPublic) return res.status(404).json({ error: 'ไม่พบไฟล์หรือภาพหมดอายุแล้ว' });
       const entitlements = publicEntitlements(await deps.publicAccessStore.getPublicAccess(), req.publicVisitorId);
       const permissionGranted = media.permission === 'reference'

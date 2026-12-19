@@ -1,5 +1,5 @@
 import express from 'express';
-import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle } from './worker-runtime.mjs';
+import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ import {
   checkPublicPrompt, PUBLIC_CREDIT_POLICY
 } from './public-access.mjs';
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './diagnostics.js';
-import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor } from './public/studio-utils.mjs';
+import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, swapBridgeError } from './public/studio-utils.mjs';
 
 // Runtime-dependent state is deliberately constructed after binding validation
 // in Workers; uploading a Worker must not require database or auth secrets.
@@ -688,6 +688,23 @@ app.use('/api', async (req, res, next) => {
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
 // Authentication and public visitor cookies are established by the existing middleware above.
+// The owner always comes from the authenticated session. No bucket or path
+// can be supplied by a client. Backfill is explicit and non-destructive.
+if (isWorker) {
+  const storage = action => async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    if(req.admin!==true || !req.login)return res.status(403).json({error:'ต้องใช้สิทธิ์แอดมิน'});
+    if(!usingStudioR2())return res.sendStatus(404);
+    try { res.json(await studioStorage(req.login,action,req.body?.offset ?? 0)); }
+    catch(error){
+      if(error instanceof MediaStorageError)return res.status(error.status).json({error:error.message,code:error.code,retryable:error.retryable===true});
+      res.status(503).json({error:'ตรวจสอบที่เก็บไฟล์ Studio ไม่สำเร็จ'});
+    }
+  };
+  app.get('/api/studio/storage',storage('status'));
+  app.post('/api/studio/storage/migrate',storage('migrate'));
+  app.post('/api/studio/storage/verify',storage('verify'));
+}
 if (isWorker) app.use('/api', async (req,res,next) => {
   const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
   // Vault routes check the admin session. Import takes its own short write
@@ -702,7 +719,7 @@ if (isWorker) app.use('/api', async (req,res,next) => {
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
     const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
     const listing=req.method==='GET' && req.path==='/studio/items';
-    await prepareMedia(login,mediaId,{listing});
+    await prepareMedia(login,mediaId,{listing,diagnostics:req.path==='/diagnostics/report'});
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });
@@ -714,7 +731,7 @@ app.use('/api', (req, res, next) => {
 });
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin' });
+  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
   res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
@@ -831,7 +848,8 @@ app.get('/api/public/me', async (req, res) => {
         enabled: true,
         modes: Object.fromEntries(['image', 'video', 'swap'].map(kind => {
           const mode = state.config.modes?.[kind] || (kind === 'image' ? state.config : null);
-          const configured = !!(mode?.providerId && mode?.model && settings.providers?.some(p => p.id === mode.providerId));
+          const provider = settings.providers?.find(p => p.id === mode?.providerId);
+          const configured = !!(mode?.providerId && mode?.model && provider && !(kind === 'swap' && swapBridgeError(provider)));
           return [kind, { enabled: configured && entitlements[kind] === true, configured, authorized: entitlements[kind] === true }];
         }))
       },
@@ -1021,6 +1039,7 @@ app.put('/api/admin/public-config', async (req, res) => {
       if (!provider) return res.status(400).json({ error: `ไม่พบ Provider สำหรับโหมด ${kind}` });
       const mediaKind = provider.studioModelKinds?.[mode.model] || classifyMediaModel(mode.model);
       const swapProvider = ['facefusion', 'replicate', 'fal'].includes(provider.type);
+      if (kind === 'swap' && swapBridgeError(provider)) return res.status(400).json({error:swapBridgeError(provider)});
       if (kind === 'image' && mediaKind !== 'image') return res.status(400).json({ error: 'โหมดภาพต้องเลือกโมเดลภาพ' });
       if (kind === 'video' && mediaKind !== 'video') return res.status(400).json({ error: 'โหมดวิดีโอต้องเลือกโมเดลวิดีโอ' });
       if (kind === 'swap' && !swapProvider && mediaKind !== 'image') return res.status(400).json({ error: 'โหมดสลับหน้าต้องเลือก Provider สลับหน้า หรือโมเดลภาพที่รองรับ' });

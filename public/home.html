@@ -122,6 +122,7 @@
         </div>
 
         <div id="swapFields" class="hidden">
+          <div id="swapNotice" role="status" class="helper" hidden></div>
           <div class="upload-grid">
             <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="faceStatus" role="status">PNG, JPG หรือ WebP</div></div>
             <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="targetStatus" role="status">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
@@ -425,6 +426,10 @@
   function updateControls() {
     const configured = modeConfig(state.mode).enabled === true;
     const authorized = modeAuthorized(state.mode);
+    const swapReason = state.me && state.mode === 'swap' && authorized && !configured
+      ? modeConfig('swap').reason || 'ยังไม่มีบริการสลับหน้าที่พร้อมรับทั้งภาพใบหน้าต้นทางและภาพเป้าหมาย' : '';
+    $('swapNotice').textContent = swapReason;
+    $('swapNotice').hidden = !swapReason;
     const needsPrompt = state.mode !== 'swap';
     const promptReady = !needsPrompt || !!$('prompt').value.trim();
     const swapReady = state.mode !== 'swap' || (!!state.uploads.face?.id && !!state.uploads.target?.id && $('swapConsent').checked);
@@ -435,10 +440,11 @@
     $('homeCostMini').textContent = $('cost').textContent;
     const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id)+(state.uploads.reference?.others?.length || 0);
     $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ '+attached : 'แนบภาพและตั้งค่า';
-    for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || state.submitting;
+    for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || state.submitting || (slot !== 'reference' && !!swapReason);
     $('generate').disabled = uploadsBusy() || uploadFailed() || !authorized || !configured || state.running || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
       : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
+      : swapReason ? ''
       : !configured ? 'โหมดนี้ยังไม่ได้ตั้งโมเดล เลือกโหมดอื่นที่พร้อมใช้งานได้'
       : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ใช้รหัสเชิญเพื่อเพิ่มเครดิต' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
       : '';
@@ -619,10 +625,12 @@
   async function loadData() {
     let me;
     if (state.admin) {
+      const {swapBridgeError} = await import('/studio-utils.mjs');
       const modeRows = Object.fromEntries(['image', 'video', 'swap'].map(kind => {
         const mode = state.adminConfig?.modes?.[kind] || {};
         const provider = state.adminProviders.find(item => item.id === mode.providerId);
-        return [kind, { enabled: !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
+        const reason = kind === 'swap' && provider ? swapBridgeError(provider) : '';
+        return [kind, { reason, enabled: !reason && !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
       }));
       me = { admin: true, config: { enabled: Object.values(modeRows).some(mode => mode.enabled), modes: modeRows }, credits: { available: Infinity, limit: '∞' }, entitlements: {} };
     } else {
@@ -902,6 +910,7 @@
     renderUpload('reference',state.uploads.reference); updateControls();
   }
   const homeVault=adminRoute && window.VaultPicker.create({button:$('homeVaultOpen'),space:$('homeVaultSpace'),context(slot){
+    if (state.mode==='swap' && !$('swapNotice').hidden) { say($('swapNotice').textContent,'warn'); return null; }
     if (!slot) return {slot:state.mode==='swap'?'swap':'reference'};
     if (uploadsBusy()) { say('รอให้อัปโหลดภาพเสร็จก่อน','warn'); return null; }
     if (!state.admin || !state.threadId) { say('เลือกแชทก่อน','error'); return null; }
@@ -922,7 +931,7 @@
     $(slot+'Preview').addEventListener('click',event=>{
       if (!state.admin) return;
       event.preventDefault();
-      if (!uploadsBusy() && !state.submitting) homeVault.source(slot,$(slot+'File'));
+      if (!$(slot+'File').disabled) homeVault.source(slot,$(slot+'File'));
     });
   }
   async function start() {
