@@ -60,8 +60,15 @@ try{
  const recovered=await jsonCall('/api/studio/items','GET',undefined,cookie,5000);
  const done=recovered.items.find(item=>item.id===generated.item.id);
  assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
- const media=await call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie);
- assert.equal(media.status,200);assert.deepEqual(Buffer.from(await media.arrayBuffer()),fixture.png);
+ // Rendering several previews in parallel must neither acquire the writer lock
+ // nor checkpoint the partial directory used by each read-only request.
+ const previews=await Promise.all(Array.from({length:3},()=>call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,cookie)));
+ for (const media of previews) {
+   assert.equal(media.status,200);
+   assert.deepEqual(Buffer.from(await media.arrayBuffer()),fixture.png);
+ }
+ const retained=await jsonCall('/api/studio/items','GET',undefined,cookie);
+ assert.ok(retained.threads.some(x=>x.id===thread.id));
  assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,1,'Recovery must not submit another GPU job.');
  const second=await jsonCall('/api/studio/generate','POST',{...imageBody,requestId:randomUUID()},cookie,5000);
  assert.equal(second.item.status,'running');
@@ -86,6 +93,9 @@ try{
  const restoredFile=await jsonCall('/api/projects/'+codeProject.id+'/file?version='+encodeURIComponent(snapshot.version.id)+'&path='+encodeURIComponent(fixture.codingFile.path),'GET',undefined,cookie);
  assert.equal(restoredFile.content,fixture.codingFile.content);
  assert.deepEqual(fixture.errors,[]);
+ assert.equal((await call('/api/auth/logout','POST',{},cookie)).status,200);
+ assert.equal((await call('/api/studio/vault/items','GET',undefined,cookie)).status,401);
+ assert.equal((await call('/api/settings','GET',undefined,cookie)).status,401);
 }catch(error){console.error(logs);if(fixture)console.error('Fake provider diagnostics:',JSON.stringify({calls:fixture.calls.slice(-20),errors:fixture.errors.slice(-5)}).slice(0,8000));throw error;}finally{
  const results=await Promise.allSettled([worker?.stop(),fixture?.close()]);
  const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);

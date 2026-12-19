@@ -1,0 +1,92 @@
+/* Use native dialogs so the gallery stays accessible above either composer. */
+dialog.iv {
+  --iv-border:var(--border,#383b36);
+  color-scheme:dark;
+  font:14px/1.45 var(--interface,system-ui);
+  background:var(--surface,#191b19);
+  color:var(--ink,#f3f4ee);
+  border:1px solid var(--iv-border);
+  box-shadow:0 26px 90px #0009;
+  margin:auto; inset:0; position:fixed; padding:20px;
+  max-height:calc(100dvh - 24px); max-width:calc(100vw - 24px);
+  box-sizing:border-box; border-radius:22px; overflow:auto;
+}
+.iv [hidden] {display:none!important}
+dialog.iv::backdrop {background:#050604c9;backdrop-filter:blur(8px)}
+.iv button,.iv input,.iv select {
+  font:inherit; border:1px solid var(--iv-border); border-radius:12px; min-height:42px;
+  padding:8px 14px; background:var(--raised,#282b26); color:inherit;
+  box-sizing:border-box; line-height:1.4; max-width:100%; width:auto; margin:0;
+}
+.iv button {cursor:pointer;font-weight:550;white-space:normal}
+.iv button:hover:not(:disabled) {border-color:var(--lime,#c5f36c);filter:brightness(1.12)}
+.iv button:disabled {cursor:default;opacity:.48}
+.iv button.iv-main {background:var(--lime,#c5f36c);color:#202818;border-color:transparent;font-weight:700}
+.iv h2 {margin:0;font-size:22px;letter-spacing:-.03em;color:inherit}
+.iv small,.iv-msg {color:var(--quiet,#bdc2b7);font-size:13px;overflow-wrap:anywhere}
+.iv-msg {min-height:18px;max-height:15dvh;overflow:auto}
+.iv-msg button {min-height:32px;padding:3px 10px}
+.iv-auto {display:inline-flex;gap:6px;align-items:center;cursor:pointer;min-height:36px;font-size:13px}
+.iv-auto input {margin:0;width:18px;height:18px}
+.iv-small[open] {display:grid;gap:12px;width:380px}
+.iv-small button.iv-source {padding:16px;text-align:left}
+.iv-source::after {content:'›';float:right;color:var(--lime,#c5f36c)}
+.iv-small input,.iv input[type="search"] {background:var(--field,#141514);min-width:0;flex:1;font-size:16px}
+.iv-browser[open] {display:flex;flex-direction:column;width:990px;height:min(90dvh,820px);gap:12px;overflow:hidden}
+.iv-row {display:flex;align-items:center;gap:10px;min-width:0}
+.iv-row>:first-child {flex:1;min-width:0}
+.iv-head button {border-radius:50%;width:42px;padding:0;flex:none}
+.iv-tabs {display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;flex:none;padding-bottom:3px}
+.iv-tabs button {white-space:nowrap;flex:none;border-radius:30px;background:transparent;color:var(--quiet,#b5b6ae);border-color:transparent}
+.iv-tabs button[aria-pressed=true] {background:var(--tint,#2a3321);color:var(--lime,#c5f36c);border-color:#c5f36c44}
+.iv-controls select {max-width:40%;flex:none}
+.iv-scroll {flex:1;overflow:auto;min-height:70px;scrollbar-width:thin;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px}
+.iv-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px}
+.iv-tile {min-width:0;position:relative;container-type:inline-size}
+.iv-tile .iv-pick {display:flex;flex-direction:column;align-items:stretch;width:100%;height:100%;padding:0 0 10px;text-align:left;overflow:hidden;background:var(--field,#121412)}
+.iv-tile .iv-pick[aria-pressed=true] {border-color:#c5f36c;box-shadow:0 0 0 1px #c5f36c;background:#272e21}
+.iv-tile .iv-pick:disabled {opacity:1}
+.iv-tile .iv-pick:disabled .iv-frame {opacity:.65}
+.iv-pick strong,.iv-pick small {display:block;margin:3px 10px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iv-pick small {font-size:12px}
+.iv-pick .iv-reason {color:#ffb0a3;white-space:normal}
+.iv-frame {display:grid;width:100%;flex:none;place-items:center;position:relative;aspect-ratio:1;background:#0d0f0d;color:#7d8375;font-size:30px;margin-bottom:9px}
+.iv-frame img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.iv-check,.iv-tile button.iv-star,.iv-tile button.iv-see {
+  position:absolute;display:grid;place-items:center;background:#111510c9;backdrop-filter:blur(7px);color:#fff;
+  border:1px solid #ffffff40;border-radius:50%;font-size:23px;top:7px;right:7px;padding:0;width:38px;min-height:38px
+}
+.iv-check {left:10px;right:auto;top:10px;width:24px;height:24px;min-height:0;font-size:13px;border:1.6px solid #fff}
+.iv-pick[aria-pressed=true] .iv-check {color:#202818;background:#c5f36c;border-color:#c5f36c}
+.iv-star[aria-pressed=true] {color:#ffda76!important}
+.iv-tile button.iv-see {width:auto;top:calc(100cqw - 46px);min-width:48px;padding:4px 11px;border-radius:20px;font-size:12px}
+.iv-end {text-align:center;margin:10px}
+.iv-foot {border-top:1px solid var(--iv-border);padding-top:12px}
+.iv-foot span {font-weight:600}
+.iv-preview[open] {display:flex;flex-direction:column;inset:0;width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0;border:none;gap:10px;background:#0a0b0a}
+.iv-preview :is(img,video) {width:100%;min-height:0;flex:1;object-fit:contain}
+.iv-preview span {overflow-wrap:anywhere;max-height:15dvh;overflow:auto}
+.iv-preview button {flex:none}
+.iv-refs {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.iv-refs button {position:relative;padding:0;background:#141514;border-radius:8px;overflow:hidden}
+.iv-refs img {width:64px;height:60px;object-fit:cover}
+.iv-refs span {position:absolute;right:0;top:0;padding:3px 6px;color:white;background:#111c}
+@media(max-width:620px),(max-height:540px) {
+  dialog.iv-browser {max-width:100vw;max-height:100dvh;width:100vw;height:100dvh;border-radius:0;border:none}
+  dialog.iv {padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));gap:8px}
+  .iv-grid {grid-template-columns:repeat(auto-fill,minmax(min(136px,46%),1fr));gap:9px}
+  .iv button,.iv select {padding-inline:11px}
+  .iv-tile .iv-pick {padding-inline:0}
+  .iv-foot {padding-top:8px}
+  .iv h2 {font-size:19px}
+}
+@media(max-height:500px) {
+  dialog.iv.iv-browser[open] {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto minmax(66px,1fr) auto;overflow:auto}
+  dialog.iv-browser:not([open]) {display:none}
+  .iv-head,.iv-scroll,.iv-album {grid-column:1/-1}
+  .iv-controls {grid-column:2;grid-row:2}
+  .iv-album {grid-row:3}
+  .iv-scroll {grid-row:4}
+  .iv-foot,.iv-msg {grid-row:5;border:0;padding:0;align-self:center}
+  .iv-head small {display:none}
+}

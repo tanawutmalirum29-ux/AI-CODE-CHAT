@@ -1,0 +1,158 @@
+// Real browser layout smoke test. Uses an isolated local server and fixture credentials.
+// Install the optional Playwright test dependency in CI; it is not a production dependency.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+let playwright;
+try { playwright = require('playwright'); }
+catch { playwright = require(path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES || '', 'playwright')); }
+const root = fileURLToPath(new URL('..', import.meta.url));
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-lock-'));
+const password = crypto.randomBytes(24).toString('hex');
+const child = spawn(process.execPath, ['--input-type=module', '-e', "import {app} from './server.js'; app.listen(0,'127.0.0.1',function(){process.send({port:this.address().port});});"], {
+  cwd: root,
+  env: { ...process.env, NODE_ENV: 'test', STORAGE_DRIVER: 'file', DATA_DIR: data, DATA_KEY: '',
+    SESSION_SECRET: crypto.randomBytes(32).toString('hex'), ADMIN_USERNAME: 'ui-test', ADMIN_PASSWORD: password,
+    APP_PASSWORD: '', ADMIN_TOTP_SECRET: '', RUNPOD_IMAGE_BASE_URL: '', RUNPOD_IMAGE_API_KEY: '' },
+  stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+});
+let browser;
+try {
+  const [ready] = await Promise.race([
+    once(child, 'message'),
+    once(child, 'exit').then(() => { throw new Error('Local test server failed to start'); }),
+    new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Local startup timeout')), 10_000); timer.unref(); })
+  ]);
+  const base = 'http://127.0.0.1:' + ready.port;
+  browser = await playwright.chromium.launch({ headless: true,
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}) });
+  const context = await browser.newContext({hasTouch:true, viewport:{width:768,height:1024}});
+  const login = await context.request.post(base + '/api/auth/admin/login', { data: { username: 'ui-test', password } });
+  assert.equal(login.status(), 200);
+  context.setDefaultTimeout(10000);
+  const settings=await context.request.put(base+'/api/settings',{headers:{origin:base},data:{
+    providers:[{id:'fixture',name:'Test',type:'openai',baseUrl:'https://api.example.test/v1',model:'gpt-4o',models:['gpt-4o']}],cur:0,amode:'off'
+  }});
+  assert.equal(settings.status(),200);
+  const pages = [];
+  const errors = [];
+  for (const path of ['/admin', '/admin/studio', '/admin/manga', '/admin/coding', '/']) {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base + path);
+    if (path === '/') assert.equal(await page.locator('#adminQuickLock').count(), 0);
+    else {
+      await page.locator('#adminQuickLock').waitFor();
+      pages.push(page);
+    }
+  }
+  const [admin, studio, manga, coding] = pages;
+  await coding.bringToFront();
+  const button = coding.locator('#adminQuickLock');
+  const start = await button.boundingBox();
+  await coding.mouse.move(start.x+24, start.y+24);
+  await coding.mouse.down();
+  await coding.mouse.move(140,130,{steps:8});
+  await coding.mouse.up();
+  await coding.reload();
+  assert.ok(Math.abs((await button.boundingBox()).x - 116) < 2);
+  await coding.setViewportSize({width:1024,height:768});
+  // Exercise the real picker with two local catalog pages and an interrupted request.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  const items=Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),mime:'image/png',sizeBytes:png.length,
+    name:'fixture-'+i+'.png',createdAt:Date.now()-i*1000}));
+  let requests=0, originals=0;
+  await coding.route('**/api/studio/vault/**',route=>{
+    const url=new URL(route.request().url());
+    if (url.pathname.endsWith('/storage')) return route.fulfill({json:{remainingBytes:5000,limitBytes:10000}});
+    if (url.pathname.endsWith('/items')) {
+      if (!requests++) return route.abort('internetdisconnected');
+      const next=url.searchParams.get('cursor')==='second';
+      return route.fulfill({json:{items:next?items.slice(50):items.slice(0,50),cursor:next?null:'second'}});
+    }
+    if (url.pathname.endsWith('/file')) originals++;
+    return route.fulfill({body:png,contentType:'image/png'});
+  });
+  const openVault=async()=>{
+    await coding.locator('#attach').click();
+    await coding.getByText('จาก Image Vault',{exact:true}).click();
+  };
+  await openVault();
+  await coding.locator('.iv-msg button').click();
+  await coding.locator('.iv-tile').first().waitFor();
+  await coding.locator('.iv-scroll').evaluate(el=>{el.scrollTop=680;});
+  await coding.waitForTimeout(100);
+  await coding.locator('.iv-head button').click();
+  await coding.locator('dialog.iv-browser').waitFor({state:'detached'});
+  await openVault();
+  await coding.waitForFunction(()=>document.querySelector('.iv-scroll')?.scrollTop>500);
+  await coding.locator('.iv-controls input').fill('fixture-59');
+  await coding.getByText('fixture-59.png',{exact:true}).waitFor();
+  assert.equal(originals,0);
+  await coding.locator('.iv-star').click();
+  await coding.locator('.iv-pick').click();
+  await coding.locator('.iv-foot .iv-main').click();
+  await coding.locator('#chips b').first().waitFor();
+  await coding.locator('#chips .chip-remove').click();
+  assert.equal(await coding.locator('#chips b').count(),0);
+  await openVault();
+  await coding.locator('[data-tab=favorites]').click();
+  await coding.getByText('fixture-59.png',{exact:true}).waitFor();
+  await coding.locator('.iv-see').click();
+  await coding.locator('dialog.iv-preview[open] #adminQuickLock').waitFor();
+  await coding.waitForFunction(()=>document.querySelector('.iv-preview img')?.naturalWidth===1);
+  assert.equal(originals,1);
+  console.log('Picker passed: retry, scroll position, multi-page search, favorites, chat, preview and lazy loading.');
+  await coding.locator('dialog[open] #adminQuickLock').waitFor();
+  await coding.route('**/api/auth/logout', route => route.abort());
+  // No network at all, even for the login page. The old document must be
+  // discarded synchronously, including the open preview and hidden dialogs.
+  await context.setOffline(true);
+  await button.tap();
+  for (const page of [coding, admin, studio, manga]) {
+    await page.locator('#adminLocalLock').waitFor();
+    assert.equal(new URL(page.url()).pathname,'/admin');
+    assert.equal(await page.locator('dialog,#dashboard,#studio,#adminQuickLock,#log,video,img,textarea').count(),0);
+    assert.match(await page.locator('#adminLocalLock').innerText(),/ล็อกเครื่องนี้แล้ว/);
+  }
+  await coding.waitForTimeout(1500);
+  assert.equal(await coding.locator('#adminLocalLock').isVisible(),true);
+  await context.setOffline(false);
+  for (const page of [coding, admin, studio, manga]) {
+    await page.waitForURL('**/admin?locked=1');
+    await page.locator('#loginForm').waitFor();
+    assert.equal(await page.locator('#adminQuickLock').count(), 0);
+  }
+  assert.equal((await context.request.get(base + '/api/settings')).status(), 401);
+  await coding.goto(base + '/admin/coding');
+  await coding.locator('#passwordGate.on').waitFor();
+  await coding.goBack();
+  await coding.locator('#password').fill(password);
+  await coding.locator('#loginSubmit').click();
+  await coding.locator('#adminQuickLock').waitFor();
+  // Simulate a very slow connection while the browser still reports online.
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  await coding.route('**/api/me',async route=>{await delayed; await route.continue();},{times:1});
+  await coding.locator('#adminQuickLock').press('Enter');
+  await coding.locator('#adminLocalLock').waitFor();
+  assert.equal(await coding.locator('#dashboard').count(),0);
+  release();
+  await coding.waitForURL('**/admin?locked=1');
+  await coding.locator('#loginForm').waitFor();
+  assert.equal((await context.request.get(base + '/api/settings')).status(),401);
+  assert.deepEqual(errors,[]);
+  console.log('Admin lock passed: drag, reload, rotation, modal, tap, tabs, offline, delayed network, interrupted logout, reconnect, login and keyboard.');
+} finally {
+  await browser?.close();
+  child.kill();
+  fs.rmSync(data, {recursive:true,force:true});
+}

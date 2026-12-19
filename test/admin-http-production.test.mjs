@@ -79,4 +79,14 @@ test('production HTTP admin pages and authenticated API work without weakening a
   const logout = await fetch(base + '/api/auth/logout', { method: 'POST', headers: { cookie: sid, origin: base } });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await get('/api/settings', {cookie:sid})).status, 401, 'replaying a logged-out session fails');
+  const other = secure.headers.get('set-cookie').split(';')[0];
+  assert.equal((await get('/api/settings', {cookie:other})).status, 200);
+  const locked = other + '; admin_locked=1';
+  assert.equal((await get('/api/studio/vault/items', {cookie:locked})).status, 401);
+  assert.equal((await (await get('/api/me', {cookie:locked})).json()).loggedIn, false);
+  assert.equal((await get('/api/settings', {cookie:other})).status, 401);
+  const again = await login(password, {cookie:locked});
+  assert.match(again.headers.get('set-cookie'), /admin_locked=;.*Max-Age=0/);
+  assert.match(again.headers.get('set-cookie'), /sid=[^;]+;/);
 });

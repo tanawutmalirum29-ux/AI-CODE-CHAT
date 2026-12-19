@@ -37,7 +37,7 @@ test('chat persistence keeps attachment metadata and byte size but never stores 
 });
 
 test('browser preserves image filename before server-side metadata-only persistence', () => {
-  assert.match(html, /images: images\.map\(\(\{ name, mime, data \}\) => \(\{ name, mime, data \}\)\)/);
+  assert.match(html, /images: images\.map\(\(\{ name, mime, data, vaultId, sizeBytes \}\) => \(\{ name, mime, data, vaultId, sizeBytes \}\)\)/);
 });
 
 test('v1.28.1: stored Run events keep extra diagnostic fields with bounded, key-filtered values', () => {

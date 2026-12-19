@@ -114,6 +114,12 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
+    async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
+    async revokeSession(key, expires) {
+      const revoked = d.revokedSessions ||= {};
+      for (const [id, until] of Object.entries(revoked)) if (until <= Date.now()) delete revoked[id];
+      if (revoked[key] !== expires) { revoked[key] = expires; touch(true); }
+    },
     async getSettings(l) { return d.settings[l] || null; }, async putSettings(l, v) { d.settings[l] = v; touch(); },
     async getPublicAccess() { return normalizePublicAccessState(structuredClone(d.publicAccess || createPublicAccessState())); },
     async updatePublicAccess(mutator) {
@@ -209,6 +215,7 @@ async function pgStore(url) {
     create table if not exists project_memory(login text not null, project_id text not null, data text not null, updated bigint not null, primary key(login,project_id));
     create table if not exists project_locks(login text not null, project_id text not null, owner text not null, expires bigint not null, primary key(login,project_id));
     create table if not exists run_resume_claims(login text not null, source_run_id text not null, target_run_id text not null, claimed_at bigint not null, expires_at bigint, primary key(login,source_run_id));
+    create table if not exists admin_session_revocations (digest text primary key, expires bigint not null);
     alter table run_resume_claims add column if not exists expires_at bigint;
     alter table chats add column if not exists project_id text;
     alter table chats add column if not exists project_version_id text;
@@ -217,6 +224,13 @@ async function pgStore(url) {
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
+    async isRevoked(key) {
+      return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
+    },
+    async revokeSession(key, expires) {
+      await q('insert into admin_session_revocations(digest,expires) values($1,$2) on conflict do nothing', [key, expires]);
+      await q('delete from admin_session_revocations where expires<=$1', [Date.now()]);
+    },
     async getSettings(l) { return (await q('select data from settings where login=$1', [l]))[0]?.data || null; },
     async putSettings(l, v) { await q('insert into settings(login,data) values($1,$2) on conflict(login) do update set data=excluded.data', [l, v]); },
     async getPublicAccess() {
@@ -621,7 +635,7 @@ const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64ur
 // New credential version invalidates older sessions after the login policy change.
 const adminCredentialVersion = () => hmac(JSON.stringify(['admin-password-v2', ADMIN_USERNAME, ADMIN_PASSWORD]));
 const adminConfigurationError = () => 'ยังไม่ได้ตั้ง ADMIN_PASSWORD ที่ใช้งานได้ใน Hosting Secrets';
-const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
+const mkSession = (login, name = '') => { const now = Date.now(); const p = Buffer.from(JSON.stringify({ u: login, n: name, r: 'admin', id: crypto.randomUUID(), a: adminCredentialVersion(), i: now, e: now + ADMIN_SESSION_MS })).toString('base64url'); return p + '.' + hmac(p); };
 const readSession = req => {
   if (!adminConfigured) return null;
   const token = cookieOf(req, 'sid');
@@ -632,7 +646,7 @@ const readSession = req => {
     const o = JSON.parse(Buffer.from(p, 'base64url'));
     const currentCredentials = typeof o.a === 'string' && safeEq(o.a, adminCredentialVersion());
     return Number.isSafeInteger(o.i) && Number.isSafeInteger(o.e) && o.i <= Date.now() + 5000 && o.e - o.i === ADMIN_SESSION_MS && o.e > Date.now() && o.u === SHARED_LOGIN && o.r === 'admin' && currentCredentials
-      ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin' } : null;
+      ? { login: SHARED_LOGIN, name: String(o.n || ''), role: 'admin', digest: sha(p).toString('hex'), expires: o.e } : null;
   } catch { return null; }
 };
 // Secure cookies are used on HTTPS; HTTP deployments still support signed admin sessions.
@@ -648,8 +662,19 @@ const visitorIdForRequest = (req, res) => {
   return req.publicVisitorId;
 };
 const privacySafeIpKey = req => hmac(`public-ip:${new Date().toISOString().slice(0, 10)}:${req.ip || 'unknown'}`);
-app.use('/api', (req, res, next) => {
-  const s = readSession(req);
+app.use('/api', async (req, res, next) => {
+  let s = readSession(req);
+  if (s) {
+    try {
+      // Also retry a missed offline logout when this browser next contacts the app.
+      if (req.path === '/auth/logout' || cookieOf(req, 'admin_locked') === '1') {
+        if (req.path === '/auth/logout' || req.path === '/me' || req.path.startsWith('/auth/')) {
+          await store.revokeSession(s.digest, s.expires);
+        }
+        s = null;
+      } else if (await store.isRevoked(s.digest)) s = null;
+    } catch { return res.status(503).json({error:'ตรวจสอบเซสชันไม่ได้ กรุณาลองใหม่'}); }
+  }
   if (s) { req.login = s.login; req.admin = true; req.adminName = s.name || ADMIN_USERNAME; }
   if (req.path.startsWith('/public/')) visitorIdForRequest(req, res);
   if (req.path === '/me' && !s) visitorIdForRequest(req, res);
@@ -660,11 +685,14 @@ app.use('/api', (req, res, next) => {
 // Authentication and public visitor cookies are established by the existing middleware above.
 if (isWorker) app.use('/api', async (req,res,next) => {
   const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
+  // Vault browsing/streaming needs only the admin session. Avoid locking or buffering the local Studio library.
+  if (req.path.startsWith('/studio/vault/') && !req.path.endsWith('/import')) return next();
   if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
   try {
     const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
-    await prepareMedia(login);
+    const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
+    await prepareMedia(login,mediaId);
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });
@@ -696,6 +724,7 @@ const adminLogin = async (req, res) => {
   if ((username !== undefined && username !== '' && !passwordMatches(username, ADMIN_USERNAME)) || !passwordMatches(req.body?.password, ADMIN_PASSWORD)) {
     return res.set('Cache-Control', 'no-store').status(401).json({ error: 'รหัสผ่านแอดมินไม่ถูกต้อง' });
   }
+  if (cookieOf(req, 'admin_locked')) res.append('Set-Cookie', 'admin_locked=; Path=/; SameSite=Strict; Max-Age=0' + (req.secure ? '; Secure' : ''));
   setCookie(req, res, 'sid', mkSession(SHARED_LOGIN, ADMIN_USERNAME), ADMIN_SESSION_MS / 1000);
   res.set('Cache-Control', 'no-store').json({ ok: true, login: ADMIN_USERNAME, role: 'admin' });
 };
@@ -1309,7 +1338,7 @@ app.put('/api/settings', async (req, res) => {
       try { const host = new URL(baseUrl).hostname; legacyRunPod = /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
       const modelKinds = Object.fromEntries(Object.entries(p.studioModelKinds || o?.studioModelKinds || {}).filter(([id, kind]) => /^[^\s]{1,160}$/.test(id) && ['image','video','chat'].includes(kind)).slice(0, 1000));
       const studioModelMetadata = (Array.isArray(p.studioModelMetadata) ? p.studioModelMetadata : (o?.studioModelMetadata || [])).slice(0, 1500).filter(m => m && typeof m === 'object' && String(m.id || '').length <= 160).map(m => {
-        const row = { id: String(m.id || '') };
+        const row = { id: String(m.id || ''), ...modelInputCapabilities(m) };
         for (const k of ['kind','type','task','modality','modalities','capabilities']) {
           if (typeof m[k] === 'string') row[k] = m[k].slice(0, 80);
           else if (Array.isArray(m[k])) row[k] = m[k].slice(0, 20).map(v => typeof v === 'string' ? v.slice(0, 80) : '').filter(Boolean);
@@ -2028,7 +2057,7 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png' } = {
 const studioDiagnostics = registerStudioRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
   allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,
-  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
+  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultService: runtimeEnv.IMAGE_VAULT, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
 });
 registerMangaRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings
@@ -2298,6 +2327,16 @@ async function streamGemini(p, system, messages, tools, signal, send) {
 }
 const streamerOf = p => ({ anthropic: streamAnthropic, gemini: streamGemini }[p.type] || streamOpenAI);
 
+// Preserve only bounded input capabilities from provider catalogs, both in settings and on refresh.
+function modelInputCapabilities(model) {
+  const out={};
+  const modalities=model.input_modalities ?? model.architecture?.input_modalities;
+  if (Array.isArray(modalities)) out.input_modalities=modalities.filter(m=>typeof m==='string').slice(0,12).map(m=>m.slice(0,32).toLowerCase());
+  for (const key of ['vision','supports_vision','supports_image_input']) if (typeof model[key]==='boolean') out[key]=model[key];
+  const cap=model.max_images ?? model.maxImages;
+  if (Number.isSafeInteger(cap) && cap>=0) out.max_images=cap;
+  return out;
+}
 app.post('/api/models', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);
@@ -2310,7 +2349,7 @@ app.post('/api/models', async (req, res) => {
     }
     const saved = (settings.providers || []).find(x => x.id === req.body?.provider?.id && baseOf(x) === rp.base);
     const details = modelDetails.slice(0, 1500).map(m => {
-      const out = { id: String(m.id).slice(0, 160) };
+      const out = { id: String(m.id).slice(0, 160), ...modelInputCapabilities(m) };
       for (const k of ['kind','type','task','modality','modalities','capabilities']) if (m[k] !== undefined) out[k] = m[k];
       const d = m.defaults;
       if (d && typeof d === 'object' && !Array.isArray(d)) {
@@ -2697,6 +2736,7 @@ app.post('/api/chat', async (req, res) => {
     await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
     await ensureModel(p);
+    await studioDiagnostics.vaultChatImages(req.login,messages,ac.signal,p,savedProvider?.studioModelMetadata?.find(m=>m.id===p.model));
     if (resumeFromRunId) {
       const claim = await store.claimResume(req.login, resumeFromRunId, runId, RESUME_CLAIM_TTL_MS);
       if (!claim.ok) throw Object.assign(new Error(`Run ${resumeFromRunId} ถูกทำงานต่อไปแล้วโดย Run ${claim.targetRunId || 'อื่น'} เพื่อป้องกันการทำงานซ้ำ กรุณาเปิด Run ล่าสุด`), { status: 409, resumeClaimedByRunId: claim.targetRunId || null });

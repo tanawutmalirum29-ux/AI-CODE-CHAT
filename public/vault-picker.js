@@ -1,44 +1,447 @@
-/* Admin-only picker: all requests go through same-origin Studio session routes. */
+// Same-origin, session-protected requests only. Never persist media, prompts or credentials here.
 (() => {
-  function create({button,space,request,onImport}) {
-    const fmt=n=>(n/1e9).toFixed(2)+' GB';
-    let refreshInFlight=false;
-    async function refresh(){if(refreshInFlight)return;refreshInFlight=true;try{const j=await request('storage');space.textContent=j.remainingBytes===0?'Cloud เต็ม':`เหลือ ${fmt(j.remainingBytes)} / ${fmt(j.limitBytes)}`;space.title=`ใช้ไป ${fmt(j.usedBytes)}`;}catch{space.textContent='ตรวจพื้นที่ Cloud ไม่ได้';}finally{refreshInFlight=false;}}
-    const dialog=document.createElement('dialog');dialog.className='vault-dialog';dialog.setAttribute('aria-label','คลังภาพ Cloud');
-    const head=document.createElement('div');head.className='vault-head';const title=document.createElement('strong');title.textContent='คลังภาพ Cloud';const close=document.createElement('button');close.type='button';close.textContent='ปิด';head.append(title,close);
-    const note=document.createElement('p');note.textContent='เลือกภาพเพื่อคัดลอกกลับมาใช้เป็นภาพอ้างอิง ไม่ลบไฟล์บน Cloud';
-    const list=document.createElement('div');list.className='vault-list';const status=document.createElement('p');status.setAttribute('role','status');const more=document.createElement('button');more.type='button';more.textContent='โหลดเพิ่ม';more.hidden=true;dialog.append(head,note,list,status,more);document.body.append(dialog);
-    let cursor=null,busy=false,loading=false;
-    function itemButton(row) {
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'vault-item';
-      el.disabled = !row.mime.startsWith('image/');
-      if (!el.disabled) {
-        const img = document.createElement('img');
-        img.alt = '';
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        img.width = img.height = 64;
-        img.onerror = () => img.remove();
-        img.src = '/api/studio/vault/' + encodeURIComponent(row.id) + '/thumbnail';
-        el.append(img);
-      }
-      el.append(document.createTextNode(`${row.name || row.id} · ${row.mime} · ${(Number(row.sizeBytes)/1048576).toFixed(1)} MiB`));
-      el.onclick = async () => {
-        if (busy || loading) return;
-        busy = true;
-        el.disabled = true;
-        status.textContent = 'กำลังนำภาพกลับ…';
-        try { await onImport(row); dialog.close(); }
-        catch (error) { status.textContent = error.message; }
-        finally { busy = false; el.disabled = false; }
-      };
-      return el;
+  const api = '/api/studio/vault/';
+  const MiB = 1048576;
+  const size = n => n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : n >= MiB ? (n/MiB).toFixed(1)+' MiB' : Math.ceil(n/1024)+' KB';
+  const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem('vault.'+key)) ?? fallback; } catch { return fallback; } };
+  const save = (key, value) => { try { localStorage.setItem('vault.'+key,JSON.stringify(value)); } catch {} };
+  const date = new Intl.DateTimeFormat('th-TH',{day:'numeric',month:'short',year:'2-digit'});
+  const tabs = {all:'ทั้งหมด',image:'รูปภาพ',video:'วิดีโอ',albums:'อัลบั้ม',favorites:'รายการโปรด',recent:'ใช้ล่าสุด'};
+  const label = {reference:'ภาพอ้างอิง',face:'ใบหน้าต้นทาง',target:'ไฟล์เป้าหมาย',mask:'มาสก์',chat:'ส่งให้ AI วิเคราะห์'};
+  const url = (id,part) => api+encodeURIComponent(id)+'/'+part;
+  const element = (tag,cls,text) => {
+    const el=document.createElement(tag);
+    if (cls) el.className=cls;
+    if (text) el.textContent=text;
+    return el;
+  };
+  function button(text,action,cls='',name='') {
+    const el=element('button',cls,text);
+    el.type='button';
+    if (name) { el.setAttribute('aria-label',name); el.title=name; }
+    el.onclick=action;
+    return el;
+  }
+  function modal(title,cls='') {
+    const dialog=element('dialog','iv '+cls);
+    dialog.setAttribute('aria-label',title);
+    document.body.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    return dialog;
+  }
+  const note = error => error?.name==='TypeError' ? 'การเชื่อมต่อล้มเหลว กรุณาลองใหม่' : error.message;
+  async function json(path,signal,body) {
+    const r=await fetch(api+path,{cache:'no-store',signal,...(body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+    const data=await r.json().catch(()=>null);
+    if (r.status===401) throw Error('สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง');
+    if (!r.ok || !data) throw Error(data?.error || 'การเชื่อมต่อล้มเหลว');
+    return data;
+  }
+  async function transfer(path,body,signal,progress) {
+    const r=await fetch(path,{method:'POST',signal,cache:'no-store',body:JSON.stringify(body),
+      headers:{'Content-Type':'application/json','Accept':'application/x-ndjson'}});
+    if (r.status===401) throw Error('สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง');
+    if (!r.headers.get('content-type')?.includes('application/x-ndjson')) {
+      const data=await r.json().catch(()=>null);
+      if (!r.ok || !data) throw Error(data?.error || 'การส่งไฟล์ล้มเหลว');
+      return data;
     }
-    async function page(reset){if(loading||busy)return;loading=true;more.disabled=true;try{if(reset){cursor=null;list.replaceChildren();}status.textContent='กำลังโหลด…';const j=await request('items'+(cursor?'?cursor='+encodeURIComponent(cursor):''));for(const row of j.items||[]) list.append(itemButton(row));cursor=j.cursor;more.hidden=!cursor;status.textContent=list.children.length?'':'ไม่มีไฟล์ในคลัง';}catch(e){status.textContent=e.message;}finally{loading=false;more.disabled=false;}}
-    close.onclick=()=>dialog.close();more.onclick=()=>page(false);button.onclick=()=>{if(!dialog.open){dialog.showModal();void refresh();void page(true);}};
-    return {refresh};
+    let pending='';
+    const reader=r.body.getReader(), decoder=new TextDecoder();
+    try {
+      for (;;) {
+        const {done,value}=await reader.read();
+        if (done) break;
+        pending+=decoder.decode(value,{stream:true});
+        const lines=pending.split('\n'); pending=lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const msg=JSON.parse(line);
+          if (msg.error) throw Error(msg.error);
+          if (msg.result) return msg.result;
+          if (Number.isFinite(msg.percent)) progress(msg.percent);
+        }
+      }
+      throw Error('การเชื่อมต่อขาดหาย กรุณาลองใหม่');
+    } finally { reader.releaseLock(); }
+  }
+  async function albums(signal) {
+    const all=[], cursors=new Set();
+    let cursor='';
+    do {
+      const page=await json('albums?cursor='+encodeURIComponent(cursor),signal);
+      all.push(...page.items);
+      cursor=page.cursor;
+      if (cursor && cursors.has(cursor)) throw Error('โหลดอัลบั้มต่อไม่ได้');
+      cursors.add(cursor);
+    } while (cursor);
+    return all;
+  }
+  function choose(title,choices) {
+    const dialog=modal(title,'iv-small');
+    dialog.append(element('h2','',title));
+    for (const [text,act] of choices) dialog.append(button(text,()=>{dialog.close();act();},'iv-source'));
+    dialog.append(button('ยกเลิก',()=>dialog.close(),'iv-cancel'));
+    dialog.showModal();
+  }
+  function preview(row,select,reason) {
+    const dialog=modal('ดูตัวอย่าง','iv-preview');
+    const video=row.mime.startsWith('video/');
+    const player=element(video?'video':'img');
+    const caption=element('span','',row.name);
+    const bar=element('div','iv-row');
+    const status=element('div','iv-msg',reason);
+    const pick=button('เลือกไฟล์นี้',()=>{select();dialog.close();},'iv-main');
+    pick.disabled=!!reason;
+    bar.append(caption,pick,button('ปิด',()=>dialog.close()));
+    if (video) { player.controls=true; player.playsInline=true; player.preload='metadata'; }
+    else player.alt=row.name;
+    const load=()=>{ player.src=url(row.id,'file'); };
+    player.onerror=()=>{
+      status.replaceChildren('ดูตัวอย่างไม่ได้ ตรวจสอบสิทธิ์หรือรูปแบบไฟล์ ',button('ลองอีกครั้ง',load));
+    };
+    player[video?'onloadedmetadata':'onload']=()=>{
+      row.width=player.videoWidth || player.naturalWidth;
+      row.height=player.videoHeight || player.naturalHeight;
+      if (video && Number.isFinite(player.duration)) row.duration=player.duration;
+      caption.textContent=row.name+' · '+details(row);
+    };
+    dialog.onclose=()=>{
+      player.onerror=null;
+      if (video) player.pause();
+      player.removeAttribute('src');
+      if (video) player.load();
+    };
+    dialog.append(bar,player,status);
+    dialog.showModal(); load();
+  }
+  function details(row) {
+    const info=[size(row.sizeBytes)];
+    if (row.width && row.height) info.push(row.width+'×'+row.height);
+    if (row.duration) info.push(Math.floor(row.duration/60)+':'+String(Math.floor(row.duration%60)).padStart(2,'0'));
+    return info.join(' · ');
+  }
+
+  function destination(id) {
+    return new Promise(resolve=>{
+      const d=modal('บันทึกเข้า Image Vault','iv-small'), ctl=new AbortController();
+      const select=element('select'), message=element('div','iv-msg','กำลังโหลดอัลบั้ม…');
+      select.dataset.native='1';
+      select.setAttribute('aria-label','อัลบั้มปลายทาง');
+      select.add(new Option('คลังหลัก',''));
+      const confirm=button(id?'บันทึก':'เปิดบันทึกอัตโนมัติ',submit,'iv-main');
+      const retry=button('ลองอีกครั้ง',load);
+      retry.hidden=true;
+      let value=null;
+      async function load() {
+        retry.hidden=true;
+        try {
+          const list=await albums(ctl.signal);
+          for (const a of list) select.add(new Option(a.name,a.id));
+          const last=read('destination','');
+          if (list.some(a=>a.id===last)) select.value=last;
+          message.textContent='';
+        } catch(e) { message.textContent=note(e); retry.hidden=false; }
+      }
+      async function submit() {
+        confirm.disabled=select.disabled=true;
+        try {
+          const album=select.value;
+          if (id) {
+            message.textContent='กำลังส่งไฟล์…';
+            const data=await transfer('/api/studio/media/'+encodeURIComponent(id)+'/archive',{album},ctl.signal,
+              percent=>{ message.textContent='กำลังส่งไฟล์ '+percent+'%'; });
+            if (!data.ok || data.id!==id) throw Error('ไม่ได้รับการยืนยันจากคลังภาพ');
+            value=data;
+          } else value={enabled:true,album};
+          save('destination',album); d.close();
+        } catch(e) { message.textContent=note(e); confirm.textContent='ลองอีกครั้ง'; }
+        finally { confirm.disabled=select.disabled=false; }
+      }
+      d.append(element('h2','','บันทึกเข้า Image Vault'),element('span','','เลือกอัลบั้มปลายทาง'),select,message,retry,confirm,button('ยกเลิก',()=>d.close()));
+      d.onclose=()=>{ ctl.abort(); resolve(value); };
+      d.showModal(); void load();
+    });
+  }
+
+  function create({button:openButton,space,context}) {
+    let refreshing=false;
+    async function refresh() {
+      if (refreshing) return;
+      refreshing=true;
+      space.textContent='กำลังเชื่อมต่อ Image Vault…';
+      try {
+        const j=await json('storage');
+        space.textContent=j.remainingBytes ? 'เหลือ '+size(j.remainingBytes)+' / '+size(j.limitBytes) : 'พื้นที่จัดเก็บเต็ม';
+      } catch (e) { space.textContent=note(e); }
+      finally { refreshing=false; }
+    }
+    const auto=element('input'); auto.type='checkbox';
+    const control=element('label','iv-auto');
+    control.append(auto,' บันทึกผลงานอัตโนมัติ');
+    openButton.parentNode.append(control);
+    auto.checked=read('auto',{}).enabled===true;
+    auto.onchange=async()=>{
+      const option=auto.checked ? await destination() : null;
+      auto.checked=!!option;
+      save('auto',option || {});
+    };
+    const autoSave=()=>auto.checked ? read('auto',{}) : undefined;
+
+    function open(slot='reference') {
+      if (slot==='swap') return choose('เลือกช่องสำหรับ Image Vault',[
+        ['ใบหน้าต้นทาง',()=>open('face')],['ไฟล์เป้าหมาย',()=>open('target')]
+      ]);
+      const options=context(slot);
+      if (!options) return;
+      const d=modal('Image Vault','iv-browser');
+      d.innerHTML=`
+        <div class="iv-head iv-row"><div><h2>Image Vault</h2><small></small></div><button type="button" aria-label="ปิดคลัง">✕</button></div>
+        <nav class="iv-tabs" aria-label="หมวดหมู่สื่อ"></nav>
+        <div class="iv-controls iv-row"><input type="search" placeholder="ค้นหาชื่อไฟล์" aria-label="ค้นหาชื่อไฟล์" autocomplete="off">
+          <select data-native="1" aria-label="เรียงลำดับ"><option value="new">ใหม่สุด</option><option value="old">เก่าสุด</option><option value="big">ใหญ่สุด</option><option value="small">เล็กสุด</option></select>
+        </div>
+        <div class="iv-album iv-row" hidden><select data-native="1" aria-label="อัลบั้ม"></select><button type="button">＋ อัลบั้ม</button></div>
+        <div class="iv-scroll"><div class="iv-grid"></div><div class="iv-end"><button type="button">โหลดเพิ่ม</button></div></div>
+        <div class="iv-msg" role="status"></div>
+        <div class="iv-foot iv-row"><span></span><button type="button">ยกเลิก</button><button type="button" class="iv-main">ยืนยัน</button></div>`;
+      const $=selector=>d.querySelector(selector);
+      const status=$('.iv-msg'), grid=$('.iv-grid'), scroll=$('.iv-scroll'), more=$('.iv-end button');
+      const search=$('input'), sort=$('.iv-controls select'), album=$('.iv-album select');
+      const confirm=$('.iv-main'), selected=new Map(), completed=new Map();
+      const favorites=new Set(read('favorites',[])), recent=read('recent',[]);
+      const lifetime=new AbortController();
+      let tab=read('tab','all'), page, list=[], cursor=null, busy=false, loading=false, maxImport=128*MiB;
+      let limit=48, restoring=read('scroll',0), retry=null, policy, timer;
+      if (!Object.hasOwn(tabs,tab)) tab='all';
+      $('.iv-head small').textContent=label[slot]+' · '+space.textContent;
+      $('.iv-head button').onclick=$('.iv-foot button').onclick=()=>d.close();
+      function count() {
+        $('.iv-foot span').textContent='เลือก '+selected.size+' / '+(policy?.max||0);
+        confirm.disabled=busy || !selected.size;
+      }
+      function problem(row) {
+        if (!policy?.max) return policy?.note || 'ยังไม่รองรับการแนบไฟล์';
+        if (!policy.types.includes(row.mime)) return 'ไฟล์ไม่รองรับในช่องนี้';
+        const bytes=row.mime.startsWith('video/') ? 128*MiB : policy.maxBytes;
+        const max=Math.min(bytes,slot==='chat' && maxImport===24*MiB ? 8*MiB : maxImport);
+        if (row.sizeBytes>max) return 'ไฟล์เกิน '+size(max);
+        return '';
+      }
+      function toggle(row) {
+        if (busy || problem(row)) return;
+        if (selected.has(row.id)) selected.delete(row.id);
+        else {
+          if (policy.max===1) selected.clear();
+          if (selected.size>=policy.max) { status.textContent='เลือกได้สูงสุด '+policy.max+' ไฟล์'; return; }
+          const total=[...selected.values()].reduce((s,m)=>s+m.sizeBytes,row.sizeBytes);
+          if (slot==='chat' && total>(maxImport===24*MiB?8:24)*MiB) { status.textContent='ภาพรวมกันมีขนาดเกินกำหนด';return; }
+          selected.set(row.id,row);
+        }
+        status.textContent=policy.note || 'พร้อมใช้งาน';
+        for (const tile of grid.children) mark(tile);
+        count();
+      }
+      function mark(tile) {
+        const n=[...selected.keys()].indexOf(tile.dataset.id);
+        tile.querySelector('.iv-pick').setAttribute('aria-pressed',String(n>=0));
+        tile.querySelector('.iv-check').textContent=n>=0 ? String(n+1) : '';
+      }
+      function tile(row) {
+        const el=element('article','iv-tile');
+        el.dataset.id=row.id;
+        const reason=problem(row);
+        const pick=button('',()=>toggle(row),'iv-pick','เลือก '+row.name);
+        pick.disabled=!!reason;
+        const video=row.mime.startsWith('video/');
+        const frame=element('span','iv-frame',video?'▶':'▧');
+        const thumb=element('img');
+        thumb.alt=''; thumb.loading='lazy'; thumb.decoding='async';
+        thumb.onerror=()=>thumb.remove();
+        thumb.src=url(row.id,'thumbnail');
+        frame.append(thumb,element('span','iv-check'));
+        const meta=element('small','',details(row));
+        pick.append(frame,element('strong','',row.name),meta);
+        if (row.createdAt) pick.append(element('small','',date.format(row.createdAt)));
+        if (reason) pick.append(element('small','iv-reason',reason));
+        const fav=button('',()=>{
+          favorites.has(row.id) ? favorites.delete(row.id) : favorites.add(row.id);
+          save('favorites',[...favorites]); update();
+          if (tab==='favorites') render();
+        },'iv-star','รายการโปรด '+row.name);
+        function update() {
+          fav.textContent=favorites.has(row.id)?'★':'☆';
+          fav.setAttribute('aria-pressed',String(favorites.has(row.id)));
+        }
+        update();
+        const view=button(video?'▶ ดูวิดีโอ':'ขยาย',()=>{
+          preview(row,()=>{ if (!selected.has(row.id)) toggle(row); },reason);
+          d.addEventListener('focusin',()=>{meta.textContent=details(row);},{once:true});
+        },'iv-see','ดูตัวอย่าง '+row.name);
+        el.append(pick,fav,view); mark(el);
+        return el;
+      }
+      let visible=[], albumReady=false;
+      const cards=new Map();
+      function render() {
+        const term=search.value.trim().toLocaleLowerCase();
+        visible=list.filter(row=>(!term || row.name.toLocaleLowerCase().includes(term)) &&
+          (tab==='favorites' ? favorites.has(row.id) : tab==='recent' ? recent.includes(row.id) :
+            (tab==='image'||tab==='video') ? row.mime.startsWith(tab+'/') : true));
+        const comparators={
+          new:(a,b)=>tab==='recent' ? recent.indexOf(a.id)-recent.indexOf(b.id) : b.createdAt-a.createdAt,
+          old:(a,b)=>a.createdAt-b.createdAt, big:(a,b)=>b.sizeBytes-a.sizeBytes, small:(a,b)=>a.sizeBytes-b.sizeBytes
+        };
+        visible.sort(comparators[sort.value]);
+        const keep=scroll.scrollTop;
+        grid.replaceChildren(...visible.slice(0,limit).map(row=>{
+          if (!cards.has(row.id)) cards.set(row.id,tile(row));
+          const node=cards.get(row.id); mark(node); return node;
+        }));
+        more.hidden=!cursor && visible.length<=limit;
+        scroll.scrollTop=restoring || keep;
+        if (restoring && (scroll.scrollTop>=restoring-1 || more.hidden)) restoring=0;
+        if (!busy && !retry) status.textContent=loading ? 'กำลังโหลดคลังภาพ…' :
+          !visible.length ? 'ไม่พบไฟล์ในหมวดนี้' : (policy.note || 'พร้อมใช้งาน')+' · '+visible.length+' รายการ';
+        count();
+      }
+      function errorMessage(error,again) {
+        retry=again;
+        status.replaceChildren(note(error)+' ',button('ลองอีกครั้ง',()=>{retry=null;void again();}));
+      }
+      async function load(reset=false) {
+        if (busy || (!reset && loading)) return;
+        if (reset) {
+          page?.abort(); page=new AbortController();
+          cursor=null; list=[]; limit=48; cards.clear(); grid.replaceChildren();
+          retry=null;
+        }
+        const signal=page.signal;
+        loading=true; more.disabled=true;
+        status.textContent='กำลังโหลดคลังภาพ…';
+        try {
+          if (tab==='albums' && !albumReady) {
+            const names=await albums(signal);
+            if (signal.aborted) return;
+            album.replaceChildren(new Option('เลือกอัลบั้ม',''),...names.map(a=>new Option(a.name,a.id)));
+            const last=read('album','');
+            album.value=names.some(a=>a.id===last)?last:(names[0]?.id || '');
+            albumReady=true;
+          }
+          if (tab==='albums' && !album.value) { status.textContent='เลือกหรือสร้างอัลบั้ม';more.hidden=true;return; }
+          const seen=new Set();
+          do {
+            const query=new URLSearchParams({cursor:cursor||''});
+            if (tab==='albums') query.set('album',album.value);
+            const data=await json('items?'+query,signal);
+            if (signal.aborted) return;
+            list.push(...data.items);
+            maxImport=data.maxImportBytes || 128*MiB;
+            cursor=data.cursor;
+            if (cursor && seen.has(cursor)) throw Error('โหลดหน้าถัดไปไม่ได้');
+            seen.add(cursor);
+            // Search/sort the full metadata set without downloading original files.
+          } while (cursor && (search.value.trim() || sort.value!=='new' || ['recent','favorites','albums'].includes(tab)));
+          loading=false;
+          render();
+          requestAnimationFrame(advance);
+        } catch(e) {
+          if (!signal.aborted) errorMessage(e,()=>load(!list.length));
+        } finally {
+          if (!signal.aborted) { loading=false; more.disabled=false; }
+        }
+      }
+      function advance() {
+        if (!d.open || loading || busy || retry || more.hidden) return;
+        if (!restoring && scroll.scrollTop+scroll.clientHeight<scroll.scrollHeight-120) return;
+        if (visible.length>limit) { limit+=48; render(); requestAnimationFrame(advance); }
+        else if (cursor) void load();
+      }
+      function changeTab(key,initial=false) {
+        if (busy || !policy) return;
+        tab=key;
+        if (!initial) { position=restoring=0; scroll.scrollTop=0; }
+        for (const b of $('.iv-tabs').children) b.setAttribute('aria-pressed',String(b.dataset.tab===key));
+        $('.iv-album').hidden=key!=='albums';
+        void load(true);
+      }
+      for (const [key,name] of Object.entries(tabs)) {
+        const tabButton=button(name,()=>changeTab(key));
+        tabButton.dataset.tab=key;
+        $('.iv-tabs').append(tabButton);
+      }
+      album.onchange=()=>{ save('album',album.value); changeTab(tab); };
+      $('.iv-album button').onclick=()=>{
+        const form=modal('สร้างอัลบั้ม','iv-small');
+        const input=element('input'), error=element('small');
+        input.placeholder='ชื่ออัลบั้ม'; input.maxLength=80;
+        const submit=button('สร้าง',async()=>{
+          if (!input.value.trim()) return;
+          submit.disabled=true;
+          try {
+            const created=await json('albums',lifetime.signal,{name:input.value.trim()});
+            save('album',created.id); albumReady=false; form.close(); changeTab('albums');
+          } catch(e) { error.textContent=note(e); }
+          finally { submit.disabled=false; }
+        },'iv-main');
+        form.append(element('h2','','สร้างอัลบั้ม'),input,error,submit,button('ยกเลิก',()=>form.close()));
+        form.showModal();
+      };
+      function filter() {
+        restoring=scroll.scrollTop=0; limit=48;
+        if (cursor && !loading) void load(); else if (policy) render();
+      }
+      search.oninput=()=>{ clearTimeout(timer); timer=setTimeout(filter,220); };
+      sort.onchange=filter;
+      more.onclick=()=>{ if (visible.length>limit) {limit+=48; render();} else void load(); };
+      let position=restoring;
+      scroll.onscroll=()=>{ if (d.open) position=scroll.scrollTop; advance(); };
+      async function commit() {
+        if (busy || !selected.size) return;
+        busy=true; count(); retry=null;
+        const signal=lifetime.signal;
+        status.textContent='กำลังเตรียมไฟล์…';
+        try {
+          const rows=[...selected.values()];
+          const result=[];
+          for (const [i,row] of rows.entries()) {
+            const text='กำลังส่งไฟล์ '+(i+1)+'/'+rows.length;
+            status.textContent=text;
+            if (!completed.has(row.id)) {
+              const saved=slot==='chat' ? {vaultId:row.id,...row} :
+                await transfer(url(row.id,'import'),{slot},signal,n=>{status.textContent=text+' · '+n+'%';});
+              if (!saved?.id || !policy.types.includes(saved.mime)) throw Error('ข้อมูลไฟล์ไม่ถูกต้อง');
+              completed.set(row.id,{...saved,name:row.name});
+            }
+            result.push(completed.get(row.id));
+          }
+          signal.throwIfAborted();
+          options.onUse(result);
+          save('recent',[...new Set([...selected.keys(),...recent])].slice(0,80));
+          d.close();
+        } catch(e) { if (!signal.aborted) errorMessage(e,commit); }
+        finally { busy=false; count(); }
+      }
+      confirm.onclick=commit;
+      d.onclose=()=>{
+        lifetime.abort(); page?.abort(); clearTimeout(timer);
+        save('scroll',position); save('tab',tab);
+        if (tab==='albums' && album.value) save('album',album.value);
+      };
+      d.showModal();
+      status.textContent='กำลังเชื่อมต่อ Image Vault…';
+      more.hidden=confirm.disabled=true;
+      import('/studio-utils.mjs').then(({vaultInputs})=>{
+        if (!d.open) return;
+        policy=vaultInputs({...options,slot}); count(); changeTab(tab,true);
+      }).catch(e=>errorMessage(e,()=>{d.close();open(slot);}));
+      void refresh().then(()=>{ $('.iv-head small').textContent=label[slot]+' · '+space.textContent; });
+    }
+    openButton.onclick=()=>open(context().slot);
+    const source=(slot,input)=>choose('แนบ'+label[slot],[
+      ['จากอุปกรณ์',()=>input.click()],['จาก Image Vault',()=>open(slot)]
+    ]);
+    return {open,source,refresh,autoSave,archive:destination};
   }
   window.VaultPicker={create};
 })();

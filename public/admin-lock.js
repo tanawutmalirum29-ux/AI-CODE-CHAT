@@ -1,0 +1,194 @@
+// Loaded before the page's admin boot code. Public Studio never calls enable().
+(() => {
+  const marker = 'studio.admin.locked';
+  const position = 'studio.admin.lockPosition';
+  const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
+  const write = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+  const locked = () => {
+    if (read(marker)==='1') return true;
+    try { return /(?:^|;\s*)admin_locked=1(?:;|$)/.test(document.cookie); } catch { return false; }
+  };
+  let button, leaving = false, channel;
+  try { channel = new BroadcastChannel(marker); } catch {}
+
+  function curtain() {
+    // Hide native dialogs, full-screen previews and the page before any network work.
+    document.documentElement.style.setProperty('display', 'none', 'important');
+    document.title = 'เข้าสู่ระบบแอดมิน';
+    for (const player of document.querySelectorAll('video,audio')) player.pause();
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  // Build this page entirely from the already loaded script. A network
+  // navigation could hang, fail, or leave the old workspace in the DOM.
+  function showLocalLock() {
+    try { history.replaceState(null, '', '/admin?locked=1'); } catch {}
+    window.stop();
+    document.open();
+    document.close();
+    document.documentElement.lang='th';
+    document.title='เข้าสู่ระบบแอดมิน';
+    const viewport=document.createElement('meta');
+    viewport.name='viewport';
+    viewport.content='width=device-width,initial-scale=1,viewport-fit=cover';
+    const style=document.createElement('style');
+    style.textContent=`
+      :root {color-scheme:dark;background:#141514;color:#f4f5f0;font:16px/1.6 system-ui}
+      body {margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh}
+      main {box-sizing:border-box;width:min(92vw,400px);padding:32px;background:#1d1f1c;
+        border:1px solid #383c35;border-radius:22px;text-align:center}
+      svg {color:#c5f36c;background:#303b25;padding:16px;border-radius:50%}
+      h1 {font-size:24px;margin:14px 0 6px} p {color:#c1c4b9;margin:0 0 24px}
+      button {background:#c5f36c;color:#202818;border:0;border-radius:12px;min-height:48px;
+        padding:10px 20px;width:100%;font:inherit;font-weight:600;cursor:pointer}
+      button:disabled {opacity:.65;cursor:wait}`;
+    document.head.append(viewport,style);
+    const main=document.createElement('main');
+    main.id='adminLocalLock';
+    if (button) main.append(button.querySelector('svg').cloneNode(true));
+    const heading=document.createElement('h1'), status=document.createElement('p'), retry=document.createElement('button');
+    heading.textContent='เข้าสู่ระบบแอดมิน';
+    status.setAttribute('role','status');
+    retry.type='button';
+    retry.textContent='ลองเชื่อมต่ออีกครั้ง';
+    main.append(heading,status,retry);
+    document.body.replaceChildren(main);
+    return {status,retry};
+  }
+
+  function lock(notify = true) {
+    if (leaving) return;
+    leaving = true;
+    curtain();
+    if (notify) {
+      // The cookie only denies access. The server still requires fresh authentication.
+      try {
+        document.cookie = 'admin_locked=1; Path=/; Max-Age=86400; SameSite=Strict' +
+          (location.protocol === 'https:' ? '; Secure' : '');
+      } catch {}
+      write(marker, '1');
+      try { channel?.postMessage('lock'); } catch {}
+    }
+    const {status,retry}=showLocalLock();
+    let timer, delay=2500;
+    const offline='ล็อกเครื่องนี้แล้ว เชื่อมต่ออินเทอร์เน็ตเพื่อเข้าสู่ระบบอีกครั้ง';
+    async function reconnect() {
+      if (retry.disabled) return;
+      clearTimeout(timer);
+      if (!navigator.onLine) { status.textContent=offline; return; }
+      retry.disabled=true;
+      status.textContent='ล็อกเครื่องนี้แล้ว กำลังเชื่อมต่อเพื่อเข้าสู่ระบบอีกครั้ง…';
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),6000);
+      const options={cache:'no-store',redirect:'error',signal:controller.signal};
+      try {
+        // Only the initiator logs out. Other tabs verify the deny cookie via /me.
+        // Never sign out a fresh session established from another tab while offline.
+        if (notify && locked()) {
+          await fetch('/api/auth/logout',{...options,method:'POST',keepalive:true}).catch(()=>{});
+        }
+        const res=await fetch('/api/me',options);
+        if (!res.ok || ((await res.json()).loggedIn!==false && locked())) throw Error();
+        location.replace('/admin?locked=1');
+      } catch {
+        status.textContent=offline;
+        retry.disabled=false;
+        timer=setTimeout(reconnect,delay);
+        delay=Math.min(30000,delay*2);
+      } finally { clearTimeout(timeout); }
+    }
+    retry.onclick=reconnect;
+    window.addEventListener('online',reconnect);
+    window.addEventListener('pageshow',e=>{if(e.persisted) reconnect();});
+    void reconnect();
+  }
+  const signedIn = () => {
+    write(marker, '0');
+    if (new URLSearchParams(location.search).has('locked')) history.replaceState(null, '', '/admin');
+  };
+
+  function enable() {
+    if (locked()) { lock(false); return false; }
+    if (button) return true;
+    button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'adminQuickLock';
+    button.title = 'ล็อกทันที · ลากเพื่อย้าย';
+    button.setAttribute('aria-label', 'ล็อกทันที');
+    button.innerHTML = '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>';
+    const style = document.createElement('style');
+    style.textContent = `
+      #adminQuickLock {all:revert;box-sizing:border-box;position:fixed;inset:auto;z-index:2147483647;
+        margin:0;padding:0;display:grid;place-items:center;width:48px;height:48px;
+        border:1px solid #ffbcae;border-radius:50%;background:#a32c31;color:white;
+        box-shadow:0 3px 15px #0006,0 0 0 3px #ffffff26;cursor:pointer;
+        touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+        --edge-t:env(safe-area-inset-top,0px);--edge-b:env(safe-area-inset-bottom,0px);
+        --edge-l:env(safe-area-inset-left,0px);--edge-r:env(safe-area-inset-right,0px)}
+      #adminQuickLock:hover {background:#bf3438} #adminQuickLock:focus-visible{outline:3px solid #ffc451;outline-offset:3px}
+      #adminQuickLock svg {pointer-events:none}`;
+    document.head.append(style);
+    let point;
+    try { point = JSON.parse(read(position)); } catch {}
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) point = {x:1,y:0.68};
+    const view = window.visualViewport;
+    const clamp = n => Math.max(0, Math.min(1,n));
+    function place(x, y) {
+      const css = getComputedStyle(button);
+      const gap = side => parseFloat(css.getPropertyValue('--edge-' + side)) || 8;
+      const left = (view?.offsetLeft || 0) + Math.max(8,gap('l'));
+      const top = (view?.offsetTop || 0) + Math.max(8,gap('t'));
+      const w = Math.max(1, (view?.width || innerWidth) - 48 - Math.max(8,gap('r')) - Math.max(8,gap('l')));
+      const h = Math.max(1, (view?.height || innerHeight) - 48 - Math.max(8,gap('b')) - Math.max(8,gap('t')));
+      if (x !== undefined) point = {x:clamp((x-left)/w),y:clamp((y-top)/h)};
+      button.style.left = Math.round(left + w * clamp(point.x)) + 'px';
+      button.style.top = Math.round(top + h * clamp(point.y)) + 'px';
+    }
+    // A modal makes elements outside it inert, even with a higher z-index.
+    const modals = [];
+    function mount() {
+      if (leaving) return;
+      for (const dialog of document.querySelectorAll('dialog[open]')) if (!modals.includes(dialog)) modals.push(dialog);
+      for (let i=modals.length-1;i>=0;i--) if (!modals[i].open || !modals[i].isConnected) modals.splice(i,1);
+      const host = document.fullscreenElement || modals.at(-1) || document.body;
+      if (button.parentNode !== host) host.append(button);
+      place();
+    }
+    mount();
+    new MutationObserver(mount).observe(document.body, {attributes:true,attributeFilter:['open'],subtree:true});
+    document.addEventListener('fullscreenchange', mount);
+    window.addEventListener('resize', () => place());
+    view?.addEventListener('resize', () => place());
+    view?.addEventListener('scroll', () => place());
+    let drag, moved = false;
+    button.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      const rect = button.getBoundingClientRect();
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, left:rect.left, top:rect.top};
+      moved = false;
+      button.setPointerCapture(e.pointerId);
+    };
+    button.onpointermove = e => {
+      if (drag?.id !== e.pointerId) return;
+      const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+      if (!moved && Math.hypot(dx, dy) < 7) return;
+      moved = true;
+      place(drag.left+dx, drag.top+dy);
+    };
+    button.onpointerup = e => {
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      if (moved) write(position, JSON.stringify(point));
+      else lock();
+    };
+    button.onpointercancel = button.onlostpointercapture = () => { drag = null; };
+    button.onclick = e => { e.stopPropagation(); if (!moved || e.detail === 0) lock(); };
+    window.addEventListener('storage', e => { if (e.key === marker && e.newValue === '1') lock(false); });
+    channel?.addEventListener('message', e => { if (e.data === 'lock') lock(false); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && locked()) lock(false); });
+    window.addEventListener('pagehide', e => { if (e.persisted) curtain(); });
+    window.addEventListener('pageshow', e => { if (e.persisted) locked() ? lock(false) : location.reload(); });
+    return true;
+  }
+  window.AdminLock = { enable, signedIn, locked, lock: () => lock(), get leaving() { return leaving; } };
+})();

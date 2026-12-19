@@ -232,6 +232,7 @@ $('loginForm').onsubmit = async event => {
   event.preventDefault(); $('loginSubmit').disabled = true; $('loginError').textContent = '';
   try {
     await api('auth/admin/login', { method: 'POST', body: JSON.stringify({ password: $('password').value }) });
+    window.AdminLock.signedIn();
     $('password').value = ''; await boot();
   } catch (error) { $('loginError').textContent = error.message; $('password').value = ''; $('password').focus(); }
   finally { $('loginSubmit').disabled = false; }
@@ -275,7 +276,7 @@ $('adminNavClose').addEventListener('click', () => setAdminNav(false));
 navMedia.addEventListener('change', () => setAdminNav(false));
 $('adminNavScrim').addEventListener('click', () => setAdminNav(false));
 window.addEventListener('keydown', event => { if (event.key === 'Escape') setAdminNav(false); });
-$('logout').onclick = async () => { await api('auth/logout', { method: 'POST' }); location.reload(); };
+$('logout').onclick = window.AdminLock.lock;
 $('adminNav').addEventListener('click', event => {
   if (event.target.closest('[data-page]')) setAdminNav(false);
 });
@@ -287,12 +288,13 @@ window.addEventListener('hashchange', () => {
 async function boot() {
   try {
     const me = await api('me');
-    if (!me.loggedIn) {
+    if (!me.loggedIn || window.AdminLock.locked() || new URLSearchParams(location.search).has('locked')) {
       $('loginScreen').hidden = false; $('dashboard').hidden = true;
       $('loginSubmit').disabled = me.configured === false;
       if (me.configured === false) $('loginError').textContent = me.configurationError || 'เซิร์ฟเวอร์ยังไม่ได้ตั้งรหัสแอดมิน';
       return;
     }
+    if (!window.AdminLock.enable()) return;
     const workspace = new URLSearchParams(location.search).get('workspace');
     if (['studio', 'manga'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
     $('loginScreen').hidden = true; $('dashboard').hidden = false; $('adminName').textContent = me.login || 'แอดมิน';

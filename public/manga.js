@@ -9,7 +9,7 @@ const api = async (url, options = {}) => {
     headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) }
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { location.replace('/admin?workspace=manga'); throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
+  if (response.status === 401) { if (!window.AdminLock.leaving) location.replace('/admin?workspace=manga'); throw new Error('กรุณาเข้าสู่ระบบแอดมิน'); }
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 };
@@ -53,6 +53,7 @@ async function init() {
   try {
     const me = await api('me');
     if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=manga'); return; }
+    if (!window.AdminLock.enable()) return;
     $('loading').hidden = true; $('app').hidden = false;
     await Promise.all([loadProviders(), loadProjects()]);
     document.querySelectorAll('[data-tab]').forEach(item => item.addEventListener('click', () => setTab(item.dataset.tab)));
@@ -432,6 +433,7 @@ function schedulePolling() {
   const hasRunning = state.project?.jobs?.some(job => job.status === 'running');
   if (!hasRunning) return;
   state.pollTimer = setTimeout(async () => {
+    if (window.AdminLock.leaving) return;
     try { await refreshCurrentProject(); } catch { /* next user refresh remains available */ }
     schedulePolling();
   }, 2500);

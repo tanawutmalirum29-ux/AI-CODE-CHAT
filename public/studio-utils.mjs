@@ -273,3 +273,44 @@ export function buildPreservePrompt(prompt = '', { masked = false } = {}) {
     `Instruction: ${instruction}`
   ].filter(Boolean).join(' ');
 }
+
+// Only advertise inputs the selected adapter actually forwards.
+export function vaultInputs({kind,slot='reference',provider={},model='',meta={},used=0}={}) {
+  provider ||= {};
+  meta ||= {};
+  const bridge = provider.gpuEndpoint || provider.envKey==='RUNPOD_IMAGE_API_KEY' ||
+    isRunPodBase(provider.base || provider.baseUrl) || isLocalQwenModel(model) || isLocalSdModel(model);
+  const types = ['image/jpeg','image/png','image/webp'];
+  let max = STUDIO_LIMITS.maxRefs, maxBytes = STUDIO_LIMITS.maxAdminUploadBytes;
+  let note = '';
+  const modalities = meta.input_modalities || meta.architecture?.input_modalities;
+  const textOnly=meta.supports_image_input===false || (Array.isArray(modalities) && !modalities.includes('image'));
+  if (kind==='chat') {
+    const vision = Array.isArray(modalities) ? modalities.includes('image') :
+      (meta.vision ?? meta.supports_vision ?? /gpt-4(?:o|[.][15]|-vision|-turbo)|gpt-5|^o[134](?:-|$)|claude-(?:[34]|opus|sonnet|haiku)|gemini-(?:[123]|pro-vision)|vision|llava|pixtral|qwen.*(?:vl|omni)|llama-4|gemma-3-/i.test(model));
+    if (textOnly || !vision || isSwapOnlyType(provider.type)) { max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน'; }
+    maxBytes=(provider.type==='anthropic'?5:12)*1024*1024;
+  } else if (textOnly || /imagen|dall-e-3/i.test(model) || provider.type==='anthropic') {
+    max=0; note='โมเดลนี้ไม่รองรับภาพอ้างอิง';
+  } else if (kind==='swap') {
+    const blocked = swapBridgeError(provider);
+    max = blocked ? 0 : 1;
+    note = blocked;
+    if (slot==='target' && provider.type==='facefusion') types.push('video/mp4','video/webm');
+  } else if (kind==='video') {
+    const twoFrames = provider.type==='gemini' && /veo-3[.]1/i.test(model);
+    max=twoFrames ? 2 : 1;
+    note=twoFrames ? 'เลือกเฟรมเริ่มต้นก่อน ตามด้วยเฟรมสุดท้าย · 8 วินาที' : 'ใช้ภาพเดียวเป็นเฟรมเริ่มต้น';
+  } else if (/dall-e-2/i.test(model)) {
+    max=1; maxBytes=4*1024*1024-1;
+    types.splice(0,types.length,'image/png');
+  } else if (slot==='mask') {
+    max=provider.type==='gemini' ? 0 : 1;
+    if (!max) note='โมเดลนี้ไม่รองรับมาสก์';
+  } else if (bridge) max=1;
+  if (kind!=='chat' && bridge) maxBytes=Math.min(maxBytes,STUDIO_LIMITS.maxUploadBytes);
+  const cap=Number(meta.max_images ?? meta.maxImages);
+  if (Number.isSafeInteger(cap) && cap>=0) max=Math.min(max,cap);
+  if (max>0 && used>=max) note='แนบครบแล้ว นำไฟล์เดิมออกก่อนเลือกใหม่';
+  return {types,maxBytes,max:Math.max(0,max-used),note};
+}

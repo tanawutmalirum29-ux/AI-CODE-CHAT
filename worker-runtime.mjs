@@ -112,7 +112,7 @@ function readTree(owner){
   for(const dir of ['studio','manga'])walk(path.join(ROOT,dir,owner));
   return rows;
 }
-export async function prepareMedia(login){
+export async function prepareMedia(login,readId){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
@@ -124,11 +124,21 @@ export async function prepareMedia(login){
     await client.query('select pg_advisory_xact_lock(7426033)');
     await client.query('create table if not exists cf_original_media_files(owner text not null, path text not null, data bytea not null, primary key(owner,path))');
     await client.query('commit');
-    const lock=await client.query('select pg_try_advisory_lock(7426032,hashtext($1)) as ok',[owner]);
-    if(!lock.rows[0]?.ok)throw storageError('คลังภาพกำลังประมวลผลงานเดิม กรุณาลองอีกครั้ง',409);
-    const usage=(await client.query('select count(*)::int as files, coalesce(sum(octet_length(data)),0)::bigint as bytes from cf_original_media_files where owner=$1',[owner])).rows[0];
-    if(Number(usage.files)>MAX_FILES||Number(usage.bytes)>MAX_BYTES)throw storageError('คลังภาพมีขนาดเกินขีดจำกัด Worker Free; ไม่ได้แก้ไขข้อมูลเดิม',413);
-    const rows=(await client.query('select path,data from cf_original_media_files where owner=$1',[owner])).rows;
+    // A preview needs only the owner's metadata and one file. Read both in the same
+    // snapshot so concurrent thumbnails never acquire a writer's lock or persist a partial tree.
+    let rows;
+    if (readId && /^[0-9a-f-]{36}$/.test(readId)) {
+      session.readOnly=true;
+      const prefix='studio/'+owner+'/';
+      rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and (path=$2 or path like $3) and octet_length(data)<=$4',
+        [owner,prefix+'state.json',prefix+readId+'.%',MAX_BYTES])).rows;
+    } else {
+      const lock=await client.query('select pg_try_advisory_lock(7426032,hashtext($1)) as ok',[owner]);
+      if(!lock.rows[0]?.ok)throw storageError('คลังภาพกำลังประมวลผลงานเดิม กรุณาลองอีกครั้ง',409);
+      const usage=(await client.query('select count(*)::int as files, coalesce(sum(octet_length(data)),0)::bigint as bytes from cf_original_media_files where owner=$1',[owner])).rows[0];
+      if(Number(usage.files)>MAX_FILES||Number(usage.bytes)>MAX_BYTES)throw storageError('คลังภาพมีขนาดเกินขีดจำกัด Worker Free; ไม่ได้แก้ไขข้อมูลเดิม',413);
+      rows=(await client.query('select path,data from cf_original_media_files where owner=$1',[owner])).rows;
+    }
     for(const row of rows){
       const rel=checkedRelative(owner,row.path),dest=path.join(ROOT,rel),data=Buffer.from(row.data);
       fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,data);
@@ -141,7 +151,7 @@ export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
 export async function checkpointMedia(){
   if(!isWorker)return;
   const session=current().media;
-  if(!session?.ready)return;
+  if(!session?.ready || session.readOnly)return;
   const {client,owner}=session,rows=readTree(owner);
   const next=new Map();
   for(const [rel,row] of rows)next.set(rel,hash(row.data));

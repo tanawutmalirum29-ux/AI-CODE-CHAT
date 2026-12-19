@@ -2,6 +2,7 @@
   "name": "ai-code-chat",
   "main": "cloudflare/full-worker.mjs",
   "compatibility_date": "2026-12-03",
+  "services": [{ "binding": "IMAGE_VAULT", "service": "image-save", "entrypoint": "StudioVault" }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
