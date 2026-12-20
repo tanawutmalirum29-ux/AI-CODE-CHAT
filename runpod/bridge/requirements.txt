@@ -9,3 +9,4 @@ imageio-ffmpeg==0.6.0
 
 # Optional telemetry protocol, no GPU inference dependency in Bridge
 websockets>=13,<16
+segno==1.6.6

@@ -342,6 +342,7 @@ def main():
             if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
                 raise RuntimeError("Combined Bridge does not list wut-friend")
         print("  Shared authenticated model catalog verified (image + wut-friend)")
+    print(f"QR PNG  /workspace/RunPod-{BRIDGE_PORT}.png (10 min)\nRenew   bash /workspace/runpod/new-qr-{BRIDGE_PORT}.sh")
     print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 

@@ -1,0 +1,103 @@
+"""One-use local PNG pairing. Only the authenticated site backend needs a Pod key."""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shlex
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+
+TTL = 600
+ROOT = Path("/workspace")
+
+
+def _write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+    os.replace(tmp.name, path)
+
+
+class Pairing:
+    def __init__(self, pod, port, role, *, root=ROOT):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod) or not 1 <= port <= 65535:
+            raise ValueError("Invalid RunPod address")
+        if role not in ("studio", "combo", "chat", "swap", "hyperswap"):
+            raise ValueError("Unknown service")
+        self.pod, self.port, self.role = pod, port, role
+        self.folder = root / "runpod"
+        self.folder.mkdir(exist_ok=True, mode=0o700)
+        if self.folder.resolve() != self.folder:
+            raise ValueError("Unexpected service directory")
+        self.png = root / f"RunPod-{port}.png"
+        self.state = self.folder / f".pair-{port}.json"
+        self.renew = self.folder / f"new-qr-{port}.sh"
+
+    @contextmanager
+    def locked(self):
+        import fcntl
+        fd = os.open(self.state.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def issue(self):
+        from io import BytesIO
+
+        import segno
+        token = secrets.token_urlsafe(32)
+        payload = f"AICC1:{self.pod}:{self.port}:{token}"
+        image = BytesIO()
+        segno.make_qr(payload, error="m").save(image, kind="png", scale=10, border=4)
+        state = {"pod": self.pod, "role": self.role, "expires": int(time.time()) + TTL,
+                     "digest": hashlib.sha256(token.encode()).hexdigest()}
+        with self.locked():
+            _write(self.state, json.dumps(state).encode())
+            _write(self.png, image.getvalue())
+            command = shlex.join([sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
+            _write(self.renew, ("#!/bin/sh\nexec " + command + "\n").encode())
+        print(f"QR PNG  {self.png} (10 min, single use)\nRenew   bash {self.renew}", flush=True)
+
+    def claim(self, token):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            return False
+        with self.locked():
+            try:
+                data = json.loads(self.state.read_text())
+            except (OSError, ValueError):
+                return False
+            if data.get("pod") != self.pod or data.get("role") != self.role:
+                return False
+            valid = time.time() < data["expires"]
+            if valid and not hmac.compare_digest(data["digest"], hashlib.sha256(token.encode()).hexdigest()):
+                return False
+            self.state.unlink()
+            self.png.unlink(missing_ok=True)
+            return valid
+
+
+def register_pairing(app, port, role, key, *, root=ROOT):
+    pod = os.environ.get("RUNPOD_POD_ID")
+    if not pod:
+        return
+    pair = Pairing(pod, port, role, root=root)
+    pair.issue()
+
+    @app.post("/v1/pair", include_in_schema=False)
+    def redeem(request: Request):
+        header = request.headers.get("authorization", "")
+        if not header.startswith("Pair ") or not pair.claim(header[5:]):
+            raise HTTPException(401, "Pairing code invalid or expired")
+        return JSONResponse({"pod": pod, "port": port, "role": role, "key": key},
+                            headers={"Cache-Control": "private, no-store"})
+
+
+if __name__ == "__main__":
+    Pairing(os.environ["RUNPOD_POD_ID"], int(sys.argv[1]), sys.argv[2]).issue()

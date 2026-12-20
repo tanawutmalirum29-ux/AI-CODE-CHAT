@@ -15,6 +15,21 @@ if (( ! combo )); then
   flock -n 9 || { echo "Another RunPod installer is running"; exit 1; }
 fi
 export OLLAMA_MODELS="$root/models"
+public_port="$port"
+if (( ! ${combo:-0} )); then
+  [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo 'Run inside your RunPod'; exit 1; }
+  port="$(python3 - "$public_port" <<'PYPORT'
+import socket, sys
+while True:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        number = listener.getsockname()[1]
+        if number != int(sys.argv[1]):
+            print(number)
+            break
+PYPORT
+)"
+fi
 export OLLAMA_HOST="127.0.0.1:$port"
 export OLLAMA_KEEP_ALIVE=10m OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_CONTEXT_LENGTH=16384
 if (( combo )); then export OLLAMA_KEEP_ALIVE=0; fi
@@ -28,7 +43,7 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL --retry 3 https://ollama.com/install.sh -o "$root/install-ollama.sh"
   bash "$root/install-ollama.sh" 9>&-
 fi
-if (( ! combo )); then python3 "$helper" "$port" 9>&-; fi
+if (( ! combo )); then python3 "$helper" "$public_port" 9>&-; fi
 nvidia-smi
 nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
 echo $! > "$root/server.pid"
@@ -68,7 +83,9 @@ if (( combo )); then
   echo "VL ready; model unloaded until requested by the shared Bridge"
 fi
 echo "Model: wut-friend"
-echo "API: http://127.0.0.1:$port/v1"
-echo "Use an authenticated proxy for remote access. This installer takes exclusive ownership of the Pod AI services."
+if (( ! ${combo:-0} )); then
+  curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/pair-chat.sh -o "$helper"
+  bash "$helper" "$public_port" "$port" wut-friend 9>&-
+fi
 )
 main "$@"

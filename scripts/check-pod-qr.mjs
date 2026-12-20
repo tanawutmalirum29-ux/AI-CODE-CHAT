@@ -1,0 +1,123 @@
+// Browser integration with the real PNG issuer and one-use exchange.
+// Test catalogs only. No RunPod account, real camera or GPU is required.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {mkdtempSync,rmSync,existsSync,readFileSync} from 'node:fs';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+const require=createRequire(import.meta.url);
+const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES].filter(Boolean)}));
+const dir=mkdtempSync(join(tmpdir(),'pod-qr-')), password=randomUUID();
+const py=spawn(process.env.PYTHON || 'python3',['-c',`
+import os, socket, sys, secrets, uvicorn
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request
+sys.path.insert(0, 'runpod/bridge')
+from pod_pair import register_pairing
+root=Path(sys.argv[1])
+os.environ['RUNPOD_POD_ID']='testpod42'
+main=FastAPI()
+def service(port,role):
+    app=FastAPI()
+    key=secrets.token_urlsafe(36)
+    register_pairing(app,port,role,key,root=root)
+    @app.get('/v1/models')
+    async def models(request:Request):
+        if request.headers.get('authorization')!='Bearer '+key:
+            raise HTTPException(401)
+        return {'data':[{'id':'wut-friend','type':'chat'}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
+    main.mount('/'+str(port),app)
+service(8001,'studio')
+service(8000,'chat')
+service(9213,'chat')
+sock=socket.socket()
+sock.bind(('127.0.0.1',0))
+(root/'port').write_text(str(sock.getsockname()[1]))
+uvicorn.Server(uvicorn.Config(main,log_level='warning')).run(sockets=[sock])
+`,dir],{stdio:['ignore','ignore','inherit']});
+const real=globalThis.fetch;
+let browser,server;
+try {
+  for (let i=0;i<200 && !existsSync(join(dir,'port')) && py.exitCode===null;i++) await sleep(100);
+  const port=readFileSync(join(dir,'port'),'utf8');
+  Object.assign(process.env,{ADMIN_PASSWORD:password,ADMIN_TOTP_SECRET:'',DATA_DIR:dir,STORAGE_DRIVER:'file',
+    SESSION_SECRET:randomUUID(),NODE_ENV:'test',RUNPOD_IMAGE_BASE_URL:'',RUNPOD_IMAGE_API_KEY:''});
+  globalThis.fetch=(url,opts)=>{
+    const match=/^https:\/\/testpod42-(\d+)\.proxy\.runpod\.net(\/v1\/(?:pair|models))$/.exec(String(url));
+    if (!match) throw Error('Unexpected test URL');
+    return real('http://127.0.0.1:'+port+'/'+match[1]+match[2],opts);
+  };
+  const {app}=await import('../server.js');
+  server=app.listen(0,'127.0.0.1');
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || undefined});
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:'+server.address().port});
+  assert.equal((await context.request.post('/api/runpod/pair',{data:{}})).status(),401);
+  assert.equal((await context.request.post('/api/auth/admin/login',{data:{password}})).status(),200);
+  const page=await context.newPage(), errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  const checks=[['/admin/coding#gpu','#gpuPair',8001,390],['/admin#providers','#adminPair',9213,820],['/admin/studio','#homePair',8000,1440]];
+  for (const [url,selector,num,width] of checks) {
+    await page.setViewportSize({width,height:860});
+    await context.grantPermissions([]);
+    await page.goto(url);
+    assert.equal(await page.evaluate(()=>Boolean(window.jsQR)),false);
+    const png=readFileSync(join(dir,'RunPod-'+num+'.png'));
+    // Headless Shell on Linux does not reliably provide a camera device. Feed
+    // the real QR through a live video track and exercise the same video decoder.
+    if (num===8000) await page.evaluate(base64=>{
+      Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+        getUserMedia:async()=>{
+          const img=new Image();
+          img.src='data:image/png;base64,'+base64;
+          await img.decode();
+          const canvas=document.createElement('canvas');
+          canvas.width=640; canvas.height=480;
+          const ctx=canvas.getContext('2d');
+          const stream=canvas.captureStream(10);
+          const timer=setInterval(()=>{
+            if (!stream.active) {clearInterval(timer);return;}
+            ctx.fillStyle='#fff';
+            ctx.fillRect(0,0,640,480);
+            ctx.drawImage(img,125,45,390,390);
+          },100);
+          return stream;
+        }
+      }});
+    },png.toString('base64'));
+    const result=page.waitForResponse(r=>r.url().endsWith('/api/runpod/pair'));
+    await page.click(selector);
+    if (num!==8000) await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:png});
+    const response=await result;
+    assert.equal(response.status(),200);
+    const data=await response.json();
+    assert.equal(data.port,num);
+    assert(!('key' in data) && !('apiKey' in data));
+    await page.waitForSelector('#podScan.paired');
+    assert.equal(await page.locator('#podScan').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    assert.equal(await page.locator('#podScan video').evaluate(el=>el.srcObject===null),true);
+    await page.click('#podScan [data-close]');
+    if (num===8001) {
+      await page.waitForSelector('.gpu-endpoint [data-field=url][value*="testpod42"]');
+      await page.click(selector);
+      await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:png});
+      await page.waitForSelector('#podScan .bad');
+      await page.click('#podScan [data-close]');
+    }
+    console.log('QR passed',num,width,num===8000?'simulated camera':'PNG upload');
+  }
+  const state=await (await context.request.get('/api/settings')).json();
+  assert.equal(state.providers[state.cur].gpuPort,8000);
+  assert(state.providers.filter(p=>p.pairedRunPod && p.hasKey && !p.apiKey).length===3);
+  assert.deepEqual(errors,[]);
+} finally {
+  globalThis.fetch=real;
+  if (browser) await browser.close();
+  server?.close();
+  if (py.exitCode===null) {py.kill('SIGTERM'); await once(py,'exit');}
+  rmSync(dir,{recursive:true,force:true});
+}

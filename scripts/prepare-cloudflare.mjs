@@ -21,3 +21,6 @@ await mkdir(vendor, {recursive:true});
 for (const [src, dest] of [['dist/csp/heic-to.js','heic-to.mjs'], ['LICENSE','heic-to.LICENSE.txt']]) {
   await copyFile(new URL('../node_modules/heic-to/' + src, import.meta.url), new URL(dest, vendor));
 }
+for (const [src,dest] of [['dist/jsQR.js','jsQR.js'],['LICENSE','jsQR.LICENSE.txt']]) {
+  await copyFile(new URL('../node_modules/jsqr/' + src,import.meta.url),new URL(dest,vendor));
+}
