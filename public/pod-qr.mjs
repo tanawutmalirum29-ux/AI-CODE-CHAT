@@ -1,5 +1,7 @@
 // Only load the decoder after the admin opens the scanner. Frames stay on this device.
-const browser = /** @type {Window & {jsQR?:Function}} */ (window);
+/** @typedef {(pixels:Uint8ClampedArray,w:number,h:number,options:{inversionAttempts:string})=>{data:string}|null} Decoder */
+const browser = /** @type {Window & {jsQR?:Decoder}} */ (window);
+/** @type {Promise<unknown>|null|undefined} */
 let loading;
 async function decoder() {
   if (!browser.jsQR) {
@@ -12,9 +14,11 @@ async function decoder() {
     });
     await loading;
   }
+  if (!browser.jsQR) {loading=null; throw Error('QR decoder unavailable');}
   return browser.jsQR;
 }
 
+/** @param {CanvasImageSource} source @param {number} width @param {number} height @param {Decoder} decode @param {number} limit */
 function read(source,width,height,decode,limit) {
   if (!width || !height) return '';
   const scale=Math.min(1,limit/Math.max(width,height));
@@ -22,11 +26,13 @@ function read(source,width,height,decode,limit) {
   canvas.width=Math.round(width*scale);
   canvas.height=Math.round(height*scale);
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  if (!ctx) throw Error('Canvas unavailable');
   ctx.drawImage(source,0,0,canvas.width,canvas.height);
   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
   return decode(pixels.data,canvas.width,canvas.height,{inversionAttempts:'dontInvert'})?.data || '';
 }
 
+/** @param {(result:{role:string})=>void|Promise<void>} onPaired */
 export async function scanPod(onPaired) {
   if (document.querySelector('#podScan')) return;
   if (!document.getElementById('podStyle')) {
@@ -49,10 +55,23 @@ export async function scanPod(onPaired) {
       <input type="file" hidden accept="image/png,image/jpeg,image/webp"></div>
     <small>ใช้ QR ของคุณเท่านั้น · ใช้ได้ครั้งเดียวใน 10 นาที<br>อ่านภาพบนอุปกรณ์นี้เท่านั้น</small>`;
   document.body.append(dialog);
-  const get=s=>dialog.querySelector(s);
-  const video=get('video'), status=get('[role=status]'), file=get('input');
-  const camera=get('[data-camera]'), choose=get('[data-file]'), close=get('[data-close]');
-  let stream, timer, epoch=0, sending=false;
+  /** @param {string} selector */
+  function get(selector) {
+    const element=dialog.querySelector(selector);
+    if (!element) throw Error('Missing scanner element '+selector);
+    return element;
+  }
+  const video=/** @type {HTMLVideoElement} */ (get('video'));
+  const file=/** @type {HTMLInputElement} */ (get('input'));
+  const status=get('[role=status]');
+  /** @param {string} selector */
+  const button=selector=>/** @type {HTMLButtonElement} */ (get(selector));
+  const camera=button('[data-camera]'), choose=button('[data-file]'), close=button('[data-close]');
+  /** @type {MediaStream|undefined} */
+  let stream;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let timer;
+  let epoch=0, sending=false;
   function stop() {
     ++epoch;
     clearTimeout(timer);
@@ -60,10 +79,12 @@ export async function scanPod(onPaired) {
     video.srcObject=null;
     dialog.classList.remove('live');
   }
+  /** @param {string} message */
   function report(message,error=false) {
     status.textContent=message;
     status.classList.toggle('bad',error);
   }
+  /** @param {string} code */
   async function pair(code) {
     if (!dialog.open || sending) return;
     if (!/^AICC1:[a-z0-9-]{5,56}:[1-9]\d{0,4}:[A-Za-z0-9_-]{43}$/.test(code)) {
@@ -147,7 +168,7 @@ export async function scanPod(onPaired) {
   camera.onclick=openCamera;
   choose.onclick=()=>file.click();
   file.onchange=async()=>{
-    const f=file.files[0];
+    const f=file.files?.[0];
     if (!f) return;
     file.value='';
     stop();
