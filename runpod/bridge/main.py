@@ -22,7 +22,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+import httpx
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -206,7 +207,72 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     @app.get("/v1/models")
     async def list_models(request: Request):
         authed(request)
-        return {"object": "list", "data": [*(await svc.list_models()), *(await video_svc.available_models())]}
+        data = [*(await svc.list_models()), *(await video_svc.available_models())]
+        if os.environ.get("RUNPOD_COMBO") == "1":
+            try:
+                async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+                    reply = await client.get("http://127.0.0.1:8000/v1/models")
+                    reply.raise_for_status()
+                    if any(m.get("id") in {"wut-friend", "wut-friend:latest"} for m in reply.json().get("data", [])):
+                        data.append({"id": "wut-friend", "object": "model", "owned_by": "ollama", "type": "chat", "capabilities": ["chat", "vision"]})
+            except (httpx.HTTPError, ValueError):
+                pass
+        return {"object": "list", "data": data}
+
+    @app.post("/v1/chat/completions")
+    async def chat_completions(request: Request):
+        authed(request)
+        if os.environ.get("RUNPOD_COMBO") != "1":
+            raise BridgeError(503, "chat_unavailable", "ติดตั้งชุด Image + VL ก่อน")
+        try:
+            body = json.loads(await read_capped(request, 24 * 1024 * 1024))
+        except (ValueError, UnicodeError):
+            raise BridgeError(400, "bad_request", "JSON ไม่ถูกต้อง")
+        if not isinstance(body, dict) or body.get("model") not in {"wut-friend", "wut-friend:latest"}:
+            raise BridgeError(400, "invalid_model", "ใช้โมเดล wut-friend")
+        body["model"] = "wut-friend"
+        # Only inline images are accepted; do not fetch arbitrary remote URLs.
+        for msg in body.get("messages", []) if isinstance(body.get("messages"), list) else []:
+            if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                for part in msg["content"]:
+                    if isinstance(part, dict) and part.get("type") == "image_url":
+                        img = part.get("image_url")
+                        if not isinstance(img, dict) or not str(img.get("url", "")).startswith("data:image/"):
+                            raise BridgeError(400, "invalid_image", "ใช้ภาพแบบ data URL")
+        slot = await svc.acquire_gpu_slot(time.monotonic() + 120)
+        async def release(client):
+            try:
+                response = await client.post("http://127.0.0.1:8000/api/generate", json={"model": "wut-friend", "keep_alive": 0})
+                response.raise_for_status()
+            except httpx.HTTPError:
+                log.warning("Ollama unload failed")
+            finally:
+                svc.release_gpu_slot(slot)
+
+        async def run():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=5), trust_env=False) as client:
+                try:
+                    await comfy.free_memory()
+                    response = await client.post("http://127.0.0.1:8000/v1/chat/completions", json=body)
+                    return response
+                finally:
+                    await release(client)
+        # Keep GPU ownership until the upstream finishes, even if the HTTP client disconnects.
+        task = asyncio.create_task(run())
+        svc._cleanup_tasks.add(task)
+        task.add_done_callback(svc._cleanup_tasks.discard)
+        try:
+            result = await asyncio.shield(task)
+        except httpx.HTTPError:
+            raise BridgeError(503, "chat_unavailable", "Ollama ไม่พร้อม")
+        if body.get("stream") and result.is_success:
+            async def chunks():
+                yield result.content
+            return StreamingResponse(chunks(), media_type="text/event-stream")
+        try:
+            return JSONResponse(result.json(), status_code=result.status_code)
+        except ValueError:
+            raise BridgeError(502, "chat_bad_response", "Ollama ตอบกลับไม่ถูกต้อง")
 
     @app.get("/v1/diagnostics")
     async def diagnostics(request: Request):
