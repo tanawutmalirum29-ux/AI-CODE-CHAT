@@ -1,11 +1,30 @@
 import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
 import { httpServerHandler } from 'cloudflare:node';
+import { DurableObject } from 'cloudflare:workers';
 import { app, initializeWorkerApplication } from '../server.js';
 import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
 
 // The HTTP adapter can be loaded without initializing secret-dependent routes.
 const server=createServer((req,res)=>app(req,res));
 const node=httpServerHandler(server);
+function serveApi(request,env,ctx){
+  return workerRequest(async()=>{
+    await initializeWorkerApplication(env);
+    return node.fetch(request,env,ctx);
+  },env);
+}
+
+// Studio needs more than the Free fetch handler's 10 ms of CPU for a
+// PostgreSQL checkpoint, R2 integrity checks and GPU submission or recovery.
+// The object only hosts the HTTP adapter. Authentication and ownership still
+// come from Express, and PostgreSQL/R2 remain the sole sources of truth.
+export class StudioSession extends DurableObject {
+  fetch(request){
+    return serveApi(request,this.env,this.ctx);
+  }
+}
+
 const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
@@ -26,9 +45,13 @@ export default {
     for(const name of ['forwarded','x-forwarded-host','x-forwarded-proto','x-forwarded-port','x-forwarded-for','x-real-ip'])headers.delete(name);
     headers.set('x-forwarded-host',url.host);headers.set('x-forwarded-proto',url.protocol.slice(0,-1));
     if(request.headers.get('cf-connecting-ip'))headers.set('x-forwarded-for',request.headers.get('cf-connecting-ip'));
-    return workerRequest(async()=>{
-      await initializeWorkerApplication(env);
-      return node.fetch(new Request(request,{headers}),env,ctx);
-    },env);
+    const incoming=new Request(request,{headers});
+    if(/^\/api\/(?:public\/)?studio(?:\/|$)/.test(url.pathname)){
+      // Keep requests from the same network together for public throttling.
+      // Neither the IP nor a session credential is used as an object name.
+      const key=createHmac('sha256',env.SESSION_SECRET).update(headers.get('x-forwarded-for') || 'local').digest('hex');
+      return env.STUDIO_SESSIONS.getByName(key).fetch(incoming);
+    }
+    return serveApi(incoming,env,ctx);
   }
 };

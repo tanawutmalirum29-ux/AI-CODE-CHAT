@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 
@@ -78,8 +79,22 @@ test('dedicated control center keeps media primary without a global public toggl
   assert.match(controller, /admin\/system-status/);
   assert.match(controller, /admin\/public-config\/verify-moderation/);
   assert.match(server, /app\.get\('\/admin\/coding'/);
-  assert.match(home, /setInterval\(\(\) => \{ if \(!document\.hidden\) refresh\(\); \}, 10000\)/);
   assert.match(home, /ไม่จำกัดเครดิต/);
+});
+
+test('Studio refreshes pending or expired items but skips idle, hidden and already-followed jobs', async () => {
+  const home = await readFile(new URL('../public/home.html', import.meta.url), 'utf8');
+  const state = {me:{admin:true},items:[]}, document = {hidden:false};
+  let tick, calls = 0;
+  vm.runInNewContext(home.slice(home.indexOf('    function resume()'),home.indexOf("    window.addEventListener('focus', resume)")), {
+    state, document, refresh(){ calls++; }, setInterval(fn,ms){ assert.equal(ms,10000); tick=fn; }
+  });
+  tick(); assert.equal(calls,0);
+  state.running=true; tick(); assert.equal(calls,1);
+  state.submitting=true; tick(); assert.equal(calls,1);
+  state.submitting=false; document.hidden=true; tick(); assert.equal(calls,1);
+  document.hidden=false; state.running=false; state.items=[{vaultSaving:true}]; tick(); assert.equal(calls,2);
+  state.me={admin:false}; state.items=[{expiresAt:Date.now()-1}]; tick(); assert.equal(calls,3);
 });
 
 test('provider picker hides empty defaults and routes image/video models to Studio only', () => {

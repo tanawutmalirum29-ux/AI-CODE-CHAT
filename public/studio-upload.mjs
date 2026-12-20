@@ -1,5 +1,30 @@
 // Device files stay in this browser until the caller explicitly uploads or sends them.
 const MiB = 1024 * 1024;
+// A tab already has the bytes of its own uploads. Keep a bounded set of
+// object URLs for previews/editing only, never as a persistent media store.
+const previews = new Map();
+let previewBytes = 0;
+function forgetPreview(id) {
+  const row = previews.get(id);
+  if (!row) return;
+  URL.revokeObjectURL(row.url);
+  previews.delete(id);
+  previewBytes -= row.size;
+}
+export function rememberPreview(id, file) {
+  if (!id || !file.size || file.size > 32 * MiB || !URL.createObjectURL) return;
+  forgetPreview(id);
+  while (previews.size >= 24 || previewBytes + file.size > 32 * MiB) {
+    forgetPreview(previews.keys().next().value);
+  }
+  previews.set(id, {url:URL.createObjectURL(file), size:file.size});
+  previewBytes += file.size;
+}
+export const localPreview = id => previews.get(id)?.url;
+globalThis.addEventListener?.('pagehide', () => {
+  for (const id of previews.keys()) forgetPreview(id);
+});
+
 export const isImageFile = f => /^image\//i.test(f.type) || /\.(png|jpe?g|webp|heic|heif)$/i.test(f.name);
 
 export function canvasBlob(canvas, type, quality) {
@@ -115,7 +140,11 @@ export async function uploadMedia(file, {name, slot='reference', isPublic=false,
   };
   for (let attempt=0; ; attempt++) {
     progress('กำลังอัปโหลด 0%');
-    try { return await send(path,file,headers,progress); }
+    try {
+      const row = await send(path,file,headers,progress);
+      try { rememberPreview(row.id,file); } catch { /* use the authorized media endpoint */ }
+      return row;
+    }
     catch (error) {
       const wait = Math.max(800 * 2**attempt, error.hint ?? 0);
       if (!error.retryable || attempt>=2 || !Number.isFinite(wait) || wait>8000) throw error;

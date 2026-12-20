@@ -1,6 +1,10 @@
 {
   "name": "ai-code-chat",
   "main": "cloudflare/full-worker.mjs",
+  "durable_objects": {
+    "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }]
+  },
+  "migrations": [{ "tag": "studio-v1", "new_sqlite_classes": ["StudioSession"] }],
   "compatibility_date": "2026-12-03",
   "services": [{ "binding": "IMAGE_VAULT", "service": "image-save", "entrypoint": "StudioVault" }],
   "assets": {
@@ -32,6 +36,9 @@
     "PROJECT_VAULT_MAX_MB": "8"
   },
   "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }]
+    },
     "vars": {
       "CLOUDFLARE_WORKER": "1",
       "STORAGE_DRIVER": "postgres",

@@ -43,6 +43,9 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
       else assert.deepEqual(await media.body(), files[index].buffer);
     }
     assert.equal(await page.locator('#referenceUpload .iv-refs img').count(),4);
+    const previews = await page.locator('#referenceUpload .iv-refs img').evaluateAll(images =>
+      Promise.all(images.map(async image => { await image.decode(); return image.src.startsWith('blob:'); })));
+    assert.ok(previews.every(Boolean),'Render selected images from the device without downloading them again');
     await page.locator('#prompt').fill('Do not submit the wrong images');
     await page.locator('#referenceFile').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
     await page.waitForFunction(()=>document.querySelector('[data-accept-upload]'));

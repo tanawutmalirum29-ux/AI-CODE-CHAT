@@ -56,6 +56,10 @@ try{
  const me=await call('/api/me','GET',undefined,cookie);assert.equal((await me.json()).loggedIn,true);
  const settings=await call('/api/settings','GET',undefined,cookie);assert.equal(settings.status,200,await settings.clone().text());assert.ok(Array.isArray((await settings.json()).providers));
  const publicMe=await call('/api/public/me');assert.equal(publicMe.status,200,await publicMe.clone().text());
+ const visitor=publicMe.headers.getSetCookie().find(x=>x.startsWith('vid=')).split(';')[0];
+ assert.equal((await call('/api/studio/generate','POST',{},visitor)).status,401);
+ assert.equal((await call('/api/public/studio/generate','POST',{kind:'image',prompt:'garden'},visitor)).status,403);
+ assert.deepEqual((await jsonCall('/api/public/studio/items','GET',undefined,visitor)).items,[]);
  const threadList=await call('/api/studio/items','GET',undefined,cookie);assert.equal(threadList.status,200,await threadList.clone().text());
  const first=(await threadList.json()).threads[0].id;
  const next=await call('/api/studio/items','GET',undefined,cookie);assert.equal(next.status,200,await next.clone().text());assert.equal((await next.json()).threads[0].id,first);
@@ -142,6 +146,8 @@ try{
  const done=recovered.items.find(item=>item.id===generated.item.id);
  assert.deepEqual(done?.refIds,[ref.id]);await readRef();
  assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
+ assert.equal(fixture.calls.filter(call=>call.path.endsWith('/content/0')).length,1);
+ assert.equal(fixture.calls.filter(call=>call.path.endsWith('/result')).length,0);
  assert.equal((await storage()).r2Files,stored.r2Files+1);
  const verified=await jsonCall('/api/studio/storage/verify','POST',{offset:0},cookie);
  assert.ok(verified.processed>0);
@@ -154,6 +160,12 @@ try{
  }
  const retained=await jsonCall('/api/studio/items','GET',undefined,cookie);
  assert.ok(retained.threads.some(x=>x.id===thread.id));
+ // A lost response must be recoverable under the same ID across object calls.
+ const replay=await jsonCall('/api/studio/generate','POST',{...imageBody,refIds:[ref.id]},cookie);
+ assert.equal(replay.item.id,done.id);
+ assert.equal(replay.item.status,'done');
+ assert.equal((await call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,visitor)).status,401);
+ assert.deepEqual((await jsonCall('/api/public/studio/items','GET',undefined,visitor)).items,[]);
  assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,1,'Recovery must not submit another GPU job.');
  const second=await jsonCall('/api/studio/generate','POST',{...imageBody,requestId:randomUUID()},cookie,5000);
  assert.equal(second.item.status,'running');

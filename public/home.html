@@ -194,6 +194,8 @@
 (() => {
   const $ = id => document.getElementById(id);
   const uploadHelpers = import('/studio-upload.mjs');
+  let localPreview = () => undefined;
+  uploadHelpers.then(helpers => { localPreview = helpers.localPreview; });
   const jobRequestHelpers = import('/studio-job-utils.mjs');
   const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, inviteBusy: false, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
   const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
@@ -500,8 +502,21 @@
       gallery.innerHTML = '<div class="empty"><svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg><strong>ยังไม่มีผลงานในแชตนี้</strong><span>เมื่อส่งคำสั่งสร้างงานแล้ว คำสั่งและผลลัพธ์จะแสดงที่นี่</span></div>';
       return;
     }
-    gallery.replaceChildren(...items.map((item, index) => {
+    // Leave unchanged turns mounted while another job progresses. In
+    // particular, private media uses no-store and must not reload on each poll.
+    const existing = new Map([...gallery.children].map(card => [card.dataset.itemId,card]));
+    const cards = items.map((item, index) => {
+      const old = existing.get(item.id);
+      const signature = JSON.stringify(item);
+      if (old?.signature === signature) {
+        old.classList.toggle('latest-result', index === 0);
+        if (index === 0) old.setAttribute('aria-label', 'ผลงานล่าสุด');
+        else old.removeAttribute('aria-label');
+        return old;
+      }
       const card = document.createElement('article');
+      card.dataset.itemId = item.id;
+      card.signature = signature;
       card.className = `turn-card${index === 0 ? ' latest-result' : ''}`;
       if (index === 0) card.setAttribute('aria-label', 'ผลงานล่าสุด');
 
@@ -526,7 +541,7 @@
           img.alt = 'ภาพแนบที่ ' + (index+1); img.loading = 'lazy';
           img.width = img.height = 64; img.style.objectFit = 'cover';
           img.onerror = () => { link.textContent = 'ภาพแนบไม่พร้อมหรือหมดอายุ'; };
-          img.src = link.href;
+          img.src = localPreview(id) || link.href;
           link.append(img); strip.append(link);
         });
         user.append(strip);
@@ -558,8 +573,8 @@
           const src = `${studioPath('/media/' + encodeURIComponent(output.id))}?v=${output.id}`;
           const media = item.kind === 'video' || output.mime?.startsWith('video/')
             ? document.createElement('video') : document.createElement('img');
-          if (media.tagName === 'VIDEO') { media.controls = true; media.preload = 'metadata'; media.playsInline = true; }
-          else { media.alt = item.kind === 'swap' ? 'ภาพสลับหน้า' : 'ภาพที่สร้าง'; }
+          if (media.tagName === 'VIDEO') { media.controls = true; media.preload = 'none'; media.playsInline = true; }
+          else { media.loading = 'lazy'; media.decoding = 'async'; media.alt = item.kind === 'swap' ? 'ภาพสลับหน้า' : 'ภาพที่สร้าง'; }
           media.src = src;
           frame.append(media);
           figure.append(frame);
@@ -627,7 +642,12 @@
 
       card.append(ai);
       return card;
-    }));
+    });
+    const keep = new Set(cards);
+    for (const card of [...gallery.children]) if (!keep.has(card)) card.remove();
+    cards.forEach((card, index) => {
+      if (gallery.children[index] !== card) gallery.insertBefore(card, gallery.children[index] || null);
+    });
   }
   async function applyPrivatePod(config) {
     state.adminConfig = config.config || {};
@@ -643,7 +663,7 @@
       if (model) state.adminConfig.modes[kind]={providerId:provider.id,model};
     }
   }
-  async function loadData(initialRows) {
+  async function loadData(initialRows, followingJob = false) {
     let me;
     if (state.admin) {
       const {swapBridgeError} = await import('/studio-utils.mjs');
@@ -654,6 +674,11 @@
         return [kind, { reason, enabled: !reason && !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
       }));
       me = { admin: true, config: { enabled: Object.values(modeRows).some(mode => mode.enabled), modes: modeRows }, credits: { available: Infinity, limit: '∞' }, entitlements: {} };
+    } else if (followingJob && state.me) {
+      // The public session has already been established. Refresh its balance
+      // once the job settles, not on each progress update.
+      initialRows = await request(studioPath('/items'));
+      me = initialRows.items?.some(item => item.status === 'running') ? state.me : await request('/api/public/me');
     } else {
       me = await request('/api/public/me');
     }
@@ -686,7 +711,7 @@
     if (data?.preview) {
       const image = document.createElement(data.mime?.startsWith('video/')?'video':'img');
       if (image.tagName==='VIDEO') { image.playsInline=true; image.muted=true; image.preload='metadata'; image.style.maxWidth='100%'; }
-      image.src = data.preview; image.alt = title; preview.append(image);
+      image.src = localPreview(data.id) || data.preview; image.alt = title; preview.append(image);
       status.textContent = data.uploading ? 'กำลังอัปโหลด…' : data.id ? 'อัปโหลดแล้ว · พร้อมใช้' : 'อัปโหลดไม่สำเร็จ';
     } else {
       const empty = document.createElement('span'); empty.className = 'empty-upload';
@@ -722,7 +747,7 @@
       const strip=document.createElement('div'); strip.className='iv-refs';
       refs.forEach((r,i)=>{
         const remove=document.createElement('button'),img=document.createElement('img'),x=document.createElement('span');
-        remove.type='button';remove.title='นำภาพที่ '+(i+1)+' ออก';img.alt=remove.title;img.src=r.preview;x.textContent=(i+1)+' ×';
+        remove.type='button';remove.title='นำภาพที่ '+(i+1)+' ออก';img.alt=remove.title;img.src=localPreview(r.id) || r.preview;x.textContent=(i+1)+' ×';
         remove.append(img,x);remove.onclick=()=>useReferences(refs.filter((_,n)=>n!==i));strip.append(remove);
       });
       card.append(strip);
@@ -805,14 +830,22 @@
     state.submitting = true; state.running = true; state.jobThreadId = jobThreadId; updateControls(); say('ส่งงานแล้ว กำลังรอผลลัพธ์…');
     let pendingSubmission;
     try {
-      pendingSubmission = await (await jobRequestHelpers).pendingStudioRequest(body, state.admin ? 'admin-home-studio' : 'public-studio');
+      const {pendingStudioRequest,watchStudioJob,pollStudioProgress} = await jobRequestHelpers;
+      pendingSubmission = await pendingStudioRequest(body, state.admin ? 'admin-home-studio' : 'public-studio');
       body.requestId = pendingSubmission.id;
       const started = await request(studioPath('/generate'), { method: 'POST', body: JSON.stringify(body) });
       pendingSubmission.clear();
-      state.items = [started.item, ...state.items.filter(item => item.id !== started.item.id)]; render();
+      if (state.admin) watchStudioJob(started,body.provider.baseUrl);
+      state.items = [started.item, ...state.items.filter(item => item.id !== started.item.id)];
+      state.running = state.items.some(item => item.status === 'running');
+      render();
       for (let attempt = 0; attempt < 180; attempt++) {
-        await delay(2000);
-        await loadData();
+        if (state.admin && started.item.status !== 'running' && !started.item.vaultSaving) break;
+        await delay(3000);
+        if (window.AdminLock.leaving) return;
+        if (document.hidden || state.refreshing) continue;
+        if (state.admin && await pollStudioProgress(state.items)) { render(); continue; }
+        await loadData(null,true);
         const work = state.items.find(item => item.id === started.item.id);
         if (work?.status !== 'running' && !work?.vaultSaving) break;
       }
@@ -992,9 +1025,18 @@
       setMode('image');
       await refresh();
     }
-    setInterval(() => { if (!document.hidden) refresh(); }, 10000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    function resume() {
+      if (!document.hidden && !state.submitting) refresh();
+    }
+    // A submission already follows its own job. Only resume background jobs
+    // or check for public expiry here, never poll an idle private workspace.
+    setInterval(() => {
+      const expiry = state.me?.entitlements?.expiresAt;
+      if (state.running || !state.me || (expiry && expiry <= Date.now()) || state.items.some(item => item.vaultSaving ||
+          (item.expiresAt && item.expiresAt <= Date.now()))) resume();
+    }, 10000);
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
   }
   start().catch(error => say(error.message, 'error'));
 })();

@@ -68,6 +68,18 @@ function setup(t, extra = {}) {
     body: { kind: 'image', model: MODEL, prompt: 'a garden', provider, requestId: crypto.randomUUID() } };
 }
 
+test('a confirmed Bridge job no longer needs its input file to poll and collect the result', async t => {
+  const { studio, body, stateFile, controls, calls } = setup(t);
+  const input = await invoke(() => studio.upload('admin', {data:PNG, name:'reference.png', slot:'reference'}));
+  const item = await invoke(() => studio.generate('admin', {...body,refIds:[input.id]}));
+  assert.equal(item.status,'running');
+  fs.unlinkSync(path.join(path.dirname(stateFile('admin')),input.id+'.png'));
+  controls.status = 'completed';
+  const done = await invoke(async () => { await studio.recover('admin'); return studio.list('admin')[0]; });
+  assert.equal(done.status,'done');
+  assert.equal(calls.filter(call=>call.method==='POST').length,1);
+});
+
 test('Worker returns pending progress and resumes in a new request without submitting twice', { timeout: 5000 }, async t => {
   const { studio, body, jobs, calls, controls } = setup(t);
   const item = await invoke(() => studio.generate('admin', body));

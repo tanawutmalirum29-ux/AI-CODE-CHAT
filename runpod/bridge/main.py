@@ -15,6 +15,8 @@ import json
 import logging
 import math
 import os
+import re
+import secrets
 import tempfile
 import time
 import asyncio
@@ -309,9 +311,40 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     async def image_by_key(key: str, request: Request):
         return JSONResponse(image_jobs.by_key(key, job_owner(request)), headers={"Cache-Control": "no-store"})
 
+    # Short-lived, read-only grants are local to this Bridge process. The
+    # browser sends a ticket in the body so it never appears in URL logs.
+    monitors: dict[str, tuple[float, str, str, str]] = {}
+
     @app.get("/v1/images/jobs/{job_id}")
     async def image_status(job_id: str, request: Request):
-        return JSONResponse(image_jobs.get(job_id, job_owner(request)), headers={"Cache-Control": "no-store", "Retry-After": "2"})
+        owner = job_owner(request)
+        job = image_jobs.get(job_id, owner)
+        origin = request.headers.get("x-studio-progress-origin", "")
+        if (re.fullmatch(r"https://[a-zA-Z0-9.-]{1,253}(:[0-9]{1,5})?", origin)
+                and job["status"] not in {"completed", "failed", "cancelled"}):
+            now = time.monotonic()
+            while monitors:
+                first = next(iter(monitors))
+                if monitors[first][0] > now and len(monitors) < 512:
+                    break
+                del monitors[first]
+            ticket = secrets.token_urlsafe(32)
+            monitors[ticket] = (now + 120, origin, job_id, owner)
+            job["progress_ticket"] = ticket
+        return JSONResponse(job, headers={"Cache-Control": "no-store", "Retry-After": "2"})
+
+    @app.post("/v1/images/progress")
+    async def image_progress(request: Request):
+        ticket = (await read_capped(request, 64)).decode("ascii", errors="replace")
+        grant = monitors.get(ticket)
+        if not grant or grant[0] <= time.monotonic() or grant[1] != request.headers.get("origin"):
+            return JSONResponse({}, status_code=403, headers={"Cache-Control": "no-store"})
+        _, origin, job_id, owner = grant
+        job = image_jobs.get(job_id, owner)
+        if job["status"] in {"completed", "failed", "cancelled"}:
+            del monitors[ticket]
+        return JSONResponse({key: job[key] for key in ("status", "stage", "progress")},
+                            headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": origin, "Vary": "Origin"})
 
     @app.get("/v1/images/jobs/{job_id}/result")
     async def image_result(job_id: str, request: Request):
