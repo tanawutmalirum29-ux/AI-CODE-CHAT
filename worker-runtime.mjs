@@ -323,9 +323,9 @@ export async function prepareMedia(login,readId,{listing=false,snapshot=false,di
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
-  // Reuse the authenticated request's connection only for a single SELECT.
+  // Reuse the authenticated request's connection for read-only snapshots.
   // Writer transactions still use an independent connection for checkpoints.
-  const shared=listing && mediaSchemaReady && await scope.database;
+  const shared=(listing || readId) && mediaSchemaReady && await scope.database;
   let client=shared || await mediaClient();
   // Limit in-flight input buffers, independently of the size of the library.
   const session={client,owner,shared:!!shared,baseline:new Map(),r2:usingStudioR2(),present:new Set(),removed:new Set(),readBudget:32*1024*1024};
@@ -347,11 +347,12 @@ export async function prepareMedia(login,readId,{listing=false,snapshot=false,di
         }
       }
     }
-    if(shared && !rows){client=session.client=await mediaClient();session.shared=false;}
+    if(shared && !rows && !readId){client=session.client=await mediaClient();session.shared=false;}
     if (session.r2 && !rows) {
       if(readId)session.readOnly=true;
       else await beginMediaWrite(client,owner);
-      const keys=['studio/'+owner+'/state.json','manga/'+owner+'/state.json'];
+      const keys=['studio/'+owner+'/state.json'];
+      if(!readId)keys.push('manga/'+owner+'/state.json');
       rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and path=any($2::text[])',[owner,keys])).rows;
       if(diagnostics){
         const result=await client.query(`select path,octet_length(data) as size from cf_original_media_files where owner=$1

@@ -1009,6 +1009,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
         if (item.bridgeJob) {
           buffers = await bridgeImages.run(p, options, {
             state: item.bridgeJob, pollOnce: isWorker && !item.mangaJob,
+            monitor: access.monitor,
             persist: async () => {
               store.persist(entry);
               if (isWorker) {
@@ -1141,8 +1142,12 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           keysSeen.add(p.key); p.memoryMode = job.memoryMode || 'auto'; p.allowVaeTiling = job.allowVaeTiling === true;
           const moderationInput = (settings.providers || []).find(provider => provider.id === job.moderationProviderId) || input;
           const moderationProvider = item.isPublic && !item.nsfwRestricted ? resolveProvider({ ...moderationInput, model: moderationInput.model || item.model }, settings.providers || []) : null;
-          const refs = await loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true }), mask = item.maskId ? (await loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true }))[0] : null;
-          const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!mask }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
+          // Once the Bridge has acknowledged a job it owns the inputs. Poll,
+          // cancel and collect by ID even when an old input is unavailable.
+          const submitted = job.protocol === BRIDGE_IMAGE_PROTOCOL && job.id;
+          const refs = submitted ? [] : await loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true });
+          const mask = !submitted && item.maskId ? (await loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true }))[0] : null;
+          const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!item.maskId }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
           const execution=executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted });
           if (isWorker) await execution;
         } catch (error) {
@@ -1341,7 +1346,18 @@ export function registerStudioRoutes(app, deps) {
   app.post('/api/studio/threads/:id/rename', (req, res) => { try { res.json({ thread: studio.renameThread(req.login, req.params.id, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/threads/:id', (req, res) => { try { studio.removeThread(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/upload', handleUpload(false));
-  app.post('/api/studio/generate', async (req, res) => { try { res.json({ item: await studio.generate(req.login, req.body) }); } catch (e) { fail(res, e); } });
+  app.post('/api/studio/generate', async (req, res) => {
+    try {
+      // Ephemeral, admin-only progress access. Never persist the ticket in history.
+      const origin = isWorker && req.admin === true && req.get('origin');
+      let monitor;
+      const access = origin && origin.startsWith('https://') ? {
+        monitor: { origin, receive: value => { monitor = value; } }
+      } : {};
+      const item = await studio.generate(req.login, req.body, access);
+      res.json({ item, ...(monitor && item.status === 'running' ? { monitor } : {}) });
+    } catch (e) { fail(res, e); }
+  });
   app.delete('/api/studio/items', (req, res) => { try { res.set('Cache-Control', 'no-store').json({ ok: true, ...studio.removeAll(req.login) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/items/:id/cancel', async (req, res) => { try { res.set('Cache-Control', 'no-store').json({ item: await studio.cancel(req.login, req.params.id) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/items/:id', (req, res) => { try { studio.remove(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });

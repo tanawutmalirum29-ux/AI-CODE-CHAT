@@ -64,16 +64,21 @@ export async function createWorkerTestProvider() {
         const job = byKey.get(owner + ':' + decodeURIComponent(url.pathname.split('/').at(-1)));
         return job ? json(snapshot(job)) : json({ error: 'not found' }, 404);
       }
-      const match = /^\/v1\/images\/jobs\/([^/]+)(?:\/(cancel|result))?$/.exec(url.pathname);
+      const match = /^\/v1\/images\/jobs\/([^/]+)(?:\/(cancel|result|content\/0))?$/.exec(url.pathname);
       const job = match && jobs.get(match[1]);
       if (!job || job.owner !== owner) return json({ error: 'not found' }, 404);
       if (match[2] === 'cancel' && req.method === 'POST') { job.status = 'cancelled'; return json(snapshot(job)); }
+      if (match[2] === 'content/0' && req.method === 'GET') {
+        assert.equal(job.status, 'completed');
+        res.writeHead(200, {'content-type':'image/png'});
+        return res.end(png);
+      }
       if (match[2] === 'result' && req.method === 'GET') {
         assert.equal(job.status, 'completed');
         return json({ data: [{ b64_json: png.toString('base64') }] });
       }
       assert.equal(req.method, 'GET'); assert.equal(match[2], undefined);
-      return json(snapshot(job));
+      return json({...snapshot(job),image_count:job.status==='completed'?1:0});
     } catch (error) {
       errors.push(error.message);
       if (!res.headersSent) json({ error: 'Fake provider assertion failed: ' + error.message }, 500);

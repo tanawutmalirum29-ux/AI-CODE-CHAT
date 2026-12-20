@@ -121,12 +121,32 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
         }
         if (state.cancelRequested) {
           job = await remember(await request(`/images/jobs/${encodeURIComponent(state.id)}/cancel`, { method: 'POST' }, 'ยกเลิกงานภาพ'));
-        } else job = await remember(await request(`/images/jobs/${encodeURIComponent(state.id)}`));
+        } else {
+          const monitor = context.monitor && /^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(provider.base) ? context.monitor : null;
+          job = await remember(await request(`/images/jobs/${encodeURIComponent(state.id)}`,
+            monitor ? { headers: { 'X-Studio-Progress-Origin': monitor.origin } } : {}));
+          if (monitor && typeof job.progress_ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(job.progress_ticket)) {
+            monitor.receive({ base: provider.base, ticket: job.progress_ticket });
+          }
+        }
         failures = 0;
         if (job.status === 'cancelled') throw bridgeError('ยกเลิกงานแล้ว', 409, 'BRIDGE_CANCELLED');
         if (job.status === 'failed') throw bridgeError(String(job.error?.message || 'GPU ประมวลผลไม่สำเร็จ').slice(0, 700), 422, String(job.error?.code || 'BRIDGE_FAILED'));
         if (job.status === 'completed') {
           progress('กำลังดาวน์โหลดภาพที่บันทึกแล้ว', { ...safeBridgeStatus(job), stage: 'saving' });
+          // The RunPod Bridge already serves the original PNG. Avoid holding
+          // an additional Base64 JSON response and decoded copy in the Worker.
+          if (context.pollOnce && job.image_count === 1) {
+            try {
+              const binary = await http.request(`${provider.base}/images/jobs/${encodeURIComponent(state.id)}/content/0`, { headers }, { what: 'ดาวน์โหลดภาพ', timeoutMs: 90_000 });
+              if (binary.headers.get('content-type')?.split(';')[0] === 'image/png') {
+                return [await http.readCapped(binary, 42 * 1024 * 1024)];
+              }
+              await binary.body?.cancel();
+            } catch (error) {
+              if (![404, 405, 501].includes(error.status)) throw error;
+            }
+          }
           const response = await http.request(`${provider.base}/images/jobs/${encodeURIComponent(state.id)}/result`, { headers }, { what: 'ดาวน์โหลดผลภาพ', timeoutMs: 90_000 });
           const result = await readJson(response, 230 * 1024 * 1024);
           if (options.single && (!Array.isArray(result?.data) || result.data.length!==1))

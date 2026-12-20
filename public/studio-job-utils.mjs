@@ -1,5 +1,45 @@
 // Browser-only idempotency persistence: no prompt, image, credential or payload is stored.
 const PREFIX = 'studio.pending-request.v1.';
+// Only the submitting admin tab can poll this one job directly. A legacy
+// Bridge, a terminal state or any uncertainty returns control to the app.
+let watch;
+export function watchStudioJob({item, monitor}, providerBase) {
+  watch = null;
+  if (item?.status !== 'running' || !monitor || monitor.base !== providerBase?.replace(/\/+$/, '') ||
+      !/^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(monitor.base) ||
+      !/^[A-Za-z0-9_-]{43}$/.test(monitor.ticket)) return;
+  watch = {id:item.id, base:monitor.base, ticket:monitor.ticket, until:Date.now()+115000};
+}
+globalThis.addEventListener?.('pagehide', () => { watch = null; });
+
+export async function pollStudioProgress(items, fetchImpl = fetch) {
+  const grant = watch;
+  if (!grant) return false;
+  const running = items.filter(item => item.status === 'running' || item.vaultSaving);
+  const item = running[0];
+  if (running.length !== 1 || item.id !== grant.id || item.cancelRequested || Date.now() >= grant.until) {
+    watch = null;
+    return false;
+  }
+  try {
+    const response = await fetchImpl(grant.base + '/images/progress', {
+      method:'POST', body:grant.ticket, credentials:'omit', redirect:'error',
+      referrerPolicy:'no-referrer', cache:'no-store', signal:AbortSignal.timeout(5000)
+    });
+    if (response.ok && Number(response.headers.get('content-length')) <= 1024) {
+      const {status,progress} = await response.json();
+      if (grant === watch && !item.cancelRequested && item.status === 'running' &&
+          ['queued','loading_model','encoding','processing','decoding','saving'].includes(status)) {
+        item.progress = Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : null;
+        item.statusText = (status === 'queued' ? 'รอคิว GPU' : 'กำลังประมวลผลบน GPU') +
+          (item.progress == null ? '' : ' ' + Math.round(item.progress) + '%');
+        return true;
+      }
+    }
+  } catch { /* the normal status request will reconcile the original job */ }
+  if (watch === grant) watch = null;
+  return false;
+}
 export async function pendingStudioRequest(body, scope = 'studio', storage = globalThis.localStorage) {
   const normalized = JSON.stringify(body);
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope + '\0' + normalized)))].map(value => value.toString(16).padStart(2, '0')).join('');

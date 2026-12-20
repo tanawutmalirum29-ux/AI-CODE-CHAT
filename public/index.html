@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.57.3">
+<meta name="app-version" content="1.57.4">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -909,8 +909,8 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
-import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia } from "/studio-upload.mjs";
-import { pendingStudioRequest, formatGpuDiagnostics } from "/studio-job-utils.mjs";
+import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview } from "/studio-upload.mjs";
+import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress } from "/studio-job-utils.mjs";
 import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
@@ -2497,7 +2497,7 @@ function renderUserMessage(v) {
     const id = isVault ? row.vaultId : row?.mediaId;
     if (typeof id !== 'string' || !uuid.test(id)) return '';
     const url = isVault ? '/api/studio/vault/'+id+'/file' : '/api/studio/media/'+id;
-    const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : url;
+    const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : localPreview(id) || url;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${preview}" loading="lazy" width="80" height="80" style="object-fit:cover;border-radius:8px" alt="ดูภาพแนบ ${index+1}"></a>`;
   }).join('');
   add('user', esc(text) + (v.chips ? '\n<small>' + esc(v.chips) + '</small>' : '') +
@@ -2728,7 +2728,7 @@ $('#empty').onclick = e => { const q = e.target.closest('[data-q]')?.dataset.q; 
 // ================= Studio: แชทเจนภาพ / วิดีโอ / ภาพอ้างอิง =================
 const st = { kind: ({ video: 'video', swap: 'swap' })[ls('studio.kind', 'image')] || 'image', refs: [], mask: null, crop: null, swap: { face: null, target: null }, slotPick: '', items: [], models: {}, pollTimer: 0, sending: false, loadedFor: '', threads: [], threadId: ls('studio.thread', ''), drafts: {}, };
 const stOnDesktop = matchMedia('(pointer:fine)').matches;
-const stMedia = (id, dl) => `/api/studio/media/${encodeURIComponent(id)}${dl ? '?download=1' : ''}`;
+const stMedia = (id, dl) => (!dl && localPreview(id)) || `/api/studio/media/${encodeURIComponent(id)}${dl ? '?download=1' : ''}`;
 let stLightId = '';
 const stArchiveStatus = new Map();
 const stArchiveBusy = new Set();
@@ -3633,8 +3633,16 @@ async function stFetch(snapshot = false) {
 function stSchedule() {
   clearTimeout(st.pollTimer);
   if (window.AdminLock.leaving || !$('#studio')?.classList.contains('on')) return;
-  if (st.items.some(i => i.status === 'running' || i.vaultSaving)) st.pollTimer = setTimeout(stFetch, 3000);
+  if (!document.hidden && st.items.some(i => i.status === 'running' || i.vaultSaving)) {
+    st.pollTimer = setTimeout(async () => {
+      if (window.AdminLock.leaving || document.hidden || !$('#studio')?.classList.contains('on')) return;
+      if (st.sending) return stSchedule();
+      if (!await pollStudioProgress(st.items)) return stFetch();
+      if (!window.AdminLock.leaving) { stRender(); stSchedule(); }
+    }, 3000);
+  }
 }
+document.addEventListener('visibilitychange', stSchedule);
 setInterval(() => { if (window.AdminLock.leaving || !$('#studio')?.classList.contains('on')) return; document.querySelectorAll('#stFeed [data-since]').forEach(el => { el.textContent = stFmtSec(Date.now() - Number(el.dataset.since)); }); }, 1000);
 
 // ---- ส่งงาน ----
@@ -3682,6 +3690,7 @@ async function stSubmit(body) {
     body.requestId = pendingSubmission.id;
     const j = await api('studio/generate', { method: 'POST', body: JSON.stringify(body) });
     pendingSubmission.clear();
+    watchStudioJob(j,body.provider.baseUrl);
     st.items = [...st.items.filter(item => item.id !== j.item.id), j.item]; save(stModelKey(), body.model); save('studio.prov', body.provider.id);
     stRender(); stSchedule();
     $('#stPrompt').value = ''; $('#stPrompt').style.height = 'auto'; st.mask = null; $('#stEditScope').checked = false; stAdvDraw();

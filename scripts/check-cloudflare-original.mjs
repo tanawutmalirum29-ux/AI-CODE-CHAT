@@ -146,6 +146,8 @@ try{
  const done=recovered.items.find(item=>item.id===generated.item.id);
  assert.deepEqual(done?.refIds,[ref.id]);await readRef();
  assert.equal(done?.status,'done',done?.error);assert.equal(done.outputs.length,1);
+ assert.equal(fixture.calls.filter(call=>call.path.endsWith('/content/0')).length,1);
+ assert.equal(fixture.calls.filter(call=>call.path.endsWith('/result')).length,0);
  assert.equal((await storage()).r2Files,stored.r2Files+1);
  const verified=await jsonCall('/api/studio/storage/verify','POST',{offset:0},cookie);
  assert.ok(verified.processed>0);

@@ -93,6 +93,34 @@ def test_accepted_persisted_then_completed_without_long_http(rig):
         assert app.state.image_jobs.store.get(job_id)["request"] is None
 
 
+def test_browser_progress_is_short_lived_read_only_and_origin_bound(rig):
+    fake, s = rig
+    fake.delay = 0.6
+    origin = "https://studio.example"
+    with TestClient(create_app(s)) as client:
+        job = submit(client).json()
+        path = "/v1/images/jobs/" + job["id"]
+        assert "progress_ticket" not in client.get(path, headers=AUTH).json()
+        headers = {**AUTH, "X-Studio-Progress-Origin": origin}
+        assert client.get(path, headers={**headers, "X-Bridge-Owner": "bob"}).status_code == 404
+        ticket = client.get(path, headers=headers).json()["progress_ticket"]
+        assert len(ticket) == 43
+        assert client.get(path + "/result", headers={"Authorization": "Bearer " + ticket}).status_code == 401
+
+        def poll(host=origin, token=ticket):
+            return client.post("/v1/images/progress", headers={"Origin": host}, content=token)
+
+        assert poll("https://wrong.example").status_code == 403
+        assert poll(token="other").status_code == 403
+        current = poll()
+        assert current.headers["access-control-allow-origin"] == origin
+        assert current.headers["cache-control"] == "no-store"
+        assert set(current.json()) == {"status", "stage", "progress"}
+        assert done(client, job["id"])["status"] == "completed"
+        assert poll().json()["status"] == "completed"
+        assert poll().status_code == 403
+
+
 def test_idempotency_replay_conflict_owner_and_completed_replay(rig):
     fake, s = rig
     with TestClient(create_app(s)) as client:
