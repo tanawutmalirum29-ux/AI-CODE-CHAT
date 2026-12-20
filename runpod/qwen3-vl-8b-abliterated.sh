@@ -4,15 +4,20 @@ set -Eeuo pipefail
 umask 077
 root=/workspace/runpod/vision-friend
 port="${VISION_PORT:-8000}"
+combo=0
+if [[ "${1:-}" == "--combo" ]]; then combo=1; port=8000; fi
 [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 && port != 8001 )) || exit 2
 mountpoint -q /workspace || { echo "Attach persistent /workspace volume"; exit 1; }
 nvidia-smi
 mkdir -p "$root/models"
-exec 9>/workspace/runpod/bootstrap.lock
-flock -n 9 || { echo "Another RunPod installer is running"; exit 1; }
+if (( ! combo )); then
+  exec 9>/workspace/runpod/bootstrap.lock
+  flock -n 9 || { echo "Another RunPod installer is running"; exit 1; }
+fi
 export OLLAMA_MODELS="$root/models"
 export OLLAMA_HOST="127.0.0.1:$port"
 export OLLAMA_KEEP_ALIVE=10m OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_CONTEXT_LENGTH=16384
+if (( combo )); then export OLLAMA_KEEP_ALIVE=0; fi
 for cmd in python3 ss curl nvidia-smi; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 1; }
 done
@@ -23,7 +28,7 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL --retry 3 https://ollama.com/install.sh -o "$root/install-ollama.sh"
   bash "$root/install-ollama.sh" 9>&-
 fi
-python3 "$helper" "$port" 9>&-
+if (( ! combo )); then python3 "$helper" "$port" 9>&-; fi
 nvidia-smi
 nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
 echo $! > "$root/server.pid"
@@ -58,6 +63,10 @@ for message in [{"role":"user","content":"สวัสดี แนะนำต�
     print(result["message"]["content"])
 print("TEXT AND IMAGE REQUESTS COMPLETED; review answers for accuracy.")
 PY
+if (( combo )); then
+  ollama stop wut-friend
+  echo "VL ready; model unloaded until requested by the shared Bridge"
+fi
 echo "Model: wut-friend"
 echo "API: http://127.0.0.1:$port/v1"
 echo "Use an authenticated proxy for remote access. This installer takes exclusive ownership of the Pod AI services."
