@@ -46,6 +46,26 @@ OpenAI-compatible API: `http://127.0.0.1:8000/v1` สำหรับเครื
 
 สถานะ: เพิ่มสคริปต์แล้ว ยังไม่ได้ยืนยันการดาวน์โหลด checkpoint และทดสอบบน RunPod GPU จริงหรือการเชื่อมต่อหน้าเว็บ
 
+## เริ่มใช้ AI เพื่อนสนิทและวิเคราะห์ภาพบน RunPod
+
+### Qwen3-VL-8B Instruct Abliterated
+
+แนะนำ GPU VRAM 24 GB, RunPod PyTorch, Ollama รุ่นที่รองรับ Qwen3-VL และ Network Volume ที่ `/workspace`
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-vl-8b-abliterated.sh | bash
+```
+
+สคริปต์ติดตั้ง Ollama หากยังไม่มี ดาวน์โหลดโมเดล สร้างบุคลิกเพื่อนภาษาไทยชื่อ `wut-friend` ตั้ง Context 16,384 tokens และ temperature 0.8 ตรวจความสามารถ Vision และส่งคำขอทดสอบข้อความและภาพ โดยต้องตรวจความถูกต้องของคำตอบเอง
+
+- โมเดลเก็บที่ `/workspace/runpod/vision-friend/models` ไม่ลบโมเดลเนื้อเรื่องเดิม
+- OpenAI-compatible API: `http://127.0.0.1:8000/v1` ชื่อโมเดล `wut-friend`
+- หากพอร์ต 8000 ถูกใช้งาน ให้หยุดบริการเดิมเองหรือใช้ `VISION_PORT=8002 bash` แทน `bash` ท้ายคำสั่งติดตั้ง
+- API รับเฉพาะ localhost; ใช้เครือข่ายส่วนตัวร่วมกับ proxy ที่ยืนยันตัวตนสำหรับเว็บภายนอก ไม่เปิด Ollama สู่สาธารณะโดยตรง
+- รองรับข้อความและภาพที่ระดับโมเดล ไม่ใช่ระบบสร้างภาพหรือสนทนาด้วยเสียง
+
+สถานะ: เพิ่มสคริปต์ใน GitHub แล้ว ยังไม่ได้ทดสอบบน RunPod GPU จริงหรือยืนยันการแนบภาพจากหน้าเว็บ
+
 ## รันเว็บไซต์
 
 ใช้ Node.js 22 ขึ้นไป ตั้ง `ADMIN_PASSWORD` ผ่าน environment ก่อนรัน `npm ci` และ `npm start` เปิด [หน้าแอดมิน](http://localhost:3000/admin/coding) แล้วเพิ่ม Provider ในการตั้งค่า ดูตัวเลือกอื่นใน [.env.example](.env.example) เก็บคีย์จริงในระบบ Secrets ของเครื่องที่รันเว็บ
