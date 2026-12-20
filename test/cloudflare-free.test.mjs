@@ -24,6 +24,14 @@ test('free deployment has assets and no container bindings; TLS cannot be disabl
  assert.equal(new URL(options.connectionString).search,'');
  assert.throws(()=>pgOptions('https://example.com'));
 });
+test('Studio runs on a SQLite-backed Durable Object in production and previews',async()=>{
+ const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
+ for(const env of [config,config.previews]){
+  const binding=env.durable_objects.bindings.find(b=>b.name==='STUDIO_SESSIONS');
+  assert.equal(binding.class_name,'StudioSession');
+  assert.ok(config.migrations.some(m=>m.new_sqlite_classes?.includes(binding.class_name)));
+ }
+});
 test('original Worker preview declares its runtime variables without production secrets',async()=>{
  const config=JSON.parse(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'));
  const vars=config.previews?.vars;

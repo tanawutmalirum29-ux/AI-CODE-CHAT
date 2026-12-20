@@ -14,6 +14,14 @@
 - PostgreSQL ต้องให้สิทธิ์สร้างตาราง การเชื่อมต่อใช้ TLS ที่ตรวจสอบ certificate และปิดเฉพาะ SCRAM channel binding ที่ Cloudflare socket ไม่รองรับ
 - คง `fetch_redirect_error` ใน `compatibility_flags` ของทั้ง `wrangler.jsonc` และ `wrangler.lite.jsonc` เพราะวันที่ compatibility ปัจจุบันยังต้องเปิดความสามารถนี้เอง มิฉะนั้นคำขอ AI ที่ใช้ `redirect: 'error'` จะถูกปฏิเสธก่อนถึง provider การเปิด flag นี้ยังคงป้องกันการส่งคีย์ต่อไปตาม redirect ([เอกสาร Cloudflare](https://developers.cloudflare.com/changelog/post/2026-11-28-fetch-redirect-error/))
 
+## Studio และขีดจำกัด CPU
+
+ตั้งแต่ 1.57.3 Worker ส่งคำขอ `/api/studio/*` และ `/api/public/studio/*` ไปที่ `StudioSession` ผ่าน binding `STUDIO_SESSIONS` เพื่อให้การรับภาพ ตรวจไฟล์ และบันทึกสถานะงาน GPU ใช้งบ CPU ของ [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/limits/) ได้ การตรวจสิทธิ์ เซสชัน และรหัสคำขอซ้ำยังทำงานใน Express ตามเดิม
+
+ใช้คำสั่ง deploy ด้านบนสำหรับการอัปเดตครั้งแรก Wrangler จะสร้างคลาสแบบ SQLite ด้วย migration `studio-v1` อัตโนมัติ ไม่ต้องย้ายข้อมูลหรือเปลี่ยน Secrets ตัวแอปยังเก็บสถานะใน PostgreSQL และไฟล์ใน R2 การใช้งานจะนับรวมใน[โควตาคำขอและระยะเวลาทำงานของ Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) ของบัญชี
+
+หากพบ `Worker exceeded CPU time limit` หรือ 1102 ให้ตรวจรุ่นที่ `/api/meta/version` และตรวจ binding ใน Workers & Pages จากนั้นดูทั้งคำขอส่งงาน `POST /api/studio/generate` และการติดตามผล `GET /api/studio/items` ใน Observability ก่อนกดส่งซ้ำ เพราะงานอาจไปถึง GPU แล้ว
+
 ## Preview ของ branch และ pull request
 
 ถ้า build ผ่านแต่ deploy แสดง `Your Wrangler configuration is missing a previews block` แปลว่า Cloudflare เรียก `wrangler preview` แต่ยังไม่มีการตั้งค่า Preview ใน branch นั้น ไฟล์ `wrangler.jsonc` ปัจจุบันมี `previews.vars` ครบทุกตัวที่ Worker ต้องใช้แล้ว รวมโหมด PostgreSQL ข้อจำกัดขนาดไฟล์ และการปิด shell/private URLs ส่วน `wrangler.lite.jsonc` ใช้ `previews: {}` เพราะไม่มีตัวแปรระดับบนสุด
