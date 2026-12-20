@@ -96,3 +96,55 @@ test('QR for HyperSwap stores only a verified private connection, never a genera
   assert(!JSON.stringify(result).includes(key));
   await assert.rejects(pairRunPod(code,{fetchPod, saveSwap:async()=>({error:'wrong_model'})}),{pairStatus:422});
 });
+
+test('private Sites keys are scoped to one approved origin and neither credential can be reflected', async t=>{
+  const {default:express}=await import('express');
+  const {registerHyperSwap}=await import('../hyperswap.mjs');
+  const pin='https://user-swap.workspace-123.chatgpt.site';
+  const oldPin=process.env.HYPERSWAP_SITES_ORIGIN;
+  process.env.HYPERSWAP_SITES_ORIGIN=pin;
+  t.after(()=>{if(oldPin===undefined)delete process.env.HYPERSWAP_SITES_ORIGIN;else process.env.HYPERSWAP_SITES_ORIGIN=oldPin;});
+  const gate=randomUUID(), client='sk-'+randomUUID(), key='hs1.'+gate+'.'+client;
+  let saved, calls=0, result={jobs:[]};
+  const web=express();
+  web.use(express.json());
+  web.use((req,res,next)=>{Object.assign(req,{admin:true,login:'test',swapOwner:'only-this-session'});next();});
+  const configure=registerHyperSwap(web,{
+    store:{getSettings:async()=>saved,putSettings:async(_,v)=>{saved=v;}},
+    seal:v=>v,unseal:v=>v,
+    fetchPod:async(url,options)=>{
+      calls++;
+      assert.ok(url.startsWith(pin+'/v1/'));
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers.authorization,'Bearer '+client);
+      assert.equal(options.headers['oai-sites-authorization'],'Bearer '+gate);
+      assert.equal(options.headers['x-bridge-owner'],'only-this-session');
+      return Response.json(url.endsWith('/capabilities')?
+        {protocol:'hyperswap.v1',model:'hyperswap_1a_256',features:['image','video','detect','reference']}:result);
+    }
+  });
+  const req={login:'test',swapOwner:'only-this-session'};
+  for (const url of [pod,pin+'.attacker.com',pin.replace('123','456'),pin+'/v1?foo',pin+':443',pin.replace('https','http'),
+    pin.replace('https://','https://user@'),pin+'/v1/../v1',pin+'/v1#access']) {
+    assert.equal((await configure(req,url,key)).error,'invalid_connection');
+  }
+  assert.equal((await configure(req,pin,client)).error,'invalid_connection');
+  assert.equal(calls,0);
+  assert.equal((await configure(req,pin+'/v1/',key)).url,pin+'/v1');
+  const server=web.listen(0,'127.0.0.1');
+  await new Promise(r=>server.once('listening',r));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const api='http://127.0.0.1:'+server.address().port+'/api/face-swap';
+  const config=await (await fetch(api+'/config')).text();
+  assert.ok(!config.includes(gate)&&!config.includes(client));
+  assert.equal((await fetch(api+'/jobs')).status,200);
+  for (const secret of [client,gate]){
+    result={jobs:[{leak:secret}]};
+    const response=await fetch(api+'/jobs');
+    assert.equal(response.status,502);
+    assert.ok(!(await response.text()).includes(secret));
+  }
+  process.env.HYPERSWAP_SITES_ORIGIN=pin.replace('123','456');
+  assert.equal((await fetch(api+'/jobs')).status,502);
+  assert.equal(calls,4);
+});

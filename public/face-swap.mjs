@@ -13,21 +13,22 @@ const stages = {
   completed:'สำเร็จ', failed:'ไม่สำเร็จ', cancelling:'กำลังยกเลิก', cancelled:'ยกเลิกแล้ว'
 };
 const errors = {
+  worker_offline:'เครื่องคลาวด์ออฟไลน์ เปิดเครื่องแล้วเชื่อมต่ออีกครั้ง', worker_timeout:'เครื่องคลาวด์ตอบช้า โปรดตรวจรายการงานก่อนส่งซ้ำ',
   consent_required:'กรุณายืนยันสิทธิ์ก่อนส่งสื่อ', invalid_image:'เปิดภาพไม่ได้ โปรดใช้ JPG, PNG หรือ WebP ที่มีความกว้างและสูงอย่างน้อย 96 พิกเซล',
   invalid_video:'อ่านวิดีโอไม่ได้ โปรดตรวจไฟล์และตัวเข้ารหัส', invalid_range:'ตรวจเวลาเริ่มและสิ้นสุดอีกครั้ง',
   source_identity:'แต่ละภาพต้นทางต้องเห็นใบหน้าเดียวและเป็นคนเดียวกัน', face_not_found:'ไม่พบใบหน้าที่ชัดเจน หรือตรวจพบเกิน 12 คน ลองเลือกภาพหรือเฟรมอื่น',
   content_rejected:'สื่อไม่ผ่านการตรวจเนื้อหา', facefusion_rejected:'FaceFusion ปฏิเสธสื่อหรือประมวลผลไม่สำเร็จ',
-  insufficient_vram:'หน่วยความจำ GPU ไม่พอ', insufficient_ram:'RAM บน Pod ไม่พอ', insufficient_disk:'พื้นที่บน Pod ไม่พอ ลองเลือกช่วงสั้นลง',
+  insufficient_vram:'หน่วยความจำ GPU ไม่พอ', insufficient_ram:'RAM บนเซิร์ฟเวอร์ไม่พอ', insufficient_disk:'พื้นที่บนเซิร์ฟเวอร์ไม่พอ ลองเลือกช่วงสั้นลง',
   out_of_memory:'หน่วยความจำไม่พอ ลองลดคุณภาพ', av_validation_failed:'ภาพหรือเสียงไม่ตรงกับช่วงที่เลือก จึงระงับผลลัพธ์นี้',
-  invalid_connection:'ใช้ URL พอร์ต 8001 และคีย์จาก Terminal ของ HyperSwap', invalid_key:'API Key ไม่ถูกต้องหรือถูกยกเลิก',
-  pod_unavailable:'เชื่อมต่อ Pod ไม่ได้ ตรวจ URL และสถานะ Pod', wrong_model:'โปรดใช้ Pod ที่ติดตั้ง HyperSwap รุ่นภาพและวิดีโอ',
-  not_connected:'เชื่อมต่อ RunPod ก่อน', connection_changed:'การเชื่อมต่อเปลี่ยนไป กรุณาโหลดหน้าใหม่',
+  invalid_connection:'ตรวจ URL และคีย์ให้ตรงกับ RunPod พอร์ต 8001 หรือ Sites ที่ได้รับอนุญาต', invalid_key:'API Key ไม่ถูกต้องหรือถูกยกเลิก',
+  pod_unavailable:'เชื่อมต่อไม่ได้ ตรวจ URL และสถานะเซิร์ฟเวอร์', wrong_model:'โปรดใช้ HyperSwap รุ่นที่รองรับภาพและวิดีโอ',
+  not_connected:'เชื่อมต่อ HyperSwap ก่อน', connection_changed:'การเชื่อมต่อเปลี่ยนไป กรุณาโหลดหน้าใหม่',
   upload_limit:'เกินขนาดหรือจำนวนไฟล์ที่รับได้', upload_conflict:'อัปโหลดไม่ครบ ลองส่งใหม่', queue_full:'คิวเต็ม ลองอีกครั้งภายหลัง',
   not_found:'ไม่พบไฟล์หรืองาน อาจหมดอายุแล้ว กรุณาเลือกไฟล์ใหม่', busy:'กรุณารอหรือยกเลิกงานก่อนลบ',
-  video_limits:'เกินขีดจำกัดของ Pod ใช้คลิปยาวไม่เกิน 5 นาที และ 1–60 FPS',
+  video_limits:'เกินขีดจำกัดของเซิร์ฟเวอร์ ใช้คลิปยาวไม่เกิน 5 นาที และ 1–60 FPS',
   gpu_unavailable:'ตรวจสอบ GPU ไม่ได้', timeout:'งานใช้เวลานานเกินกำหนด', detection_failed:'ตรวจใบหน้าไม่สำเร็จ',
   processing_failed:'ประมวลผลไม่สำเร็จ', duration_mismatch:'ความยาววิดีโอไม่ตรงกับต้นฉบับ',
-  model_check:'ตรวจโมเดลไม่ผ่าน โปรดตรวจการติดตั้งบน Pod'
+  model_check:'ตรวจโมเดลไม่ผ่าน โปรดตรวจการติดตั้งบนเซิร์ฟเวอร์'
 };
 let config = {}, caps = null, video = false, busy = false, active = null, selection = null;
 let detection = null, result = '', targetUrl = '', timer, uploading = null;
@@ -79,7 +80,7 @@ function controls() {
   $('timeline').hidden = !video || !targetUrl;
   buttonById('preview').hidden = $('resolutionLabel').hidden = !video;
   buttonById('find').textContent = detection ? 'ค้นหาอีกครั้ง' : 'ค้นหาใบหน้า';
-  $('connection').textContent = caps ? 'เชื่อมต่อแล้ว' : config.connection ? 'ตรวจ RunPod' : 'เชื่อมต่อ RunPod';
+  $('connection').textContent = caps ? 'เชื่อมต่อแล้ว' : config.connection ? 'ตรวจการเชื่อมต่อ' : 'เชื่อมต่อ HyperSwap';
   $('dot').classList.toggle('online',!!caps);
 }
 async function perform(action) {
@@ -274,7 +275,7 @@ function jobRow(job) {
       download.download='AI-Face-Swap.'+(job.video?'mp4':'png');download.textContent='ดาวน์โหลด';row.append(download);
     }
     button('ลบ',async()=>{
-      if (!await confirmDelete('ลบงานนี้จาก Pod?', 'ไฟล์ผลลัพธ์ของงานนี้จะถูกลบถาวร')) return;
+      if (!await confirmDelete('ลบงานนี้จากเซิร์ฟเวอร์?', 'ไฟล์ผลลัพธ์ของงานนี้จะถูกลบถาวร')) return;
       await request(path,'DELETE');
       if (result===api+path+'/result') {result='';showMedia();}
       await refreshJobs();
@@ -315,14 +316,14 @@ async function refreshJobs() {
 }
 buttonById('refresh').onclick=refreshJobs;
 buttonById('clear').onclick=()=>perform(async()=>{
-  if (!await confirmDelete('ลบต้นฉบับทั้งหมดในเซสชันนี้?', 'ลบไฟล์ที่เลือกและข้อมูลตรวจใบหน้าบน Pod ผลลัพธ์ที่เสร็จแล้วจะยังอยู่')) return;
+  if (!await confirmDelete('ลบต้นฉบับทั้งหมดในเซสชันนี้?', 'ลบไฟล์ที่เลือกและข้อมูลตรวจใบหน้าบนเซิร์ฟเวอร์ ผลลัพธ์ที่เสร็จแล้วจะยังอยู่')) return;
   if (config.connection) await request('/uploads','DELETE');
   resetTarget();field('source').value='';field('source').dispatchEvent(new Event('change'));
   field('consent').checked=false;notice('ลบต้นฉบับแล้ว');
 });
 async function connect() {
   caps=null;controls();
-  if (!config.connection) {notice('เชื่อมต่อ RunPod เพื่อเริ่มค้นหาใบหน้า');return;}
+  if (!config.connection) {notice('เชื่อมต่อ HyperSwap เพื่อเริ่มค้นหาใบหน้า');return;}
   caps=await request('/capabilities');
   select('resolution').replaceChildren(new Option('เท่าต้นฉบับ','0'));
   for (const height of caps.resolutions) select('resolution').add(new Option(height+'p',String(height)));
@@ -348,7 +349,26 @@ buttonById('scan').onclick=async()=>{
   });
 };
 buttonById('close').onclick=()=>dialogById('settings').close();
-dialogById('settings').onclose=()=>{field('key').value='';};
+dialogById('settings').onclose=()=>{field('key').value='';field('siteFile').value='';};
+field('siteFile').onchange=async()=>{
+  const file=field('siteFile').files[0];
+  if (!file) return;
+  field('siteFile').value='';
+  field('key').value='';
+  $('configError').textContent='';
+  try {
+    if (file.size>4096) throw Error();
+    const text=await file.text();
+    const url=/^HYPERSWAP_BASE_URL=(https:\/\/[a-z0-9-]+\.workspace-\d+\.chatgpt\.site\/v1)$/m.exec(text)?.[1];
+    const key=/^HYPERSWAP_API_KEY=(hs1\.[\w-]{32,180}\.sk-[\w-]{29,160})$/m.exec(text)?.[1];
+    if (!url || !key) throw Error();
+    if (!dialogById('settings').open) return;
+    field('url').value=url;
+    field('key').value=key;
+  } catch {
+    $('configError').textContent='อ่านไฟล์ไม่ได้ กรุณาเลือก HyperSwap.env ที่ดาวน์โหลดจากเครื่องคลาวด์';
+  }
+};
 function changed() {
   revision++;clearTimeout(timer);uploaded=new WeakMap();active=detection=selection=null;
   result='';$('history').hidden=true;$('jobs').replaceChildren();$('faces').replaceChildren();
@@ -363,7 +383,7 @@ $('setup').onsubmit=async e=>{
   finally {field('key').value='';buttonById('save').disabled=buttonById('forget').disabled=false;}
 };
 buttonById('forget').onclick=async()=>{
-  if (!await confirmDelete('ลบการเชื่อมต่อ?', 'เว็บจะลบคีย์ที่บันทึกไว้ ไฟล์บน Pod จะยังอยู่จนหมดอายุ')) return;
+  if (!await confirmDelete('ลบการเชื่อมต่อ?', 'เว็บจะลบคีย์ที่บันทึกไว้ ไฟล์บนเซิร์ฟเวอร์จะยังอยู่จนหมดอายุ')) return;
   try {await request('/config','DELETE');config={};changed();}
   catch(error) {$('configError').textContent=error.message;}
 };

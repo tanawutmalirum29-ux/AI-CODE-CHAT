@@ -24,7 +24,7 @@ Object.assign(process.env, {ADMIN_PASSWORD:password, ADMIN_TOTP_SECRET:'', DATA_
   STORAGE_DRIVER:'file',SESSION_SECRET:randomUUID(),NODE_ENV:'test'});
 const original = globalThis.fetch;
 if (local) {
-  // Test transport only. Production allows solely the RunPod HTTPS URL.
+  // Test transport only. Simulate the RunPod transport while preserving production URL checks.
   globalThis.fetch = (url,options) => {
     assert.ok(String(url).startsWith(pod+'/'));
     return original(url.replace(pod, endpoint),options);

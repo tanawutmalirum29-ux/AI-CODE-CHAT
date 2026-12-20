@@ -4,6 +4,7 @@ coverage/
 .env
 .env.*
 !.env.example
+HyperSwap.env
 /data/
 
 __pycache__/

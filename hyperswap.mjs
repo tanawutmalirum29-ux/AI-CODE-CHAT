@@ -2,13 +2,36 @@
 import express from 'express';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const keyPattern = /^sk-[a-zA-Z0-9_-]{29,160}$/;
 const chunk = 4 * 1024 * 1024;
 export function podUrl(input) {
   const match = /^https:\/\/([a-z0-9][a-z0-9-]{4,55})-8001\.proxy\.runpod\.net(?:\/v1)?\/?$/.exec(String(input || '').trim());
   return match ? 'https://' + match[1] + '-8001.proxy.runpod.net/v1' : '';
+}
+
+// Pin the approved private Site without publishing the owner's URL.
+// A different server operator may pin a different exact Sites origin in their environment.
+const defaultOriginDigest = '20544f2bdc2101141f0a172500d31042002fefa43c55c03673ceb57952190a34';
+function siteUrl(input) {
+  const match = /^(https:\/\/[a-z][a-z0-9-]{1,62}\.workspace-[0-9]{1,16}\.chatgpt\.site)(?:\/v1)?\/?$/.exec(String(input||'').trim());
+  if (!match) return '';
+  const origin = match[1];
+  const pin = process.env.HYPERSWAP_SITES_ORIGIN?.trim();
+  const allowed = pin ? origin === pin : createHash('sha256').update(origin).digest('hex') === defaultOriginDigest;
+  return allowed ? origin+'/v1' : '';
+}
+function credentials(input, key) {
+  const pod = podUrl(input);
+  if (pod && keyPattern.test(key)) return {url:pod, headers:{authorization:'Bearer '+key}, secrets:[key]};
+  const url = siteUrl(input);
+  const parts = /^hs1\.([a-zA-Z0-9_-]{32,180})\.(sk-[a-zA-Z0-9_-]{29,160})$/.exec(key);
+  if (!url || !parts) return null;
+  return {
+    url, secrets:[parts[1],parts[2]],
+    headers:{'oai-sites-authorization':'Bearer '+parts[1], authorization:'Bearer '+parts[2]}
+  };
 }
 
 export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }) {
@@ -33,17 +56,18 @@ export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }
   }
 
   async function request(req, connection, path, method = 'GET', body) {
-    if (!podUrl(connection.url) || !keyPattern.test(connection.key)) throw Error('Invalid endpoint');
+    const auth = credentials(connection.url,connection.key);
+    if (!auth || auth.url !== connection.url) throw Error('Invalid endpoint');
     const binary = Buffer.isBuffer(body);
     const headers = {
-      authorization: 'Bearer ' + connection.key,
+      ...auth.headers,
       'x-bridge-owner': req.swapOwner
     };
     if (body) headers['content-type'] = binary ? 'application/octet-stream' : 'application/json';
     if (path.endsWith('/result') && /^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range || '')) {
       headers.range = req.headers.range;
     }
-    return fetchPod(connection.url + path, {
+    return fetchPod(auth.url + path, {
       method, headers, redirect:'error', signal: AbortSignal.timeout(path.endsWith('/result') ? 600000 : 60000),
       body: binary ? body : body ? JSON.stringify(body) : undefined
     });
@@ -62,11 +86,16 @@ export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }
     res.json(saved ? {url:saved.url, connection:saved.id} : {});
   }));
   async function configure(req, input, key) {
-    const url = podUrl(input);
-    if (!url || !keyPattern.test(key)) return {status:400,error:'invalid_connection'};
+    const url = credentials(input, key)?.url;
+    if (!url) return {status:400,error:'invalid_connection'};
     const connection = {url, key, id:randomUUID()};
     const reply = await request(req, connection, '/capabilities');
-    if (!reply.ok) return {status:502,error:reply.status===401 ? 'invalid_key' : 'pod_unavailable'};
+    if (!reply.ok) {
+      const reason = await reply.json().catch(()=>null);
+      const error = [401,403].includes(reply.status) ? 'invalid_key' :
+        reason?.detail==='worker_offline' ? 'worker_offline' : 'pod_unavailable';
+      return {status:502,error};
+    }
     const caps = await reply.json();
     if (caps.protocol !== 'hyperswap.v1' || caps.model !== 'hyperswap_1a_256' ||
         !['image','video','detect','reference'].every(name=>caps.features?.includes(name))) {
@@ -121,7 +150,8 @@ export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }
     }
     const data = await reply.json();
     // Do not reflect credentials even if the remote server is misconfigured.
-    if (JSON.stringify(data).includes(saved.key)) throw Error('Unexpected response');
+    const serialized = JSON.stringify(data);
+    if (credentials(saved.url, saved.key).secrets.some(part=>serialized.includes(part))) throw Error('Unexpected response');
     res.status(reply.status).json(data);
   });
   router.get(['/capabilities','/jobs','/jobs/:id','/jobs/:id/result'], relay);

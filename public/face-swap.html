@@ -27,7 +27,7 @@
   <main hidden>
     <div class="heading row">
       <div><small class="mark">HYPERSWAP 1A</small><h1>สลับใบหน้า AI</h1></div>
-      <button id="connect"><span id="dot"></span><span id="connection">เชื่อมต่อ RunPod</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
+      <button id="connect"><span id="dot"></span><span id="connection">เชื่อมต่อ HyperSwap</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
     </div>
     <div class="row toolbar">
       <div class="tabs" role="group" aria-label="ประเภทเป้าหมาย">
@@ -76,7 +76,7 @@
       </section>
     </div>
     <section class="actions">
-      <label class="check"><input type="checkbox" id="consent">ฉันได้รับอนุญาตจากทุกคนในสื่อ ยินยอมส่งไฟล์ไปยัง Pod ที่เชื่อมไว้ และจะไม่ใช้สร้างสื่อทางเพศ แอบอ้าง หรือหลอกลวง</label>
+      <label class="check"><input type="checkbox" id="consent">ฉันได้รับอนุญาตจากทุกคนในสื่อ ยินยอมส่งไฟล์ไปประมวลผลบนเซิร์ฟเวอร์ที่เชื่อมไว้ รวมถึงการพักไฟล์ชั่วคราวบน Sites เมื่อใช้บริการนี้ และจะไม่ใช้สร้างสื่อทางเพศ แอบอ้าง หรือหลอกลวง</label>
       <p>สำหรับการวิจัยที่ไม่ใช่เชิงพาณิชย์เท่านั้น ผลลัพธ์จะมีป้าย AI FACE SWAP</p>
       <div class="row submit">
         <div id="notice" role="status" aria-live="polite"></div>
@@ -92,15 +92,16 @@
       <div class="row"><h2>งานในเซสชันนี้</h2><button id="refresh" class="light">รีเฟรช</button></div>
       <div id="jobs"></div>
     </section>
-    <footer>ลบต้นฉบับอัตโนมัติหลังไม่ได้ใช้ 30 นาที เก็บผลลัพธ์ 1 ชั่วโมงบน Pod · ตรวจสอบบุคคลและเสียงก่อนนำไฟล์ไปใช้</footer>
+    <footer>ลบต้นฉบับอัตโนมัติหลังไม่ได้ใช้ 30 นาที เก็บผลลัพธ์ 1 ชั่วโมงบนเซิร์ฟเวอร์ · ตรวจสอบบุคคลและเสียงก่อนนำไฟล์ไปใช้</footer>
   </main>
   <dialog id="settings" aria-labelledby="configTitle">
     <form id="setup">
-      <div class="row"><h2 id="configTitle">เชื่อมต่อ RunPod</h2><button type="button" class="light" id="close" aria-label="ปิด"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
+      <div class="row"><h2 id="configTitle">เชื่อมต่อ HyperSwap</h2><button type="button" class="light" id="close" aria-label="ปิด"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
       <button id="scan" class="primary" type="button">สแกน QR RunPod</button>
-      <p>หรือใช้ URL และคีย์จาก Terminal ที่ติดตั้ง HyperSwap บนพอร์ต 8001 ใช้ร่วมกันได้ทั้งภาพและวิดีโอ</p>
-      <label>URL ของ Pod<input type="url" id="url" required placeholder="https://…-8001.proxy.runpod.net/v1" autocomplete="off"></label>
-      <label>API Key<input type="password" id="key" required placeholder="sk-…" autocomplete="new-password"></label>
+      <p>กรอก URL และคีย์จาก RunPod พอร์ต 8001 หรือเลือกไฟล์ HyperSwap.env จากเครื่องคลาวด์ส่วนตัว</p>
+      <label>เลือกไฟล์ตั้งค่า Sites<input id="siteFile" type="file" accept=".env,text/plain"></label>
+      <label>URL ของ API<input type="url" id="url" required placeholder="https://…-8001.proxy.runpod.net/v1" autocomplete="off"></label>
+      <label>API Key<input type="password" id="key" required placeholder="sk-… หรือ hs1.…" autocomplete="new-password"></label>
       <small>เก็บคีย์แบบเข้ารหัสที่เซิร์ฟเวอร์ของเว็บ</small>
       <p id="configError" role="alert"></p>
       <div class="row"><button type="button" id="forget" hidden>ลบการเชื่อมต่อ</button><button id="save" class="primary">ทดสอบและบันทึก</button></div>
