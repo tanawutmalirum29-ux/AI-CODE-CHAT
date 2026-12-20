@@ -529,3 +529,88 @@ def test_disk_full_after_generation_is_typed_and_gpu_slot_reusable(rig, monkeypa
         next_job = submit(client, key="after-disk-full").json()["id"]
         assert done(client, next_job)["status"] == "completed"
         assert len(fake.prompts) == 2
+
+
+def direct_grant(client, key, *parts, origin="https://studio.example", auth=AUTH):
+    import hashlib
+    manifest = [{"size": len(part), "sha256": hashlib.sha256(part).hexdigest()} for part in parts]
+    return client.post("/v1/images/direct/grant", headers={**auth, "Idempotency-Key": key,
+                       "X-Studio-Progress-Origin": origin}, json=manifest)
+
+
+def test_direct_grant_scope_integrity_and_recovery(rig):
+    fake, s = rig
+    origin = {"Origin": "https://studio.example"}
+    key = "direct-single-key"
+    claim = {**AUTH, "Idempotency-Key": key}
+    command = json.dumps(BODY).encode()
+    prefix = "/v1/images/direct"
+    with TestClient(create_app(s)) as client:
+        assert client.get("/v1/capabilities", headers=AUTH).json()["image_jobs"]["studio_direct"] == 1
+        assert direct_grant(client, key, command, auth={}).status_code == 401
+        assert direct_grant(client, key, command, origin="http://studio.example").status_code == 400
+        assert client.post(prefix + "/claim", headers=origin).status_code == 401
+        grant = direct_grant(client, key, command)
+        assert "access-control-allow-origin" not in grant.headers
+        token = grant.json()["ticket"].encode()
+        send = lambda data, headers=origin: client.post(prefix, headers=headers, content=token + data)
+        assert send(command, {"Origin": "https://other.example"}).status_code == 403
+        assert send(command[:-1]).status_code == 400
+        assert send(command.replace(b"watercolor", b"watercolou")).status_code == 400
+        assert client.get("/v1/images/jobs/by-key/" + key, headers=AUTH).status_code == 404
+        sent = send(command)
+        assert sent.status_code == 202 and set(sent.json()) == {"ticket"}
+        assert sent.headers["access-control-allow-origin"] == origin["Origin"]
+        assert send(command).status_code == 403
+        ticket = sent.json()["ticket"]
+        assert client.post(prefix + "/content/0", headers=origin, content=ticket).status_code == 403
+        assert client.post(prefix + "/claim", headers={**claim, "X-Bridge-Owner":"other"}).json()["job"] is None
+        job = client.post(prefix + "/claim", headers=claim).json()["job"]
+        assert submit(client, key).json()["id"] == job["id"]
+        assert done(client, job["id"])["status"] == "completed"
+        terminal = client.post(prefix + "/progress", headers=origin, content=ticket)
+        assert terminal.json()["image_count"] == 1
+        assert client.post(prefix + "/progress", headers=origin, content=ticket).status_code == 403
+        content = terminal.json()["content_ticket"]
+        assert client.post(prefix + "/content/0", content=content).status_code == 403
+        assert client.post(prefix + "/content/-1", headers=origin, content=content).status_code == 404
+        image = client.post(prefix + "/content/0", headers=origin, content=content)
+        assert image.headers["cache-control"] == "no-store"
+        assert image.content == client.get("/v1/images/jobs/" + job["id"] + "/content/0", headers=AUTH).content
+        assert KEY not in sent.text + terminal.text and BODY["prompt"] not in terminal.text
+
+
+def test_direct_reference_mask_expiry_and_revocation(rig, monkeypatch):
+    _, s = rig
+    app = create_app(s)
+    origin = {"Origin": "https://studio.example"}
+    key = "direct-edit-key"
+    command, image, mask = json.dumps(BODY).encode(), b"original", b"mask"
+    calls = []
+
+    async def collect(req, owner, idem):
+        calls.append((req, owner, idem))
+        return {"id": "direct-job"}
+
+    monkeypatch.setattr(app.state.image_jobs, "submit", collect)
+    prefix = "/v1/images/direct"
+    with TestClient(app) as client:
+        def grant():
+            return direct_grant(client, key, command, image, mask).json()["ticket"].encode()
+
+        def send(ticket, data=image):
+            return client.post(prefix, headers=origin, content=ticket + command + data + mask)
+
+        ticket = grant()
+        assert send(ticket, b"replaced").status_code == 400
+        claim = client.post(prefix + "/claim", headers={**AUTH, "Idempotency-Key": key})
+        assert claim.json() == {"job": None}
+        assert send(ticket).status_code == 403 and not calls
+        ticket = grant()
+        with patch("direct_images.time", **{"monotonic.return_value": time.monotonic() + 91}):
+            assert send(ticket).status_code == 403
+        assert send(grant()).status_code == 202
+        assert len(calls) == 1
+        req, owner, idem = calls[0]
+        assert req.images == [image] and req.mask == mask and req.prompt == BODY["prompt"]
+        assert owner == principal("owner-alice") and idem == key

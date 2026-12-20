@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { checkAdminDesign } from './check-admin-design.mjs';
 import { checkVaultContext } from './check-vault-context.mjs';
 import { checkDeviceUploads } from './check-device-uploads.mjs';
+import { checkStudioConcurrency } from './check-studio-concurrency.mjs';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -98,6 +99,7 @@ try {
   await checkAdminDesign(browser,base,await context.storageState());
   await checkVaultContext(browser,base,await context.storageState(),png);
   await checkDeviceUploads(browser,base,await context.storageState(),png);
+  await checkStudioConcurrency(browser,base,await context.storageState(),png);
   const items=Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),mime:'image/png',sizeBytes:png.length,
     name:'fixture-'+i+'.png',createdAt:Date.now()-i*1000}));
   let requests=0, originals=0;

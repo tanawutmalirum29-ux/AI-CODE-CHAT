@@ -31,6 +31,11 @@ bash runpod/update-bridge.sh
 | GET | `/health` | ไม่ต้อง | `{"status":"ok","comfyui":true/false}` ใช้เป็น health check |
 | GET | `/v1/models` | Bearer | เฉพาะโมเดลใน config ที่ไฟล์มีจริงใน ComfyUI และตระกูลที่รองรับ |
 | GET | `/v1/capabilities` | Bearer | ประกาศ async image protocol และนโยบาย retention |
+| POST | `/v1/images/direct/grant` | Bearer + Owner + Idempotency-Key | ออกสิทธิ์ส่งงานเดียวให้แท็บ HTTPS ที่กำหนด |
+| POST | `/v1/images/direct` | สิทธิ์ใช้ครั้งเดียว + Origin | รับ ticket 43 ไบต์ ตามด้วย JSON UTF-8 และไฟล์ตามขนาดและ SHA-256 ที่เซิร์ฟเวอร์กำหนด |
+| POST | `/v1/images/direct/claim` | Bearer + Owner + Idempotency-Key | ยกเลิกสิทธิ์ส่งและอ่านงานเดิมก่อนกู้คืน |
+| POST | `/v1/images/direct/progress` | สิทธิ์ติดตาม + Origin | ส่งสถานะและสิทธิ์อ่าน PNG เมื่องานเสร็จ |
+| POST | `/v1/images/direct/content/{index}` | สิทธิ์อ่านภาพ + Origin | รับ PNG ของงานเดียว |
 | POST | `/v1/images/jobs` | Bearer + Idempotency-Key | JSON generation หรือ multipart edit/inpaint; บันทึกงานแล้วคืน ID |
 | GET | `/v1/images/jobs/by-key/{key}` | Bearer + owner | กู้ ID จากคำขอที่ขาดการเชื่อมต่อ |
 | GET | `/v1/images/jobs/{id}` | Bearer + owner | สถานะ/ขั้นตอน/เวลาจริง; poll ด้วย HTTP สั้น |

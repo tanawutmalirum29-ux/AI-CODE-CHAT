@@ -121,3 +121,89 @@ test('R2 migration is owner-scoped, bounded, repeatable and reversible without a
   await assert.rejects(readStoredMedia(db,service,owner,path),{code:'STUDIO_R2_INTEGRITY'});
   assert.ok(!service.calls.includes('DELETE'));
 });
+
+test('direct Studio jobs use verified R2 receipts and recover the same job after a lost browser response', {skip:!url,timeout:30000}, async t=>{
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  process.env.CLOUDFLARE_WORKER='1';
+  process.env.CF_LOCAL_TEST='1';
+  const {workerRequest,prepareMedia,workerPool}=await import('../worker-runtime.mjs');
+  const {createStudio}=await import('../studio.js');
+  const {BRIDGE_IMAGE_PROTOCOL}=await import('../bridge-image-jobs.js');
+  const service=binding(),env={DATABASE_URL:url+'?sslmode=disable',STUDIO_STORAGE:'r2',IMAGE_VAULT:service};
+  const pool=workerPool(env.DATABASE_URL,'select 1');
+  const login='direct-'+randomUUID(), owner=hash(login).slice(0,32);
+  const provider={id:'saved',type:'openai',baseUrl:'https://fixture-8001.proxy.runpod.net/v1'};
+  const ticket='x'.repeat(43), key='only-for-the-server', origin='https://studio.example';
+  const posts=[], claims=[];
+  let monitor, manifest, accepted=true;
+  const studio=createStudio({
+    dataDir:'/tmp/ai-code-chat', loadSettings:async()=>({providers:[provider]}), assertPublic:async()=>{},
+    resolveProvider:p=>({...p,base:provider.baseUrl,key}),
+    fetchImpl:async(url,init)=>{
+      const headers=new Headers(init.headers);
+      const id=headers.get('idempotency-key');
+      const job={id:'remote',status:'completed',image_count:1};
+      if(headers.get('authorization')!=='Bearer '+key)return new Response(null,{status:401});
+      if(url.endsWith('/capabilities'))return Response.json({object:'bridge.capabilities',protocol:BRIDGE_IMAGE_PROTOCOL,image_jobs:{version:1,studio_direct:1}});
+      if(url.endsWith('/direct/grant')){
+        manifest={id,origin:headers.get('x-studio-progress-origin'),parts:JSON.parse(init.body)};
+        return Response.json({ticket});
+      }
+      if(url.endsWith('/direct/claim')){claims.push(id);return Response.json({job:accepted?job:null});}
+      if(url.endsWith('/images/jobs')){posts.push({id,body:init.body});return Response.json(job);}
+      if(url.endsWith('/jobs/remote'))return Response.json(job);
+      if(url.endsWith('/content/0'))return new Response(png,{headers:{'content-type':'image/png'}});
+      return new Response(null,{status:404});
+    }
+  });
+  const fs=await import('node:fs/promises');
+  const run=async(action,prepare=true)=>{
+    // Workerd provides a fresh temporary filesystem for each request.
+    await fs.rm('/tmp/ai-code-chat/studio/'+owner,{recursive:true,force:true});
+    const response=await workerRequest(async()=>{
+      await pool.query('select 1');
+      if(prepare)await prepareMedia(login);
+      return Response.json(await action());
+    },env);
+    const value=await response.json();
+    assert.equal(response.status,200,JSON.stringify(value));
+    return value;
+  };
+  const db=new pg.Client({connectionString:url});
+  await db.connect();
+  t.after(async()=>{
+    await db.end();
+    await workerRequest(async()=>{studio.close();return new Response(null);},env);
+    await fs.rm('/tmp/ai-code-chat/studio/'+owner,{recursive:true,force:true});
+  });
+  const upload=await run(()=>studio.upload(login,{data:png,name:'photo.png',slot:'reference',requestId:randomUUID()},{httpUpload:true}),false);
+  const body={kind:'image',model:'qwen-rapid-aio-nsfw-v23',provider,prompt:'ภูเขา',refIds:[upload.id],requestId:randomUUID()};
+  const access={monitor:{direct:true,origin,receive:value=>{monitor=value;}}};
+  const item=await run(()=>studio.generate(login,body,access));
+  assert.equal(item.status,'running',JSON.stringify(item));
+  assert.equal(monitor.ticket,ticket);
+  assert.deepEqual(manifest,{id:item.id,origin,parts:[
+    {size:Buffer.byteLength(monitor.command),sha256:hash(monitor.command)}, {size:png.length,sha256:hash(png)}
+  ]});
+  const persisted=(await db.query('select data from cf_original_media_files where owner=$1 and path=$2',[owner,'studio/'+owner+'/state.json'])).rows[0].data.toString();
+  assert.equal(persisted.includes(ticket),false);
+  assert.equal(persisted.includes(key),false);
+  assert.equal(JSON.parse(persisted).items[0].bridgeJob.direct,true);
+  assert.equal(JSON.stringify(monitor).includes(key),false);
+  assert.deepEqual(service.calls,['PUT']);
+  const recovered=await run(()=>studio.generate(login,body,access));
+  assert.equal(recovered.status,'done',JSON.stringify(recovered));
+  assert.equal(recovered.id,item.id);
+  assert.deepEqual(claims,[item.id]);
+  assert.deepEqual(posts,[]);
+  assert.deepEqual(service.calls,['PUT','PUT'],'no reference read on delivery or recovery');
+  const next={...body,requestId:randomUUID()};
+  accepted=false;
+  const lost=await run(()=>studio.generate(login,next,access));
+  const retry=await run(()=>studio.generate(login,next,access));
+  assert.equal(retry.status,'done');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].id,lost.id);
+  assert.deepEqual(Buffer.from(await posts[0].body.get('image').arrayBuffer()),png);
+  assert.deepEqual(service.calls,['PUT','PUT','GET','PUT']);
+});
