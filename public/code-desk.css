@@ -107,6 +107,8 @@
 #cfg .gpu-actions .gpu-status{flex:1 0 100%;overflow-wrap:anywhere}
 #cfg .gpu-endpoint :is([data-status],[data-install],[data-telemetry]):empty{display:none}
 #cfg .gpu-memory-settings{margin:0}
+.console #cfg [data-settings="gpu"]>.gpu-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-block:12px 18px}
+.console #cfg [data-settings="gpu"]>.gpu-row small{color:var(--quiet);font-size:13px}
 .console #gpuBox .gpu-row{padding-block:10px;position:sticky;bottom:0;background:var(--canvas);gap:10px}
 #cfg .diag-panel .sub{line-height:1.75}
 #cfg .diag-panel label{color:var(--ink)}
