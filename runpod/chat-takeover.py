@@ -11,6 +11,8 @@ from pathlib import Path
 
 port = int(sys.argv[1])
 ports = {port, 8000, 8001}
+if "--combo" in sys.argv[2:]:
+    ports.add(8188)
 protected = {1, os.getpid()}
 p = os.getppid()
 while p > 1 and p not in protected:
@@ -110,4 +112,54 @@ for n in sorted(ports):
 remaining = gpu_pids()
 if remaining:
     raise SystemExit(f"GPU still has compute processes {sorted(remaining)}; inaccessible/host PIDs are not killed")
+if "--combo" in sys.argv[2:]:
+    import fcntl
+    import json
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    jobs = Path("/workspace/runpod/jobs")
+    if jobs.resolve() != jobs:
+        raise SystemExit("Unexpected jobs path")
+    image_dir = jobs / "images"
+    if image_dir.resolve() != image_dir:
+        raise SystemExit("Unexpected image journal path")
+    terminal = {"completed", "failed", "cancelled"}
+    now = time.time()
+    if image_dir.exists():
+        lock = image_dir / "worker.lock"
+        if lock.is_symlink():
+            raise SystemExit("Unsafe worker lock")
+        with lock.open("a+b") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            db = image_dir / "jobs.sqlite3"
+            if db.is_symlink():
+                raise SystemExit("Unsafe image journal")
+            if db.exists():
+                with closing(sqlite3.connect(db, timeout=5)) as conn, conn:
+                    for job_id, raw in conn.execute("SELECT id,record FROM jobs WHERE status NOT IN ('completed','failed','cancelled')").fetchall():
+                        record = json.loads(raw)
+                        record.update(status="cancelled", stage="cancelled", cancel_requested=True,
+                                      completed_at=now, updated_at=now, progress=None, error=None,
+                                      reserved_bytes=0)
+                        conn.execute("UPDATE jobs SET record=?, updated=?, status=? WHERE id=?",
+                                     (json.dumps(record, ensure_ascii=False), now, "cancelled", job_id))
+    video_dir = jobs / "videos"
+    if video_dir.resolve() != video_dir:
+        raise SystemExit("Unexpected video journal path")
+    for entry in video_dir.glob("*.json"):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        record = json.loads(entry.read_text())
+        if record.get("id") != entry.stem or record.get("status") in terminal:
+            continue
+        record.update(status="cancelled", stage="cancelled", cancel_requested=True,
+                      completed_at=now, updated_at=now, progress=None, cleanup_pending=False,
+                      error="Cancelled by combined installer", error_code="cancelled")
+        with tempfile.NamedTemporaryFile(mode="w", dir=video_dir, delete=False) as temp:
+            json.dump(record, temp, ensure_ascii=False)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp.name, entry)
+    print("[takeover] Old queued image/video jobs marked cancelled; completed results retained.")
 print("[takeover] AI processes stopped; ports and GPU compute cleared. Persistent files retained.")
