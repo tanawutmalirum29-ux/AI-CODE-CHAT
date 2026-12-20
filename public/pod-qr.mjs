@@ -40,14 +40,14 @@ export async function scanPod(onPaired) {
   dialog.innerHTML=`
     <div class="pod-top"><span>RUNPOD</span><button type="button" data-close aria-label="ปิด">×</button></div>
     <h2 id="podTitle">สแกนเพื่อเชื่อมต่อ</h2>
-    <p data-note>เปิดภาพ RunPod-พอร์ต.png ใน /workspace ของ Pod แล้วเล็งกล้องไปที่ QR</p>
+    <p data-note>เปิดภาพใน /workspace ของ Pod เช่น RunPod-8001.png แล้วเล็งกล้องไปที่ QR</p>
     <div class="pod-lens"><video muted playsinline></video>
       <div class="pod-frame"></div><span aria-hidden="true">⌗</span></div>
     <p role="status" aria-live="polite"></p>
     <div class="pod-actions"><button type="button" data-camera>เปิดกล้อง</button>
       <button type="button" data-file>เลือกภาพ QR</button>
       <input type="file" hidden accept="image/png,image/jpeg,image/webp"></div>
-    <small>ใช้เฉพาะภาพจาก Pod ของคุณ · รหัสใช้ได้ครั้งเดียวใน 10 นาที<br>อ่านภาพบนอุปกรณ์นี้เท่านั้น</small>`;
+    <small>ใช้ QR ของคุณเท่านั้น · ใช้ได้ครั้งเดียวใน 10 นาที<br>อ่านภาพบนอุปกรณ์นี้เท่านั้น</small>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s);
   const video=get('video'), status=get('[role=status]'), file=get('input');
@@ -131,7 +131,10 @@ export async function scanPod(onPaired) {
       function tick() {
         if (id!==epoch) return;
         const code=read(video,video.videoWidth,video.videoHeight,decode,850);
-        if (code.startsWith('AICC1:')) { void pair(code); return; }
+        if (code.startsWith('AICC1:') && code.split(':').length===4) {
+          void pair(code);
+          if (sending) return;
+        }
         timer=setTimeout(tick,220);
       }
       tick();
@@ -164,7 +167,12 @@ export async function scanPod(onPaired) {
   };
   close.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(sending)e.preventDefault();};
-  const hide=()=>{ if (document.hidden && !sending) stop(); };
+  const hide=()=>{
+    if (document.hidden && !sending && dialog.classList.contains('live')) {
+      stop();
+      report('กล้องหยุดแล้ว กดเปิดกล้องเพื่อสแกนต่อ');
+    }
+  };
   const leave=()=>stop();
   document.addEventListener('visibilitychange',hide);
   window.addEventListener('pagehide',leave);

@@ -1,4 +1,4 @@
-#podScan{width:min(410px,calc(100vw - 28px));box-sizing:border-box;margin:auto;max-height:92dvh;padding:21px;border:1px solid #393e4c;background:#161922;color:#f5f7fc;box-shadow:0 24px 90px #0009;border-radius:23px;text-align:left;font:15px/1.55 system-ui,sans-serif;overflow:auto;overflow-wrap:anywhere}
+#podScan{width:min(410px,calc(100vw - 84px));box-sizing:border-box;margin:auto;max-height:92dvh;padding:20px;border:1px solid #393e4c;background:#161922;color:#f5f7fc;box-shadow:0 24px 90px #0009;border-radius:23px;text-align:left;font:15px/1.55 system-ui,sans-serif;overflow:auto;overflow-wrap:anywhere}
 #podScan::backdrop{background:#060a14bb;backdrop-filter:blur(6px)}
 #podScan .pod-top,#podScan .pod-actions{display:flex;gap:10px;align-items:center;justify-content:space-between}
 #podScan .pod-top span{color:#a4b9ff;font:600 11px/1.4 system-ui;letter-spacing:.16em}
@@ -6,9 +6,9 @@
 #podScan p{font-size:14px;line-height:1.6;color:#c2cbdd;margin:0 0 14px}
 #podScan [role=status]{color:#c7d4ff;margin:14px 0}
 #podScan [role=status].bad{color:#ffb8a9}
-#podScan button{background:#2d3342;color:#f5f7ff;border:0;cursor:pointer;border-radius:12px;font:600 14px/1.4 system-ui;min-height:44px;padding:10px;flex:1}
-#podScan button:focus-visible{outline:2px solid #97b6ff;outline-offset:3px}
-#podScan [data-close]{font-size:23px;min-height:32px;height:32px;padding:0;flex:0 0 32px;border-radius:50%}
+#podScan :is(.pod-actions button,[data-close]){background:#2d3342;color:#f5f7ff;border:0;cursor:pointer;border-radius:12px;font:600 14px/1.4 system-ui;min-height:44px;padding:10px;flex:1}
+#podScan :is(.pod-actions button,[data-close]):focus-visible{outline:2px solid #97b6ff;outline-offset:3px}
+#podScan .pod-top [data-close]{font-size:23px;min-height:32px;height:32px;padding:0;flex:0 0 32px;border-radius:50%}
 #podScan .pod-actions button:last-of-type{background:#bed0ff;color:#111930}
 #podScan .pod-lens{position:relative;height:clamp(142px,31dvh,258px);border-radius:16px;background:#0e111a;display:grid;place-items:center;overflow:hidden}
 #podScan video{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
@@ -17,3 +17,14 @@
 #podScan small{display:block;color:#a6b0c5;font-size:12px;margin-top:15px}
 #podScan input[hidden],#podScan.live .pod-lens span,#podScan.paired .pod-lens,#podScan.paired small{display:none}
 #podScan.paired h2{color:#8bedd1}
+
+/* Leave room for the movable quick lock and dimmer on either side. */
+@media(max-width:390px){
+  #podScan{padding:17px}
+  #podScan .pod-lens{height:min(58vw,30dvh)}
+  #podScan .pod-actions button{font-size:13px;padding-inline:5px}
+}
+@media(max-width:355px){
+  #podScan .pod-actions{flex-direction:column}
+  #podScan .pod-actions button{width:100%}
+}
