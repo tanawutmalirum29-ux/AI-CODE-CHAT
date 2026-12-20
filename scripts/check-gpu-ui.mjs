@@ -56,8 +56,18 @@ try {
   await page.route('**/api/studio/gpu/test-gpu/diagnostics', route => route.fulfill({
     status: 503, json: { error: 'No GPU is attached to this browser layout fixture' }
   }));
-  await page.goto(base + '/admin/coding', { waitUntil: 'networkidle' });
-  await page.locator('#stOpen').click();
+  // A slow settings backend must not block the Studio button or thread list.
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/providers/reconcile', async route => { await pending; await route.continue(); });
+  const settings = page.waitForRequest('**/api/providers/reconcile');
+  await page.goto(base + '/admin/coding');
+  await settings;
+  try {
+    await page.locator('#stOpen').click();
+    await page.locator('#studio.on #stThreadList button').first().waitFor({timeout:5000});
+  } finally { release(); }
+  await page.waitForFunction(() => document.querySelector('#stProv').value === 'test-gpu');
   const openDetails = async locator => {
     await locator.waitFor({ state: 'visible' });
     if (!await locator.evaluate(node => node.open)) await locator.locator(':scope > summary').click();

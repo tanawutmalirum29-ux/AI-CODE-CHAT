@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141514">
 <title>AI Code Chat</title>
-<meta name="app-version" content="1.57.0">
+<script>
+  // Overlap the session check with CSS, module loading and HTML parsing.
+  const codingSession = fetch('/api/me', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
+</script>
+<link rel="modulepreload" href="/studio-utils.mjs">
+<link rel="modulepreload" href="/github-workspace.mjs">
+<link rel="modulepreload" href="/chat-render-utils.mjs">
+<meta name="app-version" content="1.57.1">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -917,7 +924,7 @@ async function api(path, o = {}) {
 // ---- ต้องผ่านรหัสผ่านก่อนโหลดข้อมูลแอป ----
 let stArchiveAdmin = false, storeChatImages = false;
 {
-  const me = await fetch('/api/me', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
+  const me = await codingSession;
   if (!me.loggedIn || window.AdminLock.locked()) {
     const box = $('#passwordGate'), err = $('#gateErr'), form = $('#passwordForm');
     box.classList.add('on');
@@ -2575,12 +2582,13 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
 }
 (async () => {
   try { $('#me').textContent = 'ส่วนตัว'; } catch { return; }
-  let st = await api('settings');
+  let st; // Reconcile already returns the complete, redacted settings.
   let cleanupWarning = '';
   try {
     st = await api('providers/reconcile', { method: 'POST', body: '{}' });
     cleanupWarning = st.cleanupWarning || '';
   } catch (error) {
+    st = await api('settings');
     cleanupWarning = 'ล้างรายการ Provider อัตโนมัติไม่ได้: ' + error.message;
   }
   if (!st.providers?.length) { // ครั้งแรก: ย้ายค่าที่เคยเก็บในเบราว์เซอร์ขึ้นเซิร์ฟเวอร์ แล้วลบ key ออกจากเบราว์เซอร์
@@ -2597,7 +2605,10 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
   } else { providers = st.providers; cur = st.cur || 0; $('#sys').value = !st.sys || st.sys === LEGACY_DEFAULT_SYS ? DEFAULT_SYS : st.sys; setMode(st.amode ?? ls('amode', 'local')); }
   systemPrompt = $('#sys').value;
   drawProviders(); paintUsageStats(); applyMode();
-  window.addEventListener('hashchange', routeDesk);
+  deskReady = true;
+  if ($('#studio').classList.contains('on')) {
+    stDrawProviders(); stSetupSum(); refreshStudioCatalog();
+  }
   routeDesk();
   if (cleanupWarning) toast(cleanupWarning);
   if (!ls('chatsMigrated', false)) {
@@ -2607,7 +2618,8 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
   }
   try { navigator.storage?.persist?.(); } catch {}
   const linkedGame = new URLSearchParams(location.search).get('game');
-  await githubWorkspace.init(); await refreshProjects(linkedGame || undefined); await refreshMetas(); await refreshLocal();
+  await Promise.all([githubWorkspace.init(), refreshProjects(linkedGame || undefined), refreshMetas()]);
+  await refreshLocal();
   if (linkedGame) {
     if (gameProjectId!==linkedGame) return toast('ไม่พบ Game Studio Project ที่เชื่อมไว้');
     githubWorkspace.restore(null);
@@ -3353,14 +3365,14 @@ function stItemHtml(it) {
   const gp = it.params || {};
   const meta = [kindTh, it.provider, it.model, it.aspect !== 'auto' ? it.aspect : '', it.size || '', it.kind === 'video' && it.seconds ? it.seconds + ' วิ' : '', it.kind === 'image' && it.n > 1 ? it.n + ' ภาพ' : '',
     gp.steps ? 'Steps ' + gp.steps : '', gp.cfg ? 'CFG ' + gp.cfg : '', gp.seed !== undefined ? 'Seed ' + gp.seed : '', gp.denoise ? 'Denoise ' + gp.denoise : '', it.maskId ? 'Inpaint' : '', it.preserve ? '🔒 คงของเดิม' : ''].filter(Boolean).join(' · ');
-  const refs = (it.refIds || []).length ? `<div class="st-ths">${it.refIds.map((id, i) => `${it.kind === 'swap' && i === 1 ? '<span class="st-arrow">→</span>' : ''}${it.refMimes?.[i]?.startsWith('video/') ? `<video class="st-th" src="${stMedia(id)}" muted playsinline preload="metadata"></video>` : `<img class="st-th" src="${stMedia(id)}" data-lb="${esc(id)}" alt="${it.kind === 'swap' ? (i ? 'ภาพเป้าหมาย' : 'ใบหน้าต้นทาง') : 'ภาพอ้างอิง'}">`}`).join('')}</div>` : '';
+  const refs = (it.refIds || []).length ? `<div class="st-ths">${it.refIds.map((id, i) => `${it.kind === 'swap' && i === 1 ? '<span class="st-arrow">→</span>' : ''}${it.refMimes?.[i]?.startsWith('video/') ? `<video class="st-th" src="${stMedia(id)}" muted playsinline preload="none" controls></video>` : `<img class="st-th" loading="lazy" decoding="async" src="${stMedia(id)}" data-lb="${esc(id)}" alt="${it.kind === 'swap' ? (i ? 'ภาพเป้าหมาย' : 'ใบหน้าต้นทาง') : 'ภาพอ้างอิง'}">`}`).join('')}</div>` : '';
   let body;
   if (it.status === 'running') body = `<div class="st-wait"><span class="st-spin"></span><span>${esc(it.statusText || 'กำลังทำงาน')} · <span data-since="${it.createdAt}">${stFmtSec(Date.now() - Number(it.createdAt))}</span></span></div>${it.canCancel ? `<div class="st-acts"><button class="g" data-act="cancel" type="button" ${it.cancelRequested ? 'disabled' : ''}>${it.cancelRequested ? 'กำลังรอการยกเลิก' : 'ยกเลิกงานนี้'}</button><small>ปิดหน้าเว็บได้ งานยังดำเนินต่อ</small></div>` : ''}`;
   else if (it.status === 'error' || it.status === 'cancelled') body = `<div class="st-err">⚠ ${esc(it.error || 'ไม่สำเร็จ')}</div><div class="st-acts"><button class="g" data-act="retry" type="button">↻ ลองใหม่</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
   else {
     const outs = it.outputs.map(o => o.mime.startsWith('video/')
-      ? `<figure><video controls playsinline preload="metadata" src="${stMedia(o.id)}"></video><div class="st-acts" style="margin:0"><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇ ดาวน์โหลด</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`
-      : `<figure><img src="${stMedia(o.id)}" data-lb="${esc(o.id)}" alt="ผลลัพธ์"><div class="st-acts" style="margin:0"><button class="g" data-act="useref" data-mid="${esc(o.id)}" type="button">ใช้เป็นภาพอ้างอิง</button><button class="g" data-act="asface" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นใบหน้าต้นทาง">🎭 ใบหน้า</button><button class="g" data-act="astarget" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นภาพเป้าหมาย">🎯 เป้าหมาย</button><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`).join('');
+      ? `<figure><video controls playsinline preload="none" src="${stMedia(o.id)}"></video><div class="st-acts" style="margin:0"><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇ ดาวน์โหลด</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`
+      : `<figure><img loading="lazy" decoding="async" src="${stMedia(o.id)}" data-lb="${esc(o.id)}" alt="ผลลัพธ์"><div class="st-acts" style="margin:0"><button class="g" data-act="useref" data-mid="${esc(o.id)}" type="button">ใช้เป็นภาพอ้างอิง</button><button class="g" data-act="asface" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นใบหน้าต้นทาง">🎭 ใบหน้า</button><button class="g" data-act="astarget" data-mid="${esc(o.id)}" type="button" title="ใช้เป็นภาพเป้าหมาย">🎯 เป้าหมาย</button><a href="${stMedia(o.id, true)}"><button class="g" type="button">⬇</button></a>${stArchiveButton(o.id, o.mime)}</div></figure>`).join('');
     const verification = it.kind === 'swap' ? `<div class="st-hint">${it.swapVerification === 'unchanged-input' ? '⚠ ผลลัพธ์ตรงกับไฟล์ต้นทางหรือเป้าหมายทุกไบต์ — ยังไม่มีหลักฐานว่าเกิดการแก้ไข' : 'ได้รับไฟล์ผลลัพธ์แล้ว · ยังไม่ได้ยืนยันว่าใบหน้าถูกเปลี่ยนจริง'}</div>` : '';
     const vaultWarning=it.outputs.find(o=>o.vaultError)?.vaultError;
     body = `${it.vaultSaving ? '<p>กำลังบันทึกเข้า Image Vault…</p>':''}${vaultWarning ? '<p>'+esc(vaultWarning)+' · กดเก็บบนคลาวด์เพื่อลองใหม่</p>':''}${verification}<div class="st-grid ${it.outputs.length === 1 ? 'one' : ''}">${outs}</div><div class="st-acts"><button class="g" data-act="reuse" type="button">↻ ใช้พรอมต์นี้</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
@@ -3600,10 +3612,11 @@ $('#promptApply').onclick = () => promptApplyValues({
 
 // The first draft can be opened with + before the server assigns its thread.
 let stInitialThreadId = '';
-async function stFetch() {
+async function stFetch(snapshot = false) {
   if (window.AdminLock.leaving) return;
   try {
-    const j = await api('studio/items');
+    const j = await api(snapshot ? 'studio/items?snapshot=1' : 'studio/items');
+    if (window.AdminLock.leaving) return;
     st.items = j.items || [];
     if (stArchiveAdmin) { for(const id of Object.keys(j.archives||{})) stArchiveDone.add(id); stArchiveUi(); }
     if (j.threads?.length) {
@@ -3912,10 +3925,14 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   }};
 }});
 async function stOpen() {
-  closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); stDrawProviders(); stSetKind(st.kind); stSetupOpenDefault();
+  closeNav(); $('#studio').classList.add('on'); syncDialogLayers(); $('#stClose').focus(); stSetKind(st.kind); stSetupOpenDefault();
   $('#stQuickVault').hidden = $('#stVaultTools').hidden = !stArchiveAdmin;
-  await stFetch();
-  if(stArchiveAdmin) void stVault.refresh();
+  const history = stFetch(true);
+  if (deskReady) refreshStudioCatalog();
+  await history;
+  if (stArchiveAdmin && !window.AdminLock.leaving && $('#studio').classList.contains('on')) void stVault.refresh();
+}
+function refreshStudioCatalog() {
   const p = stProv();
   const isRunpod = !!(p?.gpuEndpoint || isRunPodBase(p?.baseUrl));
   if (p && ((isRunpod && !stAutoRefreshedProviders.has(p.id))
@@ -3932,6 +3949,14 @@ $('#stLightArchive').onclick = event => {
 };
 
 $('#stQuickVault').onclick = () => $('#stVaultOpen').click();
+// Keep Studio usable while chat settings and project history are loading.
+let deskReady = false;
+function navigateDesk() {
+  if (deskReady || location.hash === '#studio') routeDesk();
+  else if ($('#studio').classList.contains('on')) stClose();
+}
+window.addEventListener('hashchange', navigateDesk);
+if (location.hash === '#studio') navigateDesk();
 $('#stOpen').onclick = $('#stOpenSide').onclick = () => { location.hash = 'studio'; };
 $('#stClose').onclick = () => { location.hash = 'chat'; };
 $('#stKind').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) stSetKind(k); };

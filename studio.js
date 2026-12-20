@@ -440,7 +440,8 @@ export function createStudioStore({ dataDir }) {
     try { state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* ยังไม่มีข้อมูล */ }
     // แชทภาพหลายเธรด: ข้อมูลเก่าที่ไม่มี threadId ถูกรวมเข้าแชทแรก
     if (!Array.isArray(state.threads) || !state.threads.length) state.threads = [{ id: crypto.randomUUID(), name: 'แชทภาพ 1', createdAt: Date.now(), updatedAt: Date.now() }];
-    for (const it of state.items) if (!state.threads.some(t => t.id === it.threadId)) it.threadId = state.threads[0].id;
+    const threadIds = new Set(state.threads.map(t => t.id));
+    for (const it of state.items) if (!threadIds.has(it.threadId)) it.threadId = state.threads[0].id;
     for (const it of state.items) if (it.status === 'running' && !it.bridgeJob) { it.status = 'error'; it.error = 'ถูกขัดจังหวะเพราะเซิร์ฟเวอร์รีสตาร์ท — ลองส่งใหม่'; }
     state.ownerLogin = String(login);
     const entry = { dir, file, state };
@@ -620,8 +621,16 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
   }
 
   // ---- แชทภาพหลายเธรด: แต่ละแชทมีฟีดผลงานและ "ภาพล่าสุดที่ต่อกัน" ของตัวเอง ไม่ปนกัน ----
-  const publicThread = (entry, t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, updatedAt: t.updatedAt, count: entry.state.items.filter(i => i.threadId === t.id && i.mangaJob !== true).length });
-  function threads(login) { const entry = store.load(login); store.pruneExpiredPublic(entry); return entry.state.threads.map(t => publicThread(entry, t)); }
+  const publicThread = (entry, t, count) => ({ id: t.id, name: t.name, createdAt: t.createdAt, updatedAt: t.updatedAt, count: count ?? entry.state.items.filter(i => i.threadId === t.id && i.mangaJob !== true).length });
+  function threads(login) {
+    const entry = store.load(login);
+    store.pruneExpiredPublic(entry);
+    const counts = new Map();
+    for (const item of entry.state.items) {
+      if (!item.mangaJob) counts.set(item.threadId, (counts.get(item.threadId) || 0) + 1);
+    }
+    return entry.state.threads.map(t => publicThread(entry, t, counts.get(t.id) || 0));
+  }
   function findThread(entry, id) {
     const t = entry.state.threads.find(x => x.id === String(id || ''));
     if (!t) throw new StudioError('ไม่พบแชทภาพนี้', 404);
@@ -1327,7 +1336,7 @@ export function registerStudioRoutes(app, deps) {
       });
     }
   };
-  app.get('/api/studio/items', async (req, res) => { try { if(isWorker)await studio.recover(req.login); res.set('Cache-Control', 'no-store').json({ items: studio.list(req.login), threads: studio.threads(req.login), ...(req.admin===true?{archives:studio.archiveStatus(req.login)}:{}) }); } catch (e) { fail(res, e); } });
+  app.get('/api/studio/items', async (req, res) => { try { if(isWorker && req.query.snapshot !== '1')await studio.recover(req.login); res.set('Cache-Control', 'no-store').json({ items: studio.list(req.login), threads: studio.threads(req.login), ...(req.admin===true?{archives:studio.archiveStatus(req.login)}:{}) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads', (req, res) => { try { res.json({ thread: studio.createThread(req.login, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.post('/api/studio/threads/:id/rename', (req, res) => { try { res.json({ thread: studio.renameThread(req.login, req.params.id, req.body?.name) }); } catch (e) { fail(res, e); } });
   app.delete('/api/studio/threads/:id', (req, res) => { try { studio.removeThread(req.login, req.params.id); res.json({ ok: true }); } catch (e) { fail(res, e); } });

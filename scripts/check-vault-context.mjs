@@ -15,7 +15,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await page.route('**/api/providers/reconcile',r=>r.fulfill({json:settings}));
   await page.route('**/api/settings',r=>r.fulfill({json:settings}));
   const threads=Promise.withResolvers();
-  await page.route('**/api/studio/items',async r=>{
+  await page.route('**/api/studio/items*',async r=>{
     await threads.promise;
     await r.fulfill({json:{items:[],threads:[{id:'one',name:'one'},{id:'two',name:'two'}]}});
   });
