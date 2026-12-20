@@ -91,6 +91,14 @@ try {
     },png.toString('base64'));
     const result=page.waitForResponse(r=>r.url().endsWith('/api/runpod/pair'));
     await page.click(selector);
+    await page.waitForFunction(()=>document.getElementById('podStyle')?.sheet);
+    if (width===390) {
+      assert(await page.evaluate(()=>{
+        const lock=document.getElementById('adminQuickLock').getBoundingClientRect();
+        const bounds=document.querySelector('#podScan [role=status]').getBoundingClientRect();
+        return bounds.right < lock.left;
+      }),'QR status should clear the quick lock');
+    }
     if (num!==8000) await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:png});
     const response=await result;
     assert.equal(response.status(),200);

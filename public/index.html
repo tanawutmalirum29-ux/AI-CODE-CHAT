@@ -864,7 +864,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <h1>GPU และ RunPod</h1>
     <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR RunPod</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
   <details id="gpuBox" open>
-    <summary>การเชื่อมต่อ GPU <span id="gpuSum"></span></summary>
+    <summary>ตั้งค่า GPU ด้วยตัวเอง <span id="gpuSum"></span></summary>
     <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
     <div id="gpuEndpoints"></div>
     <div class="gpu-row"><button class="g" id="gpuAdd" type="button">＋ เพิ่ม GPU Endpoint</button><button id="gpuSave" type="button">บันทึกทั้งหมด</button><small id="gpuMsg" aria-live="polite"></small></div>
@@ -3743,7 +3743,7 @@ function gpuDraw() {
       <div class="gpu-status" data-telemetry role="status" aria-live="polite"></div>
     </section>`;
   }).join('');
-  $('#gpuSum').textContent = saved.length ? `(${saved.length} Endpoint)` : '(ยังไม่เชื่อมต่อ)';
+  $('#gpuSum').textContent = saved.length ? `(${saved.length} Endpoint)` : '';
 }
 function gpuStatusText(error) {
   const status = Number(error?.providerStatus || error?.status || 0), code = String(error?.providerCode || error?.code || '').toUpperCase();
