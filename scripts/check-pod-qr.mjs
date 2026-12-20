@@ -16,7 +16,6 @@ const py=spawn(process.env.PYTHON || 'python3',['-c',`
 import os, socket, sys, secrets, uvicorn
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from PIL import Image
 sys.path.insert(0, 'runpod/bridge')
 from pod_pair import register_pairing
 root=Path(sys.argv[1])
@@ -35,13 +34,6 @@ def service(port,role):
 service(8001,'studio')
 service(8000,'chat')
 service(9213,'chat')
-with Image.open(root/'RunPod-8000.png') as img:
-    out=Image.new('L',(640,480),255)
-    out.paste(img.resize((390,390)),(125,45))
-    with (root/'video.y4m').open('wb') as f:
-        f.write(b'YUV4MPEG2 W640 H480 F10:1 Ip A1:1 C420jpeg\\n')
-        for _ in range(10):
-            f.write(b'FRAME\\n'+out.tobytes()+bytes([128])*(640*480//2))
 sock=socket.socket()
 sock.bind(('127.0.0.1',0))
 (root/'port').write_text(str(sock.getsockname()[1]))
@@ -61,8 +53,7 @@ try {
   };
   const {app}=await import('../server.js');
   server=app.listen(0,'127.0.0.1');
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
-    args:['--use-fake-device-for-media-stream','--use-file-for-fake-video-capture='+join(dir,'video.y4m')]});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || undefined});
   const context=await browser.newContext({baseURL:'http://127.0.0.1:'+server.address().port});
   assert.equal((await context.request.post('/api/runpod/pair',{data:{}})).status(),401);
   assert.equal((await context.request.post('/api/auth/admin/login',{data:{password}})).status(),200);
@@ -72,10 +63,32 @@ try {
   const checks=[['/admin/coding#gpu','#gpuPair',8001,390],['/admin#providers','#adminPair',9213,820],['/admin/studio','#homePair',8000,1440]];
   for (const [url,selector,num,width] of checks) {
     await page.setViewportSize({width,height:860});
-    await context.grantPermissions(num===8000 ? ['camera'] : []);
+    await context.grantPermissions([]);
     await page.goto(url);
     assert.equal(await page.evaluate(()=>Boolean(window.jsQR)),false);
     const png=readFileSync(join(dir,'RunPod-'+num+'.png'));
+    // Headless Shell on Linux does not reliably provide a camera device. Feed
+    // the real QR through a live video track and exercise the same video decoder.
+    if (num===8000) await page.evaluate(base64=>{
+      Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+        getUserMedia:async()=>{
+          const img=new Image();
+          img.src='data:image/png;base64,'+base64;
+          await img.decode();
+          const canvas=document.createElement('canvas');
+          canvas.width=640; canvas.height=480;
+          const ctx=canvas.getContext('2d');
+          const stream=canvas.captureStream(10);
+          const timer=setInterval(()=>{
+            if (!stream.active) {clearInterval(timer);return;}
+            ctx.fillStyle='#fff';
+            ctx.fillRect(0,0,640,480);
+            ctx.drawImage(img,125,45,390,390);
+          },100);
+          return stream;
+        }
+      }});
+    },png.toString('base64'));
     const result=page.waitForResponse(r=>r.url().endsWith('/api/runpod/pair'));
     await page.click(selector);
     if (num!==8000) await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:png});
