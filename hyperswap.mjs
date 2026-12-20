@@ -61,20 +61,23 @@ export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }
     const saved = await load(req);
     res.json(saved ? {url:saved.url, connection:saved.id} : {});
   }));
-  router.put('/config', route(async (req,res) => {
-    const url = podUrl(req.body?.url);
-    const key = String(req.body?.key || '').trim();
-    if (!url || !keyPattern.test(key)) return res.status(400).json({error:'invalid_connection'});
+  async function configure(req, input, key) {
+    const url = podUrl(input);
+    if (!url || !keyPattern.test(key)) return {status:400,error:'invalid_connection'};
     const connection = {url, key, id:randomUUID()};
     const reply = await request(req, connection, '/capabilities');
-    if (!reply.ok) return failed(reply, res);
+    if (!reply.ok) return {status:502,error:reply.status===401 ? 'invalid_key' : 'pod_unavailable'};
     const caps = await reply.json();
     if (caps.protocol !== 'hyperswap.v1' || caps.model !== 'hyperswap_1a_256' ||
         !['image','video','detect','reference'].every(name=>caps.features?.includes(name))) {
-      return res.status(422).json({error:'wrong_model'});
+      return {status:422,error:'wrong_model'};
     }
     await store.putSettings(settingsKey(req), seal(JSON.stringify(connection)));
-    res.json({url, connection:connection.id});
+    return {url, connection:connection.id};
+  }
+  router.put('/config', route(async (req,res) => {
+    const result = await configure(req, req.body?.url, String(req.body?.key || '').trim());
+    res.status(result.status || 200).json(result);
   }));
   router.delete('/config', route(async (req,res) => {
     const saved = await load(req);
@@ -130,4 +133,5 @@ export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }
     res.status(err.status || 400).json({error:'upload_limit'});
   });
   app.use('/api/face-swap', router);
+  return configure;
 }

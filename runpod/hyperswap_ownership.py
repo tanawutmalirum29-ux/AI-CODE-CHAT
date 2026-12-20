@@ -23,6 +23,8 @@ def swap_service(proc, args):
     if len(args) < 2:
         return False
     script = args[1]
+    if script == b"/workspace/runpod/chat-gateway/pod_chat.py":
+        return recorded("chat-gateway")
     if script == b"/workspace/runpod/source/runpod/supervise.py":
         return len(args) > 3 and args[2:3] == [b"/workspace/runpod/pids"] and args[3] in (b"bridge", b"comfyui", b"ollama-chat")
     return script in (b"/workspace/runpod/source/runpod/bridge/main.py", b"/workspace/ComfyUI/main.py")

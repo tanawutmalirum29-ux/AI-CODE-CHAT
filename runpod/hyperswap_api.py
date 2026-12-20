@@ -237,6 +237,9 @@ def create_app(home, provider="cuda", limit=1080):
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.queue = queue
+    if os.getenv("RUNPOD_POD_ID") and os.getenv("HYPERSWAP_PAIRING") == "1":
+        from pod_pair import register_pairing
+        register_pairing(app, 8001, "hyperswap", key, root=home.parent.parent)
 
     def owner(request):
         token = request.headers.get("authorization", "").encode()

@@ -172,3 +172,9 @@ def test_pinned_manifest_and_takeover_identity(tmp_path, monkeypatch):
     assert swap_service(tmp_path, args)
     assert not swap_service(tmp_path, [b"nginx", b"serve"])
     assert not swap_service(tmp_path, [b"python", b"/usr/bin/service.py"])
+
+
+def test_memory_failure_survives_progress_parser():
+    command = [sys.executable, "-c", "print('CUDA out of memory'); raise SystemExit(1)"]
+    with pytest.raises(media.MediaError, match="out_of_memory"):
+        asyncio.run(media.run(command, update=lambda *_args, **_kw: None))

@@ -7,7 +7,9 @@ main() (
   root=/workspace/runpod/hyperswap
   repo=https://github.com/facefusion/facefusion.git
   tag=3.10.1
-  raw=https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod
+  ref="${HYPERSWAP_REF:-main}"
+  [[ "$ref" == "main" || "$ref" == "codex/private-hyperswap" || "$ref" =~ ^[a-f0-9]{40}$ ]] || exit 2
+  raw="https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/runpod"
   for cmd in curl git python3.12 nvidia-smi ss flock mountpoint realpath ffmpeg ffprobe; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd; use a Python 3.12 CUDA 12 PyTorch Pod" >&2; exit 1; }
   done
@@ -30,6 +32,7 @@ if int(driver.split('.')[0]) < 525:
 CHECK
   ffprobe -version >/dev/null
   ffmpeg -v error -nostdin -f lavfi -i color=s=128x128 -frames:v 1 -vf 'drawtext=text=AI' -c:v libx264 "$temp/check.mp4"
+  curl -fsSL --retry 3 "$raw/bridge/pod_pair.py" -o "$temp/pod_pair.py"
   for file in chat-takeover.py hyperswap_ownership.py hyperswap_api.py hyperswap_media.py hyperswap_faces.py hyperswap_assets.py hyperswap-models.json; do
     curl -fsSL --retry 3 "$raw/$file" -o "$temp/$file"
   done
@@ -54,8 +57,19 @@ CHECK
     cd "$root/facefusion"
     python install.py cuda@12 --skip-conda
   )
-  python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3,<12' 'psutil>=5.9,<8'
+  python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3,<12' 'psutil>=5.9,<8' 'segno==1.6.6'
   python -m pip check
+  python - "$root/licenses.json" <<'AUDIT'
+import importlib.metadata, json, sys
+from pathlib import Path
+packages = []
+for dist in importlib.metadata.distributions():
+    info = dist.metadata
+    packages.append({"name": info["Name"], "version": info["Version"],
+                     "license": info.get("License-Expression") or info.get("License"),
+                     "classifiers": [v for v in info.get_all("Classifier", []) if v.startswith("License")]})
+Path(sys.argv[1]).write_text(json.dumps(packages, indent=2))
+AUDIT
   # Make CUDA libraries installed by pip visible to the inference subprocess.
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -70,7 +84,7 @@ CHECK
     python "$temp/hyperswap_faces.py" cuda check 0
   )
   echo "[5/6] Start private API with persistent random key"
-  for file in hyperswap_api.py hyperswap_media.py hyperswap_faces.py; do
+  for file in pod_pair.py hyperswap_api.py hyperswap_media.py hyperswap_faces.py; do
     install -m 600 "$temp/$file" "$root/$file"
   done
   python - "$root" <<'PY'
@@ -86,7 +100,7 @@ path.chmod(0o600)
 if len(path.read_text().strip()) < 32:
     raise SystemExit("Invalid stored API key")
 PY
-  export HYPERSWAP_HOME="$root"
+  export HYPERSWAP_HOME="$root" HYPERSWAP_PAIRING=1
   cd "$root"
   python hyperswap_api.py --cancel-pending
   nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port 8001 --no-access-log --timeout-graceful-shutdown 10 > "$root/server.log" 2>&1 </dev/null 9>&- &
@@ -134,6 +148,8 @@ for base in ("http://127.0.0.1:8001", public):
             raise RuntimeError("Unexpected HyperSwap capabilities")
 print("API READY · checked model hashes, CUDA session, H.264, proxy, auth and image/video API discovery")
 print("Full GPU inference and output quality require a consented test. Research use only.")
+print("QR PNG  /workspace/RunPod-8001.png (10 min)")
+print("Renew   bash /workspace/runpod/new-qr-8001.sh")
 print("URL     " + public + "/v1")
 print("API Key " + key)
 print("Model   hyperswap_1a_256")

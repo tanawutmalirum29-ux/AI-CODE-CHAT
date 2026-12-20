@@ -336,6 +336,17 @@ buttonById('connect').onclick=()=>{
   buttonById('forget').hidden=!config.connection;
   dialogById('settings').showModal();
 };
+buttonById('scan').onclick=async()=>{
+  const {scanPod}=await import('./pod-qr.mjs');
+  await scanPod(async paired=>{
+    if (paired.role==='hyperswap') {
+      config=await request('/config');
+      changed();
+    } else {
+      $('configError').textContent='เชื่อมบริการอื่นแล้ว หากต้องการสลับใบหน้า ให้ใช้ QR ของ HyperSwap';
+    }
+  });
+};
 buttonById('close').onclick=()=>dialogById('settings').close();
 dialogById('settings').onclose=()=>{field('key').value='';};
 function changed() {

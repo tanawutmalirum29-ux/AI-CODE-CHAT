@@ -69,11 +69,17 @@ async def run(command, *, cwd=None, update=None, timeout=120):
         stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     output = bytearray()
     start = None
+    memory_failure = False
     try:
         async with asyncio.timeout(timeout):
             assert proc.stdout
             while block := await proc.stdout.read(8192):
                 output.extend(block)
+                if not memory_failure:
+                    message = output.lower()
+                    memory_failure = any(pattern in message for pattern in (
+                        b"out of memory", b"cuda_error_out_of_memory", b"cudnn_status_alloc_failed",
+                        b"failed to allocate memory"))
                 if len(output) > 512 * 1024:
                     del output[:-65536]
                 if update:
@@ -97,7 +103,7 @@ async def run(command, *, cwd=None, update=None, timeout=120):
         await proc.wait()
         raise
     if code:
-        if b"out of memory" in output.lower():
+        if memory_failure:
             raise MediaError("out_of_memory")
         if any(str(arg).endswith("hyperswap_faces.py") for arg in command):
             raise MediaError({10: "model_check", 11: "content_rejected", 12: "source_identity",
@@ -188,6 +194,8 @@ def clip(info, options):
 
 async def normalize_video(raw, output, max_side):
     info = await probe(raw, max_side)
+    if shutil.disk_usage(output.parent).free < 3072 * MIB:
+        raise MediaError("insufficient_disk")
     # Normalize the timeline once for both detection and inference, including rotated MOV.
     width, height = dimensions(info, 0)
     await run([*FFMPEG, *input_args(raw), "-map", "0:v:0", "-an", "-map_metadata", "-1",

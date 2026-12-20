@@ -97,7 +97,8 @@
   <dialog id="settings" aria-labelledby="configTitle">
     <form id="setup">
       <div class="row"><h2 id="configTitle">เชื่อมต่อ RunPod</h2><button type="button" class="light" id="close" aria-label="ปิด"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
-      <p>ใช้ URL และคีย์จาก Terminal ที่ติดตั้ง HyperSwap บนพอร์ต 8001 ใช้ร่วมกันได้ทั้งภาพและวิดีโอ</p>
+      <button id="scan" class="primary" type="button">สแกน QR RunPod</button>
+      <p>หรือใช้ URL และคีย์จาก Terminal ที่ติดตั้ง HyperSwap บนพอร์ต 8001 ใช้ร่วมกันได้ทั้งภาพและวิดีโอ</p>
       <label>URL ของ Pod<input type="url" id="url" required placeholder="https://…-8001.proxy.runpod.net/v1" autocomplete="off"></label>
       <label>API Key<input type="password" id="key" required placeholder="sk-…" autocomplete="new-password"></label>
       <small>เก็บคีย์แบบเข้ารหัสที่เซิร์ฟเวอร์ของเว็บ</small>

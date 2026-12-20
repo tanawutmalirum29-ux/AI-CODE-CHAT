@@ -98,21 +98,54 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 สถานะ: เพิ่มสคริปต์ใน GitHub แล้ว ยังไม่ได้ทดสอบบน RunPod GPU จริงหรือยืนยันการแนบภาพจากหน้าเว็บ
 
-## เริ่มใช้ HyperSwap 1a — AI สลับใบหน้าบน RunPod
+## สลับใบหน้า AI ด้วย HyperSwap 1a
+
+หน้าแอดมิน `/admin/face-swap` ใช้ Pod เฉพาะสำหรับภาพนิ่งและวิดีโอ ต้องใช้สื่อที่ได้รับอนุญาตจากทุกคน ห้ามใช้แอบอ้าง หลอกลวง หรือสร้างสื่อทางเพศโดยไม่ได้รับความยินยอม เก็บป้าย AI FACE SWAP ไว้เสมอ ใช้เพื่อทดสอบหรือวิจัยตามเงื่อนไขโมเดลเท่านั้น อ่าน [สิทธิ์โมเดลและแพ็กเกจ](runpod/HYPERSWAP_LICENSES_TH.md) ก่อนติดตั้ง
+
+**สถานะการตรวจ** ผ่านการประมวลผลจริงด้วย FaceFusion 3.10.1 บน CPU และทดสอบหน้าเว็บกับ API ในเครื่อง ยังต้องตรวจบน RunPod GPU, Proxy และเว็บไซต์หลังติดตั้งจริง [ขั้นตอนทดสอบและข้อจำกัด](runpod/HYPERSWAP_QA_TH.md)
+
+### ติดตั้ง
+
+ใช้ RunPod PyTorch ที่มี Python 3.12, GPU NVIDIA ที่ใช้ CUDA 12 ได้, FFmpeg ที่มี libx264 และ drawtext, FFprobe, พื้นที่ว่างเริ่มต้นอย่างน้อย 12 GiB บน Network Volume ที่ `/workspace` และเปิด HTTP 8001 ตัวติดตั้งจะหยุดบริการ AI ของโครงการที่ตรวจสอบเจ้าของได้ใน Pod นี้และยกเลิกงานค้างก่อนสลับบริการ รอให้งานสำคัญเสร็จก่อนรัน คงโมเดล คีย์ และผลลัพธ์เดิมตามอายุจัดเก็บ หากเจ้าของพอร์ตไม่ชัดเจนจะหยุดติดตั้ง
+
+ใช้คำสั่งเดิมเมื่อโค้ดรุ่นนี้อยู่ใน main แล้ว
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/hyperswap-1a.sh | bash
 ```
 
-- โหมดเฉพาะ Pod: หยุดบริการ AI เดิมและยกเลิกคิวภาพ/วิดีโอที่ยังไม่เสร็จใน journal มาตรฐาน (เก็บโมเดลและผลลัพธ์เดิมไว้)
-- ใช้ FaceFusion 3.10.1 รุ่นทางการ กับ `hyperswap_1a_256` และ pixel boost 512×512 ไม่ได้เปลี่ยนระบบตรวจสอบเนื้อหาของ FaceFusion
-- เตรียม RunPod CUDA 12, Python 3.12, ffmpeg, Network Volume ที่ `/workspace` และ HTTP port 8001; ต้องมีพื้นที่เพียงพอสำหรับ dependencies และ model assets
-- Terminal แสดง URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่จัดเก็บบน Volume เมื่อผ่าน health check และ authentication
-- `GET /v1/models` และ `POST /v1/images/face-swap` ใช้ Authorization: Bearer API Key
-- รับ JSON: `model: "hyperswap_1a_256"`, `source_image` และ `target_image` เป็น base64 หรือ data URL, `consent: true` เมื่อได้รับอนุญาตจากบุคคลในภาพแล้ว; ผลลัพธ์เป็น `data[0].b64_json` พร้อมป้าย AI FACE SWAP
-- รองรับภาพนิ่ง JPEG/PNG/WEBP หนึ่งใบหน้าต่อคำขอ ไม่ใช่ endpoint สร้างภาพทั่วไปหรือวิดีโอ; ใช้เฉพาะภาพที่ได้รับอนุญาต และตรวจสอบเงื่อนไข ResearchRAIL ของโมเดลก่อนใช้งานเชิงพาณิชย์
+ระหว่างทดสอบ PR ใช้เว็บและสคริปต์จาก branch เดียวกัน คำสั่งนี้อ้างอิงไฟล์ประกอบจาก branch ทดสอบด้วย
 
-สถานะ: เพิ่ม installer และ API แล้ว ยังไม่ได้ทดสอบ inference บน RunPod GPU จริง และยังไม่ได้เชื่อมหน้าเว็บ Studio ให้รองรับ endpoint ใหม่
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/private-hyperswap/runpod/hyperswap-1a.sh | HYPERSWAP_REF=codex/private-hyperswap bash
+```
+
+### ใช้งาน
+
+1. หลังตัวติดตั้งตรวจ CUDA, checksum, โมเดล, API และ RunPod Proxy ให้เปิดภาพ `/workspace/RunPod-8001.png` แล้วเลือก **สลับใบหน้า AI → เชื่อมต่อ RunPod → สแกน QR RunPod** ใช้กล้องในเว็บหรือเลือกไฟล์ หาก QR หมดอายุให้รัน `bash /workspace/runpod/new-qr-8001.sh` อีกทางหนึ่งใส่ URL กับ API Key ที่ Terminal แสดงเพียงครั้งเดียว เว็บเก็บคีย์เข้ารหัสแยกจากคีย์เจนภาพและแชท
+2. เลือกโหมดภาพหรือวิดีโอ ใช้ภาพต้นทาง 1–4 ใบของคนเดียวกัน แต่ละภาพต้องเห็นใบหน้าเดียว เลือกเป้าหมาย สำหรับวิดีโอให้เลื่อนไปที่เฟรมที่เห็นบุคคลชัดเจนก่อนค้นหา ยืนยันสิทธิ์ก่อนส่งข้อมูลไปยัง Pod
+3. เลือกภาพย่อของคนที่จะเปลี่ยน ปรับคุณภาพและ GFPGAN ตามต้องการ คลิปเลือกช่วงเวลาและขนาดได้ แนะนำให้ลองตัวอย่างไม่เกิน 3 วินาที ตรวจทุกฉากก่อนนำไปใช้ ดาวน์โหลดหรือลบผลลัพธ์ในรายการงาน
+4. ไฟล์ต้นฉบับและข้อมูลตรวจใบหน้าที่ไม่ได้ใช้งานมีอายุ 30 นาที ผลลัพธ์ 1 ชั่วโมง ตัวล้างไฟล์ทำงานขณะ API เปิดอยู่และหลังเปิดใหม่ กดลบต้นฉบับเพื่อเคลียร์ก่อนกำหนด งานแยกตามเซสชันแอดมิน เมื่อออกจากระบบจะเข้าไม่ถึงงานของเซสชันเดิมจากหน้าเว็บอีก
+
+**รูปแบบไฟล์** รับ JPEG, PNG, WebP ภาพนิ่ง สูงสุด 8 MiB และ 16 ล้านพิกเซลต่อภาพ วิดีโอ MP4, MOV, WebM ตาม codec ที่ FFmpeg อ่านได้ สูงสุด 256 MiB, 300 วินาที, 1–60 FPS ขนาดเริ่มต้นไม่เกิน 1920×1080 หรือแนวตั้งเทียบเท่า ส่งออก PNG หรือ MP4 H.264 พร้อม AAC หากต้นฉบับมีเสียง ใช้แทร็กเสียงแรก ตัดตามเฟรมและปรับเสียงให้ตรงระยะเวลา คลิป VFR จะเป็น CFR ตามค่า FPS เฉลี่ย ไม่มีการขยายภาพเกินต้นฉบับ ปิดการรับงาน 4K โดยปริยาย
+
+### API ฝั่ง Pod
+
+`GET /health` ตรวจบริการ ทุกคำสั่งงานใช้ `Authorization: Bearer <API_KEY>` ผู้ถือคีย์ควบคุม Pod ได้ ต้องไม่เผยแพร่คีย์หรือภาพ QR และไม่ส่งผ่าน query string ส่วนเว็บเรียกผ่าน `/api/face-swap` เฉพาะแอดมิน เซิร์ฟเวอร์เป็นผู้กำหนดเจ้าของงานและไม่รับ URL อื่นนอก HTTPS RunPod Proxy พอร์ต 8001
+
+| เส้นทาง | รูปแบบ |
+|---|---|
+| GET /v1/models และ /v1/capabilities | รายชื่อโมเดล โหมด ความละเอียดที่เปิดอยู่และทรัพยากรว่าง |
+| POST /v1/uploads | `{"type":"image","size":12345,"consent":true}` หรือใช้ video เพื่อรับ id |
+| PUT /v1/uploads/{id}?offset=0 | ไบต์ดิบ application/octet-stream ไม่เกิน 4 MiB ต่อครั้ง ส่งต่อด้วย offset ที่ได้รับ |
+| POST /v1/detect | `{"sources":["id1"],"target":"id2","time":0,"consent":true}` เวลาเป็นวินาที รอให้ได้ภาพย่อจากสถานะงาน |
+| POST /v1/images/face-swap และ /v1/videos/face-swap | `{"detection":"jobId","position":0,"quality":"normal","enhance":false,"consent":true}` เริ่มนับจาก 0 ใช้ high เพื่อเพิ่ม pixel boost วิดีโอเพิ่ม start, end และ resolution 0, 480, 720 หรือ 1080 |
+| GET /v1/jobs และ /v1/jobs/{id} | คิวและรายละเอียดงาน รวมจำนวนเฟรม เปอร์เซ็นต์และ ETA เฉพาะเมื่อวัดได้ |
+| POST /v1/jobs/{id}/cancel | ยกเลิกงานรอหรือหยุด subprocess ของงานที่ทำอยู่ |
+| GET /v1/jobs/{id}/result | ดาวน์โหลดไบต์ รองรับ Range และ HEAD |
+| DELETE /v1/jobs/{id} และ DELETE /v1/uploads | ลบงานที่จบแล้วทีละงาน หรือลบต้นฉบับและผลตรวจของเจ้าของเมื่อไม่มีงานค้าง |
+
+API ภาพแบบเดิมยังรับ `source_image` และ `target_image` แบบ base64 สำหรับภาพคนเดียวพร้อม `consent: true` และส่ง `data[0].b64_json` กลับ การส่งไฟล์วิดีโอใช้การแบ่งส่วนเท่านั้น
 
 ## รันเว็บไซต์
 

@@ -81,3 +81,18 @@ test('the real Express gateway authenticates each request, binds jobs to a sessi
   assert.equal((await original(api+'/config',{method:'DELETE',headers:{cookie,'x-swap-connection':saved.connection}})).status,200);
   assert.deepEqual(await (await original(api+'/config',{headers})).json(),{});
 });
+
+test('QR for HyperSwap stores only a verified private connection, never a general provider',async()=>{
+  const {pairRunPod}=await import('../runpod-pair.mjs');
+  const key='sk-'+randomUUID(),code='AICC1:integration-test:8001:'+'a'.repeat(43);
+  const creds={role:'hyperswap',pod:'integration-test',port:8001,key};
+  const fetchPod=async path=>Response.json(path.endsWith('/pair')?creds:{data:[{id:'hyperswap_1a_256',type:'face_swap'}]});
+  const result=await pairRunPod(code,{fetchPod,saveSwap:async (url,secret)=>{
+    assert.equal(url,pod);
+    assert.equal(secret,key);
+    return {connection:randomUUID()};
+  }});
+  assert.equal(result.role,'hyperswap');
+  assert(!JSON.stringify(result).includes(key));
+  await assert.rejects(pairRunPod(code,{fetchPod, saveSwap:async()=>({error:'wrong_model'})}),{pairStatus:422});
+});

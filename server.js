@@ -701,7 +701,7 @@ app.use('/api', async (req, res, next) => {
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
-registerHyperSwap(app, {store, seal, unseal});
+const connectSwap = registerHyperSwap(app, {store, seal, unseal});
 // Authentication and public visitor cookies are established by the existing middleware above.
 // The owner always comes from the authenticated session. No bucket or path
 // can be supplied by a client. Backfill is explicit and non-destructive.
@@ -2458,6 +2458,7 @@ app.post('/api/runpod/pair', async (req,res) => {
   res.set('Cache-Control','private, no-store');
   try {
     const paired = await pairRunPod(req.body?.code, {
+      saveSwap: (url,key) => connectSwap(req,url,key),
       load: () => loadSettings(req.login),
       save: settings => store.putSettings(req.login,seal(JSON.stringify(settings)))
     });

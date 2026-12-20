@@ -100,6 +100,12 @@ export async function scanPod(onPaired) {
     get('.pod-actions').replaceChildren();
     const done=document.createElement('button');
     done.type='button'; done.textContent='เสร็จแล้ว'; done.onclick=()=>dialog.close();
+    if (result.role==='hyperswap' && !location.pathname.startsWith('/admin/face-swap')) {
+      const open=document.createElement('button');
+      open.type='button'; open.textContent='เปิดสลับใบหน้า';
+      open.onclick=()=>location.assign('/admin/face-swap');
+      get('.pod-actions').append(open);
+    }
     get('.pod-actions').append(done);
     done.focus();
     try { await onPaired(result); } catch {report('บันทึกสำเร็จแล้ว รีเฟรชหน้านี้เพื่อดูการเชื่อมต่อ',true);}

@@ -22,7 +22,7 @@ async function read(reply) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
+export async function pairRunPod(code,{load,save,saveSwap,fetchPod=fetch}) {
   // The QR supplies a Pod ID and a port, never an arbitrary URL or permanent key.
   const match = typeof code === 'string' && /^AICC1:([a-z0-9][a-z0-9-]{4,55}):([1-9]\d{0,4}):([a-zA-Z0-9_-]{43})$/.exec(code);
   if (!match || Number(match[2])>65535 || match[1].length+match[2].length+1>63)
@@ -41,6 +41,13 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
       !/^[a-zA-Z0-9_.+/=-]{32,512}$/.test(key)) throw new Error('Invalid credentials');
   const catalog = await read(await call('/models','Bearer '+key));
   const rows = Array.isArray(catalog.data) ? catalog.data.slice(0,200) : [];
+  if (role==='hyperswap') {
+    if (port!==8001 || !rows.some(m=>m.id==='hyperswap_1a_256' && m.type==='face_swap'))
+      problem(422,'บริการ HyperSwap ไม่ตรงกับพอร์ตหรือโมเดลที่กำหนด');
+    const result=await saveSwap(baseUrl,key);
+    if (!result.connection) problem(422,'ตรวจสอบ HyperSwap ไม่ผ่าน โปรดตรวจสถานะ GPU และอัปเดตตัวติดตั้ง');
+    return {role,pod,port,model:'HyperSwap 1a'};
+  }
   const models = rows.flatMap(row=>{
     const id = row?.id;
     if (typeof id!=='string' || !/^[a-zA-Z0-9_./:+@-]{1,160}$/.test(id) ||

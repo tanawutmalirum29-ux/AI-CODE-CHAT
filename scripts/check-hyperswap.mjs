@@ -31,7 +31,6 @@ if (local) {
   };
 }
 const {app} = await import('../server.js');
-globalThis.fetch = original;
 const server = app.listen(0,'127.0.0.1');
 let browser;
 try {
@@ -47,8 +46,21 @@ try {
   await page.fill('#key','sk-'+randomUUID());
   await page.click('#save');
   await page.waitForSelector('#configError:not(:empty)');
-  await page.fill('#key',key);
-  await page.click('#save');
+  if (process.env.HYPERSWAP_QR) {
+    await page.click('#scan');
+    const paired=page.waitForResponse(r=>r.url().endsWith('/api/runpod/pair'));
+    await page.setInputFiles('#podScan input',process.env.HYPERSWAP_QR);
+    const result=await paired;
+    assert.equal(result.status(),200);
+    assert.equal((await result.json()).role,'hyperswap');
+    assert(!(await result.text()).includes(key));
+    await page.waitForSelector('#podScan.paired');
+    await page.click('#podScan [data-close]');
+    console.log('Passed HyperSwap QR pairing');
+  } else {
+    await page.fill('#key',key);
+    await page.click('#save');
+  }
   await page.waitForSelector('#dot.online');
   await page.reload();
   await page.waitForSelector('#dot.online');
@@ -84,6 +96,7 @@ try {
   assert.deepEqual(errors,[]);
   console.log('Passed responsive widths, reconnect, cancellation and input deletion');
 } finally {
+  globalThis.fetch = original;
   await browser?.close();
   server.closeAllConnections();
   server.close();
