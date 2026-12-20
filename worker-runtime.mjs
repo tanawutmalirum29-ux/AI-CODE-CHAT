@@ -319,13 +319,16 @@ export async function materializeMedia(file){
   session.present.add(relativeFile(session,file));
 }
 
-export async function prepareMedia(login,readId,{listing=false,diagnostics=false}={}){
+export async function prepareMedia(login,readId,{listing=false,snapshot=false,diagnostics=false}={}){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
-  const client=await mediaClient();
+  // Reuse the authenticated request's connection only for a single SELECT.
+  // Writer transactions still use an independent connection for checkpoints.
+  const shared=listing && mediaSchemaReady && await scope.database;
+  let client=shared || await mediaClient();
   // Limit in-flight input buffers, independently of the size of the library.
-  const session={client,owner,baseline:new Map(),r2:usingStudioR2(),present:new Set(),removed:new Set(),readBudget:32*1024*1024};
+  const session={client,owner,shared:!!shared,baseline:new Map(),r2:usingStudioR2(),present:new Set(),removed:new Set(),readBudget:32*1024*1024};
   scope.media=session;
   try{
     // A preview needs only the owner's metadata and one file. Read both in the same
@@ -338,12 +341,13 @@ export async function prepareMedia(login,readId,{listing=false,diagnostics=false
         [owner,'studio/'+owner+'/state.json',MAX_BYTES])).rows;
       if(stateRows.length){
         const state=JSON.parse(stateRows[0].data.toString('utf8'));
-        if(state.threads?.length && !state.items.some(i=>i.status==='running'||i.isPublic) && !state.uploads.some(u=>u.isPublicUpload)){
+        if(state.threads?.length && !state.items.some(i=>(!snapshot && i.status==='running')||i.isPublic) && !state.uploads.some(u=>u.isPublicUpload)){
           session.readOnly=true;
           rows=stateRows;
         }
       }
     }
+    if(shared && !rows){client=session.client=await mediaClient();session.shared=false;}
     if (session.r2 && !rows) {
       if(readId)session.readOnly=true;
       else await beginMediaWrite(client,owner);
@@ -378,7 +382,7 @@ export async function prepareMedia(login,readId,{listing=false,diagnostics=false
       session.baseline.set(rel,hash(data));
     }
     session.ready=true;
-  }catch(error){scope.media=undefined;await client.end().catch(()=>{});throw safeDbError(error);}
+  }catch(error){scope.media=undefined;if(client!==shared)await client.end().catch(()=>{});throw safeDbError(error);}
 }
 export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
 export async function checkpointMedia(final=false){
@@ -446,7 +450,7 @@ export async function workerRequest(run,env=process.env){
     }finally{
       if(scope.media){
         await scope.media.checkpointClient?.end().catch(()=>{});
-        await scope.media.client.end().catch(()=>{});
+        if(!scope.media.shared)await scope.media.client.end().catch(()=>{});
       }
       if(scope.database&&!streaming){const db=await scope.database.catch(()=>null);await db?.end().catch(()=>{});scope.database=undefined;}
     }

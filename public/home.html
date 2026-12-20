@@ -6,6 +6,12 @@
   <meta name="theme-color" content="#141514">
   <meta name="description" content="เมื่อมีสิทธิ์จากรหัสเชิญ คุณสร้างภาพได้ทันที ไม่ต้องสร้างบัญชี พร้อมเครื่องมือวิดีโอและสลับหน้าใน Studio">
   <title>Studio · แชตภาพ วิดีโอ และสลับหน้า</title>
+  <script>
+    const studioSession = /^\/admin\/studio\/?$/.test(location.pathname)
+      ? fetch('/api/me', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null)
+      : null;
+  </script>
+  <link rel="modulepreload" href="/studio-utils.mjs">
   <link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/studio-system.css">
   <link rel="stylesheet" href="/ui-refresh.css">
@@ -622,7 +628,7 @@
       return card;
     }));
   }
-  async function loadData() {
+  async function loadData(initialRows) {
     let me;
     if (state.admin) {
       const {swapBridgeError} = await import('/studio-utils.mjs');
@@ -636,7 +642,8 @@
     } else {
       me = await request('/api/public/me');
     }
-    const rows = await request(studioPath('/items'));
+    const rows = initialRows || await request(studioPath('/items'));
+    if (window.AdminLock.leaving) return;
     showMe(me); state.items = rows.items || []; state.running = state.items.some(item => item.status === 'running');
     if (state.admin) {
       for(const id of Object.keys(rows.archives||{})){archiveDone.add(id);syncArchiveButtons(id);}
@@ -936,7 +943,8 @@
   }
   async function start() {
     if (adminRoute) {
-      const me = await request('/api/me');
+      const me = await studioSession;
+      if (!me) throw new Error('ตรวจสอบเซสชันไม่ได้ กรุณาโหลดใหม่');
       if (!me.loggedIn || me.role !== 'admin') { location.replace('/admin?workspace=studio'); return; }
       if (!window.AdminLock.enable()) return;
       state.admin = true;
@@ -944,7 +952,10 @@
       $('privateNavigation').hidden = false;
       $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();
       document.querySelector('.studio-home').classList.add('home-admin');
-      const config = await request('/api/admin/public-config');
+      const [config, rows] = await Promise.all([
+        request('/api/admin/public-config'), request('/api/studio/items?snapshot=1')
+      ]);
+      if (window.AdminLock.leaving) return;
       state.adminConfig = config.config || {};
       state.adminProviders = config.providers || [];
       $('inviteToggle').classList.add('hidden');
@@ -954,9 +965,11 @@
       $('spaceName').textContent = 'พื้นที่แอดมิน';
       document.querySelector('.subtitle').textContent = 'ประวัติแยกตามแชท';
       document.querySelector('.gallery-header p').textContent = 'ผลงานเฉพาะแชทที่เลือก';
+      await loadData(rows);
+    } else {
+      setMode('image');
+      await refresh();
     }
-    if (!state.admin) setMode('image');
-    await refresh();
     setInterval(() => { if (!document.hidden) refresh(); }, 10000);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

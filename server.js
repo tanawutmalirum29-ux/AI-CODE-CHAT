@@ -726,7 +726,7 @@ if (isWorker) app.use('/api', async (req,res,next) => {
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
     const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
     const listing=req.method==='GET' && req.path==='/studio/items';
-    await prepareMedia(login,mediaId,{listing,diagnostics:req.path==='/diagnostics/report'});
+    await prepareMedia(login,mediaId,{listing,snapshot:listing && req.query.snapshot==='1',diagnostics:req.path==='/diagnostics/report'});
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });
@@ -935,12 +935,9 @@ app.delete('/api/admin/invites/:id', async (req, res) => {
 app.get('/api/admin/public-config', async (req, res) => {
   try {
     const settings = await loadSettings(SHARED_LOGIN);
-    const state = await store.updatePublicAccess(access => {
-      access.config = publicConfigWithDefaults(access.config, settings);
-      return access;
-    });
+    const state = await store.getPublicAccess();
     res.set('Cache-Control', 'no-store').json({
-      config: state.config,
+      config: publicConfigWithDefaults(state.config, settings),
       providers: publicSettings(settings).providers.filter(p => p.type !== 'anthropic')
     });
   } catch { res.status(500).json({ error: 'โหลดการตั้งค่าหน้าสาธารณะไม่สำเร็จ' }); }
@@ -948,11 +945,8 @@ app.get('/api/admin/public-config', async (req, res) => {
 app.get('/api/admin/system-status', async (_req, res) => {
   try {
     const settings = await loadSettings(SHARED_LOGIN);
-    const state = await store.updatePublicAccess(access => {
-      access.config = publicConfigWithDefaults(access.config, settings);
-      return access;
-    });
-    const config = state.config || {};
+    const state = await store.getPublicAccess();
+    const config = publicConfigWithDefaults(state.config, settings);
     const providers = settings.providers || [];
     const summarizeMode = kind => {
       const mode = config.modes?.[kind] || (kind === 'image' ? config : {});

@@ -219,7 +219,6 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                 pass
         return {"object": "list", "data": data}
 
-    @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
         authed(request)
         if os.environ.get("RUNPOD_COMBO") != "1":
@@ -273,6 +272,9 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             return JSONResponse(result.json(), status_code=result.status_code)
         except ValueError:
             raise BridgeError(502, "chat_bad_response", "Ollama ตอบกลับไม่ถูกต้อง")
+
+    if os.environ.get("RUNPOD_COMBO") == "1":
+        app.post("/v1/chat/completions")(chat_completions)
 
     @app.get("/v1/diagnostics")
     async def diagnostics(request: Request):

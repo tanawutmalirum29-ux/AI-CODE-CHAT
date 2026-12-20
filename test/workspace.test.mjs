@@ -91,6 +91,7 @@ test('local_run: โหมดแยก PID namespace มองไม่เห็
   process.env.LOCAL_RUN_ISOLATE = '1';
   try {
     const out = await workspace.run('h', 'ls /proc | grep -c "^[0-9]"');
+    if (/unshare: cannot open \/proc\/self\/uid_map: Read-only file system/.test(out)) return t.skip('Host blocks user namespace mapping');
     const n = Number(out.split('\n')[1]); assert.ok(n >= 1 && n < 10, out);
   } catch (error) {
     if (/Operation not permitted|unshare:.*failed/i.test(error.message)) return t.skip('โฮสต์นี้ปิด user/PID namespace; ต้องทดสอบบน host ที่อนุญาต');
