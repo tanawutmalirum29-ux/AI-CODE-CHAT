@@ -17,18 +17,52 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL --retry 3 https://ollama.com/install.sh -o "$root/install-ollama.sh"
   bash "$root/install-ollama.sh" 9>&-
 fi
-if [[ -f "$root/server.pid" ]]; then
-  pid="$(cat "$root/server.pid")"
-  if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'ollama serve' && grep -azFxq "OLLAMA_MODELS=$root/models" "/proc/$pid/environ"; then
-    kill "$pid"
-    for i in {1..30}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  fi
+# Exclusive AI takeover on this dedicated Pod. Keep persistent files.
+command -v ss >/dev/null
+if command -v supervisorctl >/dev/null; then
+  timeout 10 supervisorctl stop nginx >/dev/null 2>&1 || true
+fi
+if command -v service >/dev/null; then
+  timeout 15 service ollama stop >/dev/null 2>&1 || true
 fi
 python3 - "$port" <<'PY'
-import socket,sys
-with socket.socket() as s:
-    s.bind(("0.0.0.0",int(sys.argv[1])))
+import os, re, signal, subprocess, sys, time
+from pathlib import Path
+port=int(sys.argv[1])
+protected={1,os.getpid()}
+p=os.getppid()
+while p>1 and p not in protected:
+    protected.add(p)
+    try: p=int(Path(f"/proc/{p}/stat").read_text().rsplit(")",1)[1].split()[1])
+    except (OSError,ValueError,IndexError): break
+def targets():
+    found=set()
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit(): continue
+        try:
+            args=(p/"cmdline").read_bytes().split(b"\\0")
+            exe=os.path.basename(args[0])
+            if (exe==b"ollama" and any(a in (b"serve",b"runner") for a in args[1:])) or any(a.endswith((b"/ComfyUI/main.py",b"/runpod/bridge/main.py")) for a in args):
+                found.add(int(p.name))
+        except OSError: pass
+    for n in {port,8000,8001}:
+        out=subprocess.check_output(["ss","-H","-lntp",f"sport = :{n}"],text=True)
+        found.update(int(x) for x in re.findall(r"pid=(\d+)",out))
+    return found-protected
+for attempt in range(15):
+    pids=targets()
+    if not pids: break
+    for pid in pids:
+        try:
+            print("Stopping conflicting AI/port process",pid,flush=True)
+            os.kill(pid,signal.SIGTERM if attempt==0 else signal.SIGKILL)
+        except ProcessLookupError: pass
+    time.sleep(2)
+if targets(): raise SystemExit("Conflicting processes keep restarting")
+import socket
+with socket.socket() as s: s.bind(("0.0.0.0",port))
 PY
+nvidia-smi
 nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
 echo $! > "$root/server.pid"
 for i in {1..60}; do
