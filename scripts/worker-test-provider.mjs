@@ -10,6 +10,7 @@ export async function createWorkerTestProvider() {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   const codingFile = { path: 'ci-worker-fixture.mjs', content: 'export const answer = 42;\n' };
   const jobs = new Map(), byKey = new Map(), calls = [], errors = [];
+  let gate;
   const snapshot = job => ({ id: job.id, status: job.status, stage: job.status, progress: job.status === 'completed' ? 100 : 37, elapsed_seconds: 12 });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fixture.invalid'), owner = req.headers['x-bridge-owner'];
@@ -78,6 +79,11 @@ export async function createWorkerTestProvider() {
         return json({ data: [{ b64_json: png.toString('base64') }] });
       }
       assert.equal(req.method, 'GET'); assert.equal(match[2], undefined);
+      if(gate){
+        const pending=gate; gate=null;
+        pending.reached.resolve();
+        await pending.release.promise;
+      }
       return json({...snapshot(job),image_count:job.status==='completed'?1:0});
     } catch (error) {
       errors.push(error.message);
@@ -90,6 +96,10 @@ export async function createWorkerTestProvider() {
   return {
     key, imageModel, codingModel, png, codingFile, jobs, calls, errors,
     baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
+    pauseNextStatus(){
+      gate={reached:Promise.withResolvers(),release:Promise.withResolvers()};
+      return {waiting:gate.reached.promise,release:gate.release.resolve};
+    },
     complete(id) { const job = jobs.get(id); assert.ok(job); job.status = 'completed'; },
     close() {
       return closing ||= new Promise((resolve, reject) => {

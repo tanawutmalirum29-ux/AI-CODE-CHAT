@@ -44,6 +44,7 @@ from video_models import load_video_models
 from video_service import VideoService
 from image_jobs import ImageJobs
 from job_store import principal
+from direct_images import register_direct_images
 
 log = logging.getLogger("bridge")
 JSON_BODY_LIMIT = 256 * 1024
@@ -294,12 +295,14 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         authed(request)
         return principal(request.headers.get("x-bridge-owner"))
 
+    register_direct_images(app, s, image_jobs, job_owner, read_capped)
+
     @app.get("/v1/capabilities")
     async def capabilities(request: Request):
         authed(request)
         return JSONResponse({"object": "bridge.capabilities", "protocol": "ai-code-chat.image-jobs.v1",
             "image_jobs": {"version": 1, "submit": "/v1/images/jobs", "edits": "/v1/images/jobs/edits",
-                           "idempotency": True, "owner_header": "X-Bridge-Owner",
+                           "idempotency": True, "studio_direct": 1, "owner_header": "X-Bridge-Owner",
                            "retention_seconds": s.job_retention_seconds,
                            "key_retention_seconds": s.job_key_retention_seconds,
                            "max_job_seconds": s.job_max_seconds, "queue_timeout_seconds": s.job_queue_timeout},

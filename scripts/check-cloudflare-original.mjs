@@ -167,8 +167,30 @@ try{
  assert.equal((await call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,visitor)).status,401);
  assert.deepEqual((await jsonCall('/api/public/studio/items','GET',undefined,visitor)).items,[]);
  assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,1,'Recovery must not submit another GPU job.');
- const second=await jsonCall('/api/studio/generate','POST',{...imageBody,requestId:randomUUID()},cookie,5000);
+ // The GPU is still inside a live generate request, not merely between polls.
+ // Neither deleting an unrelated result nor archiving an upload can wait on it.
+ const gate=fixture.pauseNextStatus();
+ const generating=jsonCall('/api/studio/generate','POST',{...imageBody,requestId:randomUUID()},cookie,20000);
+ try {
+   await Promise.race([gate.waiting, generating.then(()=>assert.fail('GPU request was not held'))]);
+   const [deleted,archived]=await Promise.all([
+     jsonCall('/api/studio/items/'+done.id,'DELETE',undefined,cookie,8000),
+     jsonCall('/api/studio/media/'+ref.id+'/archive','POST',{},cookie,8000)
+   ]);
+   assert.equal(deleted.ok,true);
+   assert.equal(archived.id,ref.id);
+   assert.equal(archived.ok,true);
+   const during=await jsonCall('/api/studio/items?snapshot=1','GET',undefined,cookie);
+   assert.ok(!during.items.some(row=>row.id===done.id));
+   assert.ok(during.items.some(row=>row.status==='running'));
+   assert.ok(during.archives[ref.id]?.archivedAt);
+ } finally { gate.release(); }
+ const second=await generating;
  assert.equal(second.item.status,'running');
+ const concurrent=await jsonCall('/api/studio/items?snapshot=1','GET',undefined,cookie);
+ assert.ok(!concurrent.items.some(row=>row.id===done.id),'a late GPU checkpoint must not restore the deleted result');
+ assert.ok(concurrent.archives[ref.id]?.archivedAt,'a late GPU checkpoint must retain the archive receipt');
+ console.log('Deleted an unrelated result and archived a file concurrently before the GPU responded.');
  const cancelled=await jsonCall('/api/studio/items/'+second.item.id+'/cancel','POST',{},cookie,5000);
  assert.equal(cancelled.item.status,'cancelled');assert.equal(cancelled.item.outputs.length,0);
  const afterCancel=await jsonCall('/api/studio/items','GET',undefined,cookie);

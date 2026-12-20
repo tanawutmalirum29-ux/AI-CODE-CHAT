@@ -143,7 +143,7 @@
   }
 
   function destination(id) {
-    return new Promise(resolve=>{
+    return new Promise((resolve,reject)=>{
       const d=modal('บันทึกเข้า Image Vault','iv-small'), ctl=new AbortController();
       const select=element('select'), message=element('div','iv-msg','กำลังโหลดอัลบั้ม…');
       select.dataset.native='1';
@@ -152,7 +152,7 @@
       const confirm=button(id?'บันทึก':'เปิดบันทึกอัตโนมัติ',submit,'iv-main');
       const retry=button('ลองอีกครั้ง',load);
       retry.hidden=true;
-      let value=null;
+      let value=null, sending=false;
       async function load() {
         retry.hidden=true;
         try {
@@ -168,18 +168,24 @@
         try {
           const album=select.value;
           if (id) {
-            message.textContent='กำลังส่งไฟล์…';
-            const data=await transfer('/api/studio/media/'+encodeURIComponent(id)+'/archive',{album},ctl.signal,
-              percent=>{ message.textContent='กำลังส่งไฟล์ '+percent+'%'; });
+            // The gallery button owns this file's progress. Once confirmed,
+            // release the modal so other images can still be managed.
+            sending=true;
+            d.close();
+            const data=await transfer('/api/studio/media/'+encodeURIComponent(id)+'/archive',{album},ctl.signal);
             if (!data.ok || data.id!==id) throw Error('ไม่ได้รับการยืนยันจากคลังภาพ');
             value=data;
           } else value={enabled:true,album};
-          save('destination',album); d.close();
-        } catch(e) { message.textContent=note(e); confirm.textContent='ลองอีกครั้ง'; }
+          save('destination',album);
+          if (sending) resolve(value); else d.close();
+        } catch(e) {
+          if (sending) reject(Error(note(e)));
+          else { message.textContent=note(e); confirm.textContent='ลองอีกครั้ง'; }
+        }
         finally { confirm.disabled=select.disabled=false; }
       }
       d.append(element('h2','','บันทึกเข้า Image Vault'),element('span','','เลือกอัลบั้มปลายทาง'),select,message,retry,confirm,button('ยกเลิก',()=>d.close()));
-      d.onclose=()=>{ ctl.abort(); resolve(value); };
+      d.onclose=()=>{ if (!sending) { ctl.abort(); resolve(value); } };
       d.showModal(); void load();
     });
   }

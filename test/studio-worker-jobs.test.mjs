@@ -316,3 +316,20 @@ test('Worker Manga retains its completion callback and synchronous Bridge execut
   assert.equal(result.status, 'done'); assert.equal(settled.length, 1); assert.equal(settled[0].id, result.id);
   assert.equal(calls.filter(call => /^\/v1\/images\/jobs\/[^/]+$/.test(call.pathname)).length, 2);
 });
+
+test('delete skips an active reference but allows unrelated results during generation',async t=>{
+  const {studio,body,controls}=setup(t);
+  controls.status='completed';
+  const reference=await invoke(()=>studio.generate('admin',body));
+  const other=await invoke(()=>studio.generate('admin',{...body,requestId:crypto.randomUUID()}));
+  controls.status='processing';
+  const job=await invoke(()=>studio.generate('admin',{...body,requestId:crypto.randomUUID(),refIds:[reference.outputs[0].id]}));
+  const remaining=await invoke(()=>{
+    assert.throws(()=>studio.remove('admin',reference.id),{status:409});
+    assert.throws(()=>studio.remove('admin',job.id),{status:409});
+    studio.remove('admin',other.id);
+    assert.equal(studio.removeAll('admin').removed,0);
+    return studio.list('admin');
+  });
+  assert.deepEqual(remaining.map(item=>item.id),[reference.id,job.id]);
+});

@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.57.4">
+<meta name="app-version" content="1.58.0">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -909,8 +909,8 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
-import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview } from "/studio-upload.mjs";
-import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress } from "/studio-job-utils.mjs";
+import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
+import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
 import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
@@ -2497,7 +2497,7 @@ function renderUserMessage(v) {
     const id = isVault ? row.vaultId : row?.mediaId;
     if (typeof id !== 'string' || !uuid.test(id)) return '';
     const url = isVault ? '/api/studio/vault/'+id+'/file' : '/api/studio/media/'+id;
-    const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : localPreview(id) || url;
+    const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : localThumbnail(id) || url;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${preview}" loading="lazy" width="80" height="80" style="object-fit:cover;border-radius:8px" alt="ดูภาพแนบ ${index+1}"></a>`;
   }).join('');
   add('user', esc(text) + (v.chips ? '\n<small>' + esc(v.chips) + '</small>' : '') +
@@ -2990,7 +2990,7 @@ function stRefsDraw() {
   stAdvDraw();
   if (st.kind === 'swap') { $('#stRefs').innerHTML = ''; return; }
   const tools = '<div class="st-chip-tools"><button type="button" data-crop aria-label="ครอปภาพ" title="ครอป">✂</button><button type="button" data-paint aria-label="ระบายพื้นที่ที่จะแก้" title="ระบายพื้นที่ที่จะแก้">🖌</button></div>';
-  $('#stRefs').innerHTML = st.refs.map(r => { const edit = st.kind === 'image' && !r.busy && r.id === first?.id; return `<div class="st-chip ${r.busy ? 'busy' : ''} ${edit ? 'has-tools' : ''} ${stArchiveAdmin && !r.busy ? 'has-archive' : ''}" data-id="${esc(r.id)}">${r.busy ? '' : `<img src="${stMedia(r.id)}" data-lb="${esc(r.id)}" alt="${esc(r.name)}">`}<button type="button" data-rm="${esc(r.id)}" aria-label="เอาภาพอ้างอิงออก">✕</button>${edit ? tools : ''}${r.busy ? '' : stArchiveButton(r.id, r.mime)}</div>`; }).join('');
+  $('#stRefs').innerHTML = st.refs.map(r => { const edit = st.kind === 'image' && !r.busy && r.id === first?.id; return `<div class="st-chip ${r.busy ? 'busy' : ''} ${edit ? 'has-tools' : ''} ${stArchiveAdmin && !r.busy ? 'has-archive' : ''}" data-id="${esc(r.id)}">${r.busy ? '' : `<img src="${localThumbnail(r.id) || stMedia(r.id)}" data-lb="${esc(r.id)}" alt="${esc(r.name)}">`}<button type="button" data-rm="${esc(r.id)}" aria-label="เอาภาพอ้างอิงออก">✕</button>${edit ? tools : ''}${r.busy ? '' : stArchiveButton(r.id, r.mime)}</div>`; }).join('');
   stChipState();
   if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = stProv()?.type==='gemini' && /veo-3[.]1/i.test($('#stModel').value) ? 'ภาพแรกเป็นเฟรมเริ่มต้น ภาพที่สองเป็นเฟรมสุดท้าย · 8 วินาที' : 'วิดีโอใช้ภาพแรกเป็นเฟรมเริ่มต้นเท่านั้น';
 }
@@ -3324,7 +3324,7 @@ function stSwapDraw() {
     const hint = slot === 'target' && stProv()?.type === 'facefusion' ? 'ภาพหรือวิดีโอ MP4 / WebM' : sub;
     el.classList.toggle('has', !!v && !v.busy); el.classList.toggle('busy', !!v?.busy);
     el.innerHTML = v && !v.busy
-      ? `${isVideo ? `<video src="${stMedia(v.id)}" muted playsinline preload="metadata"></video>` : `<img src="${stMedia(v.id)}" data-lb="${esc(v.id)}" alt="${esc(title)}">`}<button class="x" type="button" data-clear="${slot}" aria-label="เอาออก">✕</button><span class="cap">${esc(title)}${isVideo ? ' · วิดีโอ' : ''}</span>${stArchiveButton(v.id, v.mime)}`
+      ? `${isVideo ? `<video src="${stMedia(v.id)}" muted playsinline preload="metadata"></video>` : `<img src="${localThumbnail(v.id) || stMedia(v.id)}" data-lb="${esc(v.id)}" alt="${esc(title)}">`}<button class="x" type="button" data-clear="${slot}" aria-label="เอาออก">✕</button><span class="cap">${esc(title)}${isVideo ? ' · วิดีโอ' : ''}</span>${stArchiveButton(v.id, v.mime)}`
       : `<b>${esc(title)}</b><span>${v?.busy ? 'กำลังอัปโหลด…' : esc(hint)}</span><span>${v?.busy ? '' : reason ? 'ต้องใช้บริการที่รับภาพสองใบ' : '＋ แตะเพื่อเลือกไฟล์'}</span>`;
   }
 }
@@ -3366,7 +3366,7 @@ function stItemHtml(it) {
   const gp = it.params || {};
   const meta = [kindTh, it.provider, it.model, it.aspect !== 'auto' ? it.aspect : '', it.size || '', it.kind === 'video' && it.seconds ? it.seconds + ' วิ' : '', it.kind === 'image' && it.n > 1 ? it.n + ' ภาพ' : '',
     gp.steps ? 'Steps ' + gp.steps : '', gp.cfg ? 'CFG ' + gp.cfg : '', gp.seed !== undefined ? 'Seed ' + gp.seed : '', gp.denoise ? 'Denoise ' + gp.denoise : '', it.maskId ? 'Inpaint' : '', it.preserve ? '🔒 คงของเดิม' : ''].filter(Boolean).join(' · ');
-  const refs = (it.refIds || []).length ? `<div class="st-ths">${it.refIds.map((id, i) => `${it.kind === 'swap' && i === 1 ? '<span class="st-arrow">→</span>' : ''}${it.refMimes?.[i]?.startsWith('video/') ? `<video class="st-th" src="${stMedia(id)}" muted playsinline preload="none" controls></video>` : `<img class="st-th" loading="lazy" decoding="async" src="${stMedia(id)}" data-lb="${esc(id)}" alt="${it.kind === 'swap' ? (i ? 'ภาพเป้าหมาย' : 'ใบหน้าต้นทาง') : 'ภาพอ้างอิง'}">`}`).join('')}</div>` : '';
+  const refs = (it.refIds || []).length ? `<div class="st-ths">${it.refIds.map((id, i) => `${it.kind === 'swap' && i === 1 ? '<span class="st-arrow">→</span>' : ''}${it.refMimes?.[i]?.startsWith('video/') ? `<video class="st-th" src="${stMedia(id)}" muted playsinline preload="none" controls></video>` : `<img class="st-th" loading="lazy" decoding="async" src="${localThumbnail(id) || stMedia(id)}" data-lb="${esc(id)}" alt="${it.kind === 'swap' ? (i ? 'ภาพเป้าหมาย' : 'ใบหน้าต้นทาง') : 'ภาพอ้างอิง'}">`}`).join('')}</div>` : '';
   let body;
   if (it.status === 'running') body = `<div class="st-wait"><span class="st-spin"></span><span>${esc(it.statusText || 'กำลังทำงาน')} · <span data-since="${it.createdAt}">${stFmtSec(Date.now() - Number(it.createdAt))}</span></span></div>${it.canCancel ? `<div class="st-acts"><button class="g" data-act="cancel" type="button" ${it.cancelRequested ? 'disabled' : ''}>${it.cancelRequested ? 'กำลังรอการยกเลิก' : 'ยกเลิกงานนี้'}</button><small>ปิดหน้าเว็บได้ งานยังดำเนินต่อ</small></div>` : ''}`;
   else if (it.status === 'error' || it.status === 'cancelled') body = `<div class="st-err">⚠ ${esc(it.error || 'ไม่สำเร็จ')}</div><div class="st-acts"><button class="g" data-act="retry" type="button">↻ ลองใหม่</button><button class="g" data-act="del" type="button">🗑 ลบ</button></div>`;
@@ -3612,12 +3612,15 @@ $('#promptApply').onclick = () => promptApplyValues({
 });
 
 // The first draft can be opened with + before the server assigns its thread.
-let stInitialThreadId = '';
+let stInitialThreadId = '', stGalleryRevision = 0;
 async function stFetch(snapshot = false) {
+  const revision = stGalleryRevision;
   if (window.AdminLock.leaving) return;
   try {
     const j = await api(snapshot ? 'studio/items?snapshot=1' : 'studio/items');
     if (window.AdminLock.leaving) return;
+    await reconcileStudioOutputs(j.items || []);
+    if (window.AdminLock.leaving || revision !== stGalleryRevision) return stSchedule();
     st.items = j.items || [];
     if (stArchiveAdmin) { for(const id of Object.keys(j.archives||{})) stArchiveDone.add(id); stArchiveUi(); }
     if (j.threads?.length) {
@@ -3688,12 +3691,18 @@ async function stSubmit(body) {
     body.fictionalAdultOnly = !!$('#stEditScope').checked;
     pendingSubmission = await pendingStudioRequest(body, 'admin-studio');
     body.requestId = pendingSubmission.id;
-    const j = await api('studio/generate', { method: 'POST', body: JSON.stringify(body) });
+    const j = await sendStudioIntent(options=>api('studio/generate', options), body);
     pendingSubmission.clear();
-    watchStudioJob(j,body.provider.baseUrl);
+    await watchStudioJob(j,body.provider.baseUrl);
+    if (window.AdminLock.leaving) return;
+    stGalleryRevision++;
     st.items = [...st.items.filter(item => item.id !== j.item.id), j.item]; save(stModelKey(), body.model); save('studio.prov', body.provider.id);
     stRender(); stSchedule();
-    $('#stPrompt').value = ''; $('#stPrompt').style.height = 'auto'; st.mask = null; $('#stEditScope').checked = false; stAdvDraw();
+    if (st.threadId === body.threadId) {
+      if ($('#stPrompt').value.trim() === body.prompt) { $('#stPrompt').value = ''; $('#stPrompt').style.height = 'auto'; }
+      if (!st.mask || st.mask.id === body.maskId) { st.mask = null; $('#stEditScope').checked = false; }
+      stAdvDraw();
+    }
   } catch (e) { if (e.providerStatus >= 400 && e.providerStatus < 500 && ![408, 409].includes(e.providerStatus)) pendingSubmission?.clear(); toast(e.message); stFetch(); }
   finally { st.sending = false; $('#stSend').disabled = false; }
 }
@@ -4053,7 +4062,12 @@ $('#stFeed').onclick = async e => {
     try { const result = await api('studio/items/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: '{}' }); Object.assign(it, result.item); stRender(); stSchedule(); } catch (err) { btn.disabled = false; toast(err.message); }
   } else if (act === 'del') {
     if (!(await askConfirm('ลบรายการนี้และไฟล์ผลลัพธ์?', { danger: true, ok: 'ลบ' }))) return;
-    try { await api('studio/items/' + encodeURIComponent(id), { method: 'DELETE' }); st.items = st.items.filter(x => x.id !== id); stRender(); } catch (err) { toast(err.message); }
+    btn.disabled = true;
+    try {
+      await api('studio/items/' + encodeURIComponent(id), { method: 'DELETE' });
+      stGalleryRevision++;
+      st.items = st.items.filter(x => x.id !== id); stRender();
+    } catch (err) { btn.disabled = false; toast(err.message); }
   }
 };
 $('#stLight').onclick = () => $('#stLight').classList.remove('on');

@@ -127,8 +127,10 @@ function readTree(owner,session){
 // can outlive client.end() there. Queue writers briefly and release on transaction
 // end, even if the invocation disappears. Keep the original key for rolling deploys.
 async function beginMediaWrite(client,owner){
-  await client.query('begin');
-  await client.query("set local lock_timeout = '2500ms'");
+  await client.query("begin; set local lock_timeout = '2500ms'");
+  await lockMediaOwner(client,owner);
+}
+async function lockMediaOwner(client,owner){
   try {
     await client.query('select pg_advisory_xact_lock(7426032,hashtext($1))',[owner]);
   } catch(error) {
@@ -296,6 +298,23 @@ export function knownMediaSize(file){
   return session?.sizes?.get(relativeFile(session,file));
 }
 
+// The R2 receipt was verified at upload. A direct submission needs only
+// those trusted sizes and digests, never another download of the originals.
+export async function mediaReceipts(files){
+  if(!files.length)return [];
+  const session=isWorker && current().media;
+  if(!session?.r2)return null;
+  const paths=files.map(file=>relativeFile(session,file));
+  if(paths.some(path=>session.removed.has(path)))return null;
+  try{
+    const {rows}=await session.client.query('select path,size,sha256 from cf_studio_r2_files where owner=$1 and path=any($2::text[])',[session.owner,paths]);
+    const receipts=paths.map(path=>rows.find(row=>row.path===path));
+    if(receipts.some(row=>!row || row.size<=0 || !/^[a-f0-9]{64}$/.test(row.sha256)) ||
+        receipts.reduce((total,row)=>total+row.size,0)>session.readBudget)return null;
+    return receipts.map(({size,sha256})=>({size,sha256}));
+  }catch(error){throw safeDbError(error);}
+}
+
 // Existing synchronous disk users only see requested files. A reference read
 // can return its buffer directly, avoiding another copy in the Worker VFS.
 export async function readMediaBytes(file){
@@ -386,19 +405,108 @@ export async function prepareMedia(login,readId,{listing=false,snapshot=false,di
   }catch(error){scope.media=undefined;if(client!==shared)await client.end().catch(()=>{});throw safeDbError(error);}
 }
 export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
+
+// Private Studio keeps one transaction lock per job/file while waiting on
+// external services. Reserve the request's idle query socket for this lock.
+// Other requests can now take the owner lock, including a cancellation.
+export async function isolateStudioTask(login,entry,store,{item,archiveId}){
+  if(!isWorker)return true;
+  const scope=current(),session=scope.media;
+  if(!session?.r2 || session.readOnly || session.task)return true;
+  const {owner}=session;
+  const target=item?.id || archiveId;
+  if(!target || owner!==hash(String(login)).slice(0,32))throw storageError('ไม่พบงานของผู้ใช้นี้',403);
+  const guard=scope.database ? await scope.database : await connect(scope.env.DATABASE_URL);
+  scope.database=undefined;
+  session.guard=guard;
+  try{
+    await guard.query('begin');
+    const lock=await guard.query('select pg_try_advisory_xact_lock(7426034,hashtext($1)) as ok',[owner+':'+target]);
+    if(!lock.rows[0].ok)return false;
+    await session.client.query('commit');
+    session.task={login,entry,store,item,archiveId,last:item && JSON.stringify(item)};
+    return true;
+  }catch(error){throw safeDbError(error);}
+}
+
+const archiveRecord=(state,id)=>state.uploads.find(u=>u.id===id) ||
+  state.items.flatMap(item=>item.outputs || []).find(o=>o.id===id);
+
+async function checkpointStudioTask(session){
+  const {owner,client,guard,task}=session;
+  const {login,entry,store,item,archiveId}=task;
+  const record=archiveId && archiveRecord(entry.state,archiveId);
+  const stamp=JSON.stringify(item || record);
+  if(stamp===task.last || (!item && !record?.vault))return;
+  const key='studio/'+owner+'/state.json',staged=[];
+  try{
+    await client.query("begin; set local lock_timeout = '2500ms'");
+    // Stage new immutable output bytes before locking the owner's history.
+    // The index and the item become visible together at COMMIT.
+    for(const output of item?.outputs || []){
+      const file=store.mediaFile(entry,output.id,output.mime);
+      const rel=relativeFile(session,file);
+      if(session.present.has(rel))continue;
+      await saveR2(client,current().env.IMAGE_VAULT,owner,rel,fs.readFileSync(file));
+      staged.push(rel);
+    }
+    await lockMediaOwner(client,owner);
+    const [{state}]=await Promise.all([studioSnapshot(client,login,owner,key),guard.query('select 1')]);
+    if(item){
+      const index=state.items.findIndex(row=>row.id===item.id);
+      const existing=state.items[index];
+      if(!existing || existing.status!=='running' || existing.createdAt!==item.createdAt)
+        throw storageError('สถานะงานเปลี่ยนแล้ว กรุณาโหลดประวัติใหม่',409);
+      if(existing.bridgeJob?.cancelRequested && item.bridgeJob)item.bridgeJob.cancelRequested=true;
+      if(existing.bridgeJob && item.bridgeJob && existing.bridgeJob.lastPollAttemptAt>item.bridgeJob.lastPollAttemptAt)
+        item.bridgeJob.lastPollAttemptAt=existing.bridgeJob.lastPollAttemptAt;
+      state.items[index]=item;
+    }else{
+      const latest=archiveRecord(state,archiveId);
+      if(!latest || latest.mime!==record.mime)throw storageError('รายการนี้ถูกลบแล้ว',409);
+      latest.vault=record.vault;
+      if(!record.vaultError)delete latest.vaultError;
+    }
+    const data=Buffer.from(JSON.stringify(state));
+    if(data.length>16*1024*1024)throw storageError('ข้อมูลกำกับ Studio มีขนาดเกิน 16 MiB',413);
+    await client.query('update cf_original_media_files set data=$3 where owner=$1 and path=$2',[owner,key,data]);
+    await client.query('commit');
+    for(const rel of staged)session.present.add(rel);
+    task.last=JSON.stringify(item || record);
+    entry.state=state;
+  }catch(error){await client.query('rollback').catch(()=>{});throw safeDbError(error);}
+}
+
 export async function checkpointMedia(final=false){
   if(!isWorker)return;
   const session=current().media;
   if(!session?.ready || session.readOnly)return;
+  if(session.task)return checkpointStudioTask(session);
   const {owner}=session,rows=readTree(owner,session);
   const next=new Map();
   for(const [rel,row] of rows)if(!row.file)next.set(rel,hash(row.data));
+  const changed=[...rows].filter(([rel,row])=>row.file || session.baseline.get(rel)!==next.get(rel));
+  const hasDeletes=session.r2 ? session.removed.size>0 : [...session.baseline.keys()].some(rel=>!next.has(rel));
+  const upsert='insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data';
   // The writer transaction owns the guard through the entire invocation.
   // Intermediate GPU checkpoints must be durable before calling the provider;
   // commit those on a separate request-owned connection without dropping the guard.
   let client=session.client;
   if(!final){
+    if(!changed.length && !hasDeletes)return;
     try{await session.client.query('select 1');}catch(error){throw safeDbError(error);}
+    // A single metadata write is atomic in PostgreSQL autocommit. Use the
+    // request's query connection (never the writer or a borrowed transaction).
+    // Only advance the baseline after PostgreSQL acknowledges the write.
+    if(!hasDeletes && changed.length===1 && !changed[0][1].file && current().database && !session.shared){
+      const [path,row]=changed[0];
+      try{
+        const db=await current().database;
+        await db.query(upsert,[owner,path,row.data]);
+        session.baseline=next;
+        return;
+      }catch(error){throw safeDbError(error);}
+    }
     client=session.checkpointClient ||= await connect(current().env.DATABASE_URL);
   }
   try{
@@ -414,7 +522,7 @@ export async function checkpointMedia(final=false){
     }else{
       for(const rel of session.baseline.keys())if(!next.has(rel))await client.query('delete from cf_original_media_files where owner=$1 and path=$2',[owner,rel]);
     }
-    for(const [rel,row] of rows)if(!row.file && session.baseline.get(rel)!==next.get(rel))await client.query('insert into cf_original_media_files(owner,path,data) values($1,$2,$3) on conflict(owner,path) do update set data=excluded.data',[owner,rel,row.data]);
+    for(const [rel,row] of changed)if(!row.file)await client.query(upsert,[owner,rel,row.data]);
     await client.query('commit');session.baseline=next;
     for(const rel of staged)session.present.add(rel);
     session.removed.clear();
@@ -450,6 +558,8 @@ export async function workerRequest(run,env=process.env){
       return Response.json({error:Number.isInteger(error?.status)?error.message:'Worker Backend ไม่พร้อม ตรวจ DATABASE_URL และ Observability',...details},{status:Number.isInteger(error?.status)&&error.status>=400&&error.status<600?error.status:503,headers:{'Cache-Control':'no-store'}});
     }finally{
       if(scope.media){
+        await scope.media.guard?.query('rollback').catch(()=>{});
+        await scope.media.guard?.end().catch(()=>{});
         await scope.media.checkpointClient?.end().catch(()=>{});
         if(!scope.media.shared)await scope.media.client.end().catch(()=>{});
       }

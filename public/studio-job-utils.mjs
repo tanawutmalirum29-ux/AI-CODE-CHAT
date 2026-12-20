@@ -1,52 +1,158 @@
-// Browser-only idempotency persistence: no prompt, image, credential or payload is stored.
+import { localFile, rememberPreview } from './studio-upload.mjs';
+
 const PREFIX = 'studio.pending-request.v1.';
-// Only the submitting admin tab can poll this one job directly. A legacy
-// Bridge, a terminal state or any uncertainty returns control to the app.
-let watch;
-export function watchStudioJob({item, monitor}, providerBase) {
-  watch = null;
-  if (item?.status !== 'running' || !monitor || monitor.base !== providerBase?.replace(/\/+$/, '') ||
-      !/^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(monitor.base) ||
-      !/^[A-Za-z0-9_-]{43}$/.test(monitor.ticket)) return;
-  watch = {id:item.id, base:monitor.base, ticket:monitor.ticket, until:Date.now()+115000};
+const RUNPOD = /^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/;
+const isTicket = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+const cleanBase = value => typeof value === 'string' ? value.replace(/\/+$/, '') : '';
+const fileIds = item => [...(item.refIds || []), ...(item.maskId ? [item.maskId] : [])];
+const post = (body, ms) => ({method:'POST', body, credentials:'omit', redirect:'error',
+  referrerPolicy:'no-referrer', cache:'no-store', signal:AbortSignal.timeout(ms)});
+
+const watches = new Map(), deliveries = new Map();
+globalThis.addEventListener?.('pagehide', () => { watches.clear(); deliveries.clear(); });
+
+export function directHeaders(body) {
+  return body.kind === 'image' && RUNPOD.test(cleanBase(body.provider?.baseUrl)) &&
+    (body.refIds?.length || 0) <= 1 && fileIds(body).every(id => localFile(id)?.type.startsWith('image/'))
+    ? {'X-Studio-Direct':'1'} : {};
 }
-globalThis.addEventListener?.('pagehide', () => { watch = null; });
+
+// A successful /generate already represents a durable Studio job. If the Pod
+// response is lost, only the server may reconcile it or submit the same key.
+export async function watchStudioJob({item, monitor}, providerBase, fetchImpl = fetch) {
+  watches.delete(item?.id);
+  if (item?.status !== 'running' || !monitor || monitor.base !== cleanBase(providerBase) ||
+      !RUNPOD.test(monitor.base) || !isTicket(monitor.ticket)) return;
+  const grant = {id:item.id, base:monitor.base, ticket:monitor.ticket, until:Date.now()+115000};
+  if (monitor.command === undefined) { watches.set(item.id,grant); return; }
+  if (typeof monitor.command !== 'string' || item.kind !== 'image' || item.cancelRequested) return;
+  try {
+    const files = fileIds(item).map(localFile);
+    if (files.some(file => !file?.type.startsWith('image/'))) return;
+    const payload = new Blob([grant.ticket, monitor.command, ...files]);
+    const sent = await fetchImpl(grant.base+'/images/direct', post(payload, 60000));
+    if (!sent.ok || Number(sent.headers.get('content-length')) > 1024) return;
+    const {ticket} = await sent.json();
+    if (!isTicket(ticket)) return;
+    item.statusText = 'GPU รับงานแล้ว';
+    watches.set(item.id,{...grant, direct:true, ticket, until:Date.now()+590000});
+  } catch { /* next /items claims this job, even if the connection broke before submit */ }
+}
+
+async function receiveImages(base, ticket, pending, fetchImpl) {
+  const {count,id} = pending;
+  const images = [];
+  for (let i=0; i<count; i++) {
+    const response = await fetchImpl(base+'/images/direct/content/'+i, post(ticket, 12000));
+    const size = Number(response.headers.get('content-length'));
+    const budget = 32 * 1024 * 1024 - [...deliveries.values()].reduce((n,row)=>n+row.bytes,0);
+    if (!response.ok || response.headers.get('content-type') !== 'image/png' ||
+        deliveries.get(id)!==pending || !Number.isSafeInteger(size) || size < 8 || size > budget) {
+      await response.body?.cancel();
+      return;
+    }
+    pending.bytes += size;
+    const chunks = [], reader = response.body.getReader();
+    let total = 0;
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > size) { await reader.cancel(); return; }
+      chunks.push(value);
+    }
+    if (total !== size) return;
+    const image = new Blob(chunks, {type:'image/png'});
+    const signature = new Uint8Array(await image.slice(0,8).arrayBuffer());
+    if (!signature.every((v,i) => v === [137,80,78,71,13,10,26,10][i])) return;
+    images.push(image);
+  }
+  return images;
+}
+
+// Fetch from the Pod in parallel with the server's independent R2 save.
+// Bind previews only to the exact item and outputs confirmed by Studio.
+export async function reconcileStudioOutputs(items) {
+  for (const [id,pending] of deliveries) {
+    const item = items.find(row => row.id === id);
+    if (item?.status === 'running') continue;
+    if (item?.status === 'done' && item.outputs?.length === pending.count) {
+      const images = await pending.images;
+      if (deliveries.get(id)!==pending) continue;
+      if (images) item.outputs.forEach((row,i) => {
+        if (row.mime === 'image/png') rememberPreview(row.id, images[i]);
+      });
+    }
+    deliveries.delete(id);
+  }
+}
 
 export async function pollStudioProgress(items, fetchImpl = fetch) {
-  const grant = watch;
-  if (!grant) return false;
   const running = items.filter(item => item.status === 'running' || item.vaultSaving);
-  const item = running[0];
-  if (running.length !== 1 || item.id !== grant.id || item.cancelRequested || Date.now() >= grant.until) {
-    watch = null;
+  for (const id of watches.keys()) if (!running.some(item=>item.id===id)) watches.delete(id);
+  if (!running.length || !watches.size) return false;
+  const results = await Promise.all(running.map(item=>pollOne(item,fetchImpl)));
+  return results.every(Boolean);
+}
+
+async function pollOne(item,fetchImpl) {
+  const grant = watches.get(item.id);
+  if (!grant || item.cancelRequested || Date.now() >= grant.until) {
+    watches.delete(item.id);
     return false;
   }
   try {
-    const response = await fetchImpl(grant.base + '/images/progress', {
-      method:'POST', body:grant.ticket, credentials:'omit', redirect:'error',
-      referrerPolicy:'no-referrer', cache:'no-store', signal:AbortSignal.timeout(5000)
-    });
+    const path = grant.direct ? '/images/direct/progress' : '/images/progress';
+    const response = await fetchImpl(grant.base + path, post(grant.ticket, 5000));
     if (response.ok && Number(response.headers.get('content-length')) <= 1024) {
-      const {status,progress} = await response.json();
-      if (grant === watch && !item.cancelRequested && item.status === 'running' &&
-          ['queued','loading_model','encoding','processing','decoding','saving'].includes(status)) {
-        item.progress = Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : null;
-        item.statusText = (status === 'queued' ? 'รอคิว GPU' : 'กำลังประมวลผลบน GPU') +
-          (item.progress == null ? '' : ' ' + Math.round(item.progress) + '%');
-        return true;
+      const {status,progress,content_ticket:ticket,image_count:count} = await response.json();
+      if (grant === watches.get(item.id) && !item.cancelRequested && item.status === 'running') {
+        if (['queued','loading_model','encoding','processing','decoding','saving'].includes(status)) {
+          item.progress = Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : null;
+          item.statusText = (status === 'queued' ? 'รอคิว GPU' : 'กำลังประมวลผลบน GPU') +
+            (item.progress == null ? '' : ' ' + Math.round(item.progress) + '%');
+          return true;
+        }
+        if (grant.direct && status === 'completed' && isTicket(ticket) && Number.isInteger(count) && count >= 1 && count <= 4) {
+          const pending = {id:item.id, count, bytes:0};
+          deliveries.set(item.id,pending);
+          pending.images = receiveImages(grant.base, ticket, pending, fetchImpl).catch(()=>null);
+        }
       }
     }
   } catch { /* the normal status request will reconcile the original job */ }
-  if (watch === grant) watch = null;
+  if (watches.get(item.id) === grant) watches.delete(item.id);
   return false;
 }
-export async function pendingStudioRequest(body, scope = 'studio', storage = globalThis.localStorage) {
+
+// Retry a lost acknowledgement only on the authenticated, idempotent route.
+// The caller owns the request ID and immutable body across both attempts.
+export async function sendStudioIntent(send, body) {
+  const options = {method:'POST', body:JSON.stringify(body), headers:directHeaders(body)};
+  try { return await send(options); }
+  catch (error) {
+    const code = error.status || error.providerStatus;
+    if (!body.requestId || !(error instanceof TypeError || [408,502,503,504,522,524].includes(code))) throw error;
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    if (globalThis.AdminLock?.leaving || globalThis.document?.hidden) throw error;
+    return send(options);
+  }
+}
+
+// Store only a request ID and time, never media, prompts or Pod credentials.
+const pendingMemory = new Map();
+export async function pendingStudioRequest(body, scope = 'studio', storage) {
+  if (storage === undefined) { try { storage = globalThis.localStorage; } catch { /* private browsing */ } }
   const normalized = JSON.stringify(body);
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope + '\0' + normalized)))].map(value => value.toString(16).padStart(2, '0')).join('');
   const storageKey = PREFIX + hash;
   let saved;
   try { saved = JSON.parse(storage?.getItem(storageKey) || 'null'); } catch { /* storage unavailable */ }
+  saved ||= pendingMemory.get(storageKey);
+  if (saved && Date.now() - saved.at > 30 * 86400_000) saved = null;
   const id = /^[a-f0-9-]{36}$/.test(saved?.id || '') ? saved.id : crypto.randomUUID();
+  if (pendingMemory.size >= 64) pendingMemory.delete(pendingMemory.keys().next().value);
+  pendingMemory.set(storageKey, { id, at:saved?.at || Date.now() });
   try {
     // Cap browser bookkeeping without deleting a recent ambiguous submission.
     const old = [];
@@ -59,7 +165,12 @@ export async function pendingStudioRequest(body, scope = 'studio', storage = glo
     for (const key of old) storage.removeItem(key);
     storage?.setItem(storageKey, JSON.stringify({ id, at: saved?.at || Date.now() }));
   } catch { /* same in-memory ID still protects the current request */ }
-  return { id, clear() { try { storage?.removeItem(storageKey); } catch { /* optional browser storage */ } } };
+  return { id, clear() {
+    if (pendingMemory.get(storageKey)?.id === id) pendingMemory.delete(storageKey);
+    try {
+      if (JSON.parse(storage?.getItem(storageKey) || 'null')?.id === id) storage.removeItem(storageKey);
+    } catch { /* optional browser storage */ }
+  } };
 }
 export function formatGpuDiagnostics(payload) {
   if (!payload || payload.status !== 'ok') return 'ยังอ่านสถานะ GPU ไม่ได้ · ' + (payload?.errorCode || `HTTP ${payload?.httpStatus || '?'}`);

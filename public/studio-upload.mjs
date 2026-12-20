@@ -8,19 +8,24 @@ function forgetPreview(id) {
   const row = previews.get(id);
   if (!row) return;
   URL.revokeObjectURL(row.url);
+  if (row.thumb) URL.revokeObjectURL(row.thumb);
   previews.delete(id);
   previewBytes -= row.size;
 }
-export function rememberPreview(id, file) {
-  if (!id || !file.size || file.size > 32 * MiB || !URL.createObjectURL) return;
+export function rememberPreview(id, file, thumbnail) {
+  if (!id || !file?.size || file.size > 32 * MiB || !URL.createObjectURL) return;
+  if (thumbnail && (thumbnail.size >= file.size || thumbnail.size + file.size > 32 * MiB)) thumbnail = null;
+  const size = file.size + (thumbnail?.size || 0);
   forgetPreview(id);
-  while (previews.size >= 24 || previewBytes + file.size > 32 * MiB) {
+  while (previews.size >= 24 || previewBytes + size > 32 * MiB) {
     forgetPreview(previews.keys().next().value);
   }
-  previews.set(id, {url:URL.createObjectURL(file), size:file.size});
-  previewBytes += file.size;
+  previews.set(id, {url:URL.createObjectURL(file), file, size, thumb:thumbnail && URL.createObjectURL(thumbnail)});
+  previewBytes += size;
 }
 export const localPreview = id => previews.get(id)?.url;
+export const localThumbnail = id => previews.get(id)?.thumb || localPreview(id);
+export const localFile = id => previews.get(id)?.file;
 globalThis.addEventListener?.('pagehide', () => {
   for (const id of previews.keys()) forgetPreview(id);
 });
@@ -32,6 +37,24 @@ export function canvasBlob(canvas, type, quality) {
     if (blob) resolve(blob);
     else reject(new Error('แปลงภาพไม่ได้ กรุณาลองไฟล์ JPEG หรือ PNG'));
   }, type, quality));
+}
+
+// Compress only a small display copy. Preserve the original file, colour
+// profile, orientation and mask pixels for editing, archiving and generation.
+export async function makeThumbnail(file) {
+  if (!file.type.startsWith('image/') || file.size < 128 * 1024 || !globalThis.createImageBitmap) return;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = 320 / Math.max(bitmap.width, bitmap.height);
+    if (scale >= 1) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return await canvasBlob(canvas, 'image/webp', 0.8);
+  } finally { bitmap.close(); }
 }
 
 async function fromHeic(file) {
@@ -133,6 +156,7 @@ function send(path, file, headers, progress) {
 // response after commit. Never automatically retry generation or a rejection.
 export async function uploadMedia(file, {name, slot='reference', isPublic=false, nsfwAllowed=false, progress=()=>{}}) {
   const path = isPublic ? '/api/public/studio/upload' : '/api/studio/upload';
+  const thumbnail = makeThumbnail(file).catch(()=>null);
   const headers = {
     'Content-Type':file.type, 'X-Upload-Slot':slot, 'X-Upload-Name':encodeURIComponent(name),
     'X-Upload-Id': Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join(''),
@@ -142,7 +166,7 @@ export async function uploadMedia(file, {name, slot='reference', isPublic=false,
     progress('กำลังอัปโหลด 0%');
     try {
       const row = await send(path,file,headers,progress);
-      try { rememberPreview(row.id,file); } catch { /* use the authorized media endpoint */ }
+      try { rememberPreview(row.id,file,await thumbnail); } catch { /* use the authorized media endpoint */ }
       return row;
     }
     catch (error) {
