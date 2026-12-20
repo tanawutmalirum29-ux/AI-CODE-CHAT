@@ -87,6 +87,22 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 สถานะ: เพิ่มสคริปต์ใน GitHub แล้ว ยังไม่ได้ทดสอบบน RunPod GPU จริงหรือยืนยันการแนบภาพจากหน้าเว็บ
 
+## เริ่มใช้ HyperSwap 1a — AI สลับใบหน้าบน RunPod
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/hyperswap-1a.sh | bash
+```
+
+- โหมดเฉพาะ Pod: หยุดบริการ AI เดิมและยกเลิกคิวภาพ/วิดีโอที่ยังไม่เสร็จใน journal มาตรฐาน (เก็บโมเดลและผลลัพธ์เดิมไว้)
+- ใช้ FaceFusion 3.10.1 รุ่นทางการ กับ `hyperswap_1a_256` และ pixel boost 512×512 ไม่ได้เปลี่ยนระบบตรวจสอบเนื้อหาของ FaceFusion
+- เตรียม RunPod CUDA 12, Python 3.12, ffmpeg, Network Volume ที่ `/workspace` และ HTTP port 8001; ต้องมีพื้นที่เพียงพอสำหรับ dependencies และ model assets
+- Terminal แสดง URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่จัดเก็บบน Volume เมื่อผ่าน health check และ authentication
+- `GET /v1/models` และ `POST /v1/images/face-swap` ใช้ Authorization: Bearer API Key
+- รับ JSON: `model: "hyperswap_1a_256"`, `source_image` และ `target_image` เป็น base64 หรือ data URL, `consent: true` เมื่อได้รับอนุญาตจากบุคคลในภาพแล้ว; ผลลัพธ์เป็น `data[0].b64_json` พร้อมป้าย AI FACE SWAP
+- รองรับภาพนิ่ง JPEG/PNG/WEBP หนึ่งใบหน้าต่อคำขอ ไม่ใช่ endpoint สร้างภาพทั่วไปหรือวิดีโอ; ใช้เฉพาะภาพที่ได้รับอนุญาต และตรวจสอบเงื่อนไข ResearchRAIL ของโมเดลก่อนใช้งานเชิงพาณิชย์
+
+สถานะ: เพิ่ม installer และ API แล้ว ยังไม่ได้ทดสอบ inference บน RunPod GPU จริง และยังไม่ได้เชื่อมหน้าเว็บ Studio ให้รองรับ endpoint ใหม่
+
 ## รันเว็บไซต์
 
 ใช้ Node.js 22 ขึ้นไป ตั้ง `ADMIN_PASSWORD` ผ่าน environment ก่อนรัน `npm ci` และ `npm start` เปิด [หน้าแอดมิน](http://localhost:3000/admin/coding) แล้วเพิ่ม Provider ในการตั้งค่า ดูตัวเลือกอื่นใน [.env.example](.env.example) เก็บคีย์จริงในระบบ Secrets ของเครื่องที่รันเว็บ
