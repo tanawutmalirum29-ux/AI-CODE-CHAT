@@ -62,6 +62,8 @@ def targets():
         try:
             args = (proc / "cmdline").read_bytes().split(b"\0")
             exe = os.path.basename(args[0])
+            if args[1:2] == [b"/workspace/runpod/chat-gateway/pod_chat.py"] and exe.startswith(b"python"):
+                found.add(int(proc.name))
             if (exe == b"ollama" and any(a in (b"serve", b"runner") for a in args[1:])) or any(
                 a.endswith((b"/ComfyUI/main.py", b"/runpod/bridge/main.py")) for a in args
             ):

@@ -70,6 +70,7 @@
       <label><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input type="search" aria-label="ค้นหาชื่อแชท" id="threadQuery" placeholder="ค้นหาชื่อแชท"></label>
       <button type="button" id="threadRunning" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>กำลังทำงาน</button>
     </div>
+    <button type="button" class="thread-new" id="homePair" hidden>สแกน QR RunPod</button>
     <div id="adminThreadStatus" class="status" role="status" aria-live="polite"></div>
     <div id="adminThreadList" class="admin-thread-list"></div>
   </section>
@@ -628,6 +629,20 @@
       return card;
     }));
   }
+  async function applyPrivatePod(config) {
+    state.adminConfig = config.config || {};
+    state.adminProviders = config.providers || [];
+    let preferred;
+    try { preferred=JSON.parse(localStorage.getItem('studio.prov')); } catch { return; }
+    const provider=state.adminProviders.find(p=>p.id===preferred && p.gpuEndpoint && p.hasKey);
+    if (!provider || !provider.pairedRunPod) return;
+    const {pickStudioModel}=await import('/studio-utils.mjs');
+    state.adminConfig.modes ||= {};
+    for (const kind of ['image','video']) {
+      const model=pickStudioModel(kind,provider.studioModelMetadata || [],provider.studioModelKinds || {});
+      if (model) state.adminConfig.modes[kind]={providerId:provider.id,model};
+    }
+  }
   async function loadData(initialRows) {
     let me;
     if (state.admin) {
@@ -956,8 +971,15 @@
         request('/api/admin/public-config'), request('/api/studio/items?snapshot=1')
       ]);
       if (window.AdminLock.leaving) return;
-      state.adminConfig = config.config || {};
-      state.adminProviders = config.providers || [];
+      await applyPrivatePod(config);
+      $('homePair').hidden=false;
+      $('homePair').onclick=async()=>{
+        const {scanPod}=await import('/pod-qr.mjs');
+        await scanPod(async()=>{
+          await applyPrivatePod(await request('/api/admin/public-config'));
+          await loadData();
+        });
+      };
       $('inviteToggle').classList.add('hidden');
       if (inviteDialog.open) inviteDialog.close();
       $('entitlementNote').textContent = 'พื้นที่ส่วนตัวของแอดมิน · ประวัติและไฟล์แยกจากผู้ใช้ทั่วไป';

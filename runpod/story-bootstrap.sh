@@ -13,7 +13,20 @@ mkdir -p "$root/models" "$root/bin"
 exec 9>/workspace/runpod/bootstrap.lock
 flock -n 9 || { echo "Another RunPod installer is running"; exit 1; }
 export OLLAMA_MODELS="$root/models"
-export OLLAMA_HOST="0.0.0.0:$port"
+public_port="$port"
+[[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo 'Run inside your RunPod'; exit 1; }
+port="$(python3 - "$public_port" <<'PYPORT'
+import socket, sys
+while True:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        number = listener.getsockname()[1]
+        if number != int(sys.argv[1]):
+            print(number)
+            break
+PYPORT
+)"
+export OLLAMA_HOST="127.0.0.1:$port"
 export OLLAMA_KEEP_ALIVE=10m
 export OLLAMA_NUM_PARALLEL=1
 export OLLAMA_MAX_LOADED_MODELS=1
@@ -28,7 +41,7 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL --retry 3 https://ollama.com/install.sh -o "$root/install-ollama.sh"
   bash "$root/install-ollama.sh" 9>&-
 fi
-python3 "$helper" "$port" 9>&-
+python3 "$helper" "$public_port" 9>&-
 nvidia-smi
 nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
 echo $! > "$root/server.pid"
@@ -50,7 +63,7 @@ with urllib.request.urlopen(req,timeout=600) as r:
     if not result.get("done") or result.get("error"): raise RuntimeError(result)
 print("MODEL READY:",model)
 PY
-echo "OpenAI-compatible API: http://127.0.0.1:$port/v1"
-echo "Keep this port private or use an authenticated proxy."
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/pair-chat.sh -o "$helper"
+bash "$helper" "$public_port" "$port" "$model" 9>&-
 )
 main "$@"

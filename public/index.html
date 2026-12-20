@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.57.1">
+<meta name="app-version" content="1.57.2">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -862,6 +862,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <section data-settings="gpu" hidden>
     <div class="desk-label">COMPUTE</div>
     <h1>GPU และ RunPod</h1>
+    <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR RunPod</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
   <details id="gpuBox" open>
     <summary>การเชื่อมต่อ GPU <span id="gpuSum"></span></summary>
     <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
@@ -3809,6 +3810,26 @@ async function gpuPersistAndTest(targetId = '') {
   gpuDraw(); stDrawProviders();
   $('#gpuMsg').textContent = msgs.join('\n');
 }
+$('#gpuPair').onclick=async()=>{
+  const {scanPod}=await import('/pod-qr.mjs');
+  await scanPod(async result=>{
+    gpuCaptureEdits();
+    const settings=await api('settings');
+    providers=settings.providers || [];
+    cur=settings.cur || 0;
+    if (result.id) {
+      gpuEdits.delete(result.id);
+      for(let i=gpuDrafts.length-1;i>=0;i--) {
+        const edited=gpuEdits.get(gpuDrafts[i].draftKey);
+        if (!edited?.baseUrl && !edited?.name && !edited?.key) gpuDrafts.splice(i,1);
+      }
+      gpuStatuses.set(result.id,{ok:true,text:'เชื่อมต่อแล้ว · พอร์ต '+result.port});
+      delete st.models[result.id];
+    }
+    gpuDraw(); drawProviders(); badge(); stDrawProviders();
+    $('#gpuMsg').textContent='เชื่อมต่อแล้ว · '+result.model;
+  });
+};
 $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 }); gpuDraw(); };
 function gpuPodId(row) {
   const raw = row.querySelector('[data-field="url"]').value;

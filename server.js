@@ -1,5 +1,6 @@
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
+import { pairRunPod } from './runpod-pair.mjs';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -77,6 +78,7 @@ app.use((req, res, next) => {
 });
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
+app.use('/api/runpod/pair', express.json({limit:'1kb'}));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
 const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
@@ -86,6 +88,8 @@ const ADMIN_MANGA_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('
 app.get('/index.html', (_req, res) => res.redirect(302, '/'));
 if (!isWorker) {
   app.use(express.static('public', { index: false }));
+  app.get('/vendor/jsQR.js', (_req,res) => res.type('application/javascript').sendFile(fileURLToPath(new URL('./node_modules/jsqr/dist/jsQR.js', import.meta.url))));
+  app.get('/vendor/jsQR.LICENSE.txt', (_req,res) => res.sendFile(fileURLToPath(new URL('./node_modules/jsqr/LICENSE', import.meta.url))));
   app.get('/vendor/heic-to.mjs', (_req,res) => res.type('application/javascript').sendFile(fileURLToPath(new URL('./node_modules/heic-to/dist/csp/heic-to.js', import.meta.url))));
   app.get('/vendor/heic-to.LICENSE.txt', (_req,res) => res.sendFile(fileURLToPath(new URL('./node_modules/heic-to/LICENSE', import.meta.url))));
 }
@@ -1415,7 +1419,7 @@ app.put('/api/settings', async (req, res) => {
       const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? (isNvidiaBase(baseUrl) ? NVIDIA_DEFAULT_MAX_TOKENS : 65536));
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
-      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
+      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
     });
     const st = { providers, cur: Math.max(0, Math.min(Number(b.cur) | 0, providers.length - 1)), sys: String(b.sys ?? ''), amode: ['off', 'read', 'ask', 'auto', 'local'].includes(b.amode) ? b.amode : 'auto',
       ...(previousSettings.github ? { github: previousSettings.github } : {}),
@@ -2247,7 +2251,7 @@ async function listModelCatalog(p) {
   if (p.type === 'fal') return [...SWAP_MODELS.fal].map(id => ({ id, kind: 'image' }));
   if (/^https:\/\/[a-z0-9-]+-800[123]\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
     const health = await fetchJson(new URL('/health', p.base));
-    if (health.status !== 'ok' || health.comfyui !== true) {
+    if (health.status !== 'ok' || (health.comfyui !== true && health.service !== 'chat')) {
       throw Object.assign(new Error(health.status === 'installing' ? 'Pod กำลังติดตั้งโมเดล' : 'Bridge ติดต่อ ComfyUI ไม่ได้'), {status: 503});
     }
     if (!p.key) throw Object.assign(new Error('ต้องใส่ API Key ของ Pod'), { status: 401 });
@@ -2445,6 +2449,20 @@ function modelInputCapabilities(model) {
   if (Number.isSafeInteger(cap) && cap>=0) out.max_images=cap;
   return out;
 }
+app.post('/api/runpod/pair', async (req,res) => {
+  if (req.admin !== true) return res.sendStatus(403);
+  res.set('Cache-Control','private, no-store');
+  try {
+    const paired = await pairRunPod(req.body?.code, {
+      load: () => loadSettings(req.login),
+      save: settings => store.putSettings(req.login,seal(JSON.stringify(settings)))
+    });
+    res.json(paired);
+  } catch (err) {
+    const status = err.pairStatus || 502;
+    res.status(status).json({error: err.pairStatus ? err.message : 'เชื่อมต่อ Pod ไม่สำเร็จ ตรวจพอร์ต HTTP และสร้าง QR ใหม่'});
+  }
+});
 app.post('/api/models', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);

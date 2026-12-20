@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request as StarletteRequest
 
+from pod_pair import register_pairing
 from auth import verify_bearer
 from comfy_client import ComfyClient
 from errors import BridgeError
@@ -162,6 +163,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                 image_jobs.release_lock()
 
     app = FastAPI(title="AI-CODE-CHAT Image Bridge", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    register_pairing(app, s.port, "combo" if os.environ.get("RUNPOD_COMBO") == "1" else "studio", s.api_key)
     app.state.service = svc
     app.state.video_service = video_svc
     app.state.image_jobs = image_jobs

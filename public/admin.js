@@ -332,6 +332,14 @@ async function reload() {
   } catch (error) { if (!window.AdminLock.leaving) message(error.message, true); }
   finally { busy = false; if (!window.AdminLock.leaving) $('refresh').disabled = false; }
 }
+$('adminPair').onclick=async()=>{
+  const {scanPod}=await import('/pod-qr.mjs');
+  await scanPod(async()=>{
+    const data=await api('admin/public-config');
+    providers=data.providers || [];
+    renderProviders();
+  });
+};
 $('loginForm').onsubmit = async event => {
   event.preventDefault(); $('loginSubmit').disabled = true; $('loginError').textContent = '';
   try {
