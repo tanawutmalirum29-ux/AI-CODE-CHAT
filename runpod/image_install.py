@@ -336,6 +336,12 @@ def main():
     print("[6/6] ตรวจ RunPod HTTP Proxy")
     proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
     check_proxy(proxy)
+    if os.environ.get("RUNPOD_COMBO") == "1":
+        for base in (f"http://127.0.0.1:{BRIDGE_PORT}", proxy):
+            catalog = get(base + "/v1/models", key)
+            if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
+                raise RuntimeError("Combined Bridge does not list wut-friend")
+        print("  Shared authenticated model catalog verified (image + wut-friend)")
     print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 
