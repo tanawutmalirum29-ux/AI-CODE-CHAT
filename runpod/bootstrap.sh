@@ -30,6 +30,17 @@ bootstrap() {
     git -C "$src" merge --ff-only FETCH_HEAD
   fi
   git -C "$src" log -1 --format='Git %h'
+  if [[ "${2:-}" == combo ]]; then
+    export RUNPOD_COMBO=1 RUNPOD_FORCE_PORTS=1
+    # Stop supervisors first so children cannot immediately respawn.
+    bash "$src/runpod/stop.sh" all 9>&-
+    python3 "$src/runpod/chat-takeover.py" 8000 --combo 9>&-
+    bash "$src/runpod/qwen3-vl-8b-abliterated.sh" --combo 9>&-
+    bash "$src/runpod/image_quickstart.sh" 9>&-
+    echo "COMBO READY: Image + wut-friend share the URL and API Key above (port 8001)."
+    return 0
+  fi
+  unset RUNPOD_COMBO
   # No interactive prompts: stdin can be the curl pipe. Only idle image ports
   # are eligible, after checking the local listeners and the GPU queues.
   export RUNPOD_FORCE_PORTS="${RUNPOD_FORCE_PORTS:-1}"
