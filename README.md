@@ -2,6 +2,25 @@
 
 แชตและทำงานกับโค้ดใน GitHub พร้อม Studio สำหรับสร้างภาพ แก้ภาพ และวิดีโอ เว็บกับ GPU รันแยกเครื่องกันได้
 
+## ติดตั้ง AI เจนภาพ + Qwen3-VL-8B พร้อมกันใน Pod เดียว
+
+**คำสั่งเดียว — ลิงก์เดียว — API Key เดียว (HTTP 8001)**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install-image-and-vl.sh | bash
+```
+
+เลือก RunPod PyTorch, Python 3.11–3.12, แนะนำ GPU VRAM 48 GB ขึ้นไปและ Network Volume อย่างน้อย 100 GB ที่ `/workspace` (ขึ้นกับโมเดลเดิมและพื้นที่จริง) เปิด HTTP port 8001 เท่านั้น
+
+- หยุดบริการ AI เดิม คืนพอร์ต 8000, 8001, 8188 และยกเลิกงานภาพ/วิดีโอค้างใน journal มาตรฐานก่อนติดตั้ง โดยไม่ลบ checkpoint หรือผลลัพธ์ที่เสร็จแล้ว
+- เปิด ComfyUI และ Qwen3-VL-8B Instruct Abliterated ร่วมกัน โดย Ollama อยู่ภายในที่ 127.0.0.1:8000
+- ใช้ URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดงสำหรับทั้งสองโมเดล
+- `GET /v1/models` แสดงโมเดลภาพและ `wut-friend`; `POST /v1/chat/completions` รองรับข้อความและภาพแบบ data URL ส่วน API เจนภาพใช้เส้นทางเดิม
+- แบ่ง GPU ด้วยคิวร่วมทีละงานและพยายามคืนหน่วยความจำเมื่อสลับโมเดล ไม่รับประกันว่าประมวลผล GPU ทั้งสองพร้อมกันได้
+- ใช้กับ Pod ส่วนตัวเท่านั้น เพราะงานเดิมจะถูกยกเลิกโดยไม่ถามยืนยัน หากมีบริการระบบหรือ GPU PID ที่เข้าถึงไม่ได้จะรายงานข้อผิดพลาด
+
+สถานะ: เพิ่มชุดติดตั้งและ Bridge แล้ว ยังไม่ได้ทดสอบ GPU จริงหรือยืนยันว่าหน้าเว็บแสดงและใช้งานโมเดลทั้งสองอัตโนมัติ
+
 ## เริ่มใช้ภาพบน RunPod
 
 เลือก **RunPod PyTorch** ที่มี Python 3.11 หรือ 3.12 และ CUDA ใช้ GPU NVIDIA Ampere ขึ้นไปที่มี VRAM ระดับ **16 GB** ขึ้นไป แนะนำ 24 GB ขึ้นไปกับ RAM 48 GB ต่อ **Network Volume 60 GB ขึ้นไป** ที่ `/workspace` และเปิด **HTTP 8001** เท่านั้นสำหรับ Bridge
