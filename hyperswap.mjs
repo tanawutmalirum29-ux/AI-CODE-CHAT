@@ -1,0 +1,133 @@
+// Admin-only gateway. The Pod key never enters the normal chat provider list or public config.
+import express from 'express';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { randomUUID } from 'node:crypto';
+
+const keyPattern = /^sk-[a-zA-Z0-9_-]{29,160}$/;
+const chunk = 4 * 1024 * 1024;
+export function podUrl(input) {
+  const match = /^https:\/\/([a-z0-9][a-z0-9-]{4,55})-8001\.proxy\.runpod\.net(?:\/v1)?\/?$/.exec(String(input || '').trim());
+  return match ? 'https://' + match[1] + '-8001.proxy.runpod.net/v1' : '';
+}
+
+export function registerHyperSwap(app, { store, seal, unseal, fetchPod = fetch }) {
+  const router = express.Router();
+  const settingsKey = req => 'private-hyperswap/' + req.login;
+  async function load(req) {
+    const saved = await store.getSettings(settingsKey(req));
+    return saved && JSON.parse(unseal(saved));
+  }
+
+  function route(handler) {
+    return async (req, res) => {
+      try {
+        if (!req.admin || !req.swapOwner) return res.sendStatus(403);
+        res.set('Cache-Control', 'private, no-store');
+        await handler(req, res);
+      } catch {
+        if (res.headersSent) res.destroy();
+        else res.status(502).json({error:'pod_unavailable'});
+      }
+    };
+  }
+
+  async function request(req, connection, path, method = 'GET', body) {
+    if (!podUrl(connection.url) || !keyPattern.test(connection.key)) throw Error('Invalid endpoint');
+    const binary = Buffer.isBuffer(body);
+    const headers = {
+      authorization: 'Bearer ' + connection.key,
+      'x-bridge-owner': req.swapOwner
+    };
+    if (body) headers['content-type'] = binary ? 'application/octet-stream' : 'application/json';
+    if (path.endsWith('/result') && /^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range || '')) {
+      headers.range = req.headers.range;
+    }
+    return fetchPod(connection.url + path, {
+      method, headers, redirect:'error', signal: AbortSignal.timeout(path.endsWith('/result') ? 600000 : 60000),
+      body: binary ? body : body ? JSON.stringify(body) : undefined
+    });
+  }
+
+  async function failed(response, res) {
+    const problem = await response.json().catch(() => null);
+    const reason = response.status === 401 ? 'invalid_key' : problem?.detail;
+    res.status(response.status === 401 ? 502 : response.status).json({
+      error: /^[a-z_]{3,50}$/.test(reason || '') ? reason : 'pod_unavailable'
+    });
+  }
+
+  router.get('/config', route(async (req,res) => {
+    const saved = await load(req);
+    res.json(saved ? {url:saved.url, connection:saved.id} : {});
+  }));
+  router.put('/config', route(async (req,res) => {
+    const url = podUrl(req.body?.url);
+    const key = String(req.body?.key || '').trim();
+    if (!url || !keyPattern.test(key)) return res.status(400).json({error:'invalid_connection'});
+    const connection = {url, key, id:randomUUID()};
+    const reply = await request(req, connection, '/capabilities');
+    if (!reply.ok) return failed(reply, res);
+    const caps = await reply.json();
+    if (caps.protocol !== 'hyperswap.v1' || caps.model !== 'hyperswap_1a_256' ||
+        !['image','video','detect','reference'].every(name=>caps.features?.includes(name))) {
+      return res.status(422).json({error:'wrong_model'});
+    }
+    await store.putSettings(settingsKey(req), seal(JSON.stringify(connection)));
+    res.json({url, connection:connection.id});
+  }));
+  router.delete('/config', route(async (req,res) => {
+    const saved = await load(req);
+    if (saved?.id !== req.get('x-swap-connection')) return res.status(409).json({error:'connection_changed'});
+    await store.putSettings(settingsKey(req), seal('null'));
+    res.json({deleted:true});
+  }));
+
+  const relay = route(async (req,res) => {
+    const saved = await load(req);
+    if (!saved) return res.status(409).json({error:'not_connected'});
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.get('x-swap-connection') !== saved.id)
+      return res.status(409).json({error:'connection_changed'});
+    if (req.params.id && !/^[a-f0-9]{32}$/.test(req.params.id)) return res.sendStatus(404);
+    let path = req.path;
+    let body;
+    if (req.method === 'PUT') {
+      if (!Buffer.isBuffer(req.body) || !/^\d{1,9}$/.test(req.query.offset || ''))
+        return res.status(400).json({error:'upload_conflict'});
+      body = req.body;
+      path += '?offset=' + Number(req.query.offset);
+    } else if (req.method === 'POST' && !path.endsWith('/cancel')) {
+      if (req.body?.consent !== true) return res.status(400).json({error:'consent_required'});
+      if (req.body.source_image || JSON.stringify(req.body).length > 32768)
+        return res.status(413).json({error:'upload_limit'});
+      body = req.body;
+    }
+    const reply = await request(req, saved, path, req.method, body);
+    if (!reply.ok) return failed(reply,res);
+    if (path.endsWith('/result')) {
+      const type = reply.headers.get('content-type');
+      if (!['image/png','video/mp4'].includes(type)) throw Error('Unexpected content');
+      for (const name of ['content-type','content-length','accept-ranges','content-range']) {
+        const value = reply.headers.get(name);
+        if (value) res.set(name, value);
+      }
+      if (req.query.download === '1') res.attachment('AI-Face-Swap.' + (type === 'video/mp4' ? 'mp4' : 'png'));
+      res.status(reply.status);
+      if (req.method === 'HEAD') return res.end();
+      return pipeline(Readable.fromWeb(reply.body), res);
+    }
+    const data = await reply.json();
+    // Do not reflect credentials even if the remote server is misconfigured.
+    if (JSON.stringify(data).includes(saved.key)) throw Error('Unexpected response');
+    res.status(reply.status).json(data);
+  });
+  router.get(['/capabilities','/jobs','/jobs/:id','/jobs/:id/result'], relay);
+  router.post(['/uploads','/detect','/images/face-swap','/videos/face-swap','/jobs/:id/cancel'], relay);
+  router.put('/uploads/:id', express.raw({limit:chunk, inflate:false, type:'application/octet-stream'}), relay);
+  router.delete(['/uploads','/jobs/:id'], relay);
+  router.use((err,req,res,next) => {
+    if (!err.type) return next(err);
+    res.status(err.status || 400).json({error:'upload_limit'});
+  });
+  app.use('/api/face-swap', router);
+}

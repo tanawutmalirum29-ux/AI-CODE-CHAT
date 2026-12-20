@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="th" class="console">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1017">
+  <meta name="referrer" content="no-referrer">
+  <title>สลับใบหน้า AI · Studio</title>
+  <link rel="icon" href="/admin-mark.svg">
+  <link rel="stylesheet" href="/studio-system.css">
+  <link rel="stylesheet" href="/admin-design.css">
+  <link rel="stylesheet" href="/face-swap.css">
+  <script src="/admin-lock.js"></script>
+  <script defer src="/admin-hub.js"></script>
+  <script type="module" src="/face-swap.mjs"></script>
+</head>
+<body>
+  <header>
+    <a class="studio-logo" href="/admin"><img src="/admin-mark.svg" alt="">Studio</a>
+    <nav aria-label="พื้นที่ทำงาน">
+      <a href="/admin/coding">Code Chat</a><a href="/admin/studio">ภาพและวิดีโอ</a>
+      <a aria-current="page" href="/admin/face-swap">สลับใบหน้า AI</a>
+    </nav>
+    <button data-jump aria-label="ค้นหาเมนู"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"/></svg></button>
+  </header>
+  <p id="boot" role="status">กำลังตรวจสอบสิทธิ์…</p>
+  <main hidden>
+    <div class="heading row">
+      <div><small class="mark">HYPERSWAP 1A</small><h1>สลับใบหน้า AI</h1></div>
+      <button id="connect"><span id="dot"></span><span id="connection">เชื่อมต่อ RunPod</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
+    </div>
+    <div class="row toolbar">
+      <div class="tabs" role="group" aria-label="ประเภทเป้าหมาย">
+        <button id="imageMode" aria-pressed="true"><svg class="icon"><use href="/icons.svg#image"/></svg>ภาพนิ่ง</button>
+        <button id="videoMode" aria-pressed="false"><svg class="icon"><use href="/icons.svg#video"/></svg>วิดีโอ</button>
+      </div>
+      <button id="clear" class="light"><svg class="icon"><use href="/icons.svg#trash"/></svg>ลบต้นฉบับ</button>
+    </div>
+    <div class="workspace">
+      <section class="inputs">
+        <div class="row"><h2>ใบหน้าต้นทาง</h2><small id="count">0 / 4</small></div>
+        <p>ใช้ภาพคนเดียวกัน ภาพละหนึ่งใบหน้า</p>
+        <label class="drop" id="sourceBox">
+          <input id="source" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="ภาพใบหน้าต้นทาง">
+          <span id="portraits"></span>
+          <svg class="portrait" viewBox="0 0 84 84" aria-hidden="true"><path d="M8 27V16Q8 8 16 8H27M57 8H68Q76 8 76 16V27M8 57V68Q8 76 16 76H27M57 76H68Q76 76 76 68V57"/><ellipse cx="42" cy="33" rx="13" ry="16"/><path d="M20 66Q22 53 42 53Q62 53 64 66"/></svg>
+          <b id="sourceLabel">เลือกภาพต้นทาง</b><small>JPG, PNG, WebP · ภาพละไม่เกิน 8 MB</small>
+        </label>
+        <h2 class="divider">คุณภาพ</h2>
+        <div class="fields">
+          <label>รายละเอียดใบหน้า<select id="quality"><option value="normal">ปกติ · 256 px</option><option value="high">สูง · 512 px</option></select></label>
+          <label id="resolutionLabel" hidden>ความละเอียด<select id="resolution"><option value="0">เท่าต้นฉบับ</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="enhance">ฟื้นฟูรายละเอียดด้วย GFPGAN</label>
+        <p id="limits">ตรวจจับและจับคู่เฉพาะคนที่เลือก</p>
+      </section>
+      <section class="stage">
+        <div class="row"><h2 id="targetTitle">ภาพเป้าหมาย</h2>
+          <button id="replace" class="light" hidden>เปลี่ยนไฟล์</button>
+          <div id="compare" class="tabs" hidden><button id="before">ก่อน</button><button id="after">หลัง</button></div>
+        </div>
+        <label class="drop large" id="targetBox">
+          <input id="target" type="file" accept="image/jpeg,image/png,image/webp" aria-label="ไฟล์เป้าหมาย">
+          <span class="upload"><svg class="icon"><use href="/icons.svg#upload"/></svg></span>
+          <b id="targetLabel">เลือกภาพที่ต้องการสลับใบหน้า</b><small id="formats">JPG, PNG, WebP · ไม่เกิน 8 MB</small>
+        </label>
+        <div class="viewer" id="viewer" hidden></div>
+        <div id="timeline" hidden>
+          <p>เลื่อนไปยังเฟรมที่เห็นใบหน้าชัด แล้วกดค้นหาใบหน้า</p>
+          <div class="fields">
+            <label>เริ่ม (วินาที)<input type="number" step="0.01" min="0" value="0" id="start"></label>
+            <label>สิ้นสุด (วินาที)<input type="number" step="0.01" min="0" id="end" placeholder="จบคลิป"></label>
+          </div>
+        </div>
+        <div id="choices" hidden><h2>เลือกคนที่ต้องการเปลี่ยน</h2><div id="faces"></div><p id="reference"></p></div>
+      </section>
+    </div>
+    <section class="actions">
+      <label class="check"><input type="checkbox" id="consent">ฉันได้รับอนุญาตจากทุกคนในสื่อ ยินยอมส่งไฟล์ไปยัง Pod ที่เชื่อมไว้ และจะไม่ใช้สร้างสื่อทางเพศ แอบอ้าง หรือหลอกลวง</label>
+      <p>สำหรับการวิจัยที่ไม่ใช่เชิงพาณิชย์เท่านั้น ผลลัพธ์จะมีป้าย AI FACE SWAP</p>
+      <div class="row submit">
+        <div id="notice" role="status" aria-live="polite"></div>
+        <div class="buttons">
+          <button id="abort" hidden>หยุดอัปโหลด</button>
+          <button id="find" disabled>ค้นหาใบหน้า</button>
+          <button id="preview" hidden disabled>ลอง 3 วินาที</button>
+          <button id="swap" class="primary" disabled><svg class="icon"><use href="/icons.svg#swap"/></svg>สลับใบหน้า</button>
+        </div>
+      </div>
+    </section>
+    <section id="history" hidden>
+      <div class="row"><h2>งานในเซสชันนี้</h2><button id="refresh" class="light">รีเฟรช</button></div>
+      <div id="jobs"></div>
+    </section>
+    <footer>ลบต้นฉบับอัตโนมัติหลังไม่ได้ใช้ 30 นาที เก็บผลลัพธ์ 1 ชั่วโมงบน Pod · ตรวจสอบบุคคลและเสียงก่อนนำไฟล์ไปใช้</footer>
+  </main>
+  <dialog id="settings" aria-labelledby="configTitle">
+    <form id="setup">
+      <div class="row"><h2 id="configTitle">เชื่อมต่อ RunPod</h2><button type="button" class="light" id="close" aria-label="ปิด"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
+      <p>ใช้ URL และคีย์จาก Terminal ที่ติดตั้ง HyperSwap บนพอร์ต 8001 ใช้ร่วมกันได้ทั้งภาพและวิดีโอ</p>
+      <label>URL ของ Pod<input type="url" id="url" required placeholder="https://…-8001.proxy.runpod.net/v1" autocomplete="off"></label>
+      <label>API Key<input type="password" id="key" required placeholder="sk-…" autocomplete="new-password"></label>
+      <small>เก็บคีย์แบบเข้ารหัสที่เซิร์ฟเวอร์ของเว็บ</small>
+      <p id="configError" role="alert"></p>
+      <div class="row"><button type="button" id="forget" hidden>ลบการเชื่อมต่อ</button><button id="save" class="primary">ทดสอบและบันทึก</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="question">
+    <form method="dialog"><h2 id="question"></h2><p id="explain"></p><div class="row"><button value="no">ยกเลิก</button><button value="yes" class="danger">ลบ</button></div></form>
+  </dialog>
+</body>
+</html>

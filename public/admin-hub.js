@@ -4,6 +4,7 @@
   const actions = [
     ['grid', 'ภาพรวม', '/admin#overview', 'ศูนย์ควบคุม dashboard'],
     ['image', 'Studio ภาพและวิดีโอ', '/admin/studio', 'สร้างภาพ สลับหน้า FaceSwap Image Vault คลัง'],
+    ['image','สลับใบหน้า AI','/admin/face-swap','HyperSwap ใบหน้า ภาพ วิดีโอ'],
     ['layers','Game Studio','/admin/game','เกม เนื้อเรื่อง visual novel'],
     ['book', 'Manga Studio', '/admin/manga', 'มังงะ ตัวละคร ฉาก'],
     ['code', 'AI Code Chat', '/admin/coding', 'แชท โค้ด github zip'],

@@ -1,6 +1,7 @@
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
 import { pairRunPod } from './runpod-pair.mjs';
+import { registerHyperSwap } from './hyperswap.mjs';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -79,6 +80,7 @@ app.use((req, res, next) => {
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
 app.use('/api/runpod/pair', express.json({limit:'1kb'}));
+app.use('/api/face-swap', express.json({limit:'32kb'}));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
 const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
@@ -97,6 +99,7 @@ app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
+app.get('/admin/face-swap', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/face-swap.html',import.meta.url))));
 app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
 
@@ -691,13 +694,14 @@ app.use('/api', async (req, res, next) => {
       } else if (await store.isRevoked(s.digest)) s = null;
     } catch { return res.status(503).json({error:'ตรวจสอบเซสชันไม่ได้ กรุณาลองใหม่'}); }
   }
-  if (s) { req.login = s.login; req.admin = true; req.adminName = s.name || ADMIN_USERNAME; }
+  if (s) { req.swapOwner = hmac('hyperswap:' + s.digest); req.login = s.login; req.admin = true; req.adminName = s.name || ADMIN_USERNAME; }
   if (req.path.startsWith('/public/')) visitorIdForRequest(req, res);
   if (req.path === '/me' && !s) visitorIdForRequest(req, res);
   if (s || PUBLIC_API.has(req.path) || req.path.startsWith('/public/')) return next();
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
+registerHyperSwap(app, {store, seal, unseal});
 // Authentication and public visitor cookies are established by the existing middleware above.
 // The owner always comes from the authenticated session. No bucket or path
 // can be supplied by a client. Backfill is explicit and non-destructive.

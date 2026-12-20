@@ -6,7 +6,7 @@ import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
 // The HTTP adapter can be loaded without initializing secret-dependent routes.
 const server=createServer((req,res)=>app(req,res));
 const node=httpServerHandler(server);
-const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
+const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/face-swap','/face-swap.html'],['/admin/face-swap/','/face-swap.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);

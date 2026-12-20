@@ -10,9 +10,12 @@ import time
 from pathlib import Path
 
 port = int(sys.argv[1])
+dedicated_swap = "--hyperswap" in sys.argv[2:]
 ports = {port, 8000, 8001}
 if "--combo" in sys.argv[2:]:
     ports.add(8188)
+if dedicated_swap:
+    ports = {port}
 protected = {1, os.getpid()}
 p = os.getppid()
 while p > 1 and p not in protected:
@@ -54,6 +57,9 @@ def local_gpu_process(pid):
         pass
     return False
 
+if dedicated_swap:
+    from hyperswap_ownership import swap_service
+
 def targets():
     found = set()
     for proc in Path("/proc").iterdir():
@@ -61,6 +67,10 @@ def targets():
             continue
         try:
             args = (proc / "cmdline").read_bytes().split(b"\0")
+            if dedicated_swap:
+                if swap_service(proc, args):
+                    found.add(int(proc.name))
+                continue
             exe = os.path.basename(args[0])
             if args[1:2] == [b"/workspace/runpod/chat-gateway/pod_chat.py"] and exe.startswith(b"python"):
                 found.add(int(proc.name))
@@ -70,9 +80,9 @@ def targets():
                 found.add(int(proc.name))
         except OSError:
             pass
-    for n in ports:
+    for n in ([] if dedicated_swap else ports):
         found.update(int(x) for x in re.findall(r"pid=(\d+)", listeners(n)))
-    for pid in gpu_pids():
+    for pid in ([] if dedicated_swap else gpu_pids()):
         if local_gpu_process(pid):
             found.add(pid)
     return {pid: stamp for pid in found - protected if (stamp := identity(pid)) is not None}
@@ -83,11 +93,17 @@ def stop_service(command):
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
-if any("nginx" in listeners(n) for n in ports):
+if dedicated_swap:
+    occupied = listeners(port)
+    owners = {int(p) for p in re.findall(r"pid=(\d+)", occupied)}
+    if occupied and (not owners or not owners.issubset(targets())):
+        raise SystemExit("Port 8001 is owned by an unrelated service; nothing stopped")
+elif any("nginx" in listeners(n) for n in ports):
     stop_service(["supervisorctl", "stop", "nginx"])
     stop_service(["service", "nginx", "stop"])
-stop_service(["supervisorctl", "stop", "ollama"])
-stop_service(["service", "ollama", "stop"])
+if not dedicated_swap:
+    stop_service(["supervisorctl", "stop", "ollama"])
+    stop_service(["service", "ollama", "stop"])
 
 for attempt in range(15):
     found = targets()
@@ -97,7 +113,7 @@ for attempt in range(15):
         if identity(pid) != stamp:
             continue
         try:
-            sig = signal.SIGTERM if attempt == 0 else signal.SIGKILL
+            sig = signal.SIGTERM if attempt < (12 if dedicated_swap else 1) else signal.SIGKILL
             print(f"[takeover] {sig.name} PID {pid}", flush=True)
             os.kill(pid, sig)
         except ProcessLookupError:
@@ -110,6 +126,7 @@ for n in sorted(ports):
     if listeners(n):
         raise SystemExit(f"Port {n} remains occupied (protected or inaccessible process)")
     with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("0.0.0.0", n))
 remaining = gpu_pids()
 if remaining:
