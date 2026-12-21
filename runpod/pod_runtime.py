@@ -114,9 +114,18 @@ def stop_local(state):
         # signalling an unrelated process after PID reuse.
         try:
             with contextlib.closing(os.fdopen(os.pidfd_open(int(text)), "rb", buffering=0)) as handle:
+                # Container PID 1 may leave exited children in /proc indefinitely.
+                # Their environ can give EACCES even to the original owner.
+                if select.select([handle], [], [], 0)[0]:
+                    continue
                 proc = Path("/proc") / text
-                argv = (proc / "cmdline").read_bytes().split(b"\0")
-                env = (proc / "environ").read_bytes().split(b"\0")
+                try:
+                    argv = (proc / "cmdline").read_bytes().split(b"\0")
+                    env = (proc / "environ").read_bytes().split(b"\0")
+                except PermissionError:
+                    if select.select([handle], [], [], 0)[0]:
+                        continue
+                    raise
                 if b"AICC_LOCAL_ROOT=" + bytes(state.parent) not in env:
                     continue
                 if name == "chat-gateway":

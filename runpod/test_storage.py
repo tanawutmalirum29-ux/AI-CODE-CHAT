@@ -319,3 +319,25 @@ def test_import_legacy_only_matching_weights(tmp_path, models, writer):
         assert {p.read_bytes() for p in volume.rglob("*.model")} == {DATA+b"/a", DATA+b"/b"}
     else:
         assert list(volume.iterdir()) == []
+
+
+def test_reinstall_skips_exited_gateway_before_reading_environ(tmp_path, monkeypatch):
+    import pod_runtime
+    folder = tmp_path / "runpod/chat-gateway"
+    folder.mkdir(parents=True)
+    gateway = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        # Keep a real zombie until the test reaps it, like a Pod without an init.
+        os.waitid(os.P_PID, gateway.pid, os.WEXITED | os.WNOWAIT)
+        (folder / "server.pid").write_text(str(gateway.pid))
+        original = Path.read_bytes
+
+        def read_bytes(path):
+            if path == Path(f"/proc/{gateway.pid}/environ"):
+                raise AssertionError("Do not inspect an exited child")
+            return original(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+        pod_runtime.stop_local(folder.parent)
+    finally:
+        gateway.wait(timeout=5)
