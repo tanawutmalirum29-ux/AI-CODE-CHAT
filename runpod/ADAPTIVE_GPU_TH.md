@@ -26,6 +26,22 @@ ComfyUI interpreter เป็นผู้ตรวจ torch version, CUDA runtim
 
 **RTX 2000 Ada 16 GB + RAM 31 GB:** เป็นเป้าหมายหลักของ Balanced Low Memory การอ่าน RAM ต้องใช้ cgroup limit ของ Pod ไม่ใช้ RAM ทั้ง host ถ้า driver/กระบวนการอื่นใช้ VRAM มากจะลด tier ตามทรัพยากรที่เหลือจริง และจะเตือนเมื่อ model file อาจใหญ่กว่าหน่วยความจำรวมที่ใช้ได้ ยังไม่มีผล inference จริงบนชุดฮาร์ดแวร์นี้จากรอบพัฒนาปัจจุบัน
 
+## การ์ด 24 GB กับ Qwen Rapid AIO
+
+Auto เลือกใช้ VRAM ก่อนเมื่อวัดหน่วยความจำได้และอยู่ระดับ Balanced ขึ้นไป (ประมาณ 22 GiB หลังคำนึงถึงโปรแกรมอื่น) กันพื้นที่ให้ระบบ 0.5 GiB ส่วน ComfyUI จัดพื้นที่คำนวณแต่ละขั้นและย้ายเฉพาะส่วนที่จำเป็นไป RAM เอง โหมด Maximum Performance ใช้นโยบายนี้ตั้งแต่ระดับ Balanced Low Memory (ประมาณ 14 GiB) หากมีแรงกดดันจากงานอื่นหรือเพิ่งเกิด CUDA OOM แผนแนะนำจะเผื่อพื้นที่เพิ่ม การเปิดโปรเซสใหม่จึงจะเปลี่ยนค่า CLI ได้
+
+ตัวอย่าง RTX PRO 4000 รายงาน 24,467 MiB หรือ 23.89 GiB และไฟล์ Qwen AIO มีขนาด 26.48 GiB เดิมโค้ดลดระดับเป็น Balanced Low Memory เมื่อไฟล์ใหญ่กว่าพื้นที่และการ์ดรายงานต่ำกว่า 24 GiB ตอนนี้ขนาดไฟล์ใช้สำหรับเตือนเท่านั้น เพราะส่วนแปลงข้อความ ส่วนสร้างภาพ และ VAE ใช้หน่วยความจำต่างช่วงกัน จึงอาจเห็น VRAM เหลือระหว่างทำงาน
+
+ตรวจแผนที่ใช้ตอนเปิดบริการและสถานะจริงจาก Terminal ใน Pod ได้ด้วยคำสั่งนี้
+
+```bash
+root="${AICC_LOCAL_ROOT:-/opt/aicc}"
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["profile"], p["mode"], p["cliFlags"], p["memoryPolicy"])' "$root/runpod/resource-profile.json"
+grep -Ei 'DynamicVRAM|Set vram state|loaded (partially|completely)|offloaded|prompt executed|out of memory' "$root/logs/comfyui.log" | tail -20
+```
+
+ถ้าบันทึกขึ้น `DynamicVRAM support detected and enabled` ใน ComfyUI รุ่นที่ติดตั้งไว้ `--lowvram` จะไม่มีผล หาก DynamicVRAM เปิดไม่ได้ ตัวเลือกนี้อาจทำให้ส่วนแปลงข้อความทำงานบน CPU จึงต้องดูบันทึกควบคู่กับเวลาต่อภาพ ลองเทียบภาพที่สองที่ความละเอียด จำนวนภาพ และจำนวน steps เดียวกันเพื่อตัดเวลาโหลดโมเดลครั้งแรกออก
+
 ## CLI ใช้เฉพาะสิ่งที่ installed ComfyUI รองรับ
 
 `resource_manager.py` เรียก `main.py --help` จาก ComfyUI ที่จะใช้งานจริงก่อนประกอบ argv แยกตัวเลือกกลุ่ม VRAM ที่ขัดกัน ไม่ส่งชื่อ option ที่ไม่มี และไม่เดาว่ารองรับจากเลขเวอร์ชันอย่างเดียว

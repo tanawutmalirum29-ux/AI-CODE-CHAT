@@ -34,6 +34,35 @@ class AdaptiveResourcesTests(unittest.TestCase):
                 self.assertEqual(select_profile(resources(capacity))["profile"], profile)
         self.assertEqual(select_profile(resources(48, free=7))["profile"], "ultra_low_memory")
 
+    def test_24gb_blackwell_uses_gpu_first_with_qwen_aio(self):
+        gpu = resources(24_467 / 1024, free=24_465 / 1024, ram=28.87)
+        model = {"sizeBytes": 28_431_840_023, "family": "qwen"}
+        supported = {"--lowvram", "--novram", "--highvram", "--gpu-only", "--cache-ram", "--cpu-vae",
+                     "--disable-dynamic-vram", "--disable-smart-memory", "--reserve-vram"}
+        for mode in ("auto", "maximum_performance"):
+            plan = select_profile(gpu, model, mode)
+            self.assertEqual(plan["profile"], "balanced")
+            self.assertTrue(plan["prefer_vram"])
+            self.assertIn("model_offload_expected", plan["warnings"])
+            self.assertEqual(launch_flags(plan, supported)[0], ["--reserve-vram", "0.5"])
+        self.assertFalse(select_profile(gpu, model, "balanced")["prefer_vram"])
+        self.assertFalse(select_profile(gpu, model, oom_retry=1)["prefer_vram"])
+        self.assertIn("--novram", launch_flags(select_profile(gpu, model, "maximum_compatibility"), supported)[0])
+
+    def test_gpu_first_respects_free_vram_and_explicit_settings(self):
+        flags = {"--lowvram", "--reserve-vram", "--cpu-vae"}
+        for mode in ("auto", "maximum_performance"):
+            plan = select_profile(resources(24, free=10), mode=mode)
+            self.assertFalse(plan["prefer_vram"])
+            self.assertIn("--lowvram", launch_flags(plan, flags)[0])
+        high = select_profile(resources(16), mode="maximum_performance")
+        self.assertTrue(high["prefer_vram"])
+        self.assertEqual(launch_flags(high, flags, cpu_vae=True)[0], ["--reserve-vram", "0.5", "--cpu-vae"])
+        self.assertIn("--lowvram", launch_flags(select_profile(resources(16)), flags)[0])
+        unknown = resources(24)
+        unknown["gpu"]["memoryFreeMiB"] = None
+        self.assertFalse(select_profile(unknown)["prefer_vram"])
+
     def test_model_pressure_is_advisory_and_actual_ram_disk_pressure_blocks(self):
         plan = select_profile(resources(16, ram=31), {"sizeBytes": 45 * GIB, "family": "qwen"})
         self.assertIn("model_may_exceed_combined_memory", plan["warnings"])

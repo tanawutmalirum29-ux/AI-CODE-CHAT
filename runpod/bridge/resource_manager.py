@@ -278,7 +278,13 @@ def select_profile(resources: dict, model: dict | None = None, mode: str = "auto
     ram_available = _number(ram.get("availableBytes"))
     ram_total = _number(ram.get("totalBytes"))
     ram_reserve = max(2 * GIB, min(8 * GIB, (ram_total or 32 * GIB) * 0.10))
-    reserve = min(4.0, max(0.5, (total_gib or 8) * 0.06))
+    # Keep ComfyUI's native GPU placement and partial loading. An AIO file
+    # includes stages that do not all need to fit in VRAM at once. In
+    # particular 24 GB cards can report 24467 MiB (23.89 GiB).
+    prefer_vram = (mode in ("auto", "maximum_performance") and not oom_retry
+                   and gpu.get("available") is True and free is not None
+                   and tier >= (3 if mode == "maximum_performance" else 4))
+    reserve = 0.5 if prefer_vram else min(4.0, max(0.5, (total_gib or 8) * 0.06))
     warnings, blockers = [], []
     if not gpu.get("available"):
         warnings.append("gpu_probe_unavailable")
@@ -289,7 +295,6 @@ def select_profile(resources: dict, model: dict | None = None, mode: str = "auto
     model_bytes = _number((model or {}).get("sizeBytes"))
     if model_bytes is not None and effective is not None and model_bytes / GIB > max(0, effective - reserve):
         warnings.append("model_offload_expected")
-        tier = min(tier, 3) if effective < 24 else tier
         # Advisory only: file size is not the runtime working set (mmap, AIO components).
         if ram_available is not None and model_bytes > ram_available + max(0, (free_gib or 0) - reserve) * GIB - ram_reserve:
             warnings.append("model_may_exceed_combined_memory")
@@ -302,7 +307,7 @@ def select_profile(resources: dict, model: dict | None = None, mode: str = "auto
         warnings.append("oom_recovery_requires_settled_prompt")
     runtime = resources.get("runtime") or {}
     profile = PROFILE_NAMES[tier]
-    return {"profile": profile, "mode": mode, "reserve_vram_gib": round(reserve, 2),
+    return {"profile": profile, "mode": mode, "prefer_vram": prefer_vram, "reserve_vram_gib": round(reserve, 2),
             "ram_reserve_bytes": int(ram_reserve), "effective_vram_gib": round(effective, 2) if effective is not None else None,
             "warnings": warnings, "blockers": blockers, "model": model or {},
             "active_profile": runtime.get("profile"), "active_mode": runtime.get("mode"),
@@ -326,7 +331,7 @@ def probe_comfy_flags(python: str, comfy_path: Path) -> set[str]:
 def launch_flags(plan: dict, supported: set[str], *, cpu_vae=False, torch_info=None) -> tuple[list[str], list[str]]:
     """Never quantize, disable smart memory, force disk offload, or combine memory groups."""
     args, warnings = [], list(plan["warnings"])
-    low = PROFILE_NAMES.index(plan["profile"]) <= 3
+    low = PROFILE_NAMES.index(plan["profile"]) <= 3 and not plan.get("prefer_vram")
     compatibility = plan["mode"] == "maximum_compatibility"
     dynamic = "--disable-dynamic-vram" in supported
     # A parser flag cannot prove DynamicVRAM is enabled for this GPU/torch build.
@@ -441,6 +446,7 @@ def write_launch_plan(args):
              "supportedFlags": sorted(supported), "torch": torch_info,
              "generatedAt": time.time(), "model": model, "warnings": warnings,
              "memoryPolicy": {"qualityChanges": False, "offload": "native ComfyUI", "diskOffloadForced": False,
+                              "preferVram": plan["prefer_vram"], "launchFreeMiB": resources["gpu"].get("memoryFreeMiB"),
                               "vaeTiling": "explicit job opt-in only", "cpuVae": args.cpu_vae,
                               "ramReserveBytes": plan["ram_reserve_bytes"], "reserveVramGiB": plan["reserve_vram_gib"]}}
     target = Path(args.output)
