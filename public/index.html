@@ -2337,6 +2337,10 @@ async function send() {
           if (Number(next.attempted) > Number(previous.attempted)) setActivity('waiting', 'ส่ง Model API Request แล้ว', `Request #${next.attempted} · รอ Provider ตอบกลับ`, 'active', false);
           sched();
         }
+        if (o.repetitionStopped) {
+          runEvent('repetition_stopped', { model: runModel });
+          toast('หยุดรับคำตอบเพราะโมเดลส่งข้อความเดิมซ้ำ');
+        }
         if (o.t) {
           assistantStreamText += o.t;
           setActivity('streaming', 'กำลังรับคำตอบจากโมเดล', 'ได้รับข้อความจาก Stream');

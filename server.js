@@ -19,6 +19,7 @@ import { buildHistoryArchive } from './history-export.mjs';
 import { getAppVersionInfo } from './app-version.js';
 import { isSafeRunId } from './public/run-safety-utils.mjs';
 import { sseData } from './provider-stream.mjs';
+import { prepareRunPodChat } from './runpod-chat.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
@@ -2349,6 +2350,7 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     messages: toOpenAI(system, messages, p.model)
   };
   if (tools) body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
+  const guard = prepareRunPodChat(p, body, tools);
   const r = await fetchProvider(p.base + '/chat/completions', {
     method: 'POST', headers: { ...(p.key ? { Authorization: 'Bearer ' + p.key } : {}), 'content-type': 'application/json' },
     body: JSON.stringify(body), signal, redirect: 'error'
@@ -2369,7 +2371,13 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
       // provider output so a broken later stream is not blindly replayed/billed.
       if (!reasoningSignaled) { reasoningSignaled = true; send({ streamed: true, activity: 'reasoning' }); }
     }
-    if (delta.content) { text += delta.content; send({ t: delta.content }); }
+    if (delta.content) {
+      const visible = guard ? guard.push(delta.content) : delta.content;
+      if (visible) { text += visible; send({ t: visible }); }
+      // Breaking the SSE iterator cancels its reader. Finish normally so the
+      // agent never retries or requests a continuation of the same loop.
+      if (guard?.stopped) { terminal = true; break; }
+    }
     if (delta.tool_calls?.length) send({ streamed: true, toolDelta: true });
     for (const tc of delta.tool_calls || []) {
       let i = tc.index ?? Math.max(0, calls.length - 1);
@@ -2387,7 +2395,10 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     error.code = 'ERR_INCOMPLETE_STREAM'; error.phase = 'stream_eof';
     throw error;
   }
-  return { text, reasoningContent, toolCalls: calls.filter(Boolean).map(parseTC), truncated: fin === 'length', usage: u };
+  const tail = guard?.finish();
+  if (tail) { text += tail; send({ t: tail }); }
+  if (guard?.stopped) send({ repetitionStopped: true });
+  return { text, reasoningContent, toolCalls: calls.filter(Boolean).map(parseTC), truncated: !guard?.stopped && fin === 'length', usage: u };
 }
 
 const hintFor = m =>
