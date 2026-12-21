@@ -105,15 +105,23 @@ export async function unlinkR2(client,owner,paths){
   if(!paths.size)return [];
   for(const path of paths)mediaType(owner,path);
   const values=[owner,[...paths]];
-  const result=await client.query('delete from cf_studio_r2_files where owner=$1 and path=any($2::text[]) returning path,sha256,size',values);
-  await client.query('delete from cf_original_media_files where owner=$1 and path=any($2::text[])',values);
+  const result=await client.query(`with originals as (
+      delete from cf_original_media_files where owner=$1 and path=any($2::text[])
+    ) delete from cf_studio_r2_files where owner=$1 and path=any($2::text[]) returning path,sha256,size`,values);
   return result.rows;
 }
 export async function deleteUnlinked(service,owner,rows){
-  for(const row of rows){
-    try{await request(service,owner,row,'DELETE');}
-    catch{console.warn('STUDIO_R2_CLEANUP_PENDING');}
+  // Start only after commit. Bound concurrent binding calls on large threads.
+  const remaining=rows.values();
+  async function cleanup(){
+    for(const row of remaining){
+      try{
+        const response=await request(service,owner,row,'DELETE');
+        await response.body?.cancel();
+      }catch{console.warn('STUDIO_R2_CLEANUP_PENDING');}
+    }
   }
+  await Promise.all(Array.from({length:Math.min(3,rows.length)},cleanup));
 }
 
 // A bounded, owner-scoped backfill. Locking is provided by the caller. The old

@@ -1268,13 +1268,13 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
   function removeAll(login) {
     const entry = store.load(login);
     const gone = entry.state.items.filter(i => i.status !== 'running' && i.mangaJob !== true && !usedByRunningJob(entry,i));
-    if (!gone.length) return { removed: 0, skippedRunning: entry.state.items.length };
+    if (!gone.length) return { removed: 0, skippedRunning: entry.state.items.length, removedIds: [] };
     const goneIds = new Set(gone.map(i => i.id));
     entry.state.items = entry.state.items.filter(i => !goneIds.has(i.id));
     for (const it of gone) for (const o of it.outputs || []) store.removeMedia(entry, o.id, o.mime);
     store.sweepOrphanFiles(entry);
     store.persist(entry);
-    return { removed: gone.length, skippedRunning: entry.state.items.length };
+    return { removed: gone.length, skippedRunning: entry.state.items.length, removedIds: [...goneIds] };
   }
 
   function media(login, id) {

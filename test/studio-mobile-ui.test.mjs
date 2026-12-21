@@ -47,7 +47,7 @@ test('Auto-preserve, chain-from-last-result toggles and the frame hint are remov
 
 test('Image chats: thread bar, per-thread drafts and feed, thread id sent with every job', () => {
   for (const id of ['stThreads', 'stThreadList', 'stThreadNew', 'stThreadRename', 'stThreadDel']) assert.ok(html.includes(`id="${id}"`), id);
-  assert.match(html, /const stThreadItems = \(\) => st\.items\.filter\(i => i\.threadId === st\.threadId\)/);
+  assert.match(html, /const stThreadItems = \(\) => stDeletes\.visibleItems\(st\.items\.filter\(i => i\.threadId === st\.threadId\)\)/);
   assert.match(html, /const items = stThreadItems\(\);/, 'the feed renders only the open chat');
   assert.match(html, /body\.threadId = body\.threadId \|\| st\.threadId/);
   const sw = html.slice(html.indexOf('function stSwitchThread('), html.indexOf("$('#stThreadList').onclick"));
