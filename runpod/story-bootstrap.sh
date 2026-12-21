@@ -38,7 +38,9 @@ fi
 nvidia-smi
 start_ollama "$root"
 model="hf.co/mradermacher/Qwen3-${size}-abliterated-GGUF:Q4_K_M"
-python3 "$AICC_HOME/verify_ollama.py" "$port" "$model"
+if [[ "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
+  python3 "$AICC_HOME/verify_ollama.py" "$port" "$model"
+fi
 handoff_api
 bash "$AICC_HOME/pair-chat.sh" "$public_port" "$port" "$model" 9>&-
 )

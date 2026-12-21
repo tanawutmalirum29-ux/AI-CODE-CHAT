@@ -12,7 +12,15 @@
 
 1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP สำหรับ AI หนึ่งพอร์ต เช่น `8001` ใช้ได้ทุกชุด แยกจาก Jupyter
 2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนแคชโมเดลลง Volume** ส่วนรูป QR ชั่วคราวจะอยู่ใน `/workspace` หากแชร์พื้นที่นี้ ให้ตั้ง `AICC_WORKSPACE_QR=0` ก่อนติดตั้ง
-3. เลือกหนึ่งคำสั่ง รอผลทดสอบ แล้วสแกน QR ในหน้า **GPU และ RunPod** ระหว่างติดตั้งกรอก Pod ID กับพอร์ตเพื่อดูความคืบหน้าได้
+3. ใช้[คำสั่งติดตั้งเดียวกันทั้ง 7 ชุด](#เลือกชุดอัตโนมัติ) เปลี่ยนเฉพาะ `AICC_MODEL` ตัวอย่างเช่นชุดแชทและอ่านภาพ `wut-friend` ใช้คำสั่งนี้
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
+```
+
+เลือก `14`, `32`, `vl`, `image`, `combo`, `hyperswap` หรือ `video` เมื่อ API ใน Pod และผ่าน Proxy พร้อมแล้ว ทุกชุดจะแสดง QR หนึ่งรหัสและบรรทัด **QR PNG** กดรีเฟรชแถบซ้ายของ JupyterLab ที่ `/workspace` แล้วดาวน์โหลด `RunPod-8001.png` ตามพอร์ตจริง นำไปใช้ที่ **GPU และ RunPod → สแกน QR RunPod → เลือกภาพ QR**
+
+ตัวติดตั้งตรวจไฟล์โมเดลและรายชื่อโมเดลที่ API ให้บริการ จากนั้นออก QR โดยข้ามการลองแชท วิเคราะห์ภาพ หรือเจนผลงานตัวอย่าง จึงอาจใช้เวลาโหลดโมเดลตอนส่งงานแรก ถ้าต้องการทดสอบการประมวลผลจริงก่อนออก QR ให้เติม `AICC_TEST_INFERENCE=1` ก่อน `bash` สำหรับ HyperSwap ให้ใช้[ตัวเลือกยืนยันสิทธิ์ในภาพ](runpod/IMAGE_QUICKSTART_TH.md)
 
 | ชุด | HTTP ที่ลองก่อน | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
 |---|---:|---:|---:|
@@ -30,10 +38,10 @@
 
 ใช้ Terminal ใน JupyterLab เลือกคำสั่งเดียวตามที่ต้องการ ไม่ต้องลบ Pod หรือปิด JupyterLab
 
-**หยุดและลบ 14B แล้วเปลี่ยนเป็นชุดเจนภาพในคำสั่งเดียว**
+**หยุดและลบ 14B แล้วเปลี่ยนเป็น VL ในคำสั่งเดียว**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_REMOVE=14 AICC_MODEL=image bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_REMOVE=14 AICC_MODEL=vl bash
 ```
 
 `AICC_REMOVE` คือชุดเดิมที่ต้องการลบ ส่วน `AICC_MODEL` คือชุดใหม่ที่ต้องการติดตั้ง เปลี่ยนค่าได้เป็น `14`, `32`, `vl`, `image`, `combo` (ภาพ + VL), `video` (ภาพ + Wan) หรือ `hyperswap` ใช้ `wan` เมื่อต้องการจัดการเฉพาะไฟล์ Wan หลังติดตั้งชุดใหม่ให้จับคู่ด้วย QR ใหม่ใน `/workspace`

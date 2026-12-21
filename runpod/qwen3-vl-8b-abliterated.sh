@@ -43,15 +43,15 @@ PARAMETER num_ctx 16384
 SYSTEM """คุณเป็น AI คู่สนทนาของวุฒิ พูดภาษาไทยเป็นกันเองเหมือนเพื่อน ตอบตรงประเด็น วิเคราะห์ข้อความและภาพตามหลักฐาน ไม่แต่งข้อมูล และบอกเมื่อไม่แน่ใจ"""
 MODEL
 ollama create wut-friend -f "$root/Modelfile"
-python3 "$AICC_HOME/verify_ollama.py" "$port" wut-friend
-if (( combo )); then
-  handoff_api
-  ollama stop wut-friend
-  echo "VL ready; model unloaded until requested by the shared Bridge"
+if [[ "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
+  python3 "$AICC_HOME/verify_ollama.py" "$port" wut-friend
+  if (( combo )); then ollama stop wut-friend; fi
+else
+  python3 "$AICC_HOME/verify_ollama.py" "$port" wut-friend --metadata
 fi
+handoff_api
 echo "Model: wut-friend"
-if (( ! ${combo:-0} )); then
-  handoff_api
+if (( ! combo )); then
   bash "$AICC_HOME/pair-chat.sh" "$public_port" "$port" wut-friend 9>&-
 fi
 )

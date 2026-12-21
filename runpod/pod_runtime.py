@@ -138,4 +138,7 @@ def stop_local(state):
 if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["--stop-local"]:
-        stop_local(Path(os.environ["AICC_LOCAL_ROOT"]) / "runpod")
+        from bridge.pod_pair import revoke_all
+        root = Path(os.environ["AICC_LOCAL_ROOT"])
+        stop_local(root / "runpod")
+        revoke_all(root)

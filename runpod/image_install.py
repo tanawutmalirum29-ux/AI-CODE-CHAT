@@ -305,12 +305,10 @@ def main():
             if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
                 raise RuntimeError("Combined Bridge does not list wut-friend")
         print("  Shared authenticated model catalog verified (image + wut-friend)")
-    role = "combo" if os.environ.get("RUNPOD_COMBO") == "1" else "studio"
-    venv = ROOT / "venvs"
-    python = venv / "bridge/bin/python"
-    subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],
-                   env={**os.environ, "IMAGE_API_KEY": key}, check=True)
-    subprocess.run([python, HERE / "bridge/pod_pair.py", str(BRIDGE_PORT), role], check=True)
+    if os.environ.get("AICC_TEST_INFERENCE") == "1":
+        python = ROOT / "venvs/bridge/bin/python"
+        subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],
+                       env={**os.environ, "IMAGE_API_KEY": key}, check=True)
     print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 

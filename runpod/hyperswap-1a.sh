@@ -149,6 +149,5 @@ print("URL     " + public + "/v1")
 print("API Key " + key)
 print("Model   hyperswap_1a_256")
 PY
-  python pod_pair.py "$port" hyperswap
 )
 main "$@"

@@ -84,6 +84,19 @@ def test_different_pod_keeps_its_workspace_qr(tmp_path):
     assert newer.workspace_png.read_bytes() == newer.png.read_bytes()
 
 
+def test_stop_clears_only_matching_qr_before_switch(tmp_path, workspace):
+    chat = pod_pair.Pairing("testpod", 8001, "chat", root=tmp_path)
+    studio = pod_pair.Pairing("testpod", 8002, "studio", root=tmp_path)
+    chat.issue()
+    studio.issue()
+    studio.workspace_png.write_bytes(b"another pod")
+    pod_pair.revoke_all(tmp_path)
+    assert not chat.workspace_png.exists()
+    assert studio.workspace_png.read_bytes() == b"another pod"
+    for pair in (chat, studio):
+        assert not pair.state.exists() and not pair.png.exists() and not pair.renew.exists()
+
+
 def test_workspace_fallback_and_opt_out(tmp_path, monkeypatch, capsys):
     pair = pod_pair.Pairing("testpod", 8001, "chat", root=tmp_path)
     target = tmp_path / "other"

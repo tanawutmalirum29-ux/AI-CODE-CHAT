@@ -54,9 +54,24 @@ case "$profile" in
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
+# Each service has checked the local API and the authenticated RunPod proxy.
+# Issue exactly one code, including for combo, using the service's own segno venv.
+case "$profile" in
+  14|32|vl) role=chat; venv=runpod/chat-gateway/venv ;;
+  image|video) role=studio; venv=venvs/bridge ;;
+  combo) role=combo; venv=venvs/bridge ;;
+  hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
+  *) exit 2 ;;
+esac
+"$AICC_LOCAL_ROOT/$venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" "$role"
+echo "API READY ($profile) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"
 if [[ "$profile" == hyperswap && "${AICC_SWAP_CONSENT:-0}" != 1 ]]; then
   python3 prepare.py --unverified
 else
   python3 prepare.py --ready
-  echo "MODEL READY ($profile)"
+  if [[ "$profile" == hyperswap || "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
+    echo "MODEL READY ($profile)"
+  else
+    echo "คำขอแรกอาจใช้เวลาโหลดโมเดลเข้า GPU"
+  fi
 fi
