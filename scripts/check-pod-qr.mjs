@@ -47,8 +47,14 @@ try {
   for (let i=0;i<200 && !existsSync(join(dir,'port')) && py.exitCode===null;i++) await sleep(100);
   const port=readFileSync(join(dir,'port'),'utf8');
   Object.assign(process.env,{ADMIN_PASSWORD:password,ADMIN_TOTP_SECRET:'',DATA_DIR:dir,STORAGE_DRIVER:'file',
-    SESSION_SECRET:randomUUID(),NODE_ENV:'test',RUNPOD_IMAGE_BASE_URL:'',RUNPOD_IMAGE_API_KEY:''});
+    SESSION_SECRET:randomUUID(),NODE_ENV:'test',ALLOW_PRIVATE_URLS:'1',RUNPOD_IMAGE_BASE_URL:'',RUNPOD_IMAGE_API_KEY:''});
+  const modelBodies=[];
   globalThis.fetch=(url,opts)=>{
+    if (String(url)==='https://testpod42-8000.proxy.runpod.net/v1/chat/completions') {
+      modelBodies.push(JSON.parse(opts.body));
+      const delta = {choices:[{delta:{content:'fixture-image-ok'},finish_reason:'stop'}]};
+      return new Response('data: '+JSON.stringify(delta)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+    }
     const match=/^https:\/\/testpod42-(\d+)\.proxy\.runpod\.net(\/v1\/(?:pair|models))$/.exec(String(url));
     if (!match) throw Error('Unexpected test URL');
     return real('http://127.0.0.1:'+port+'/'+match[1]+match[2],opts);
@@ -145,6 +151,36 @@ try {
   const state=await (await context.request.get('/api/settings')).json();
   assert.equal(state.providers[state.cur].gpuPort,8000);
   assert(state.providers.filter(p=>p.pairedRunPod && p.hasKey && !p.apiKey).length===3);
+  // Exercise a newly selected tablet photo through the real chat path.
+  await page.goto('/admin/coding');
+  await page.waitForFunction(()=>document.querySelector('#qModel option:checked')?.textContent.includes('wut-friend'));
+  if (await page.inputValue('#aMode')==='local') await page.click('#modeToggle');
+  const photos=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=3000; canvas.height=1600;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#1784ae'; ctx.fillRect(0,0,1500,1600);
+    return ['webp','png','jpeg'].map(type=>canvas.toDataURL('image/'+type).split(',')[1]);
+  });
+  await page.setInputFiles('#file',photos.map((photo,i)=>({
+    name:'photo.'+['webp','png','jpg'][i],mimeType:'image/'+['webp','png','jpeg'][i],buffer:Buffer.from(photo,'base64')
+  })));
+  await page.waitForFunction(()=>document.getElementById('chips').textContent.includes('photo.jpg'));
+  await page.fill('#msg','Describe the test colours');
+  await page.click('#send');
+  await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok'));
+  assert.equal(modelBodies.length,1);
+  const parts=modelBodies[0].messages.at(-1).content.slice(1);
+  assert.equal(parts.length,3);
+  for(const part of parts) {
+    assert.match(part.image_url.url,/^data:image\/jpeg;base64,\/9j\//);
+    const dims=await page.evaluate(async src=>{
+      const image=new Image(); image.src=src; await image.decode();
+      return [image.naturalWidth,image.naturalHeight];
+    },part.image_url.url);
+    assert(dims[0]<=2560 && Math.abs(dims[0]/dims[1]-3000/1600)<0.01);
+  }
+  console.log('Vision passed WebP, PNG and JPEG in one RunPod request');
   assert.deepEqual(errors,[]);
 } finally {
   globalThis.fetch=real;

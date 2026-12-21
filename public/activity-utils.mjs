@@ -109,6 +109,9 @@ export function formatActivityDuration(milliseconds) {
 
 export function explainProviderFailure(failure = {}, message = '') {
   const detail = String(message || failure.message || 'ไม่ทราบสาเหตุ').trim();
+  if (/Failed to load image or audio file/i.test(detail) && /400/.test(detail)) {
+    return 'HTTP 400 โมเดลเปิดไฟล์แนบไม่ได้ ลองแนบภาพใหม่เป็น JPEG หรือ PNG แล้วส่งอีกครั้ง';
+  }
   const accepted = failure.providerAccepted === true;
   const partial = failure.partialOutputReceived === true;
   const retryable = failure.retryable === true;
