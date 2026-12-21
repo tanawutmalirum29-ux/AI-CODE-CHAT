@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.59.0">
+<meta name="app-version" content="1.60.0">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -876,7 +876,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     </div>
   <details id="gpuBox" open>
     <summary>ตั้งค่า GPU ด้วยตัวเอง <span id="gpuSum"></span></summary>
-    <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
+    <small>ใส่ Pod ID และพอร์ต HTTP ที่ Terminal แสดงเพื่อดูการติดตั้ง หรือสแกน QR เพื่อใส่พอร์ตและคีย์อัตโนมัติ</small>
     <div id="gpuEndpoints"></div>
     <div class="gpu-row"><button class="g" id="gpuAdd" type="button">＋ เพิ่ม GPU Endpoint</button><button id="gpuSave" type="button">บันทึกทั้งหมด</button><small id="gpuMsg" aria-live="polite"></small></div>
   </details>
@@ -3730,7 +3730,8 @@ const isGpuEndpoint = p => !!(!p?.chatOnly && p?.type!=='facefusion' && (p?.gpuE
 function gpuEndpointUrl(raw, port) {
   const v = String(raw || '').trim().replace(/\/+$/, ''); if (!v) return '';
   if (hasPodPlaceholder(v)) throw new Error(POD_ID_MSG);
-  if (/^[a-z0-9][a-z0-9-]{5,63}$/i.test(v)) return `https://${v}-${Math.max(1, Math.min(Number(port) || 8001, 65535))}.proxy.runpod.net/v1`;
+  if (port && (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535)) throw new Error('ใส่เลขพอร์ต HTTP 1–65535');
+  if (/^[a-z0-9][a-z0-9-]{4,55}$/i.test(v)) return `https://${v}-${Math.max(1, Math.min(Number(port) || 8001, 65535))}.proxy.runpod.net/v1`;
   if (!/^https:\/\//i.test(v)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https:// หรือใส่ Pod ID');
   let u; try { u = new URL(v); } catch { throw new Error('รูปแบบ URL ไม่ถูกต้อง'); }
   if (u.username || u.password || u.search || u.hash) throw new Error('ใช้ URL ที่ไม่มีรหัสผ่าน พารามิเตอร์ หรือ Token');
@@ -3835,7 +3836,7 @@ function gpuDraw() {
       <div class="gpu-fields">
         <label>ชื่อที่แสดง<input data-field="name" aria-label="ชื่อ Endpoint" placeholder="ชื่อที่แสดง เช่น RTX 6000 · Image + Video" value="${esc(edit.name ?? p.name ?? '')}"></label>
         <label>URL หรือ Pod ID<input data-field="url" aria-label="ลิงก์หรือ Pod ID" placeholder="ลิงก์ https://… หรือ Pod ID" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(edit.baseUrl ?? p.baseUrl ?? '')}"></label>
-        <label>พอร์ต<input data-field="port" aria-label="พอร์ต Pod" type="number" min="1" max="65535" placeholder="พอร์ต (8001)" value="${Number(edit.gpuPort ?? p.gpuPort) || 8001}"></label>
+        <label>พอร์ต<input data-field="port" aria-label="พอร์ต Pod" type="number" min="1" max="65535" placeholder="พอร์ต HTTP" value="${Number(edit.gpuPort ?? p.gpuPort) || 8001}"></label>
         <label>API Key<input data-field="key" aria-label="API Key" type="password" autocomplete="new-password" placeholder="${p.hasKey ? '✓ Key บันทึกแล้ว (เว้นว่างเพื่อใช้เดิม)' : 'API Key (ไม่บังคับถ้าไม่ใช้ Auth)'}" value="${esc(edit.key || '')}"></label>
         </div><details class="gpu-limits"><summary>เวลารอและขีดจำกัดการสร้าง</summary><div class="gpu-fields"><label>Timeout (นาที)<input data-field="timeout" aria-label="Provider timeout นาที" type="number" min="1" max="120" placeholder="Timeout นาที (20)" value="${Number(edit.timeout ?? (Number(p.studioTimeoutMs) / 60000)) || 20}"></label>
         <label>ขนาดภาพ (MP)<input data-field="pixels" aria-label="เพดานขนาดภาพ MP" type="number" min="0.262" max="67.1" step="0.1" placeholder="เพดานภาพ MP (16)" value="${Number(edit.pixels ?? (Number(p.studioMaxPixels) / 1000000)) || 16.8}"></label>
@@ -3869,10 +3870,11 @@ async function gpuPersistAndTest(targetId = '') {
     const id = row.dataset.id, old = providers.find(p => p.id === id), draft = gpuDrafts.find(p => p.draftKey === id);
     const name = row.querySelector('[data-field="name"]').value.trim() || `GPU ${next.length + 1}`;
     const rawUrl = row.querySelector('[data-field="url"]').value.trim();
-    const port = Math.max(1, Math.min(Number(row.querySelector('[data-field="port"]').value) || 8001, 65535));
+    const rawPort = row.querySelector('[data-field="port"]').value;
     const key = row.querySelector('[data-field="key"]').value.trim();
     if (!rawUrl) { if (old) next.push(old); continue; }
-    const url = gpuEndpointUrl(rawUrl, port);
+    const url = gpuEndpointUrl(rawUrl, rawPort);
+    const port = Number(/-([1-9]\d{0,4})\.proxy\.runpod\.net$/i.exec(new URL(url).hostname)?.[1] || rawPort || 8001);
     const same = old?.baseUrl === url;
     if (!same && old && (old.hasKey || old.envKey) && !key) throw new Error('เปลี่ยน Pod แล้ว กรุณาใส่ Key ของ Pod ใหม่ ระบบจะไม่ส่ง Key เดิมข้ามเครื่อง');
     const newId = old?.id === 'runpod-image-env' && (!same || key) ? uid() : old?.id || uid();
@@ -3944,7 +3946,7 @@ $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `dr
 function gpuAddress(row) {
   try {
     const url = row.dataset.pairedUrl || gpuEndpointUrl(row.querySelector('[data-field="url"]').value,row.querySelector('[data-field="port"]').value);
-    return /^https:\/\/([a-z0-9-]+)-(\d{4,5})\.proxy\.runpod\.net\/v1$/i.exec(url);
+    return /^https:\/\/([a-z0-9-]+)-([1-9]\d{0,4})\.proxy\.runpod\.net\/v1$/i.exec(url);
   } catch { return null; }
 }
 async function gpuInstallStatus(row) {

@@ -21,7 +21,8 @@ def test_combo_waits_for_both_runtimes(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNPOD_COMBO", "1")
     config = tmp_path / "models.json"
     config.write_text(json.dumps({"models": [{"id": "test-sdxl", "checkpoint": "test.safetensors"}]}))
-    settings = Settings(api_key="x"*32, models_config=config, job_dir=tmp_path / "jobs")
+    settings = Settings(api_key="x"*32, models_config=config, job_dir=tmp_path / "jobs",
+                        port=8000, ollama_port=43210)
     comfy = ComfyClient(settings.comfy_url)
     comfy.queue_state = AsyncMock(return_value={"queue_running": [], "queue_pending": []})
     comfy._json = lambda *args, **kwargs: {}
@@ -35,6 +36,7 @@ def test_combo_waits_for_both_runtimes(monkeypatch, tmp_path):
     comfy.system_stats = stats
 
     def ollama(request):
+        assert request.url.port == 43210
         path = request.url.path
         events.append(path)
         if path == "/api/ps":

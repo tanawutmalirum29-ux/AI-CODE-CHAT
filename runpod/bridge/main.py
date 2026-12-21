@@ -216,7 +216,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         if os.environ.get("RUNPOD_COMBO") == "1":
             try:
                 async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
-                    reply = await client.get("http://127.0.0.1:8000/v1/models")
+                    reply = await client.get(f"http://127.0.0.1:{s.ollama_port}/v1/models")
                     reply.raise_for_status()
                     if any(m.get("id") in {"wut-friend", "wut-friend:latest"} for m in reply.json().get("data", [])):
                         data.append({"id": "wut-friend", "object": "model", "owned_by": "ollama", "type": "chat", "capabilities": ["chat", "vision"]})
@@ -246,7 +246,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         slot = await svc.acquire_gpu_slot(time.monotonic() + 120)
         async def release(client):
             try:
-                response = await client.post("http://127.0.0.1:8000/api/generate", json={"model": "wut-friend", "keep_alive": 0})
+                response = await client.post(f"http://127.0.0.1:{s.ollama_port}/api/generate", json={"model": "wut-friend", "keep_alive": 0})
                 response.raise_for_status()
             except httpx.HTTPError:
                 log.warning("Ollama unload failed")
@@ -261,7 +261,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                     svc.release_gpu_slot(slot)
                     raise
                 try:
-                    return await client.post("http://127.0.0.1:8000/v1/chat/completions", json=body)
+                    return await client.post(f"http://127.0.0.1:{s.ollama_port}/v1/chat/completions", json=body)
                 finally:
                     await release(client)
         # Keep GPU ownership until the upstream finishes, even if the HTTP client disconnects.

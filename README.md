@@ -4,13 +4,13 @@
 
 ## ติดตั้งบน Runpod ภายในคำสั่งเดียว
 
-**รุ่น 1.59.0 เปิดให้ทดลองจาก main** ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
+**รุ่น 1.60.0 สำหรับทดลองบน Runpod** ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
 
-1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP port ตามตารางเพียงพอร์ตเดียว **รอให้งานเดิมจบก่อน** การเปลี่ยนชุดอาจหยุด Ollama, ComfyUI, Bridge, nginx และโปรเซส GPU ที่อยู่ใน Pod รวมทั้งยกเลิกงานค้าง
+1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP สำหรับ AI หนึ่งพอร์ต เช่น `8001` ใช้ได้ทุกชุด แยกจาก Jupyter **รอให้งานเดิมจบก่อน** การเปลี่ยนชุดจะหยุดบริการเดิมของ AI Code Chat
 2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนไฟล์ถาวร** ดูตัวอย่างเปิดเขียนด้านล่าง
 3. เลือกหนึ่งคำสั่ง รอผลทดสอบ แล้วสแกน QR ในหน้า **GPU และ RunPod** ระหว่างติดตั้งกรอก Pod ID กับพอร์ตเพื่อดูความคืบหน้าได้
 
-| ชุด | HTTP | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
+| ชุด | HTTP ที่ลองก่อน | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
 |---|---:|---:|---:|
 | Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,755,562 | 25 GB |
 | Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,151,885 | 35 GB |
@@ -21,6 +21,18 @@
 | ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,576,806,728 | 85 GB |
 
 ขนาดไฟล์ทุกชุดหลังหัก SHA-256 ที่ซ้ำกันรวม 82,946,738,623 ไบต์ ไม่รวม manifest ไฟล์เก่าหรือไฟล์ที่เขียนค้าง ตัวเลขดิสก์เผื่อ runtime และงานบางส่วน ขนาดจริงขึ้นกับ template และผลงานเดิม ตัวติดตั้งตรวจพื้นที่ว่างก่อนดาวน์โหลด
+
+### ใช้พอร์ต HTTP ที่เปิดไว้
+
+ทุกชุดตรวจเส้นทางผ่าน Runpod Proxy ก่อนดาวน์โหลดโมเดล ดูเลขได้ที่ **Connect → HTTP services** หากอ่านรายการพอร์ตของ Pod ได้ ระบบจะลองพอร์ต HTTP ที่ประกาศไว้ โดยข้าม SSH และ Jupyter ตามค่าเริ่มต้น ถ้าอ่านไม่ได้ ระบบจะลอง `8000` และ `8001` ตามลำดับของชุดที่เลือก เมื่อผ่านแล้ว Terminal จะแสดงพอร์ตสำหรับหน้า GPU และ QR จะใช้พอร์ตนั้น
+
+หากต้องการเลือกเอง ใส่ `AICC_PORT` ก่อน `bash` ในคำสั่งของชุดนั้น เช่น Qwen3‑14B บน Pod ที่เปิด HTTP `8001` ไว้แล้ว
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=14 AICC_PORT=8001 bash
+```
+
+ใช้เลขพอร์ต HTTP ที่ว่างตั้งแต่ 1 ถึง 65535 ตามสิทธิ์ของ Pod เช่น `AICC_PORT=9008` หรือระบุหลายพอร์ตให้ลองด้วย `AICC_HTTP_PORTS=9008,12041` อย่าใช้พอร์ต Jupyter หรือ SSH หากติดตั้งค้างที่การตรวจพอร์ต ให้ลองพอร์ตที่เปิดอยู่ใน Pod เดิมก่อน การ Edit Pod อาจล้างดิสก์ในเครื่อง ดู [รายละเอียดการเลือกพอร์ต](runpod/IMAGE_QUICKSTART_TH.md#เลือกพอร์ต-http)
 
 ### เมนูภาษาไทย
 
@@ -89,7 +101,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ### จับคู่และตรวจผลงาน
 
 - เปิด **GPU และ RunPod → สแกน QR RunPod** ด้วยกล้องผ่าน HTTPS หรือเลือก PNG จาก `/opt/aicc/RunPod-8001.png` เปลี่ยนเลขพอร์ตตามบริการ QR แลกคีย์ได้ครั้งเดียวใน 10 นาที ออกใหม่ด้วย `bash /opt/aicc/runpod/new-qr-8001.sh` เก็บภาพและ Terminal เป็นความลับ
-- กรอกเองได้ด้วย URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดง ชุดภาพพร้อม VL ใช้ **8001, URL เดียว, คีย์เดียว, QR เดียว** ทั้ง `qwen-rapid-aio-nsfw-v23` และ `wut-friend` ใช้คิว GPU ร่วมกัน ไม่เปิด Ollama หรือ ComfyUI สู่ภายนอก แชทเดี่ยวใช้ 8000 หรือกำหนด `STORY_PORT` / `VISION_PORT`
+- กรอกเองได้ด้วย URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดง ชุดภาพพร้อม VL ใช้ **URL เดียว คีย์เดียว และ QR เดียว** บนพอร์ตที่เลือก (ค่าแนะนำ `8001`) ทั้ง `qwen-rapid-aio-nsfw-v23` และ `wut-friend` ใช้คิว GPU ร่วมกัน ไม่เปิด Ollama หรือ ComfyUI สู่ภายนอก แชทเดี่ยวใช้ 8000 หรือกำหนด `STORY_PORT` / `VISION_PORT`
 - HyperSwap ใช้ FaceFusion 3.10.1 รุ่นทางการและการตรวจเนื้อหาเดิม เลือกโหมดสลับหน้า ใช้เฉพาะภาพนิ่ง JPEG, PNG หรือ WebP ที่ได้รับอนุญาต ยืนยันสิทธิ์ทั้งสองภาพ ผลลัพธ์ติดป้าย AI FACE SWAP หากไม่มีคู่ภาพทดสอบ จะแสดงเพียง API READY
 - ก่อน Terminate ให้กด **ตรวจผลงานก่อน Terminate** รอให้การส่งกลับเว็บและการบันทึกเสร็จ เปิดดูไฟล์สำคัญใน Studio ดาวน์โหลดหรือเก็บเข้า Vault และ [ส่งออกประวัติ](HISTORY_EXPORT_GUIDE.md) งานจาก API โดยตรงต้องรับผลเอง เมื่อ Terminate ไฟล์ใน Pod รวมทั้งคิวและคีย์จะหาย ให้จับคู่ Pod ใหม่ทุกครั้ง
 

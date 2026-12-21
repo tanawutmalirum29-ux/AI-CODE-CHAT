@@ -1,8 +1,8 @@
 # Runtime version display
 
-## v1.56.0 — Async Image Jobs และ Adaptive GPU
+## v1.60.0 — เลือกพอร์ต HTTP บน Runpod
 
-`package.json`, lockfile และ UI meta `app-version` ใช้ `1.59.0` ตรงกัน รุ่นนี้แยก runtime และแคชโมเดล Runpod ตรวจ `/api/meta/version` หลัง Deploy เพื่อยืนยันว่า process ที่ให้บริการเป็นรุ่นใหม่จริง การ Merge repository เพียงอย่างเดียวไม่ยืนยันว่าเว็บหรือ Pod ถูก Deploy แล้ว
+`package.json`, lockfile และ UI meta `app-version` ใช้ `1.60.0` ตรงกัน รุ่นนี้ตรวจพอร์ต HTTP ก่อนโหลดโมเดลและส่งพอร์ตที่เลือกไปกับ QR ตรวจ `/api/meta/version` หลัง Deploy เพื่อยืนยันว่า process ที่ให้บริการเป็นรุ่นใหม่จริง การ Merge repository เพียงอย่างเดียวไม่ยืนยันว่าเว็บหรือ Pod ถูก Deploy แล้ว
 
 ## กลไกแสดงเวอร์ชัน (เริ่ม v1.27.14)
 

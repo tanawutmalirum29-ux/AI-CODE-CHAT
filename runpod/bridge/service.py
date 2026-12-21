@@ -108,7 +108,7 @@ class ImageService:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
             while True:
                 try:
-                    response = await client.get("http://127.0.0.1:8000/api/ps")
+                    response = await client.get(f"http://127.0.0.1:{self.s.ollama_port}/api/ps")
                     response.raise_for_status()
                     models = response.json()["models"]
                     if not isinstance(models, list):

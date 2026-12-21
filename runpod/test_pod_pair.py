@@ -17,7 +17,7 @@ import pod_pair
 import pod_chat
 
 
-@pytest.mark.parametrize("port,role", [(8000, "chat"), (8001, "combo"), (13001, "studio")])
+@pytest.mark.parametrize("port,role", [(8000, "chat"), (8001, "combo"), (13001, "studio"), (80, "chat"), (65535, "hyperswap"), (8188, "combo")])
 def test_png_and_single_redemption(monkeypatch, tmp_path, port, role, capsys):
     monkeypatch.setenv("RUNPOD_POD_ID", "pod1122")
     token, key = secrets.token_urlsafe(32), secrets.token_urlsafe(36)

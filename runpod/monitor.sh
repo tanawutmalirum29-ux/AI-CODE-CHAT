@@ -8,3 +8,22 @@ handoff_api() {
   kill -TERM "$monitor_pid" 2>/dev/null || true
   wait "$monitor_pid" || true
 }
+
+start_ollama() {
+  local root="$1" pid i
+  echo "กำลังเปิด Ollama เฉพาะใน Pod ที่ $OLLAMA_HOST"
+  nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
+  pid=$!
+  echo "$pid" > "$root/server.pid"
+  for i in {1..60}; do
+    kill -0 "$pid" 2>/dev/null || break
+    if curl -q --noproxy '*' -fs --connect-timeout 1 --max-time 2 "http://$OLLAMA_HOST/api/tags" >/dev/null; then
+      echo "Ollama พร้อมแล้ว"
+      return 0
+    fi
+    if (( i % 10 == 0 )); then echo "รอ Ollama ครั้งที่ $i/60"; fi
+    sleep 1
+  done
+  echo "Ollama ไม่พร้อมที่ $OLLAMA_HOST ตรวจ $root/server.log" >&2
+  return 1
+}

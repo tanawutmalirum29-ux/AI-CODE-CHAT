@@ -93,14 +93,23 @@ try {
     assert.equal(await checkbox.isChecked(), false);
     console.log(`GPU advanced settings: ${width}x${height}, Auto default, tiling opt-in, no horizontal control overflow`);
   }
+  let expectedPort = 8001;
   await page.route('**/api/studio/gpu/bootstrap', route => {
-    assert.deepEqual(route.request().postDataJSON(), {podId:'testpod123'});
+    assert.deepEqual(route.request().postDataJSON(), expectedPort === 8001
+      ? {podId:'testpod123'} : {podId:'testpod123',port:expectedPort});
     return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
   for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3 VL','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  for (const port of [80, 65535, 8001]) {
+    expectedPort = port;
+    const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));
+    await row.locator('[data-field="port"]').fill(String(port));
+    assert.equal((await next).status(),200);
+    await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
+  }
   await page.route('**/api/studio/items?snapshot=1',route=>route.fulfill({json:{items:[
     {status:'done',createdAt:Date.now(),model:'test',outputs:[{id:'private-file'}]}, {status:'running'}
   ]}}));

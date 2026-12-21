@@ -26,7 +26,7 @@
 - วงแหวน Error ฝั่ง Server สูงสุด 200 รายการ และ Browser สูงสุด 50 รายการที่ถูกส่งออก
 - ข้อมูลอุปกรณ์: User-Agent, ขนาดหน้าจอ, device pixel ratio, color scheme และ boolean การรองรับ API ที่จำเป็น
 
-### RunPod Image Bridge (พอร์ต Proxy 8001)
+### RunPod Image Bridge (พอร์ต HTTP ที่ตัวติดตั้งเลือก)
 
 `GET /v1/diagnostics` ต้องส่ง `Authorization: Bearer IMAGE_API_KEY` ผ่าน HTTPS RunPod Proxy โดย Bridge ไม่เปิด ComfyUI port สู่ภายนอก
 

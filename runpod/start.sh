@@ -40,8 +40,10 @@ fi
 : "${IMAGE_JOB_DIR:=$STORAGE_PATH/runpod/jobs/images}"
 : "${VIDEO_JOB_DIR:=$STORAGE_PATH/runpod/jobs/videos}"
 
-[[ "$IMAGE_PORT" =~ ^800[123]$ && "$COMFYUI_PORT" == "8188" ]] \
-  || die "เพื่อให้ตรงกับสัญญา RunPod ให้ใช้ IMAGE_PORT=8001/8002/8003 และ COMFYUI_PORT=8188"
+for port in "$IMAGE_PORT" "$COMFYUI_PORT"; do
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || die "พอร์ตต้องอยู่ในช่วง 1–65535"
+done
+[[ "$IMAGE_PORT" != "$COMFYUI_PORT" ]] || die "พอร์ต Bridge และ ComfyUI ต้องต่างกัน"
 
 PID_DIR="$STORAGE_PATH/runpod/pids"
 LOG_DIR="$STORAGE_PATH/logs"

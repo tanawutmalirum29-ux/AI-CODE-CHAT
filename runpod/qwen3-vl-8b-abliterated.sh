@@ -13,28 +13,13 @@ main() (
 set -Eeuo pipefail
 umask 077
 root=$AICC_LOCAL_ROOT/runpod/vision-friend
-port="${VISION_PORT:-8000}"
 combo=0
-if [[ "${1:-}" == "--combo" ]]; then combo=1; port=8000; fi
-[[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 && port != 8001 )) || exit 2
+if [[ "${1:-}" == "--combo" ]]; then combo=1; fi
+public_port="$AICC_PUBLIC_PORT"
+port="$AICC_OLLAMA_PORT"
 nvidia-smi
 mkdir -p "$root/models"
 export OLLAMA_MODELS="$root/models"
-public_port="$port"
-if (( ! ${combo:-0} )); then
-  [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo 'Run inside your RunPod'; exit 1; }
-  port="$(python3 - "$public_port" <<'PYPORT'
-import socket, sys
-while True:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        number = listener.getsockname()[1]
-        if number != int(sys.argv[1]):
-            print(number)
-            break
-PYPORT
-)"
-fi
 export OLLAMA_HOST="127.0.0.1:$port"
 export OLLAMA_KEEP_ALIVE=10m OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_CONTEXT_LENGTH=16384
 if (( combo )); then export OLLAMA_KEEP_ALIVE=0; fi
@@ -49,14 +34,7 @@ if ! command -v ollama >/dev/null; then
   bash "$root/install-ollama.sh" 9>&-
 fi
 nvidia-smi
-nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
-echo $! > "$root/server.pid"
-for i in {1..60}; do
-  curl -fsS "http://127.0.0.1:$port/api/tags" >/dev/null && break
-  sleep 1
-done
-curl -fsS "http://127.0.0.1:$port/api/tags" >/dev/null
-base=huihui_ai/qwen3-vl-abliterated:8b-instruct
+start_ollama "$root"
 cat > "$root/Modelfile" <<'MODEL'
 FROM huihui_ai/qwen3-vl-abliterated:8b-instruct
 PARAMETER temperature 0.8
@@ -65,22 +43,7 @@ PARAMETER num_ctx 16384
 SYSTEM """คุณเป็น AI คู่สนทนาของวุฒิ พูดภาษาไทยเป็นกันเองเหมือนเพื่อน ตอบตรงประเด็น วิเคราะห์ข้อความและภาพตามหลักฐาน ไม่แต่งข้อมูล และบอกเมื่อไม่แน่ใจ"""
 MODEL
 ollama create wut-friend -f "$root/Modelfile"
-python3 - "$port" <<'PY'
-import json,sys,urllib.request,base64,struct,zlib
-port=sys.argv[1]
-def call(path,body):
-    req=urllib.request.Request(f"http://127.0.0.1:{port}{path}",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
-    with urllib.request.urlopen(req,timeout=600) as r: return json.load(r)
-info=call("/api/show",{"model":"wut-friend"})
-if "vision" not in info.get("capabilities",[]): raise RuntimeError("Vision capability missing")
-def chunk(t,d): return struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff)
-png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",64,64,8,2,0,0,0))+chunk(b"IDAT",zlib.compress((b"\x00"+b"\xff\x00\x00"*64)*64))+chunk(b"IEND",b"")
-for message in [{"role":"user","content":"สวัสดี แนะนำตัวสั้นๆ"},{"role":"user","content":"What color is this image?","images":[base64.b64encode(png).decode()]}]:
-    result=call("/api/chat",{"model":"wut-friend","messages":[message],"stream":False,"options":{"num_predict":128}})
-    if not result.get("done") or not result.get("message",{}).get("content"): raise RuntimeError(result)
-    print(result["message"]["content"])
-print("TEXT AND IMAGE REQUESTS COMPLETED; review answers for accuracy.")
-PY
+python3 "$AICC_HOME/verify_ollama.py" "$port" wut-friend
 if (( combo )); then
   handoff_api
   ollama stop wut-friend

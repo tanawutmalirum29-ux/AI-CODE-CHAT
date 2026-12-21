@@ -40,7 +40,7 @@ export async function scanPod(onPaired) {
   dialog.innerHTML=`
     <div class="pod-top"><span>RUNPOD</span><button type="button" data-close aria-label="ปิด">×</button></div>
     <h2 id="podTitle">สแกนเพื่อเชื่อมต่อ</h2>
-    <p data-note>เปิดภาพใน /workspace ของ Pod เช่น RunPod-8001.png แล้วเล็งกล้องไปที่ QR</p>
+    <p data-note>สแกน QR จาก Terminal ของ Pod หรือเลือกไฟล์ PNG ตามพาธที่ตัวติดตั้งแสดง</p>
     <div class="pod-lens"><video muted playsinline></video>
       <div class="pod-frame"></div><span aria-hidden="true">⌗</span></div>
     <p role="status" aria-live="polite"></p>
@@ -80,7 +80,7 @@ export async function scanPod(onPaired) {
         body:JSON.stringify({code}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(50000)});
       const body=await r.json();
       if (!r.ok) {
-        report((body.error || 'เชื่อมต่อไม่สำเร็จ')+' · สร้างใหม่ด้วย bash /workspace/runpod/new-qr-'+port+'.sh',true);
+        report((body.error || 'เชื่อมต่อไม่สำเร็จ')+' · สร้างใหม่ด้วยคำสั่ง Renew ใน Terminal หรือ bash /opt/aicc/runpod/new-qr-'+port+'.sh',true);
         return;
       }
       result=body;

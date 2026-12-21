@@ -78,6 +78,7 @@ class Settings:
     job_disk_reserve_bytes: int = 1024 ** 3
     job_oom_retries: int = 1
     gpu_hourly_rate: float = 0.0
+    ollama_port: int = 8000
 
     def __post_init__(self):
         if len(self.api_key or "") < MIN_KEY_LEN:
@@ -98,6 +99,7 @@ class Settings:
             comfy_url=env.get("COMFYUI_URL", "http://127.0.0.1:8188").strip() or "http://127.0.0.1:8188",
             host=env.get("HOST", "0.0.0.0").strip() or "0.0.0.0",
             port=_num(env, "PORT", 8001, 1, 65535, int),
+            ollama_port=_num(env, "AICC_OLLAMA_PORT", 8000, 1, 65535, int),
             max_upload_bytes=_num(env, "IMAGE_MAX_UPLOAD_BYTES", 12 * 1024 * 1024, 1024, 64 * 1024 * 1024, int),
             max_images=_num(env, "IMAGE_MAX_IMAGES", 4, 1, 4, int),
             max_side=_num(env, "IMAGE_MAX_SIDE", 1536, 256, 4096, int),
