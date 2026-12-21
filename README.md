@@ -106,6 +106,8 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=image bash
 ```
 
+บนการ์ด 24 GB ที่มีพื้นที่ว่างเพียงพอ โหมด Auto ใช้ VRAM ก่อนแล้วให้ ComfyUI ย้ายส่วนที่จำเป็นไป RAM ถ้าใช้ Pod เดิม ให้รอให้งานจบแล้วรันคำสั่งภาพด้านบนอีกครั้งเพื่อเริ่มด้วยค่าล่าสุด ตัวติดตั้งหยุดบริการ AI เดิมและใช้ไฟล์โมเดลที่ตรวจผ่านซ้ำได้ [ดูคำสั่งตรวจ VRAM และเวลาเจนภาพ](runpod/ADAPTIVE_GPU_TH.md#การ์ด-24-gb-กับ-qwen-rapid-aio)
+
 **เจนภาพ + Qwen3-VL-8B ใน Pod เดียว · ผลัดกันใช้ GPU แนะนำ VRAM 48 GB หากต้องการพื้นที่เผื่อ**
 
 ```bash
