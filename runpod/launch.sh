@@ -16,7 +16,8 @@ case "$profile" in
   hyperswap) command -v ffmpeg >/dev/null; command -v python3.12 >/dev/null ;;
 esac
 python3 prepare.py --check
-# The new install owns this dedicated Pod, including any unfinished AI jobs.
+# ปกติผู้ใช้ลบ Pod ส่วนตัวหลังใช้งาน จึงมักไม่มีงานเดิมที่ต้องทำต่อ
+# ทุกชุดให้งานติดตั้งใหม่มาก่อน เพื่อให้ใช้คำสั่งเดียวได้โดยไม่ต้องเคลียร์ GPU หรือพอร์ตเอง
 echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod ก่อนติดตั้งชุดใหม่'
 python3 chat-takeover.py
 bash stop.sh all
