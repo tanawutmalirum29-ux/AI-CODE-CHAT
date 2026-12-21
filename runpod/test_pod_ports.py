@@ -64,7 +64,7 @@ def test_real_screenshot_ports_and_api_unavailable(tmp_path, monkeypatch):
     env = environment(tmp_path, RUNPOD_API_KEY="unavailable")
     seen = []
 
-    def verify(pod, port, existing):
+    def verify(pod, port):
         seen.append(port)
         if port == 8000:
             raise RuntimeError("HTTP 404")
@@ -93,7 +93,7 @@ def test_overrides_and_range(tmp_path, name, profile, number):
             ports.candidates(dict(env, AICC_PORT=bad))
 
 
-def test_occupied_service_survives_and_wrong_destination_cannot_win(tmp_path, monkeypatch):
+def test_installer_survives_and_wrong_destination_cannot_win(tmp_path, monkeypatch):
     with socket.socket() as busy, socket.socket() as reserved:
         busy.bind(("127.0.0.1", 0))
         busy.listen()
@@ -129,19 +129,48 @@ def test_fail_closed_on_unverified_proxy(tmp_path, monkeypatch):
         ports.choose(env)
 
 
-def test_route_is_rechecked_when_reusing_a_managed_service(monkeypatch):
-    seen = []
+@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "image", "video", "hyperswap"])
+def test_busy_http_is_reclaimed_and_verified_on_the_same_port(tmp_path, monkeypatch, capsys, profile):
+    code = """
+import signal, socket, sys, time
+if sys.argv[1] == '14':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sockets = [socket.socket(), socket.socket()]
+for sock in sockets:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(('127.0.0.1', 0))
+    sock.listen()
+print(sock.getsockname()[1], flush=True)
+client, _ = sock.accept()
+print('connected', flush=True)
+time.sleep(30)
+"""
+    child = subprocess.Popen([sys.executable, "-c", code, profile], stdout=subprocess.PIPE)
+    try:
+        port = int(child.stdout.readline())
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            assert child.stdout.readline().strip() == b"connected"
+            monkeypatch.setattr(ports, "request", proxy)
+            env = environment(tmp_path, profile, AICC_HTTP_PORTS=str(port))
+            assert ports.choose(env) == port
+        assert child.wait(timeout=2) == (-9 if profile == "14" else -15)
+        logs = capsys.readouterr()
+        assert logs.out == "" and "SIGTERM" in logs.err
+        assert "SIGKILL" in logs.err if profile == "14" else "SIGKILL" not in logs.err
+        ports.port_cleanup.ensure_free(port)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
 
-    def fetch(host, path):
-        seen.append(path)
-        return b'{"status":"ok","service":"chat"}'
 
-    monkeypatch.setattr(ports, "request", fetch)
-    ports.verify_route("mypod123", 43210, {43210})
-    assert seen == ["/health"]
-    monkeypatch.setattr(ports, "request", lambda *args: b'{"status":"ok","name":"other"}')
-    with pytest.raises(RuntimeError):
-        ports.verify_route("mypod123", 43210, {43210})
+def test_permission_denied_does_not_signal_any_process(monkeypatch):
+    def denied():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(ports.port_cleanup, "release", lambda *_: pytest.fail("unexpected takeover"))
+    with pytest.raises(PermissionError):
+        ports.port_cleanup.acquire(8001, denied)
 
 
 def test_image_config_on_private_port_collision(tmp_path, monkeypatch):
@@ -168,6 +197,33 @@ export -f ollama
 start_ollama "$2"
 '''
     result = subprocess.run(["bash", "-c", command, "_", HERE, tmp_path], capture_output=True,
-                            text=True, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9991"), timeout=5)
+                            text=True, env=dict(os.environ, AICC_HOME=str(HERE), OLLAMA_HOST=f"127.0.0.1:{free()}"), timeout=5)
     assert result.returncode != 0 and "server.log" in result.stderr
     assert "MODEL READY" not in result.stdout
+
+
+def test_takeover_cancels_only_unfinished_work(tmp_path, monkeypatch):
+    import runpy
+    import sqlite3
+
+    monkeypatch.setenv("AICC_LOCAL_ROOT", str(tmp_path))
+    takeover = runpy.run_path(str(HERE / "chat-takeover.py"))
+    jobs = tmp_path / "runpod/jobs"
+    images, videos = jobs / "images", jobs / "videos"
+    images.mkdir(parents=True)
+    videos.mkdir()
+    with sqlite3.connect(images / "jobs.sqlite3") as db:
+        db.execute("CREATE TABLE jobs(id TEXT, record TEXT, status TEXT, updated REAL)")
+        for name in ("processing", "queued", "completed"):
+            record = json.dumps(dict(id=name, status=name, outputs=["kept.png"]))
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, 0)", (name, record, name))
+            (videos / f"{name}.json").write_text(record)
+        db.commit()
+        takeover["cancel_unfinished_jobs"]()
+        for name, raw, status in db.execute("SELECT id, record, status FROM jobs"):
+            expected = "completed" if name == "completed" else "cancelled"
+            assert status == expected
+            for data in (json.loads(raw), json.loads((videos / f"{name}.json").read_text())):
+                assert data["status"] == expected
+                assert data["outputs"] == ["kept.png"]
+    db.close()

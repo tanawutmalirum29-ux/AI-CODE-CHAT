@@ -243,6 +243,10 @@ for port in "${ports_to_check[@]}"; do
   if [[ -n "$managed_name" ]] && service_running "$managed_name"; then
     continue
   fi
+  if [[ "${IMAGE_BOOTSTRAP:-}" == 1 ]]; then
+    python3 "$SCRIPT_DIR/port_cleanup.py" "$port"
+    continue
+  fi
   python3 - "$port" <<'PYPORT' || die "พอร์ต $port ถูกใช้งานโดยโปรเซสอื่น"
 import socket, sys
 with socket.socket() as sock:

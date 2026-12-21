@@ -1,12 +1,16 @@
-"""Release only idle, dedicated TCP listeners in this Pod."""
+"""Reclaim the TCP port needed by the installer in this dedicated Pod."""
+import errno
 import os
 import signal
+import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 
 class ProtectedListener(RuntimeError):
-    """Shared services must remain running."""
+    """Keep the installer and Pod management connections alive."""
 
     def __init__(self, port, proc, bound):
         self.port = port
@@ -59,59 +63,114 @@ def owned(proc, ports):
     return found
 
 
+def ancestors():
+    result = {1}
+    pid = os.getpid()
+    while pid > 1 and pid not in result:
+        result.add(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return result
+
+
 def protected(proc, bound):
-    if int(proc.name) in (1, os.getpid(), os.getppid()) or bound & {22, 8888} or len(bound) != 1:
+    if int(proc.name) in ancestors() or bound & {22, 8888}:
         return True
     args = (proc / "cmdline").read_bytes().lower().split(b"\0")
-    return any(b"jupyter" in arg or b"sshd" in arg for arg in args)
+    return any(os.path.basename(arg).startswith((b"jupyter", b"sshd")) for arg in args)
 
 
-def release(port, grace=4, check_idle=None):
-    # Pin each PID before inspecting its sockets. Never signal a reused PID.
+def stop_supervised(pids):
+    # Ask supervisord to stop just the matched service so it cannot respawn
+    # between the proxy probe and the real API (e.g. template nginx).
+    try:
+        result = subprocess.run(["supervisorctl", "status"], capture_output=True, text=True, timeout=3)
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if (len(fields) >= 4 and fields[1:3] == ["RUNNING", "pid"]
+                    and fields[3].rstrip(",") in pids and fields[0] != "all"):
+                subprocess.run(["supervisorctl", "stop", fields[0]], timeout=5,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def release(port, grace=2):
+    # Pin PIDs and recheck ownership before signalling, even after a restart.
     ports = sockets()
+    if port not in ports.values():
+        return
     handles = {}
     try:
         for proc in Path("/proc").iterdir():
-            if not proc.name.isdigit():
+            if not proc.name.isdigit() or port not in owned(proc, ports):
                 continue
             try:
-                handle = os.pidfd_open(int(proc.name))
-            except (ProcessLookupError, PermissionError):
-                continue
-            handles[proc] = handle
-            bound = owned(proc, ports)
-            if port not in bound:
-                os.close(handles.pop(proc))
-                continue
-            if protected(proc, bound):
-                raise ProtectedListener(port, proc, bound)
-        if not handles:
-            raise RuntimeError(f"ระบุเจ้าของพอร์ต {port} ใน Pod ไม่ได้ จึงไม่ส่งสัญญาณ")
-        for sig, delay in ((signal.SIGTERM, grace), (signal.SIGKILL, 2)):
-            if check_idle:
-                check_idle()
-            ports = sockets()
-            connections = sockets("01")  # TCP_ESTABLISHED
-            for proc, handle in handles.items():
+                handles[proc] = os.pidfd_open(int(proc.name))
                 bound = owned(proc, ports)
                 if port not in bound:
+                    os.close(handles.pop(proc))
                     continue
-                if protected(proc, bound) or port in owned(proc, connections):
-                    raise RuntimeError(f"พอร์ต {port} ยังมีการเชื่อมต่อหรือใช้บริการร่วมกับพอร์ตอื่น")
+                if protected(proc, bound):
+                    raise ProtectedListener(port, proc, bound)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if not handles:
+            return
+        stop_supervised({proc.name for proc in handles})
+        for sig, delay in ((signal.SIGTERM, grace), (signal.SIGKILL, 1)):
+            ports = sockets()
+            if port not in ports.values():
+                return
             for proc, handle in handles.items():
                 if port not in owned(proc, ports):
                     continue
-                print(f"พอร์ต {port} ส่ง {sig.name} ให้ PID {proc.name}")
+                print(f"พอร์ต {port} ส่ง {sig.name} ให้ PID {proc.name}", file=sys.stderr, flush=True)
                 try:
                     signal.pidfd_send_signal(handle, sig)
                 except ProcessLookupError:
                     pass
             deadline = time.monotonic() + delay
             while time.monotonic() < deadline:
-                if port not in sockets().values():
+                ports = sockets()
+                if not any(port in owned(proc, ports) for proc in handles):
                     return
-                time.sleep(0.15)
-        raise RuntimeError(f"พอร์ต {port} ยังถูกใช้งาน อาจมีบริการเปิดกลับอัตโนมัติ")
+                time.sleep(0.1)
     finally:
         for handle in handles.values():
             os.close(handle)
+
+
+def acquire(port, bind):
+    """Retry the actual bind. Network/proxy errors must never trigger a takeover."""
+    for attempt in range(5):
+        try:
+            return bind()
+        except OSError as exc:
+            if exc.errno == errno.EACCES:
+                raise PermissionError(errno.EACCES, f"ไม่มีสิทธิ์เปิดพอร์ต {port}") from exc
+            if exc.errno != errno.EADDRINUSE:
+                raise
+        if attempt == 4:
+            raise RuntimeError(f"พอร์ต {port} ยังถูกใช้งานหลังลองคืนพอร์ตแล้ว ตรวจเจ้าของพอร์ตหรือบริการที่เปิดกลับ")
+        print(f"พอร์ต {port} ไม่ว่าง กำลังคืนพอร์ต ({attempt + 1}/4)", file=sys.stderr, flush=True)
+        release(port)
+        time.sleep(.15)
+
+
+def ensure_free(port):
+    def bind():
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", port))
+            sock.listen()
+    acquire(port, bind)
+
+
+if __name__ == "__main__":
+    try:
+        ensure_free(int(sys.argv[1]))
+    except (OSError, RuntimeError) as exc:
+        sys.exit(str(exc))

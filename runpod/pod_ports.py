@@ -4,7 +4,6 @@ import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import socket
@@ -73,44 +72,8 @@ def candidates(env):
     return list(dict.fromkeys(p for p in [*preferred, *ports] if p in ports and p not in (22, 8888)))
 
 
-def managed_port(state, marker, argument):
-    """Identify a previous installation by its recorded process and listening socket."""
-    try:
-        pid = (state / marker).read_text().strip()
-        if not pid.isdigit():
-            return None
-        proc = Path("/proc") / pid
-        if argument not in (proc / "cmdline").read_bytes().split(b"\0"):
-            return None
-        if b"AICC_LOCAL_ROOT=" + bytes(state.parent) not in (proc / "environ").read_bytes().split(b"\0"):
-            return None
-        owned = port_cleanup.owned(proc, port_cleanup.sockets())
-        if len(owned) == 1:
-            return owned.pop()
-    except OSError:
-        pass
-    return None
-
-
-def current_services(state):
-    return {
-        "bridge": managed_port(state, "pids/bridge.child.pid", bytes(Path(__file__).resolve().parent / "bridge/main.py")),
-        "comfy": managed_port(state, "pids/comfyui.child.pid", bytes(state.parent / "ComfyUI/main.py")),
-        "chat": managed_port(state, "chat-gateway/server.pid", bytes(state / "chat-gateway/pod_chat.py")),
-        "swap": managed_port(state, "hyperswap/server.pid", b"hyperswap_api:app"),
-    }
-
-
-def verify_route(pod, port, existing):
+def verify_route(pod, port):
     host = f"{pod}-{port}.proxy.runpod.net"
-    if port in existing:
-        # Reinstall: never release a live service merely to try the proxy.
-        health = json.loads(request(host, "/health"))
-        if isinstance(health, dict) and health.get("status") == "ok" and (
-                health.get("service") == "chat" or "comfyui" in health or health.get("model") == "hyperswap_1a_256"):
-            return
-        raise RuntimeError("ปลายทางไม่ตรงกับบริการเดิม")
-
     path = "/aicc-check/" + secrets.token_hex(16)
     expected = secrets.token_hex(24).encode()
 
@@ -131,7 +94,7 @@ def verify_route(pod, port, existing):
             self.wfile.write(expected)
 
     # Only answer the random probe. No credentials or model calls during discovery.
-    with HTTPServer(("0.0.0.0", port), Probe) as server:
+    with port_cleanup.acquire(port, lambda: HTTPServer(("0.0.0.0", port), Probe)) as server:
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
@@ -144,22 +107,20 @@ def verify_route(pod, port, existing):
 
 def choose(env):
     ports = candidates(env)
-    current = current_services(Path(env["AICC_LOCAL_ROOT"]) / "runpod")
-    existing = {current[name] for name in ("bridge", "chat", "swap")}
     for attempt in range(2):
         retry = []
         for port in ports:
             note(f"ตรวจ Runpod HTTP {port}")
             try:
-                verify_route(env["RUNPOD_POD_ID"], port, existing)
+                verify_route(env["RUNPOD_POD_ID"], port)
                 note(f"ใช้ HTTP {port} สำหรับ API และ QR")
                 return port
             except (OSError, http.client.HTTPException, RuntimeError, ValueError) as exc:
                 # Never include a remote response, headers or the key in diagnostics.
                 reason = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
-                if isinstance(exc, OSError) and exc.errno in (98, 13):
-                    reason = "พอร์ตถูกใช้งานหรือไม่มีสิทธิ์เปิด"
-                else:
+                if isinstance(exc, PermissionError):
+                    reason = "ไม่มีสิทธิ์เปิดพอร์ตหรือหยุดโปรเซสใน Pod"
+                elif not isinstance(exc, port_cleanup.ProtectedListener):
                     retry.append(port)
                 note(f"HTTP {port} ยังไม่พร้อม — {reason}")
         if not retry:

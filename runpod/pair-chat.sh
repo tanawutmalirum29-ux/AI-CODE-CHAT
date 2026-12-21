@@ -20,6 +20,7 @@ if [[ ! -x "$py" || ! -f "$root/venv/.installed" || "$(<"$root/venv/.installed")
   "$py" -m pip check
   printf '%s\n' "$stamp" > "$root/venv/.installed"
 fi
+python3 "$AICC_HOME/port_cleanup.py" "$port"
 nohup "$py" "$root/pod_chat.py" "$port" "$local_port" "$model" > "$root/server.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" > "$root/server.pid"

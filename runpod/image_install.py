@@ -23,6 +23,7 @@ from pathlib import Path
 
 import qwen_download as weights
 import pod_runtime
+import port_cleanup
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
@@ -124,7 +125,7 @@ class Progress:
                 request.settimeout(2)
                 return request, address
 
-        with Server(("0.0.0.0", BRIDGE_PORT), Handler) as server:
+        with port_cleanup.acquire(BRIDGE_PORT, lambda: Server(("0.0.0.0", BRIDGE_PORT), Handler)) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 yield
@@ -209,10 +210,7 @@ def check_ports(force=False):
                     raise
                 if not force:
                     raise RuntimeError(f"พอร์ต {port} ถูกใช้งานและปิดการคืนพอร์ตอัตโนมัติไว้") from None
-                from port_cleanup import release
-                print(f"  ตรวจคิวและคืนพอร์ต {port} ใน Pod นี้")
-                release(port, check_idle=ensure_idle)
-                sock.bind(("0.0.0.0", port))
+                port_cleanup.ensure_free(port)
 
 
 def preflight():
@@ -264,7 +262,7 @@ def main():
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
-    select_bridge_port(fresh, force=os.environ.pop("RUNPOD_FORCE_PORTS", "0") == "1")
+    select_bridge_port(fresh, force=True)
     if fresh:
         print("  พบ Pod ใหม่ ตรวจ Volume และเตรียมสร้างชุดรันภาพใหม่")
         ensure_idle()
