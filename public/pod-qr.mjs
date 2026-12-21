@@ -24,7 +24,8 @@ function read(source,width,height,decode,limit) {
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(source,0,0,canvas.width,canvas.height);
   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-  return decode(pixels.data,canvas.width,canvas.height,{inversionAttempts:'dontInvert'})?.data || '';
+  // Jupyter's light theme renders the compact Terminal QR white on black.
+  return decode(pixels.data,canvas.width,canvas.height,{inversionAttempts:'attemptBoth'})?.data || '';
 }
 
 export async function scanPod(onPaired) {
@@ -40,7 +41,7 @@ export async function scanPod(onPaired) {
   dialog.innerHTML=`
     <div class="pod-top"><span>RUNPOD</span><button type="button" data-close aria-label="ปิด">×</button></div>
     <h2 id="podTitle">สแกนเพื่อเชื่อมต่อ</h2>
-    <p data-note>สแกน QR จาก Terminal ของ Pod หรือเลือกไฟล์ PNG ตามพาธที่ตัวติดตั้งแสดง</p>
+    <p data-note>เลือกไฟล์ RunPod-เลขพอร์ต.png ใน /workspace ทางซ้ายของ JupyterLab หรือสแกน QR จาก Terminal</p>
     <div class="pod-lens"><video muted playsinline></video>
       <div class="pod-frame"></div><span aria-hidden="true">⌗</span></div>
     <p role="status" aria-live="polite"></p>
@@ -67,7 +68,7 @@ export async function scanPod(onPaired) {
   async function pair(code) {
     if (!dialog.open || sending) return;
     if (!/^AICC1:[a-z0-9-]{5,56}:[1-9]\d{0,4}:[A-Za-z0-9_-]{43}$/.test(code)) {
-      report('ไม่พบรหัส RunPod ลองใช้ภาพ PNG จากตัวติดตั้ง',true);
+      report('อ่าน QR ไม่ได้ ลองเลือกไฟล์ PNG ตามบรรทัด QR PNG ใน Terminal หรือครอปภาพให้เห็น QR ครบทั้งสี่มุม',true);
       return;
     }
     stop();
