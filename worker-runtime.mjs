@@ -120,7 +120,7 @@ function readTree(owner,session){
       rows.set(rel,{data:fs.readFileSync(name)});
     }
   }
-  for(const dir of ['studio','manga'])walk(path.join(ROOT,dir,owner));
+  for(const dir of session.studioOnly ? ['studio'] : ['studio','manga'])walk(path.join(ROOT,dir,owner));
   return rows;
 }
 // A connection may be a transaction-pooled PostgreSQL endpoint. A session lock
@@ -338,16 +338,18 @@ export async function materializeMedia(file){
   session.present.add(relativeFile(session,file));
 }
 
-export async function prepareMedia(login,readId,{listing=false,snapshot=false,diagnostics=false}={}){
+export async function prepareMedia(login,readId,{listing=false,snapshot=false,diagnostics=false,deleting=false}={}){
   if(!isWorker)return;
   const scope=current(),owner=hash(String(login)).slice(0,32);
   if(scope.media){if(scope.media.owner!==owner)throw storageError('ไม่อนุญาตให้เปิดคลังของผู้ใช้อื่น',403);return;}
-  // Reuse the authenticated request's connection for read-only snapshots.
-  // Writer transactions still use an independent connection for checkpoints.
-  const shared=(listing || readId) && mediaSchemaReady && await scope.database;
+  // A Studio DELETE needs one final transaction, so it can reuse the
+  // connection that checked this request's session. Jobs that checkpoint
+  // or call a provider still use a separate connection.
+  const shared=(listing || readId || deleting) && mediaSchemaReady && await scope.database;
   let client=shared || await mediaClient();
   // Limit in-flight input buffers, independently of the size of the library.
   const session={client,owner,shared:!!shared,baseline:new Map(),r2:usingStudioR2(),present:new Set(),removed:new Set(),readBudget:32*1024*1024};
+  session.studioOnly=deleting && session.r2;
   scope.media=session;
   try{
     // A preview needs only the owner's metadata and one file. Read both in the same
@@ -366,12 +368,12 @@ export async function prepareMedia(login,readId,{listing=false,snapshot=false,di
         }
       }
     }
-    if(shared && !rows && !readId){client=session.client=await mediaClient();session.shared=false;}
+    if(shared && !rows && !readId && !deleting){client=session.client=await mediaClient();session.shared=false;}
     if (session.r2 && !rows) {
       if(readId)session.readOnly=true;
       else await beginMediaWrite(client,owner);
       const keys=['studio/'+owner+'/state.json'];
-      if(!readId)keys.push('manga/'+owner+'/state.json');
+      if(!readId && !session.studioOnly)keys.push('manga/'+owner+'/state.json');
       rows=(await client.query('select path,data from cf_original_media_files where owner=$1 and path=any($2::text[])',[owner,keys])).rows;
       if(diagnostics){
         const result=await client.query(`select path,octet_length(data) as size from cf_original_media_files where owner=$1
@@ -402,7 +404,12 @@ export async function prepareMedia(login,readId,{listing=false,snapshot=false,di
       session.baseline.set(rel,hash(data));
     }
     session.ready=true;
-  }catch(error){scope.media=undefined;if(client!==shared)await client.end().catch(()=>{});throw safeDbError(error);}
+  }catch(error){
+    scope.media=undefined;
+    if(client!==shared)await client.end().catch(()=>{});
+    else if(deleting)await client.query('rollback').catch(()=>{});
+    throw safeDbError(error);
+  }
 }
 export function afterMediaResponse(fn){(current().completions ||= []).push(fn);}
 

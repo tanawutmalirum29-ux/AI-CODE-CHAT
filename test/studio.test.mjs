@@ -884,7 +884,8 @@ test('removeAll deletes every finished item and its files, keeps running jobs, a
   assert.ok(files.every(f => !fs.existsSync(f)), 'output files are removed from disk');
   assert.equal(studio.list('u2').length, 1);
   assert.ok(fs.existsSync(otherFile), 'another user keeps their files');
-  assert.deepEqual(studio.removeAll('u1'), { removed: 0, skippedRunning: 0 });
+  assert.deepEqual(new Set(result.removedIds), new Set([a.id, b.id]));
+  assert.deepEqual(studio.removeAll('u1'), { removed: 0, skippedRunning: 0, removedIds: [] });
 });
 
 test('removeAll skips jobs that are still running', async () => {
@@ -892,6 +893,7 @@ test('removeAll skips jobs that are still running', async () => {
   await studio.generate('u1', { kind: 'image', prompt: 'a', model: 'm', provider: {} });
   const result = studio.removeAll('u1');
   assert.equal(result.removed, 0);
+  assert.deepEqual(result.removedIds, []);
   assert.equal(studio.list('u1').length, 1);
 });
 

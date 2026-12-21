@@ -922,13 +922,14 @@ const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
+import { createStudioDeletes } from "/studio-deletes.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
 import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
 async function api(path, o = {}) {
-  const r = await fetch('/api/' + path, { ...o, headers: { 'content-type': 'application/json', ...(o.headers || {}) } });
+  const r = await fetch('/api/' + path, { keepalive: o.method === 'DELETE', ...o, headers: { 'content-type': 'application/json', ...(o.headers || {}) } });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.needLogin) { if (!window.AdminLock.leaving) location.reload(); throw new Error(j.error); }
   if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.providerStatus = j.providerStatus || r.status; e.providerCode = j.providerCode || ''; throw e; }
@@ -1571,14 +1572,25 @@ $('#pModel').onchange = () => {
   if (p?.modelRates) $('#pCreditRate').value = p.modelRates[$('#pModel').value.trim()] ?? '';
 };
 const withId = (f, old = {}) => ({ ...f, id: old.id || uid(), hasKey: !!(f.apiKey || old.hasKey) });
+// Each settings write replaces one server record. Order writes, including
+// autosaves, and build the PUT body only after earlier deletes have settled.
+let settingsWrites = Promise.resolve();
+function queueSettings(write) {
+  const result = settingsWrites.then(write);
+  settingsWrites = result.catch(() => {});
+  return result;
+}
 async function saveSettings(redraw, strict = false, sys = systemPrompt) {
   try {
-    const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys, amode: $('#aMode').value }) });
-    providers = st.providers; if (cur >= providers.length) cur = 0;
+    await queueSettings(async () => {
+      const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys, amode: $('#aMode').value }) });
+      providers = st.providers; if (cur >= providers.length) cur = 0;
+    });
   } catch (e) { if (strict) throw e; toast('บันทึกการตั้งค่าไม่สำเร็จ: ' + e.message); }
   if (redraw) drawProviders();
 }
 async function submitProvider() {
+  if (deletingProviders.size) await settingsWrites;
   const index = Number($('#pSel').value), old = providers[index];
   if (index >= 0 && !old) return;
   const previous = providers, previousCur = cur;
@@ -1608,46 +1620,98 @@ $('#pSave').onclick = $('#pAdd').onclick = submitProvider;
 // ---- หน้าตั้งค่า: คีย์ที่บันทึกไว้ ----
 const DEF_HOST = { anthropic: 'api.anthropic.com', gemini: 'generativelanguage.googleapis.com', openai: 'api.openai.com', replicate: 'api.replicate.com', fal: 'queue.fal.run' };
 const hostOf = p => { try { return new URL(p.baseUrl || 'https://' + DEF_HOST[p.type]).hostname; } catch { return p.baseUrl || ''; } };
+const deletingProviders = new Map();
+function providerCards() {
+  return providers.filter(p => deletingProviders.get(p.id) !== 'provider').map(p =>
+    deletingProviders.has(p.id) ? { ...p, hasKey: false, keyTail: '' } : p);
+}
 function drawCfg() {
-  $('#cfgList').innerHTML = providers.length ? providers.map((p, i) => `<div class="kc ${i === cur ? 'cur' : ''}" data-id="${esc(p.id)}">
-    <div class="kc-copy"><div class="t"><b>${esc(p.name)}</b>${i === cur ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
+  const cards = providerCards(), current = providers[cur]?.id;
+  $('#cfgList').innerHTML = cards.map(p => `<div class="kc ${p.id === current ? 'cur' : ''}" data-id="${esc(p.id)}">
+    <div class="kc-copy"><div class="t"><b>${esc(p.name)}</b>${p.id === current ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
     <small>${esc(p.type)} · ${esc(hostOf(p))}</small>
     <small>โมเดล: ${esc(p.model || '(ยังไม่เลือก)')}</small>
-    <small>${p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.hasEnvKey ? 'ใช้คีย์จากเซิร์ฟเวอร์' : p.envKey ? 'ตัวแปรเซิร์ฟเวอร์ · ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
+    <small>${deletingProviders.has(p.id) ? 'กำลังลบคีย์…' : p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.hasEnvKey ? 'ใช้คีย์จากเซิร์ฟเวอร์' : p.envKey ? 'ตัวแปรเซิร์ฟเวอร์ · ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
     <small class="st" role="status"></small></div>
-    <div class="kc-tools"><button class="g" data-a="edit">แก้ไข</button><button class="g" data-a="test">ทดสอบ</button><button class="g" data-a="use">เลือกใช้</button>
-      <details><summary aria-label="ตัวเลือกการลบ">•••</summary><div>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></details></div></div>`).join('') : '';
-  $('#cfgDelAll').disabled = !providers.some(p => p.hasKey);
+    <div class="kc-tools" ${deletingProviders.has(p.id) ? 'inert' : ''}><button class="g" data-a="edit">แก้ไข</button><button class="g" data-a="test">ทดสอบ</button><button class="g" data-a="use">เลือกใช้</button>
+      <details><summary aria-label="ตัวเลือกการลบ">•••</summary><div>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></details></div></div>`).join('');
+  $('#cfgDelAll').disabled = deletingProviders.size > 0 || !cards.some(p => p.hasKey);
   filterProviders();
 }
 function filterProviders() {
   const query = $('#findProvider').value.toLowerCase().trim();
-  const filter = $('#providerFilter').value;
+  const filter = $('#providerFilter').value, cards = providerCards();
   let total = 0;
   document.querySelectorAll('#cfgList .kc').forEach((card,i) => {
-    const p = providers[i], configured = !!(p.hasKey || p.hasEnvKey);
+    const p = cards[i], configured = !!(p.hasKey || p.hasEnvKey);
     card.hidden = ![p.name,p.type,p.model,hostOf(p)].join(' ').toLowerCase().includes(query)
       || (filter !== 'all' && configured !== (filter === 'configured'));
     if (!card.hidden) total++;
     const use = card.querySelector('[data-a="use"]');
-    use.disabled = i === cur;
+    use.disabled = p.id === providers[cur]?.id;
     use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
     if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
   });
-  $('#cfgEmpty').hidden = !!total || !providers.length;
-  $('#cfgStart').hidden = !!providers.length;
-  $('.cfg-danger').hidden = !providers.some(p => p.hasKey);
-  $('#providerBar').hidden = !providers.length;
+  $('#cfgEmpty').hidden = !!total || !cards.length;
+  $('#cfgStart').hidden = !!cards.length;
+  $('.cfg-danger').hidden = !cards.some(p => p.hasKey);
+  $('#providerBar').hidden = !cards.length;
 }
 $('#findProvider').oninput = $('#providerFilter').onchange = filterProviders;
 const openCfg = () => { location.hash = 'providers'; };
 const closeCfg = () => { location.hash = $('#studio').classList.contains('on') ? 'studio' : 'chat'; };
-const applyServerSettings = st => { settingsChanged = true; providers = st.providers || []; cur = st.cur || 0; if (cur >= providers.length) cur = 0; drawProviders(); drawCfg(); };
+async function deleteProviderData(id, action, purgeHistory = false) {
+  const targets = id == null ? providers.filter(p => p.hasKey).map(p => p.id) : [id];
+  if (!targets.length || targets.some(key => deletingProviders.has(key))) return;
+  for (const key of targets) deletingProviders.set(key, action);
+  const redraw = () => {
+    drawCfg();
+    if (location.hash === '#gpu') { gpuCaptureEdits(); gpuDraw(); }
+  };
+  try {
+    redraw();
+    return await queueSettings(async () => {
+      if (purgeHistory) await persistChain.catch(() => false);
+      const path = id == null ? 'keys' : 'providers/' + encodeURIComponent(id) + (action === 'key' ? '/key' : '');
+      const result = await api(path, { method: 'DELETE' });
+      if (!Array.isArray(result.providers) || result.providers.some(p =>
+        action === 'provider' ? p.id === id : (id == null || p.id === id) && p.hasKey)) {
+        throw new Error('เซิร์ฟเวอร์ยังไม่ยืนยันการลบ');
+      }
+      const selected = providers[cur]?.id;
+      const edited = providers[+$('#pSel').value]?.id;
+      if (action === 'provider') {
+        providers = providers.filter(p => p.id !== id);
+        cur = providers.findIndex(p => p.id === selected);
+        if (cur < 0) cur = result.cur || 0;
+        gpuEdits.delete(id); gpuStatuses.delete(id); delete st.models[id];
+      } else {
+        for (const provider of providers) if (id == null || provider.id === id) {
+          delete provider.apiKey; provider.hasKey = false; provider.keyTail = '';
+        }
+      }
+      settingsChanged = true;
+      // Reindex a different provider's open form without erasing typed fields.
+      if (location.hash === '#manual' && edited !== id) {
+        const sel = $('#pSel');
+        sel.replaceChildren(new Option('เพิ่มรายการใหม่', '-1'));
+        providers.forEach((p, i) => { if (!isGpuEndpoint(p)) sel.add(new Option(p.name, String(i))); });
+        sel.value = String(providers.findIndex(p => p.id === edited));
+        badge();
+      } else drawProviders();
+      return result;
+    });
+  } finally {
+    for (const key of targets) deletingProviders.delete(key);
+    redraw();
+    if ($('#studio').classList.contains('on')) stDrawProviders();
+  }
+}
 const isRunpodQwenProvider = p => String(p?.model || '') === 'ai-code-chat-fiction'
   || String(p?.name || '').trim().toLowerCase() === 'runpod qwen chat';
 async function removeProvider(id) {
   const provider = providers.find(item => item.id === id);
-  if (!provider) return false;
+  if (!provider || deletingProviders.has(id)) return false;
   const qwen = isRunpodQwenProvider(provider);
   if (ctl) { toast('หยุดงานปัจจุบันก่อนลบ Provider'); return false; }
   if (!qwen && !await askConfirm('ลบการเชื่อมต่อ ' + provider.name + ' พร้อมคีย์ที่บันทึกไว้หรือไม่?', { danger: true, ok: 'ลบรายการ' })) return false;
@@ -1658,16 +1722,12 @@ async function removeProvider(id) {
     );
     if (!ok) return false;
   }
-  await persistChain.catch(() => false);
-  const result = await api('providers/' + encodeURIComponent(id), { method: 'DELETE' });
-  if (!(result.providers || []).length) {
-    providers = DEFAULT_PROVIDERS.map(item => ({ ...item, id: uid() }));
-    cur = 0;
-    await saveSettings(true);
-    drawCfg();
-  } else applyServerSettings(result);
+  if (ctl) return false;
+  const originalChat = chatId;
+  const result = await deleteProviderData(id, 'provider', qwen);
+  if (!result) return false;
   if (qwen) {
-    newChat();
+    if (chatId === originalChat) newChat();
     await refreshMetas();
     const stats = result.qwenHistory || {};
     toast(`ลบ Qwen Chat แล้ว · ลบ ${stats.deletedTurns || 0} รอบ · เก็บรอบอื่นและ Provider ภาพไว้`);
@@ -1733,11 +1793,11 @@ $('#diagJson').onclick = () => diagDownload('AI-CODE-CHAT-diagnostics.json', bui
 $('#cfgAdd').onclick = () => { location.hash = 'add-key'; };
 $('#cfgDelAll').onclick = async () => {
   if (!await askConfirm('ลบคีย์ที่บันทึกไว้ทั้งหมด รวมถึงคีย์ GPU หรือไม่?', { danger: true, ok: 'ลบคีย์ทั้งหมด' })) return;
-  try { applyServerSettings(await api('keys', { method: 'DELETE' })); toast('ลบคีย์ทั้งหมดแล้ว'); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); }
+  try { if (await deleteProviderData(null, 'key')) toast('ลบคีย์ทั้งหมดแล้ว'); } catch (e) { toast('ลบไม่สำเร็จ: ' + e.message); }
 };
 $('#cfgList').onclick = async e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
-  const card = b.closest('.kc'), id = card.dataset.id, i = providers.findIndex(p => p.id === id), p = providers[i]; if (!p) return;
+  const card = b.closest('.kc'), id = card.dataset.id, i = providers.findIndex(p => p.id === id), p = providers[i]; if (!p || deletingProviders.has(id)) return;
   const st = card.querySelector('.st'), say = (m, c) => { st.textContent = m; st.style.color = c || 'var(--mute)'; };
   try {
     if (b.dataset.a === 'edit') {
@@ -1753,8 +1813,7 @@ $('#cfgList').onclick = async e => {
     }
     else if (b.dataset.a === 'delkey') {
       if (!await askConfirm('ลบคีย์ของ ' + p.name + ' หรือไม่?', { danger: true, ok: 'ลบคีย์' })) return;
-      
-      applyServerSettings(await api('providers/' + encodeURIComponent(id) + '/key', { method: 'DELETE' })); toast('ลบคีย์แล้ว');
+      if (await deleteProviderData(id, 'key')) toast('ลบคีย์แล้ว');
     }
     else if (b.dataset.a === 'delprov') {
       await removeProvider(id);
@@ -2077,6 +2136,7 @@ const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 async function send() {
   if (ctl) { ctl.abort(); return; }
+  if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
   if (images.some(image=>image.vaultId)) {
@@ -2481,19 +2541,31 @@ $('#send').onclick = send;
 $('#msg').onkeydown = e => { if (e.key === 'Enter' && !ctl && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && matchMedia('(pointer:fine)').matches))) { e.preventDefault(); send(); } };
 $('#clear').onclick = newChat;
 // ---- ประวัติแชท (เก็บบนเซิร์ฟเวอร์ ข้ามเครื่อง) ----
-const metaAll = () => api('chats').catch(() => []);
+const metaAll = () => api('chats').catch(() => null);
 const chatGet = id => api('chats/' + encodeURIComponent(id)).catch(() => null);
 const chatPut = c => api('chats/' + encodeURIComponent(c.id), { method: 'PUT', body: JSON.stringify(c) }).then(() => { $('#cStat').textContent = ''; return true; }).catch(e => { $('#cStat').textContent = '⚠ บันทึกแชทขึ้นเซิร์ฟเวอร์ไม่สำเร็จ: ' + e.message; return false; });
-const chatDel = id => api('chats/' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => {});
+const chatDel = id => api('chats/' + encodeURIComponent(id), { method: 'DELETE' });
+const deletingChats = new Set();
+let chatOpenRevision = 0, pendingMetaRead = null;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let chatId = uid(), chatTitle = '', view = [], metas = [];
 let persistChain = Promise.resolve(true);
 function drawChats() {
-  const list = metas.some(m => m.id === chatId) ? metas : [{ id: chatId, title: chatTitle || '(แชทใหม่)' }, ...metas];
+  const list = metas.filter(m => !deletingChats.has(m.id));
+  if (!list.some(m => m.id === chatId)) list.unshift({ id: chatId, title: chatTitle || '(แชทใหม่)' });
   $('#cSel').innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('');
   $('#cSel').value = chatId; renderHistory(); $('#ttl').textContent = chatTitle || metas.find(m => m.id === chatId)?.title || 'แชทใหม่';
 }
-async function refreshMetas() { metas = (await metaAll()).sort((a, b) => b.updated - a.updated); drawChats(); }
+async function refreshMetas() {
+  const removed = new Set();
+  pendingMetaRead = removed;
+  const rows = await metaAll();
+  if (pendingMetaRead !== removed) return;
+  pendingMetaRead = null;
+  if (!Array.isArray(rows)) return;
+  metas = rows.filter(m => !removed.has(m.id)).sort((a, b) => b.updated - a.updated);
+  drawChats();
+}
 async function persist(refresh = true) {
   if (!history.length && !chatRuns.length) return true;
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
@@ -2503,7 +2575,7 @@ async function persist(refresh = true) {
   // serialize writes so a delayed autosave cannot overwrite a newer final snapshot
   persistChain = persistChain.catch(() => false).then(() => chatPut(snapshot));
   const ok = await persistChain;
-  if (ok && refresh) await refreshMetas();
+  if (ok && refresh && !deletingChats.has(snapshot.id)) await refreshMetas();
   return ok;
 }
 function renderUserMessage(v) {
@@ -2533,15 +2605,17 @@ function paintChat() {
   $('#log').scrollTop = 1e9;
 }
 async function openChat(id) {
-  if (ctl || githubWorkspace.pending) return drawChats();
-  const c = await chatGet(id); if (!c) return;
+  if (ctl || githubWorkspace.pending || deletingChats.has(id)) return drawChats();
+  const revision = ++chatOpenRevision;
+  const c = await chatGet(id);
+  if (!c || revision !== chatOpenRevision || ctl || githubWorkspace.pending) return;
   chatId = c.id; chatTitle = c.title; selectedProjectId = c.projectId || null; chatProjectVersionId = c.projectVersionId || null; save('selectedProjectId',selectedProjectId); history = Array.isArray(c.history) ? c.history : []; view = Array.isArray(c.view) ? c.view : []; chatRuns = Array.isArray(c.runs) ? c.runs : [];
   githubWorkspace.restore(c.github || null);
   let recoveredRun=false;
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
   save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github) refreshProjects(selectedProjectId).then(refreshLocal);
 }
-function newChat() { if (ctl) return; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
+function newChat() { if (ctl) return; chatOpenRevision++; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
 async function downloadHistoryArchive(scope) {
   if (ctl) return toast('รอให้งานปัจจุบันจบหรือกดหยุดก่อนส่งออก');
@@ -2573,7 +2647,37 @@ async function doRename() {
 }
 $('#cRenOk').onclick = doRename;
 $('#cRenIn').onkeydown = e => { if (e.key === 'Enter') doRename(); else if (e.key === 'Escape') $('#cRenRow').hidden = true; };
-$('#cDel').onclick = async () => { if (ctl || (!history.length && !chatRuns.length)) return; if (!await askConfirm('ลบแชทนี้อย่างถาวรหรือไม่?', { danger: true, ok: 'ลบแชท' })) return; await chatDel(chatId); newChat(); await refreshMetas(); };
+$('#cDel').onclick = async () => {
+  if (ctl || githubWorkspace.pending || (!history.length && !chatRuns.length)) return;
+  const id = chatId;
+  if (!await askConfirm('ลบแชทนี้อย่างถาวรหรือไม่?', { danger: true, ok: 'ลบแชท' })) return;
+  if (id !== chatId || ctl || githubWorkspace.pending || deletingChats.has(id)) return;
+  const old = { chatTitle, history, view, chatRuns, chatProjectVersionId };
+  const meta = metas.find(m => m.id === id) || { id, title: chatTitle, updated: Date.now() };
+  deletingChats.add(id);
+  if (ls('lastChat', '') === id) save('lastChat', '');
+  newChat();
+  const revision = chatOpenRevision;
+  try {
+    // A final autosave may still be in flight. Never let its PUT recreate the chat.
+    await persistChain.catch(() => false);
+    if (!(await chatDel(id)).ok) throw new Error('เซิร์ฟเวอร์ยังไม่ยืนยันการลบ');
+    // Preserve any other chat saved while this list request was in flight.
+    pendingMetaRead?.add(id);
+    metas = metas.filter(m => m.id !== id);
+  } catch (error) {
+    deletingChats.delete(id);
+    if (!metas.some(m => m.id === id)) metas = [...metas, meta].sort((a, b) => b.updated - a.updated);
+    if (revision === chatOpenRevision && !ctl && !githubWorkspace.pending && !history.length && !chatRuns.length
+        && !$('#msg').value && !files.length && !images.length) {
+      chatId = id;
+      ({ chatTitle, history, view, chatRuns, chatProjectVersionId } = old);
+      save('lastChat', id); paintChat(); paintUsageStats();
+    }
+    drawChats();
+    toast('ลบแชทไม่สำเร็จ · ' + error.message);
+  } finally { deletingChats.delete(id); }
+};
 
 async function quickKey() {
   const key = $('#qKey').value.trim(), out = $('#qOut'); if (!key) { out.textContent = 'กรุณาวางคีย์ก่อนเชื่อมต่อ'; return; }
@@ -2581,7 +2685,7 @@ async function quickKey() {
   $('#qSubmit').disabled = $('#qKey').disabled = true;
   out.style.color = 'var(--mute)'; out.textContent = '⏳ กำลังตรวจจับผู้ให้บริการ ตรวจ API key และคัดเลือกโมเดล…';
   try {
-    const r = await api('quick-key', { method: 'POST', body: JSON.stringify({ key }) });
+    const r = await queueSettings(() => api('quick-key', { method: 'POST', body: JSON.stringify({ key }) }));
     $('#qKey').value = '';
     providers = r.settings.providers; cur = r.settings.cur; drawProviders(); settingsChanged = true; $('#mList').innerHTML = ''; $('#mStat').textContent = '';
     out.style.color = r.test.ok ? '#7ee2a0' : '#ffb86b';
@@ -3412,15 +3516,21 @@ const stIdeas = {
   ]
 };
 function stRender() {
+  $('#stThreadDel').disabled = stDeletes.busyThread(st.threadId);
   const feed = $('#stFeed'), near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160;
   const have = new Map([...feed.querySelectorAll('.st-turn')].map(e => [e.dataset.id, e]));
-  feed.querySelector('.st-hint')?.remove();
-  let grew = false;
+  feed.querySelector(':scope > .st-hint')?.remove();
+  let grew = false, previous = null;
   const items = stThreadItems();
   for (const it of items) {
     const sig = [it.status, it.vaultSaving, it.outputs.length, it.outputs.map(o=>o.vaultError).join(), it.statusText, it.error, it.swapVerification, it.canCancel, it.cancelRequested].join('|');
     let el = have.get(it.id);
-    if (!el) { el = document.createElement('div'); el.className = 'st-turn'; el.dataset.id = it.id; feed.appendChild(el); grew = true; }
+    if (!el) {
+      el = document.createElement('div'); el.className = 'st-turn'; el.dataset.id = it.id;
+      feed.insertBefore(el, previous ? previous.nextSibling : feed.firstChild);
+      grew = true;
+    }
+    previous = el;
     if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = stItemHtml(it); }
     have.delete(it.id);
   }
@@ -3449,10 +3559,18 @@ function stRender() {
   if (items.length && (grew || near)) feed.scrollTop = feed.scrollHeight;
 }
 // ---- แชทภาพหลายเธรด: ฟีด ภาพที่ต่อกัน รูปแนบ กรอบ Mask และข้อความที่ค้างอยู่ แยกกันทีละแชท ----
-const stThreadItems = () => st.items.filter(i => i.threadId === st.threadId);
+const stDeletes = createStudioDeletes(st, threadId => {
+  stGalleryRevision++;
+  if (!threadId) return stRender();
+  const threads = stDeletes.visibleThreads();
+  if (threads.length && !threads.some(t => t.id === st.threadId)) stSwitchThread(threads[0].id);
+  else { stThreadsDraw(); stRender(); }
+});
+const stThreadItems = () => stDeletes.visibleItems(st.items.filter(i => i.threadId === st.threadId));
 function stThreadsDraw() {
-  $('#stThreadList').innerHTML = st.threads.map(t => `<button type="button" class="g ${t.id === st.threadId ? 'on' : ''}" data-thread="${esc(t.id)}" aria-pressed="${t.id === st.threadId}" title="${esc(t.name)}">${esc(t.name)}</button>`).join('');
-  $('#stThreadDel').hidden = st.threads.length <= 1;
+  const threads = stDeletes.visibleThreads();
+  $('#stThreadList').innerHTML = threads.map(t => `<button type="button" class="g ${t.id === st.threadId ? 'on' : ''}" data-thread="${esc(t.id)}" aria-pressed="${t.id === st.threadId}" title="${esc(t.name)}">${esc(t.name)}</button>`).join('');
+  $('#stThreadDel').hidden = threads.length <= 1;
   filterThreads();
   $('#stThreadList .on:not([hidden])')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
 }
@@ -3460,7 +3578,7 @@ function stDraftSave() {
   if (st.threadId) st.drafts[st.threadId] = { refs: st.refs.slice(), crop: st.crop, mask: st.mask, prompt: $('#stPrompt').value };
 }
 function stSwitchThread(id) {
-  if (id === st.threadId || !st.threads.some(t => t.id === id)) return;
+  if (id === st.threadId || !stDeletes.visibleThreads().some(t => t.id === id)) return;
   stDraftSave(); st.threadId = id; save('studio.thread', id);
   const d = st.drafts[id];
   st.refs = d ? d.refs : []; st.crop = d?.crop || null; st.mask = d?.mask || null;
@@ -3482,10 +3600,9 @@ $('#stThreadDel').onclick = async () => {
   const t = st.threads.find(x => x.id === st.threadId); if (!t || st.threads.length <= 1) return;
   if (!(await askConfirm(`ลบแชท “${t.name}” และผลงานทั้งหมดในแชทนี้? กู้คืนไม่ได้`, { danger: true, ok: 'ลบ' }))) return;
   try {
-    await api('studio/threads/' + encodeURIComponent(t.id), { method: 'DELETE' });
-    st.items = st.items.filter(i => i.threadId !== t.id); st.threads = st.threads.filter(x => x.id !== t.id); delete st.drafts[t.id];
-    st.threadId = ''; stSwitchThread(st.threads[0].id);
-  } catch (e) { toast(e.message); }
+    const removed = await stDeletes.removeThread(t.id, () => api('studio/threads/' + encodeURIComponent(t.id), { method: 'DELETE' }));
+    if (removed) delete st.drafts[t.id];
+  } catch (e) { toast('ลบแชทไม่สำเร็จ · ' + e.message); }
 };
 // ---- คลังพรอมต์ถาวรบนเซิร์ฟเวอร์ ใช้ร่วมกันระหว่างแชทและ Studio ----
 let savedPrompts = [], selectedSavedPromptId = '', promptLibraryTarget = 'chat', promptLibraryBusy = false;
@@ -3645,7 +3762,8 @@ async function stFetch(snapshot = false) {
     if (j.threads?.length) {
       if (!st.threads.length && !st.threadId) stInitialThreadId = j.threads[0].id;
       st.threads = j.threads;
-      if (!st.threads.some(t => t.id === st.threadId)) st.threadId = st.threads[0].id;
+      const visible = stDeletes.visibleThreads();
+      if (visible.length && !visible.some(t => t.id === st.threadId)) st.threadId = visible[0].id;
       stThreadsDraw();
     }
     stRender();
@@ -3679,6 +3797,7 @@ function stPayload(over = {}) {
 }
 async function stSubmit(body) {
   if (st.sending) return;
+  if (deletingProviders.has(body.provider?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   body.threadId = body.threadId || st.threadId;
   if (stArchiveAdmin) body.vaultSave=stVault.autoSave();
   if (!body.provider) {
@@ -3831,9 +3950,9 @@ $('#gpuReview').onclick=async()=>{
 function gpuDraw() {
   $('#gpuPaired').innerHTML=providers.filter(p=>(p.chatOnly || p.type==='facefusion') && isRunPodBase(p.baseUrl)).map(p=>
     `<div data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div></div>`).join('');
-  const saved = providers.filter(isGpuEndpoint);
+  const saved = providerCards().filter(isGpuEndpoint);
   const rows = [...saved, ...gpuDrafts];
-  if (!rows.length) gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 });
+  if (!rows.length && !deletingProviders.size) gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 });
   const data = [...saved, ...gpuDrafts];
   $('#gpuEndpoints').innerHTML = data.map(p => {
     const draft = !p.id, id = p.id || p.draftKey, edit = gpuEdits.get(id) || {};
@@ -3871,6 +3990,7 @@ function gpuStatusText(error) {
   return `เชื่อมต่อไม่สำเร็จ${status ? ` (HTTP ${status})` : ''}: ${String(error?.message || 'ตรวจสอบ URL, Key และสถานะ Pod').slice(0, 260)}`;
 }
 async function gpuPersistAndTest(targetId = '') {
+  if (deletingProviders.size) await settingsWrites;
   const msgs = [], endpointRows = gpuRows(), next = [], changed = new Set();
   for (const row of endpointRows) {
     const id = row.dataset.id, old = providers.find(p => p.id === id), draft = gpuDrafts.find(p => p.draftKey === id);
@@ -3911,6 +4031,8 @@ async function gpuPersistAndTest(targetId = '') {
     rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
     if (!rec.models.includes(rec.model)) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
   }
+  // A test can finish after another action removed a saved endpoint.
+  if (deletingProviders.size || endpointRows.some(row => !row.isConnected)) throw new Error('รายการ GPU เปลี่ยนแล้ว กรุณาตรวจรายการอีกครั้ง');
   const previous = providers, previousIndex = cur;
   providers = [...providers.filter(p => !isGpuEndpoint(p)), ...next];
   cur = Math.max(0, providers.findIndex(p => p.id === previous[previousIndex]?.id));
@@ -4022,16 +4144,11 @@ $('#gpuEndpoints').addEventListener('click', async event => {
   if (button.dataset.action === 'telemetry') { await gpuRefreshTelemetry(row); return; }
   if (button.dataset.action === 'remove') {
     const i = providers.findIndex(p => p.id === id);
-    if (i >= 0 && !await askConfirm('นำ GPU นี้ออกจากรายการเชื่อมต่อหรือไม่?', { danger: true, ok: 'นำออก' })) return;
-    gpuCaptureEdits();
     if (i >= 0) {
-      const previous = providers, previousIndex = cur;
-      providers = providers.filter(p => p.id !== id);
-      cur = Math.max(0, providers.findIndex(p => p.id === previous[previousIndex]?.id));
-      try { await saveSettings(false, true); }
-      catch (error) { providers = previous; cur = previousIndex; toast(error.message); return; }
-      badge();
+      try { await removeProvider(id); } catch (error) { toast('ลบไม่สำเร็จ · ' + error.message); }
+      return;
     }
+    gpuCaptureEdits();
     const d = gpuDrafts.findIndex(p => p.draftKey === id); if (d >= 0) gpuDrafts.splice(d, 1);
     gpuEdits.delete(id); gpuDraw(); stDrawProviders(); return;
   }
@@ -4173,12 +4290,9 @@ $('#stFeed').onclick = async e => {
     try { const result = await api('studio/items/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: '{}' }); Object.assign(it, result.item); stRender(); stSchedule(); } catch (err) { btn.disabled = false; toast(err.message); }
   } else if (act === 'del') {
     if (!(await askConfirm('ลบรายการนี้และไฟล์ผลลัพธ์?', { danger: true, ok: 'ลบ' }))) return;
-    btn.disabled = true;
     try {
-      await api('studio/items/' + encodeURIComponent(id), { method: 'DELETE' });
-      stGalleryRevision++;
-      st.items = st.items.filter(x => x.id !== id); stRender();
-    } catch (err) { btn.disabled = false; toast(err.message); }
+      await stDeletes.removeItems(id, () => api('studio/items/' + encodeURIComponent(id), { method: 'DELETE' }));
+    } catch (err) { toast('ลบผลงานไม่สำเร็จ · ' + err.message); }
   }
 };
 $('#stLight').onclick = () => $('#stLight').classList.remove('on');

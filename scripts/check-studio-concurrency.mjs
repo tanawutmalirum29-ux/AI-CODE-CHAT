@@ -76,9 +76,10 @@ export async function checkStudioConcurrency(browser, base, storageState, png) {
     await page.locator('[data-archive-id=archive-png]').click();
     await page.locator('.iv-small .iv-main').click();
     await page.locator('[data-del=remove]').click();
+    const deletion = page.waitForResponse(r => r.url().endsWith('/items/remove') && r.request().method()==='DELETE');
     await page.locator('.uik-btn.danger').click();
     await page.locator('[data-item-id=remove]').waitFor({state:'detached'});
-    assert.ok(deleted);
+    assert.ok((await deletion).ok());
     assert.ok(await page.locator('[data-archive-id=archive-png]').isDisabled());
     saving.resolve();
     await page.locator('[data-archive-id=archive-png]').filter({hasText:'เก็บแล้ว'}).waitFor();

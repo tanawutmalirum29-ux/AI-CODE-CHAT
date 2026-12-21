@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID, createHash } from 'node:crypto';
 import pg from 'pg';
-import { saveR2, readStoredMedia } from '../studio-r2.mjs';
+import { saveR2, readStoredMedia, deleteUnlinked } from '../studio-r2.mjs';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mOsWHCCgYGBiYGBgYGBAQAWWgHks5ChOwAAAABJRU5ErkJggg==','base64');
 const hash=data=>createHash('sha256').update(data).digest('hex');
@@ -30,6 +30,25 @@ function binding() {
     }});
   }};
 }
+
+test('bulk cleanup overlaps a bounded number of committed files without missing any', async () => {
+  const owner=hash('delete-fixture').slice(0,32);
+  const rows=Array.from({length:8},()=>({path:'studio/'+owner+'/'+randomUUID()+'.png',size:png.length,sha256:hash(png)}));
+  let pending=0,peak=0;
+  const calls=[];
+  await deleteUnlinked({async fetch(path,opts){
+    calls.push([path,opts.method]);
+    peak=Math.max(peak,++pending);
+    await new Promise(resolve=>setImmediate(resolve));
+    pending--;
+    return new Response(null,{status:204});
+  }},owner,rows);
+  assert.equal(peak,3);
+  assert.equal(pending,0);
+  assert.equal(new Set(calls.map(([path])=>path)).size,rows.length);
+  assert.equal(calls.length,rows.length);
+  assert.ok(calls.every(([path,method])=>path.includes('/'+owner+'/') && method==='DELETE'));
+});
 
 test('R2 requires an owner-scoped key, validated bytes, a binding and a verified write receipt',async()=>{
   const owner=hash('fixture').slice(0,32),path='studio/'+owner+'/'+randomUUID()+'.png';
@@ -206,4 +225,21 @@ test('direct Studio jobs use verified R2 receipts and recover the same job after
   assert.equal(posts[0].id,lost.id);
   assert.deepEqual(Buffer.from(await posts[0].body.get('image').arrayBuffer()),png);
   assert.deepEqual(service.calls,['PUT','PUT','GET','PUT']);
+
+  // A delete should use the authenticated connection, including the owner
+  // lock and commit. Remove any legacy copy but keep unrelated outputs.
+  const removedPath='studio/'+owner+'/'+retry.outputs[0].id+'.png';
+  await db.query('insert into cf_original_media_files values($1,$2,$3)',[owner,removedPath,png]);
+  const deleted=await workerRequest(async()=>{
+    await pool.query('select 1');
+    await prepareMedia(login,null,{deleting:true});
+    studio.remove(login,retry.id);
+    return Response.json({ok:true});
+  },env);
+  assert.equal(deleted.status,200);
+  assert.equal(service.calls.at(-1),'DELETE');
+  for (const table of ['cf_original_media_files','cf_studio_r2_files']) {
+    assert.equal((await db.query('select path from '+table+' where owner=$1 and path=$2',[owner,removedPath])).rowCount,0);
+  }
+  assert.deepEqual((await run(()=>studio.list(login))).map(i=>i.id),[item.id]);
 });

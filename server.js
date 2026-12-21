@@ -731,7 +731,8 @@ if (isWorker) app.use('/api', async (req,res,next) => {
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
     const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
     const listing=req.method==='GET' && req.path==='/studio/items';
-    await prepareMedia(login,mediaId,{listing,snapshot:listing && req.query.snapshot==='1',diagnostics:req.path==='/diagnostics/report'});
+    const deleting=req.method==='DELETE' && /^\/(?:public\/)?studio\/(?:items(?:\/[^/]+)?|threads\/[^/]+)\/?$/.test(req.path);
+    await prepareMedia(login,mediaId,{listing,deleting,snapshot:listing && req.query.snapshot==='1',diagnostics:req.path==='/diagnostics/report'});
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
 });

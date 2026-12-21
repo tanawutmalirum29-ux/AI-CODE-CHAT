@@ -12,6 +12,7 @@
       : null;
   </script>
   <link rel="modulepreload" href="/studio-utils.mjs">
+  <link rel="modulepreload" href="/studio-deletes.mjs">
   <link rel="icon" href="/studio-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/studio-system.css">
   <link rel="stylesheet" href="/ui-refresh.css">
@@ -190,7 +191,8 @@
 <dialog id="adminRenameDialog" aria-labelledby="adminRenameTitle"><form id="adminRenameForm"><h2 id="adminRenameTitle">เปลี่ยนชื่อแชท</h2><label for="adminRenameInput" class="field-label">ชื่อแชท</label><input id="adminRenameInput" maxlength="40" required><div class="admin-rename-actions"><button id="adminRenameCancel" type="button">ยกเลิก</button><button id="adminRenameSave" type="submit">บันทึก</button></div><div id="adminRenameStatus" class="status" role="status"></div></form></dialog>
 <script src="/ui-kit.js"></script>
 <script src="/vault-picker.js"></script>
-<script>
+<script type="module">
+import { createStudioDeletes } from '/studio-deletes.mjs';
 (() => {
   const $ = id => document.getElementById(id);
   const uploadHelpers = import('/studio-upload.mjs');
@@ -276,13 +278,18 @@
   $('noticeRedeem').onclick = () => { inviteReturnFocus = $('noticeRedeem'); $('inviteToggle').click(); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function request(path, options = {}) {
-    const response = await fetch(path, { cache: 'no-store', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
+    const response = await fetch(path, { cache: 'no-store', keepalive: options.method === 'DELETE', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) { const error = new Error(data.error || `HTTP ${response.status}`); error.data = data; error.status = response.status; throw error; }
     return data;
   }
   const archiveBusy = new Set(), archiveDone = new Set();
   let galleryRevision = 0;
+  const deletes = createStudioDeletes(state, () => {
+    galleryRevision++;
+    $('clearAll').disabled = deletes.busy();
+    render();
+  });
   const queueFull = () => state.admin ? state.items.filter(item => item.status==='running').length >= state.maxRunning : state.running;
   const archiveLabel = id => archiveBusy.has(id) ? 'กำลังเก็บ…' : archiveDone.has(id) ? '✓ เก็บแล้ว · เก็บซ้ำ' : 'เก็บบนคลาวด์';
   const archiveMime = mime => ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'].includes(mime);
@@ -334,13 +341,15 @@
     if (!state.admin) return;
     $('adminThreadNew').disabled = !state.me || state.threadBusy;
     const list = $('adminThreadList');
-    const threads = [...state.threads].sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const counts = new Map();
+    for (const item of deletes.visibleItems(state.items)) counts.set(item.threadId, (counts.get(item.threadId) || 0) + 1);
+    const threads = deletes.visibleThreads().map(t => ({ ...t, count: counts.get(t.id) || 0 })).sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     const running = new Set(state.items.filter(item => item.status === 'running').map(item => item.threadId));
     if (state.submitting && state.jobThreadId) running.add(state.jobThreadId);
     const query = $('threadQuery').value.toLowerCase().trim();
     const onlyRunning = $('threadRunning').getAttribute('aria-pressed') === 'true';
     const visible = threads.filter(t => (!onlyRunning || running.has(t.id)) && (t.name || 'แชทภาพ').toLowerCase().includes(query));
-    const key = JSON.stringify([threads, [...running], state.threadBusy, query, onlyRunning]);
+    const key = JSON.stringify([threads, [...running], state.threadBusy, deletes.busy(), query, onlyRunning]);
     if (state.threadListKey === key) return;
     state.threadListKey = key;
     list.replaceChildren(...visible.map(thread => {
@@ -351,7 +360,7 @@
       const name = document.createElement('strong'); name.textContent = thread.name || 'แชทภาพ';
       const meta = document.createElement('small'); meta.textContent = `${thread.count || 0} งาน${thread.updatedAt ? ' · ' + new Date(thread.updatedAt).toLocaleString('th-TH') : ''}${running.has(thread.id) ? ' · กำลังทำงาน' : ''}`;
       info.append(name, meta); const arrow = document.createElement('span'); arrow.className = 'thread-arrow'; arrow.textContent = '›'; arrow.setAttribute('aria-hidden', 'true'); open.append(icon, info, arrow); row.append(open);
-      const del = document.createElement('button'); del.type = 'button'; del.className = 'admin-thread-delete'; del.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#trash"></use></svg>'; del.title = 'ลบแชท'; del.dataset.threadDelete = thread.id; del.setAttribute('aria-label', 'ลบแชท ' + name.textContent); del.disabled = state.threadBusy || threads.length <= 1 || running.has(thread.id); row.append(del);
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'admin-thread-delete'; del.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#trash"></use></svg>'; del.title = 'ลบแชท'; del.dataset.threadDelete = thread.id; del.setAttribute('aria-label', 'ลบแชท ' + name.textContent); del.disabled = state.threadBusy || threads.length <= 1 || running.has(thread.id) || deletes.busyThread(thread.id); row.append(del);
       return row;
     }));
     if (!visible.length && threads.length) {
@@ -362,7 +371,7 @@
     if (!threads.length) { const hint = document.createElement('p'); hint.className = 'thread-empty'; hint.textContent = state.me ? 'ยังไม่มีแชท · กดแชทใหม่เพื่อเริ่ม' : 'กำลังโหลดแชท…'; list.append(hint); }
   }
   function openThread(id) {
-    if (!state.admin || !state.threads.some(thread => thread.id === id)) return;
+    if (!state.admin || !deletes.visibleThreads().some(thread => thread.id === id)) return;
     saveThreadDraft(); state.threadId = id; resetHomeView();
     document.querySelector('.studio-home').classList.remove('home-admin-picker');
     $('adminThreadPicker').classList.add('hidden'); $('adminThreadBar').classList.remove('hidden'); $('homeWorkspace').classList.remove('hidden');
@@ -393,7 +402,11 @@
     const del = event.target.closest('[data-thread-delete]'); if (!del || state.threadBusy || !state.admin) return;
     const id = del.dataset.threadDelete, thread = state.threads.find(t => t.id === id); if (!thread || (state.submitting && state.jobThreadId === id)) return;
     if (!(await UIKit.confirm(`ลบแชท “${thread.name}” และผลงานในแชทนี้เท่านั้น?`, {title:'ลบแชท?',ok:'ลบแชท'}))) return;
-    await threadAction(async () => { await request('/api/studio/threads/' + encodeURIComponent(id), {method:'DELETE'}); state.drafts.delete(id); state.threads = state.threads.filter(t => t.id !== id); state.items = state.items.filter(item => item.threadId !== id); await refresh(); });
+    if (state.submitting && state.jobThreadId === id) return;
+    try {
+      const removed = await deletes.removeThread(id, () => request('/api/studio/threads/' + encodeURIComponent(id), { method: 'DELETE' }));
+      if (removed) state.drafts.delete(id);
+    } catch (error) { say('ลบแชทไม่สำเร็จ · ' + error.message, 'error'); }
   });
   const renameDialog = $('adminRenameDialog');
   let renameId = null;
@@ -493,7 +506,7 @@
   function render() {
     const gallery = $('gallery');
     if (state.admin && !state.threadId) { gallery.replaceChildren(); renderThreadPicker(); return; }
-    const items = [...activeItems()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const items = deletes.visibleItems(activeItems()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const renderKey = JSON.stringify(items);
     if (state.renderKey === renderKey) return;
     state.renderKey = renderKey;
@@ -966,15 +979,12 @@
       syncInviteControls();
     }
   });
-  async function deleteItem(id, button) {
+  async function deleteItem(id) {
     if (!(await UIKit.confirm('ลบรายการนี้และไฟล์ผลลัพธ์ออกจากเซิร์ฟเวอร์?', { title: 'ลบผลงานนี้?', ok: 'ลบ' }))) return;
-    if (button) button.disabled = true;
     try {
-      await request(studioPath('/items/' + encodeURIComponent(id)), { method: 'DELETE' });
-      galleryRevision++;
-      state.items = state.items.filter(item => item.id !== id); state.renderKey = ''; render(); say('ลบแล้ว', 'ok');
-    } catch (error) { if (button) button.disabled = false; say(error.message, 'error'); }
-    if (!state.admin || !state.following) await refresh();
+      const removed = await deletes.removeItems(id, () => request(studioPath('/items/' + encodeURIComponent(id)), { method: 'DELETE' }));
+      if (removed && !state.submitting && !state.running) say('ลบแล้ว', 'ok');
+    } catch (error) { say('ลบผลงานไม่สำเร็จ · ' + error.message, 'error'); }
   }
   $('gallery').addEventListener('click', event => {
     const cancel = event.target.closest('[data-cancel]');
@@ -983,17 +993,15 @@
       request(studioPath('/items/' + encodeURIComponent(cancel.dataset.cancel) + '/cancel'), { method: 'POST', body: '{}' }).then(refresh).catch(error => { cancel.disabled = false; say(error.message, 'error'); });
       return;
     }
-    const button = event.target.closest('[data-del]'); if (button) deleteItem(button.dataset.del, button);
+    const button = event.target.closest('[data-del]'); if (button) deleteItem(button.dataset.del);
   });
   $('clearAll').addEventListener('click', async () => {
     if (state.admin) return; // Account-wide delete is never exposed in a selected admin chat.
     if (!(await UIKit.confirm('ลบผลงานทั้งหมดในหน้านี้และไฟล์ผลลัพธ์?\nงานที่กำลังรันจะไม่ถูกลบ', { title: 'ลบผลงานทั้งหมด?', ok: 'ลบทั้งหมด' }))) return;
-    $('clearAll').disabled = true;
     try {
-      await request(studioPath('/items'), { method: 'DELETE' });
-      state.renderKey = ''; say('ลบผลงานทั้งหมดแล้ว', 'ok');
-    } catch (error) { say(error.message, 'error'); }
-    finally { $('clearAll').disabled = false; await refresh(); }
+      const removed = await deletes.removeItems(null, () => request(studioPath('/items'), { method: 'DELETE' }));
+      if (removed) say('ลบผลงานแล้ว เก็บงานที่ยังใช้อยู่ไว้', 'ok');
+    } catch (error) { say('ลบผลงานไม่สำเร็จ · ' + error.message, 'error'); }
   });
   function homeProvider(mode) {
     const config=state.adminConfig?.modes?.[mode] || {};
