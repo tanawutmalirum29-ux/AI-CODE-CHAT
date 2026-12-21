@@ -4,7 +4,7 @@
 
 ## ติดตั้งบน Runpod ภายในคำสั่งเดียว
 
-**รุ่น 1.59.0 อยู่ระหว่างทดสอบใน [PR #30](https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT/pull/30)** คำสั่งด้านล่างใช้สาขา PR เพื่อให้ทดสอบก่อนรวมเข้า main ผ่านการตรวจเส้นทางติดตั้งด้วย `AICC_PLAN=1` แล้ว ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
+**รุ่น 1.59.0 เปิดให้ทดลองจาก main** ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
 
 1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP port ตามตารางเพียงพอร์ตเดียว **รอให้งานเดิมจบก่อน** การเปลี่ยนชุดอาจหยุด Ollama, ComfyUI, Bridge, nginx และโปรเซส GPU ที่อยู่ใน Pod รวมทั้งยกเลิกงานค้าง
 2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนไฟล์ถาวร** ดูตัวอย่างเปิดเขียนด้านล่าง
@@ -25,7 +25,7 @@
 ### เมนูภาษาไทย
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
 ```
 
 ### เลือกชุดอัตโนมัติ
@@ -33,43 +33,43 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **Qwen3-14B Abliterated · แนะนำ VRAM 16–24 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=14 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=14 bash
 ```
 
 **Qwen3-32B Abliterated · แนะนำ VRAM 48 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=32 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=32 bash
 ```
 
 **Qwen3-VL-8B Instruct Abliterated · แนะนำ VRAM 24 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=vl bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
 ```
 
 **Qwen Rapid AIO v23 · แนะนำ VRAM 24 GB และ RAM 48 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=image bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=image bash
 ```
 
 **เจนภาพ + Qwen3-VL-8B ใน Pod เดียว · ผลัดกันใช้ GPU แนะนำ VRAM 48 GB หากต้องการพื้นที่เผื่อ**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=combo bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=combo bash
 ```
 
 **HyperSwap 1a · Python 3.12, CUDA 12 และ ffmpeg**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=hyperswap bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=hyperswap bash
 ```
 
 **ภาพ + Wan 2.2 · เพิ่มไฟล์วิดีโอ 18,144,966,705 ไบต์**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=video bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=video bash
 ```
 
 คำสั่งเดิมที่ใช้ `bootstrap.sh`, `install-image-and-vl.sh`, `qwen3-14b-abliterated.sh`, `qwen3-32b-abliterated.sh`, `qwen3-vl-8b-abliterated.sh` และ `hyperswap-1a.sh` ยังคงเรียกได้ โดยส่งต่อไปตัวติดตั้งเดียวกัน
@@ -79,7 +79,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ตัวอย่างนี้ใช้เฉพาะเมื่อยืนยันใน Console แล้วว่าพื้นที่อื่นนอกแคชนี้ของ **ทุก Global Volume รวมกันเป็น 0 ไบต์** และยอมรับค่าคำขอ ให้รันบน Pod ผู้เขียนเครื่องเดียว ถ้ามีข้อมูลอื่นให้แทน 0 ด้วยยอดจริงที่ปัดขึ้นเป็นไบต์ หากไม่ทราบให้ใช้คำสั่งอ่านอย่างเดียวด้านบน
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=combo AICC_STORAGE=global AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=combo AICC_STORAGE=global AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
 ```
 
 เพดาน 90 GB เผื่อ 10 GB จากสิทธิ์ฟรี 100 GB ต่อบัญชี ระบบไม่รู้ยอดจริงทั้งบัญชีและมองเห็นไฟล์ใหม่ช้าได้ ตรวจยอดใน Console ก่อนเขียนทุกครั้ง ไม่เปิดการเขียนพร้อมกันหลาย Pod เมื่อต้องการใช้อีกครั้งให้แนบ Volume เดิมแล้วใช้คำสั่งปกติ

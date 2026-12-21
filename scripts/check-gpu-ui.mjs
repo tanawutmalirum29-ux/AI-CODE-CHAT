@@ -133,6 +133,46 @@ try {
   assert.equal(await row.locator('[data-field="key"]').inputValue(), '');
   assert.equal(await page.locator('#stModel').inputValue(), 'qwen-rapid-aio-nsfw-v23');
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
+  // Six ten-second ticks with one saved, ready Pod. Count real browser
+  // requests against local fixtures, independently of Cloudflare CPU time.
+  const requests={bootstrap:0,diagnostics:0};
+  await page.route('**/api/studio/gpu/bootstrap', route => {
+    requests.bootstrap++;
+    return route.fulfill({json:{status:'online',phase:'ready',mode:'ephemeral',verified:['image']}});
+  });
+  await page.route('**/api/studio/gpu/test-gpu/diagnostics', route => {
+    requests.diagnostics++;
+    return route.fulfill({json:{status:'ok',diagnostics:{}}});
+  });
+  const now=Date.now();
+  await page.clock.install({time:new Date(now)});
+  await page.clock.pauseAt(new Date(now+2000));
+  await page.goto('about:blank');
+  await page.goto(base+'/admin/coding#gpu');
+  await row.waitFor({state:'visible',timeout:5000});
+  const tick = async () => {
+    await page.clock.fastForward(10_000);
+    await row.locator('[data-install]').evaluate(async el=>{
+      const card=el.closest('.gpu-endpoint');
+      if (!card.dataset.polling && !card.dataset.telemetryBusy) return;
+      await new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if (card.dataset.polling || card.dataset.telemetryBusy) return;
+          observer.disconnect(); resolve();
+        });
+        observer.observe(card,{attributes:true});
+      });
+    });
+  };
+  for(let i=0;i<6;i++) await tick();
+  console.log('GPU panel requests in 60 simulated seconds',requests);
+  assert.deepEqual(requests,{bootstrap:1,diagnostics:2});
+  await row.locator('[data-action="telemetry"]').evaluate(button=>button.click());
+  await tick();
+  assert.equal(requests.diagnostics,3,'manual refresh remains available');
+  await page.locator('#gpuBox').evaluate(el=>el.open=false);
+  for(let i=0;i<6;i++) await tick();
+  assert.deepEqual(requests,{bootstrap:1,diagnostics:3},'no polling in collapsed GPU panel');
   assert.deepEqual(errors, [], 'No browser JavaScript exceptions');
 } finally {
   if (browser) await browser.close();

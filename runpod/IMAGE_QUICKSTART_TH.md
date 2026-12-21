@@ -2,18 +2,18 @@
 
 ใช้ [คำสั่งตามชุด AI ใน README](../README.md) บน Pod ที่เตรียมไว้แล้ว ตัวติดตั้งไม่สร้าง Pod ไม่สร้างหรือลบ Volume และไม่ Terminate ให้
 
-## ทดสอบสาขา PR
+## ตรวจแผนก่อนติดตั้ง
 
-ระหว่างที่ยังไม่รวมเข้า main คำสั่งนี้ดึงซอร์สสาขาทดสอบ ตรวจ mount และคำนวณขนาดเท่านั้น ไม่เปิดบริการ ไม่อ่านหรือเขียนแคชโมเดล
+คำสั่งนี้ดึงซอร์สจาก main ตรวจ mount และคำนวณขนาดเท่านั้น ไม่เปิดบริการ ไม่อ่านหรือเขียนแคชโมเดล
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_PLAN=1 AICC_MODEL=combo bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PLAN=1 AICC_MODEL=combo bash
 ```
 
-ใช้บรรทัดนี้บน **Pod ส่วนตัวที่ได้รับอนุญาตให้ใช้ GPU** เพื่อเริ่มตัวติดตั้งจริงจากสาขา PR เลือกชุดในเมนู หยุดงานเดิมและสำรองผลงานก่อน
+ใช้บรรทัดนี้บน **Pod ส่วนตัวที่ได้รับอนุญาตให้ใช้ GPU** เพื่อเริ่มตัวติดตั้งจริงจาก main เลือกชุดในเมนู หยุดงานเดิมและสำรองผลงานก่อน
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
 ```
 
 ## ตั้งค่า Storage
@@ -48,7 +48,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ตัวอย่างสำหรับ **ผู้เขียนเครื่องเดียว** เมื่อแน่ใจว่ายอด Global ส่วนอื่นรวมทุก Volume เท่ากับ 0 ไบต์ และอนุญาตค่าอ่านเขียนแล้ว เปลี่ยน `AICC_OTHER_BYTES` ให้ตรงยอดอื่นจริงก่อนใช้ หากยังไม่ทราบให้เอาทั้ง `AICC_WRITER_POD` และ `AICC_OTHER_BYTES` ออก ระบบยังอ่านโมเดลเก่ามาใช้ได้
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=image AICC_STORAGE=global AICC_VOLUME=/workspace-global AICC_IMPORT_NETWORK=/workspace AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=image AICC_STORAGE=global AICC_VOLUME=/workspace-global AICC_IMPORT_NETWORK=/workspace AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
 ```
 
 ลำดับค้นหาคือดิสก์ใน Pod, แคช Global, แคช Network และพาธโมเดลรุ่นเดิม จากนั้นจึงใช้ต้นทางหากไม่มีไฟล์ที่ตรวจผ่าน อ่านเฉพาะโมเดลที่ชุดนั้นต้องใช้ ตรวจไปพร้อมกับการคัดลอกลง Pod แล้วเผยแพร่ไฟล์ที่ผ่านเท่านั้น ไม่ต้องย้ายทั้ง `/workspace` การคัดลอกทั้งโฟลเดอร์อาจพาคีย์ ประวัติ และคิวไปด้วย

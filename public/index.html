@@ -3949,14 +3949,24 @@ function gpuAddress(row) {
 }
 async function gpuInstallStatus(row) {
   const address = gpuAddress(row), target = row.querySelector('[data-install]');
-  if (!address || row.dataset.polling || !row.isConnected) return;
+  if (!address || row.dataset.polling || !row.isConnected || Date.now() < (row.nextInstallPoll || 0)) return;
   const [url,podId,rawPort]=address, port=Number(rawPort);
+  const started = Date.now();
   row.dataset.polling = '1';
   try {
     const info = await api('studio/gpu/bootstrap', { method: 'POST', body: JSON.stringify(port === 8001 ? { podId } : { podId, port }) });
-    if (gpuAddress(row)?.[0] === url) renderInstallation(target,info);
+    if (gpuAddress(row)?.[0] !== url) return;
+    // A running API can still be doing its first inference. Keep polling
+    // until the installer finishes, then only recheck for a new installation.
+    row.installing = info.status === 'installing' || (info.phase && !['ready','failed','unverified'].includes(info.phase));
+    row.nextInstallPoll = row.installing ? 0 : started + 300_000;
+    row.installFailures = 0;
+    renderInstallation(target,info);
   } catch (error) {
-    if (gpuAddress(row)?.[0] === url) target.textContent=error.message;
+    if (gpuAddress(row)?.[0] !== url) return;
+    row.installFailures = Math.min((row.installFailures || 0) + 1, 4);
+    row.nextInstallPoll = started + 10_000 * 2 ** (row.installFailures - 1);
+    target.textContent=error.message;
   } finally { delete row.dataset.polling; }
 }
 $('#gpuEndpoints').addEventListener('input', event => {
@@ -3965,26 +3975,38 @@ $('#gpuEndpoints').addEventListener('input', event => {
   gpuStatuses.delete(row.dataset.id);
   row.querySelector('[data-status]').className = 'gpu-status';
   row.querySelector('[data-status]').textContent = '';
+  // /health never uses the API key. Editing the key needs no network request.
+  if (event.target.dataset.field === 'key') return;
   row.querySelector('[data-install]').textContent = '';
+  row.nextInstallPoll = row.installFailures = row.lastTelemetry = 0;
+  row.installing = false;
   clearTimeout(row.installTimer);
-  row.installTimer = setTimeout(() => gpuInstallStatus(row), 500);
+  row.installTimer = setTimeout(() => { if (gpuPanelVisible()) gpuInstallStatus(row); }, 500);
 });
 async function gpuRefreshTelemetry(row) {
   const provider = providers.find(item => item.id === row?.dataset.id), target = row?.querySelector('[data-telemetry]');
   if (!provider || !target || row.dataset.telemetryBusy === '1') return;
   row.dataset.telemetryBusy = '1';
+  row.lastTelemetry = Date.now();
   try { target.textContent = formatGpuDiagnostics(await api('studio/gpu/' + encodeURIComponent(provider.id) + '/diagnostics')); }
   catch (error) { target.textContent = 'อ่านสถานะ GPU ไม่สำเร็จ: ' + error.message; }
   finally { row.dataset.telemetryBusy = ''; }
 }
+function gpuPanelVisible() {
+  return !window.AdminLock.leaving && !document.hidden && $('#cfg').classList.contains('on') && location.hash === '#gpu' && $('#gpuBox').open;
+}
+async function gpuPollRow(row) {
+  if (row.dataset.polling) return;
+  await gpuInstallStatus(row);
+  if (!row.isConnected || !gpuPanelVisible() || row.installing || row.installFailures) return;
+  if (row.lastTelemetry && Date.now() - row.lastTelemetry < 30_000) return;
+  const saved = providers.find(p => p.id === row.dataset.id);
+  if (saved && row.querySelector('[data-field="url"]').value === saved.baseUrl) gpuRefreshTelemetry(row);
+}
 setInterval(() => {
-  if (window.AdminLock.leaving || document.hidden || !$('#cfg').classList.contains('on') || location.hash !== '#gpu' || !$('#gpuBox').open) return;
+  if (!gpuPanelVisible()) return;
   for (const row of $('#gpuPaired').children) gpuInstallStatus(row);
-  for (const row of gpuRows()) {
-    gpuInstallStatus(row);
-    const saved = providers.find(p => p.id === row.dataset.id);
-    if (saved && row.querySelector('[data-field="url"]').value === saved.baseUrl) gpuRefreshTelemetry(row);
-  }
+  for (const row of gpuRows()) gpuPollRow(row);
 }, 10000);
 $('#gpuEndpoints').addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]'); if (!button) return;
