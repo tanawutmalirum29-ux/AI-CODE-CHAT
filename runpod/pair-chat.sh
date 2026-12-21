@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start only after a successful local Ollama inference check.
+# Check the selected model through the authenticated local and public APIs.
 set -Eeuo pipefail
 umask 077
 root=$AICC_LOCAL_ROOT/runpod/chat-gateway
@@ -57,4 +57,3 @@ with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
             raise SystemExit(f"{label} ไม่พบโมเดลที่เลือก")
 print(f"URL     {url}\nAPI Key {key}")
 PY
-"$py" "$root/pod_pair.py" "$port" chat

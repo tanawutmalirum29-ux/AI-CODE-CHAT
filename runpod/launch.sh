@@ -9,6 +9,12 @@ export ENV_FILE="$AICC_HOME/.env"
 if [[ "$profile" == wan ]]; then export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/wan-install.json"; fi
 if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 prepare.py --plan; fi
 [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo "ไม่พบ RUNPOD_POD_ID"; exit 1; }
+# Removal alone stops project services without launching a GPU or network probe.
+if [[ "$profile" == remove ]]; then
+  python3 prepare.py --check
+  bash stop.sh all
+  exec python3 prepare.py --remove
+fi
 for cmd in nvidia-smi ss timeout; do command -v "$cmd" >/dev/null || { echo "ต้องมี $cmd"; exit 1; }; done
 unset RUNPOD_COMBO
 case "$profile" in
@@ -18,9 +24,13 @@ esac
 python3 prepare.py --check
 # ปกติผู้ใช้ลบ Pod ส่วนตัวหลังใช้งาน จึงมักไม่มีงานเดิมที่ต้องทำต่อ
 # ทุกชุดให้งานติดตั้งใหม่มาก่อน เพื่อให้ใช้คำสั่งเดียวได้โดยไม่ต้องเคลียร์ GPU หรือพอร์ตเอง
-echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod ก่อนติดตั้งชุดใหม่'
+echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod'
 python3 chat-takeover.py
 bash stop.sh all
+if [[ -n "${AICC_REMOVE:-}" ]]; then
+  python3 prepare.py --remove
+  unset AICC_REMOVE
+fi
 port=0
 if [[ "$profile" != wan ]]; then
   port="$(python3 pod_ports.py)"
@@ -44,9 +54,24 @@ case "$profile" in
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
+# Each service has checked the local API and the authenticated RunPod proxy.
+# Issue exactly one code, including for combo, using the service's own segno venv.
+case "$profile" in
+  14|32|vl) role=chat; venv=runpod/chat-gateway/venv ;;
+  image|video) role=studio; venv=venvs/bridge ;;
+  combo) role=combo; venv=venvs/bridge ;;
+  hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
+  *) exit 2 ;;
+esac
+"$AICC_LOCAL_ROOT/$venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" "$role"
+echo "API READY ($profile) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"
 if [[ "$profile" == hyperswap && "${AICC_SWAP_CONSENT:-0}" != 1 ]]; then
   python3 prepare.py --unverified
 else
   python3 prepare.py --ready
-  echo "MODEL READY ($profile)"
+  if [[ "$profile" == hyperswap || "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
+    echo "MODEL READY ($profile)"
+  else
+    echo "คำขอแรกอาจใช้เวลาโหลดโมเดลเข้า GPU"
+  fi
 fi

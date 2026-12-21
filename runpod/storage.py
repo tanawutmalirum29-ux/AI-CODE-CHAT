@@ -332,7 +332,7 @@ class Store:
         return "origin"
 
 
-def check_capacity(local, models, groups, reserve):
+def check_capacity(local, models, groups, reserve, *, reclaim=0):
     unique = {a.sha256: a for group in models for a in groups[group]}
     need = 0
     for asset in unique.values():
@@ -345,7 +345,8 @@ def check_capacity(local, models, groups, reserve):
                 partial = asset.size - sum(b-p for p,b in zip(state["offsets"], state["bounds"][1:]))
             need += asset.size - (partial if partial <= asset.size else 0)
     print(f"เลือก {models} รวม {sum(a.size for a in unique.values())} bytes ก่อนหักไฟล์เดิม")
-    http.check_space(local, need, reserve)
+    # Only the first preflight credits removable bytes. prepare() checks actual free space again.
+    http.check_space(local, max(0, need + reserve - reclaim), 0)
 
 
 def prepare(store, profile, reserve, token=""):

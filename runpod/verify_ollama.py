@@ -18,14 +18,14 @@ def red_image():
     return base64.b64encode(png).decode()
 
 
-def verify(port, model):
+def verify(port, model, *, metadata_only=False):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(path, **body):
         request = urllib.request.Request(f"http://127.0.0.1:{port}/api/{path}",
                                          data=json.dumps({"model": model, **body}).encode(),
                                          headers={"Content-Type": "application/json"})
-        with opener.open(request, timeout=600) as response:
+        with opener.open(request, timeout=15 if metadata_only else 600) as response:
             return json.load(response)
 
     def check(result, content):
@@ -35,6 +35,8 @@ def verify(port, model):
     if model == "wut-friend":
         if "vision" not in call("show").get("capabilities", []):
             raise RuntimeError("Vision capability missing")
+        if metadata_only:
+            return
         for message in ({"role": "user", "content": "สวัสดี แนะนำตัวสั้นๆ"},
                         {"role": "user", "content": "What color is this image?", "images": [red_image()]}):
             result = call("chat", messages=[message], stream=False, options={"num_predict": 128})
@@ -52,7 +54,7 @@ def main(port, model):
 
     def progress():
         while not finished.wait(10):
-            print(f"ยังรอ Ollama ตอบครั้งแรก • {int(time.monotonic() - started)} วินาที", flush=True)
+            print(f"กำลังทดสอบการตอบของ Ollama • {int(time.monotonic() - started)} วินาที", flush=True)
 
     print(f"กำลังโหลดและทดสอบ {model} ครั้งแรก อาจใช้เวลาหลายนาที", flush=True)
     threading.Thread(target=progress, daemon=True).start()
@@ -64,4 +66,7 @@ def main(port, model):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), sys.argv[2])
+    if sys.argv[3:] == ["--metadata"]:
+        verify(int(sys.argv[1]), sys.argv[2], metadata_only=True)
+    else:
+        main(int(sys.argv[1]), sys.argv[2])

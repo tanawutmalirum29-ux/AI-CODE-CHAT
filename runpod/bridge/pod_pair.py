@@ -12,9 +12,6 @@ import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
-
 TTL = 600
 ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
 WORKSPACE = Path("/workspace")
@@ -134,13 +131,36 @@ class Pairing:
             valid = time.time() < data["expires"]
             if valid and not hmac.compare_digest(data["digest"], hashlib.sha256(token.encode()).hexdigest()):
                 return False
-            self.state.unlink()
-            self.remove_workspace_png()
-            self.png.unlink(missing_ok=True)
+            self._clear()
             return valid
+
+    def _clear(self):
+        self.state.unlink(missing_ok=True)
+        self.remove_workspace_png()
+        self.png.unlink(missing_ok=True)
+
+
+def revoke_all(root):
+    """Called by stop.sh all, even before the service venv has been installed."""
+    folder = root / "runpod"
+    for state in folder.glob(".pair-*.json"):
+        match = re.fullmatch(r"\.pair-([0-9]{1,5})\.json", state.name)
+        if not match or state.is_symlink() or not state.is_file():
+            continue
+        try:
+            data = json.loads(state.read_text())
+            pair = Pairing(data["pod"], int(match[1]), data["role"], root=root)
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            continue
+        with pair.locked():
+            pair._clear()
+            pair.renew.unlink(missing_ok=True)
 
 
 def register_pairing(app, port, role, key, *, root=ROOT):
+    from fastapi import HTTPException, Request
+    from fastapi.responses import JSONResponse
+
     pod = os.environ.get("RUNPOD_POD_ID")
     if not pod:
         return
