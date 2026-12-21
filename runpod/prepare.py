@@ -26,6 +26,12 @@ def main(action):
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
         storage.Report(root, **state).update(phase=action[2:])
         return
+    reclaim = 0
+    if env.get("AICC_REMOVE") and action in ("--plan", "--check", "--remove"):
+        import remove_model
+        reclaim = remove_model.cleanup(root, env["AICC_REMOVE"], profile, apply=action == "--remove")
+        if action == "--remove" or profile == "remove":
+            return
     table = storage.mounts()
     network_id = env.get("RUNPOD_VOLUME_ID", "")
     mode, volume = storage.detect(root, table, env.get("AICC_STORAGE", "auto"),
@@ -55,7 +61,7 @@ def main(action):
     if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:
         raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
     if action == "--check":
-        storage.check_capacity(root, models, assets, reserve * 1024**3)
+        storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
         return
     if "image" in models:
         image_install.preflight()

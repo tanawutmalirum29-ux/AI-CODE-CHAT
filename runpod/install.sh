@@ -7,6 +7,7 @@ install_aicc() (
   local profile="${AICC_MODEL:-${1:-}}" ref="${AICC_REF:-main}"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
+  if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
   if [[ -z "$profile" ]]; then
     printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) Qwen3 VL 8B' \
       '4) ภาพ Qwen Rapid AIO v23' '5) ภาพ + VL' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2'
@@ -15,12 +16,14 @@ install_aicc() (
   case "$profile" in
     1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
     4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
-    7|video) profile=video ;; wan) ;; *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
+    7|video) profile=video ;; wan) ;;
+    remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
+    *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
     command -v git >/dev/null || packages+=(git)
-    command -v ss >/dev/null || packages+=(iproute2)
+    [[ "$profile" == remove ]] || command -v ss >/dev/null || packages+=(iproute2)
     command -v flock >/dev/null || packages+=(util-linux)
     if [[ "$profile" == hyperswap ]]; then
       command -v ffmpeg >/dev/null || packages+=(ffmpeg)

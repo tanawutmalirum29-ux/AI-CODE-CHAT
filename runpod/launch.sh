@@ -9,6 +9,12 @@ export ENV_FILE="$AICC_HOME/.env"
 if [[ "$profile" == wan ]]; then export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/wan-install.json"; fi
 if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 prepare.py --plan; fi
 [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo "ไม่พบ RUNPOD_POD_ID"; exit 1; }
+# Removal alone stops project services without launching a GPU or network probe.
+if [[ "$profile" == remove ]]; then
+  python3 prepare.py --check
+  bash stop.sh all
+  exec python3 prepare.py --remove
+fi
 for cmd in nvidia-smi ss timeout; do command -v "$cmd" >/dev/null || { echo "ต้องมี $cmd"; exit 1; }; done
 unset RUNPOD_COMBO
 case "$profile" in
@@ -18,9 +24,13 @@ esac
 python3 prepare.py --check
 # ปกติผู้ใช้ลบ Pod ส่วนตัวหลังใช้งาน จึงมักไม่มีงานเดิมที่ต้องทำต่อ
 # ทุกชุดให้งานติดตั้งใหม่มาก่อน เพื่อให้ใช้คำสั่งเดียวได้โดยไม่ต้องเคลียร์ GPU หรือพอร์ตเอง
-echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod ก่อนติดตั้งชุดใหม่'
+echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod'
 python3 chat-takeover.py
 bash stop.sh all
+if [[ -n "${AICC_REMOVE:-}" ]]; then
+  python3 prepare.py --remove
+  unset AICC_REMOVE
+fi
 port=0
 if [[ "$profile" != wan ]]; then
   port="$(python3 pod_ports.py)"
