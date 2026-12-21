@@ -920,6 +920,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
+import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
 import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap, swapBridgeError } from "/studio-utils.mjs";
@@ -2257,8 +2258,9 @@ async function send() {
     wait.classList.add('assistant'); wait.innerHTML = segHtml(segs, false) + note; addMessageCopyAction(wait, txt()); log.scrollTop = 1e9;
   };
   try {
+    const messages = await visionMessages(runProvider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: providers[cur], system: systemPrompt, messages: history, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: runProvider, system: systemPrompt, messages, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
