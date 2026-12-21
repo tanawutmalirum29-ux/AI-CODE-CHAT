@@ -47,3 +47,39 @@ test('reject foreign URLs, invalid ports, redirects, replay and empty catalogs b
   }
   assert.equal(calls,0);
 });
+
+test('only expose recognized installation fields, never private Pod files or keys', async()=>{
+  const {installationStatus}=await import('../runpod-pair.mjs');
+  const info=installationStatus({status:'ok',installation:{phase:'ready',mode:'global',verified:['vl','image',key],
+    key, token, path:'/private', percent:111, budget:-1, gpuRate:1.23, gpu:'invalid\nname', cacheBytes:120}});
+  assert.deepEqual(info,{status:'online',phase:'ready',mode:'global',verified:['vl','image'],percent:100,gpuRate:1.23,cacheBytes:120});
+});
+
+test('HyperSwap pairing uses the two-image provider and requires consent on inference',async()=>{
+  let state={providers:[]};
+  const deps={load:async()=>state,save:async s=>{state=s;},fetchPod:async path=>path.endsWith('/pair')
+    ? Response.json({pod,port:8001,key,role:'hyperswap'})
+    : Response.json({data:[{type:'face_swap',id:'hyperswap_1a_256'}]})};
+  const result=await pairRunPod('AICC1:'+pod+':8001:'+token,deps);
+  const provider=state.providers[0];
+  assert.equal(provider.type,'facefusion');
+  assert.equal(provider.model,'hyperswap_1a_256');
+  assert(!JSON.stringify(result).includes(key));
+  const {createAdapters,createHttp}=await import('../studio.js');
+  let calls=0;
+  const adapters=createAdapters(createHttp({fetchImpl:async(url,request)=>{
+    calls++;
+    assert.equal(url,provider.baseUrl+'/images/face-swap');
+    assert.equal(request.headers.Authorization,'Bearer '+key);
+    const body=JSON.parse(request.body);
+    assert.equal(body.consent,true);
+    assert.notEqual(body.source_image,body.target_image);
+    return Response.json({ai_modified:true,data:[{b64_json:'eA=='}]});
+  }}));
+  const refs=['a','b'].map(text=>({mime:'image/png',buffer:Buffer.from(text)}));
+  const p={...provider,key,base:provider.baseUrl};
+  await assert.rejects(adapters.run('swap',p,{refs}));
+  assert.equal(calls,0);
+  assert.deepEqual(await adapters.run('swap',p,{refs,consent:true}),[Buffer.from('x')]);
+  assert.equal(calls,1);
+});

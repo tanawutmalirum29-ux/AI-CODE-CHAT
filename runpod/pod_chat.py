@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pod_pair import register_pairing
+from pod_pair import register_pairing, installation
 
 
 def create_app(port, upstream, model, key):
@@ -22,7 +22,7 @@ def create_app(port, upstream, model, key):
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "service": "chat"}
+        return {**installation(), "status": "ok", "service": "chat"}
 
     @app.get("/v1/models")
     async def models(request: Request):

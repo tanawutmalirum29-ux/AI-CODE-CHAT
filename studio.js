@@ -374,6 +374,17 @@ export function createAdapters(http, { pollMs } = {}) {
     if (!SWAP_TARGET_MIMES.has(target.mime)) throw new StudioError('ภาพเป้าหมายต้องเป็น PNG, JPG, WebP, MP4 หรือ WebM', 400);
     const model = String(p.model || '').trim();
     if (!/^[a-z0-9_]+$/i.test(model)) throw new StudioError('ชื่อ FaceFusion model ไม่ถูกต้อง', 400);
+    if (/^https:\/\/[a-z0-9-]+-\d+\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
+      if (o.consent !== true || model !== 'hyperswap_1a_256' || !REF_MIMES.has(target.mime))
+        throw new StudioError('HyperSwap ต้องใช้ภาพสองใบและยืนยันสิทธิ์ใช้ใบหน้า', 400);
+      const result = await request(p.base + '/images/face-swap', {
+        method:'POST', headers:{Authorization:'Bearer '+p.key,'Content-Type':'application/json'},
+        body:JSON.stringify({consent:o.consent, model, source_image:dataUrl(face), target_image:dataUrl(target)})
+      }, {what:'HyperSwap',timeoutMs:260000});
+      const data = JSON.parse((await readCapped(result, 64*1024*1024)).toString());
+      if (!data.ai_modified || !data.data?.[0]?.b64_json) throw new StudioError('ไม่ได้ภาพจาก HyperSwap',502);
+      return [Buffer.from(data.data[0].b64_json, 'base64')];
+    }
     const extOf = mime => ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' })[mime];
     const form = new FormData();
     form.set('source_face', new Blob([face.buffer], { type: face.mime }), `source.${extOf(face.mime)}`);
@@ -985,7 +996,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       throw error;
     }
     if (independent && !await isolateStudioTask(login,entry,store,{item})) return publicItem(item);
-    const execution = executeItem(login, entry, item, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed, manifest, deferredInputs:!!direct });
+    const execution = executeItem(login, entry, item, p, { consent:b.consent === true, prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed, manifest, deferredInputs:!!direct });
     if (isWorker) { await execution; await checkpointMedia(); }
     return publicItem(item);
   }

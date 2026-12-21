@@ -1,6 +1,6 @@
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
-import { pairRunPod } from './runpod-pair.mjs';
+import { pairRunPod, installationStatus } from './runpod-pair.mjs';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1395,7 +1395,7 @@ app.put('/api/settings', async (req, res) => {
       const o = old.get(p.id), same = o && kindOf(o) === kindOf(p) && baseOf(o) === baseOf(p); // ไม่เอา key เดิมไปผูกกับโฮสต์ใหม่
       const baseUrl = String(p.baseUrl || o?.baseUrl || '').slice(0, 300);
       let legacyRunPod = false, detectedPort = 8001;
-      try { const host = new URL(baseUrl).hostname; legacyRunPod = /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
+      try { const host = new URL(baseUrl).hostname; legacyRunPod = kindOf(p) !== 'facefusion' && /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
       const modelKinds = Object.fromEntries(Object.entries(p.studioModelKinds || o?.studioModelKinds || {}).filter(([id, kind]) => /^[^\s]{1,160}$/.test(id) && ['image','video','chat'].includes(kind)).slice(0, 1000));
       const studioModelMetadata = (Array.isArray(p.studioModelMetadata) ? p.studioModelMetadata : (o?.studioModelMetadata || [])).slice(0, 1500).filter(m => m && typeof m === 'object' && String(m.id || '').length <= 160).map(m => {
         const row = { id: String(m.id || ''), ...modelInputCapabilities(m) };
@@ -1842,17 +1842,19 @@ app.post('/api/studio/gpu/bootstrap', async (req, res) => {
   if (!/^[a-z0-9][a-z0-9-]{4,55}$/i.test(pod)) return res.status(400).json({ error: 'Pod ID ไม่ถูกต้อง' });
   const wait = takeHeavySlot('gpu-bootstrap:' + req.login, 60, Date.now());
   if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ตรวจสถานะถี่เกินไป' });
-  const port = [8002,8003].includes(req.body?.port) ? req.body.port : 8001;
+  const port = req.body?.port ?? 8001;
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || pod.length + String(port).length > 62)
+    return res.status(400).json({ error: 'พอร์ตไม่ถูกต้อง' });
   const url = `https://${pod}-${port}.proxy.runpod.net/health`;
   try {
     await assertPublic(url, ALLOW_PRIVATE);
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
     const info = await response.json();
-    if (info.status === 'installing' && ['setup', 'download', 'verify'].includes(info.phase)) {
-      return res.json({ status: 'installing', phase: info.phase, percent: Math.min(100, Math.max(0, Math.floor(Number(info.percent) || 0))) });
+    if (info.status === 'installing' || (info.status === 'ok' && info.comfyui !== false &&
+        (info.comfyui === true || info.service === 'chat' || info.model === 'hyperswap_1a_256'))) {
+      return res.json(installationStatus(info));
     }
-    if (info.status === 'ok' && info.comfyui === true) return res.json({ status: 'online' });
     res.status(503).json({ error: 'Bridge ยังติดต่อ ComfyUI ไม่ได้' });
   } catch {
     res.status(502).json({ error: 'ยังติดต่อ Pod ไม่ได้ ตรวจ Pod ID, HTTP Port และ Terminal' });
@@ -2232,6 +2234,10 @@ async function listModelCatalog(p) {
   };
   const idOf = m => String(m?.id || m?.name || m?.model || '').replace(/^models\//, '').trim();
   if (p.type === 'facefusion') {
+    if (isRunPodBase(p.base) && p.base.endsWith('/v1')) {
+      const j = await fetchJson(p.base + '/models', {Authorization:'Bearer '+p.key});
+      return (j.data || []).filter(m=>m.id==='hyperswap_1a_256' && m.type==='face_swap');
+    }
     const j = await fetchJson(p.base + '/v1/info', { 'x-api-key': p.key });
     return Array.isArray(j.models) && j.models.length ? j.models.map(m => typeof m === 'string' ? { id: m, kind: 'image' } : ({ ...m, id: idOf(m) })).filter(m => m.id) : [...FACEFUSION_MODELS].map(id => ({ id, kind: 'image' }));
   }

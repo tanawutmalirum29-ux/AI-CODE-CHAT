@@ -15,12 +15,12 @@ python main.py                                      # ฟัง 0.0.0.0:8001 (�
 ตัวตรวจสื่อใช้ Python 3.11 ขึ้นไป (`opennsfw-onnx`, `imageio-ffmpeg`); ตรวจเวอร์ชันด้วย `python --version` ก่อนติดตั้ง
 ComfyUI ต้องฟังที่ `127.0.0.1:8188` เท่านั้น (Bridge ปฏิเสธ `COMFYUI_URL` ที่ไม่ใช่ loopback)
 
-### อัปเดต Bridge บน Network Volume เดิม
+### อัปเดต Bridge ใน Pod
 
 ใช้คำสั่ง Bootstrap เดิมเพื่อดึงโค้ดและตรวจเวอร์ชัน หากติดตั้งซอร์สรุ่นใหม่แล้วและต้องการรีสตาร์ตเฉพาะ Bridge ใช้คำสั่งนี้
 
 ```bash
-bash runpod/update-bridge.sh
+bash /opt/aicc/runpod/source/runpod/update-bridge.sh
 ```
 
 สคริปต์นี้ติดตั้ง dependency ของ Bridge และหยุด/เริ่มเฉพาะ Bridge; ComfyUI กับไฟล์โมเดลไม่ถูกลบหรือรีสตาร์ต. `start.sh` ใช้ Bridge เดียวสำหรับภาพ/วิดีโอ ไม่มีการสลับ service เอง
@@ -109,7 +109,7 @@ Wan 2.2 อยู่ใน `video_models` แยกจาก image checkpoints:
   }]
 }
 ```
-โมเดลจะแสดงต่อ Studio เมื่อ ComfyUI เห็นไฟล์ทั้งสามและ nodes ที่ต้องใช้. ดาวน์โหลด weights ลง Network Volume ด้วย `bash runpod/install-wan-video-model.sh` (ใช้พื้นที่ว่างอย่างน้อย 18 GiB); `start.sh` ไม่ดาวน์โหลด weights เอง.
+โมเดลจะแสดงต่อ Studio เมื่อ ComfyUI เห็นไฟล์ทั้งสามและ nodes ที่ต้องใช้. ใช้ `AICC_MODEL=video` ตาม [คู่มือ](../IMAGE_QUICKSTART_TH.md) เพื่อติดตั้งและทดสอบทั้งภาพและวิดีโอ หรือใช้ `bash runpod/install-wan-video-model.sh` เพื่อเตรียมไฟล์ Wan อย่างเดียว; `start.sh` ไม่ดาวน์โหลด weights เอง.
 โปรไฟล์ `qwen-rapid-aio-nsfw-v23` ใช้ 4 steps, CFG 1, euler_ancestral และ beta ตัวติดตั้งบน RunPod ดาวน์โหลด Qwen และตรวจ SHA-256 ส่วน Bridge ตรวจโหนดที่ใช้สร้างและแก้ภาพผ่าน ComfyUI ก่อนแสดงรายการโมเดล Wan เป็นตัวเลือกแยก
 
 ## Image framing และ Inpaint mask

@@ -31,7 +31,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request as StarletteRequest
 
-from pod_pair import register_pairing
+from pod_pair import register_pairing, installation
 from auth import verify_bearer
 from comfy_client import ComfyClient
 from errors import BridgeError
@@ -207,7 +207,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "comfyui": await comfy.ping()}
+        return {**installation(), "status": "ok", "comfyui": await comfy.ping()}
 
     @app.get("/v1/models")
     async def list_models(request: Request):

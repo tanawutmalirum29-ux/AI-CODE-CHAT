@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
+legacy() (
+  set -Eeuo pipefail
+  local tmp
+  tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  export AICC_MODEL="hyperswap" AICC_REF="main"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
+  bash "$tmp"
+)
+if [[ -z "${AICC_HOME:-}" ]]; then legacy "$@"; exit $?; fi
 # Dedicated GPU Pod: installs the official FaceFusion release without modifying its safety checks.
 main() (
   set -Eeuo pipefail
   umask 077
   export GIT_TERMINAL_PROMPT=0
-  root=/workspace/runpod/hyperswap
+  root=$AICC_LOCAL_ROOT/runpod/hyperswap
   repo=https://github.com/facefusion/facefusion.git
   tag=3.10.1
-  raw=https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod
   for cmd in curl git python3.12 nvidia-smi ss flock mountpoint realpath ffmpeg; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd; use a Python 3.12 CUDA 12 PyTorch Pod" >&2; exit 1; }
   done
   [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo "Run inside your RunPod" >&2; exit 1; }
-  mountpoint -q /workspace && [[ -w /workspace && "$(realpath -m "$root")" == "$root" ]] || exit 1
   mkdir -p "$root/tmp"
-  exec 9>/workspace/runpod/bootstrap.lock
-  flock -n 9 || { echo "Another installer is active" >&2; exit 1; }
   temp="$(mktemp -d)"
   trap 'rm -rf -- "$temp"' EXIT
-  for file in stop.sh chat-takeover.py hyperswap_api.py; do
-    curl -fsSL --retry 3 "$raw/$file" -o "$temp/$file"
-  done
-  echo "[1/5] Stop previous local AI services and cancel queued jobs"
-  ENV_FILE=/workspace/runpod/source/runpod/.env bash "$temp/stop.sh" all 9>&-
-  python3.12 "$temp/chat-takeover.py" 8001 --combo 9>&-
+  cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$temp/"
+  source "$AICC_HOME/monitor.sh"
+  monitor_install 8001
   echo "[2/5] Install pinned FaceFusion release"
-  if [[ ! -e "$root/facefusion" ]]; then
-    git clone --depth 1 --branch "$tag" "$repo" "$root/facefusion"
+  if [[ ! -e "$root/facefusion/.git" ]]; then
+    git clone --depth 1 --branch "$tag" "$repo" "$temp/code"
+    cp -an "$temp/code/." "$root/facefusion/"
   fi
   [[ ! -L "$root/facefusion" && "$(git -C "$root/facefusion" remote get-url origin)" == "$repo" ]] || exit 1
   [[ "$(git -C "$root/facefusion" describe --tags --exact-match HEAD)" == "$tag" ]] || exit 1
@@ -38,21 +42,20 @@ main() (
     cd "$root/facefusion"
     python install.py cuda@12 --skip-conda
   )
-  python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3'
+  python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3' 'segno==1.6.6'
   python -m pip check
   # Make CUDA libraries installed by pip visible to the inference subprocess.
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   python -c 'import onnxruntime as ort; assert "CUDAExecutionProvider" in ort.get_available_providers(), "CUDA provider unavailable"'
-  echo "[3/5] Download official lite model assets and check CLI"
+  echo "[3/5] Check pinned FaceFusion CLI"
   (
     cd "$root/facefusion"
     python facefusion.py headless-run --help > "$temp/help"
     grep -q hyperswap_1a_256 "$temp/help"
-    python facefusion.py force-download --download-scope lite
   )
-  echo "[4/5] Start private API with persistent random key"
-  install -m 600 "$temp/hyperswap_api.py" "$root/hyperswap_api.py"
+  echo "[4/5] Start private API with local random key"
+  install -m 600 "$temp/hyperswap_api.py" "$temp/pod_pair.py" "$root/"
   python - "$root" <<'PY'
 import secrets, sys
 from pathlib import Path
@@ -68,6 +71,7 @@ if len(path.read_text().strip()) < 32:
 PY
   export HYPERSWAP_HOME="$root"
   cd "$root"
+  handoff_api
   nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port 8001 --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
   pid=$!
   printf '%s\n' "$pid" > "$root/server.pid"
@@ -106,10 +110,30 @@ for base in ("http://127.0.0.1:8001", public):
     request = urllib.request.Request(base + "/v1/models", headers={"Authorization": "Bearer " + key})
     with opener.open(request, timeout=8) as response:
         assert any(m["id"] == "hyperswap_1a_256" for m in json.load(response)["data"])
-print("API READY (inference still needs a consented image pair test)")
+if os.environ.get("AICC_SWAP_CONSENT") == "1":
+    import base64, io
+    from PIL import Image
+    data = {"consent": True, "model": "hyperswap_1a_256"}
+    for field, var in (("source_image","AICC_SWAP_SOURCE"), ("target_image","AICC_SWAP_TARGET")):
+        path = Path(os.environ[var])
+        if not path.is_file() or path.stat().st_size > 8 * 1024**2:
+            raise SystemExit("ใช้ภาพที่ได้รับอนุญาต ขนาดไม่เกิน 8 MiB")
+        data[field] = base64.b64encode(path.read_bytes()).decode()
+    req = urllib.request.Request("http://127.0.0.1:8001/v1/images/face-swap",
+          data=json.dumps(data).encode(), headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
+    local = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
+    with local.open(req, timeout=270) as response:
+        result = json.load(response)
+    if not result.get("ai_modified"):
+        raise RuntimeError("ไม่ได้รับผลลัพธ์จาก FaceFusion")
+    with Image.open(io.BytesIO(base64.b64decode(result["data"][0]["b64_json"], validate=True))) as im:
+        im.verify()
+else:
+    print("API READY (inference still needs a consented image pair test)")
 print("URL     " + public + "/v1")
 print("API Key " + key)
 print("Model   hyperswap_1a_256")
 PY
+  python pod_pair.py 8001 hyperswap
 )
 main "$@"

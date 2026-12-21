@@ -4,6 +4,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/local-root.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 TARGET="${1:-all}"
 case "$TARGET" in all|bridge|image) ;; *) printf '[stop] ใช้: stop.sh [all|bridge|image]\n' >&2; exit 2 ;; esac
@@ -21,7 +22,7 @@ else
   }
   log "ไม่พบ runpod/.env — ใช้ค่าเริ่มต้นและ Environment Variables ของ RunPod"
 fi
-: "${STORAGE_PATH:=/workspace}"
+: "${STORAGE_PATH:=$AICC_LOCAL_ROOT}"
 PID_DIR="$STORAGE_PATH/runpod/pids"
 
 matches_expected() {
@@ -90,8 +91,8 @@ stop_one() {
   rm -f -- "$file"
 }
 
-if [[ "$STORAGE_PATH" != "/workspace" ]]; then
-  printf '[stop] ERROR: STORAGE_PATH ไม่ใช่ /workspace; ไม่แตะ PID files\n' >&2
+if [[ "$STORAGE_PATH" != $AICC_LOCAL_ROOT ]]; then
+  printf '[stop] ERROR: STORAGE_PATH ไม่ใช่โฟลเดอร์ใน Pod; ไม่แตะ PID files\n' >&2
   exit 1
 fi
 if [[ ! -d "$PID_DIR" ]]; then
@@ -115,4 +116,4 @@ if (( STOP_FAILURE != 0 )); then
   log "มีอย่างน้อยหนึ่งบริการที่ไม่สามารถหยุดได้อย่างปลอดภัย; ตรวจ log และ PID ด้วยตนเอง"
   exit 1
 fi
-log "หยุดบริการครบแล้ว; ไม่ลบ Ollama models, /workspace/models, ComfyUI, Network Volume, Async job records/results หรือ log files"
+log "หยุดบริการครบแล้ว; ไม่ลบ Ollama models, model cache, ComfyUI, Network Volume, Async job records/results หรือ log files"

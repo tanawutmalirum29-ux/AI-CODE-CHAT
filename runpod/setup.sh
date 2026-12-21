@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# One-time RunPod setup. Keep models and package caches on the Network Volume.
+# One-time RunPod setup. Keep models and package caches on the Pod disk.
 set -Eeuo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/local-root.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 TEMPLATE_ENV="$SCRIPT_DIR/.env.example"
 
@@ -22,7 +23,7 @@ chmod 600 "$ENV_FILE"
 # Read config as shell variables; do not export every secret to every child process.
 source "$ENV_FILE"
 
-: "${STORAGE_PATH:=/workspace}"
+: "${STORAGE_PATH:=$AICC_LOCAL_ROOT}"
 : "${HF_HOME:=$STORAGE_PATH/.cache/huggingface}"
 : "${COMFYUI_PATH:=$STORAGE_PATH/ComfyUI}"
 : "${COMFYUI_OUTPUT_DIR:=$COMFYUI_PATH/output}"
@@ -34,17 +35,14 @@ COMFYUI_SHA=a75193d3fb7218b5bc53d8be6f2542a6cbcc5def
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "ต้องมีคำสั่ง $1 ใน RunPod image"; }
 for cmd in git curl nvidia-smi mountpoint df realpath; do require_cmd "$cmd"; done
 
-[[ "$STORAGE_PATH" == "/workspace" ]] || die "STORAGE_PATH ต้องเป็น /workspace ตามการ mount ของ RunPod Network Volume"
-[[ -d /workspace ]] || die "ไม่พบ /workspace; เลือก Network Volume ตอนสร้าง Pod ก่อน"
-mountpoint -q /workspace || die "/workspace ยังไม่ใช่ mount point — หยุดเพื่อไม่ให้ดาวน์โหลดโมเดลลง container disk ชั่วคราว"
-[[ -w /workspace ]] || die "/workspace เขียนไม่ได้"
+[[ "$STORAGE_PATH" == "$AICC_LOCAL_ROOT" && -w "$STORAGE_PATH" ]] || die "runtime ต้องอยู่บนดิสก์ใน Pod"
 
 assert_workspace_path() {
   local label="$1" path="$2" resolved
   resolved="$(realpath -m -- "$path")"
   case "$resolved" in
-    /workspace|/workspace/*) ;;
-    *) die "$label ต้องอยู่ใต้ /workspace เท่านั้น: $resolved" ;;
+    "$STORAGE_PATH"|"$STORAGE_PATH"/*) ;;
+    *) die "$label ต้องอยู่ใต้ $STORAGE_PATH เท่านั้น: $resolved" ;;
   esac
 }
 assert_workspace_path PROJECT_SCRIPT_DIR "$SCRIPT_DIR"

@@ -9,7 +9,8 @@ import tempfile
 
 import port_cleanup
 
-LOCAL_VENVS = Path("/opt/runpod-image-venvs")
+LOCAL_VENVS = (Path(os.environ["AICC_LOCAL_ROOT"]) / "legacy-venvs" if "AICC_LOCAL_ROOT" in os.environ
+               else Path("/opt/runpod-image-venvs"))
 TERMINAL = {"completed", "failed", "cancelled"}
 
 

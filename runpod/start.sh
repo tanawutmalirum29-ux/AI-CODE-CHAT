@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Start selected service mode. All PID/log data stay on the persistent Network Volume.
+# Start selected service mode. All PID/log data stay on the Pod disk.
 set -Eeuo pipefail
 umask 077
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/local-root.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 
 log() { printf '[start] %s\n' "$*"; }
@@ -24,7 +25,7 @@ else
   log "ไม่พบ runpod/.env — ใช้ Environment Variables ของ RunPod แทน"
 fi
 
-: "${STORAGE_PATH:=/workspace}"
+: "${STORAGE_PATH:=$AICC_LOCAL_ROOT}"
 : "${HF_HOME:=$STORAGE_PATH/.cache/huggingface}"
 : "${COMFYUI_PATH:=$STORAGE_PATH/ComfyUI}"
 : "${COMFYUI_OUTPUT_DIR:=$COMFYUI_PATH/output}"
@@ -48,13 +49,12 @@ source "$SCRIPT_DIR/venv-path.sh" use
 BRIDGE_DIR="$SCRIPT_DIR/bridge"
 
 for cmd in nvidia-smi curl python3 mountpoint realpath; do command -v "$cmd" >/dev/null 2>&1 || die "ไม่พบคำสั่ง $cmd"; done
-[[ "$STORAGE_PATH" == "/workspace" && -d /workspace && -w /workspace ]] || die "STORAGE_PATH ต้องชี้ Network Volume /workspace ที่เขียนได้"
-mountpoint -q /workspace || die "/workspace ไม่ใช่ mount point; ปฏิเสธเริ่มบริการเพื่อป้องกันข้อมูลลง container disk"
+[[ "$STORAGE_PATH" == "$AICC_LOCAL_ROOT" && -w "$STORAGE_PATH" ]] || die "runtime ต้องอยู่บนดิสก์ใน Pod"
 
 assert_workspace_path() {
   local label="$1" path="$2" resolved
   resolved="$(realpath -m -- "$path")"
-  case "$resolved" in /workspace|/workspace/*) ;; *) die "$label ต้องอยู่ใต้ /workspace: $resolved" ;; esac
+  case "$resolved" in "$STORAGE_PATH"|"$STORAGE_PATH"/*) ;; *) die "$label ต้องอยู่ใต้ $STORAGE_PATH: $resolved" ;; esac
 }
 assert_workspace_path PROJECT_SCRIPT_DIR "$SCRIPT_DIR"
 assert_workspace_path PID_DIR "$PID_DIR"

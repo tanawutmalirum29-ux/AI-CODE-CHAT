@@ -6,6 +6,9 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
+# Legacy cleanup targets only a confirmed Network Volume. Never run it on object storage.
+[[ -n "${RUNPOD_VOLUME_ID:-}" && "$SCRIPT_DIR" == /workspace/* ]] ||
+  { echo "ใช้เฉพาะ Network Volume เดิมที่ /workspace" >&2; exit 1; }
 STORAGE_PATH="/workspace"
 OLLAMA_HOST="127.0.0.1:11435"
 OLLAMA_URL="http://$OLLAMA_HOST"

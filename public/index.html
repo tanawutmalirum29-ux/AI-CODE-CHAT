@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.58.0">
+<meta name="app-version" content="1.59.0">
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -179,6 +179,9 @@ button{border-radius:10px}button.g{background:#151f30;border-color:#2b3a50}butto
 #gpuBox summary{cursor:pointer;padding:7px 0;color:#a9bad1}#gpuBox[open] summary{color:var(--text)}
 #gpuBox .gpu-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
 #gpuBox .gpu-row b{flex:0 0 100%;font-size:12px;font-weight:600;color:#a9bad1}
+[data-install]:not(:empty){margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:12px;display:grid;gap:6px;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+[data-install] progress{width:100%;height:8px;accent-color:#16a589}
+[data-install] small{color:var(--mute)}
 .gpu-memory-settings{margin:8px 0}.gpu-memory-settings label{display:block;margin:8px 0;font-size:13px}.gpu-memory-settings select{max-width:100%;margin-top:5px}.gpu-memory-settings small{display:block;color:var(--mute);line-height:1.6}.gpu-memory-settings input[type=checkbox]{width:auto;min-height:24px}.gpu-status[data-telemetry]{line-height:1.7;margin-top:8px;overflow-wrap:anywhere}#gpuBox .gpu-row input{flex:1 1 180px;min-width:0}#gpuEndpoints{display:grid;gap:9px;margin:8px 0}.gpu-endpoint{border:1px solid #30415c;border-radius:10px;padding:9px;background:#0d1727}.gpu-endpoint .gpu-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.gpu-endpoint .gpu-fields input{min-width:0}.gpu-endpoint .gpu-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.gpu-endpoint .gpu-status{font-size:12px;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere;flex:1 1 100%}.gpu-endpoint .gpu-status.ok{color:var(--ok)}.gpu-endpoint .gpu-status.fail{color:var(--bad)}@media(max-width:560px){.gpu-endpoint .gpu-fields{grid-template-columns:1fr}}
 #gpuMsg{color:var(--mute);white-space:pre-wrap;flex:1 1 160px}
 #stFeed{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 16px;display:flex;flex-direction:column;gap:18px;overscroll-behavior:contain}
@@ -863,6 +866,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div class="desk-label">COMPUTE</div>
     <h1>GPU และ RunPod</h1>
     <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR RunPod</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
+    <div id="gpuPaired"></div>
+    <div class="gpu-row"><button id="gpuReview" type="button">ตรวจผลงานก่อน Terminate</button><small id="gpuReviewResult" role="status">รอให้เว็บได้รับผลงานและดาวน์โหลดไฟล์สำคัญก่อนปิด Pod</small></div>
   <details id="gpuBox" open>
     <summary>ตั้งค่า GPU ด้วยตัวเอง <span id="gpuSum"></span></summary>
     <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
@@ -3713,7 +3718,7 @@ let gpuDraftCounter = 0;
 const gpuDrafts = [];
 const gpuStatuses = new Map();
 const gpuEdits = new Map();
-const isGpuEndpoint = p => !!(!p?.chatOnly && (p?.gpuEndpoint || (p?.type === 'openai' && isRunPodBase(p.baseUrl)) || (p?.type === 'openai' && p?.name === 'RunPod Image')));
+const isGpuEndpoint = p => !!(!p?.chatOnly && p?.type!=='facefusion' && (p?.gpuEndpoint || (p?.type === 'openai' && isRunPodBase(p.baseUrl)) || (p?.type === 'openai' && p?.name === 'RunPod Image')));
 function gpuEndpointUrl(raw, port) {
   const v = String(raw || '').trim().replace(/\/+$/, ''); if (!v) return '';
   if (hasPodPlaceholder(v)) throw new Error(POD_ID_MSG);
@@ -3731,7 +3736,51 @@ function gpuCaptureEdits() {
     gpuEdits.set(row.dataset.id, { name: read('name'), baseUrl: read('url'), gpuPort: read('port'), key: read('key'), memoryMode: read('memoryMode'), vaeTiling: row.querySelector('[data-field="vaeTiling"]')?.checked === true, timeout: read('timeout'), pixels: read('pixels'), steps: read('steps'), cfg: read('cfg'), seconds: read('seconds') });
   }
 }
+function renderInstallation(target, info) {
+  const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'อ่านจากแคช',publish:'เก็บในแคช',ready:'ผ่านการทดสอบตอนติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
+  const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3 VL 8B',image:'Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a'};
+  const gb = value => (value / 1e9).toFixed(2) + ' GB';
+  const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };
+  target.replaceChildren();
+  const moving = ['download','verify','restore','publish'].includes(info.phase);
+  const meter = moving ? ' · '+info.percent+'%'+(info.bytesPerSecond ? ' · '+(info.bytesPerSecond/1e6).toFixed(1)+' MB/s' : '') : '';
+  line('strong', (labels[info.phase] || 'API ตอบแล้ว · ทดสอบการเชื่อมต่อด้วยคีย์') + (info.model ? ' '+names[info.model] : '') + meter);
+  if (moving) {
+    const bar=document.createElement('progress');
+    bar.max=100; bar.value=info.percent; bar.setAttribute('aria-label','ความคืบหน้าของไฟล์'); target.append(bar);
+  }
+  if (!info.mode) return;
+  const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
+  line('div', mode + (info.mode==='global' ? (info.writable?' · เปิดเขียน':' · อ่านอย่างเดียว') : ' · ไม่ได้ใช้ Global Volume'));
+  if (info.mode!=='ephemeral') line('small', 'แคชที่พบประมาณ '+(info.cacheBytes==null?'ไม่ทราบขนาด':gb(info.cacheBytes))+
+    (info.budget==null?' · ไม่ทราบพื้นที่คงเหลือทั้งบัญชี':' · '+(info.mode==='global'?'เหลือถึงเพดาน 90 GB ':'ว่าง ')+gb(info.budget)));
+  if (info.mode==='global') line('small','Runpod คิดค่าคำขออ่านและเขียนแยกจากพื้นที่ฟรี');
+  if (info.verified?.length) line('div','ตรวจไฟล์แล้ว · '+info.verified.map(k=>names[k]).join(' · '));
+  if (info.gpu) line('small',info.gpu+' · VRAM ว่างก่อนติดตั้ง '+info.vramFree+' / '+info.vram+' MiB · RAM ว่าง '+gb(info.ramFree));
+  line('small','ดิสก์ Pod ว่าง '+gb(info.localFree)+' · ติดตั้ง '+info.seconds+' วินาที'+
+    (info.gpuRate ? ' · ค่า GPU ช่วงติดตั้งประมาณ $'+(info.gpuRate*info.seconds/3600).toFixed(4) : ''));
+}
+$('#gpuReview').onclick=async()=>{
+  const result=$('#gpuReviewResult');
+  result.textContent='กำลังอ่านรายการจากเว็บ…';
+  try {
+    const {items}=await api('studio/items?snapshot=1');
+    const waiting=items.filter(i=>i.status==='running'||i.vaultSaving).length;
+    const received=items.filter(i=>i.status==='done').flatMap(i=>i.outputs);
+    const warnings=received.filter(o=>o.vaultError).length;
+    const saved=await persistChain.catch(()=>false);
+    const chat=history.length || chatRuns.length ? await chatGet(chatId) : null;
+    const chatStatus=!history.length && !chatRuns.length ? 'ไม่มีแชทที่เปิดอยู่' :
+      saved && chat && JSON.stringify(chat.history)===JSON.stringify(history) && chat.runs?.length===chatRuns.length ?
+      'พบประวัติแชทปัจจุบันบนเว็บ' : 'ยังยืนยันแชทไม่ได้ ให้รอจนตอบจบแล้วส่งออกประวัติ';
+    result.textContent=(waiting?'ยังไม่ควรปิด Pod · รอ '+waiting+' งาน · ':'')+
+      'Studio บัญชีนี้มีผลลัพธ์ '+received.length+' ไฟล์ · เก็บเข้า Vault ไม่ผ่าน '+warnings+' ไฟล์ · '+chatStatus+
+      ' · เปิดตรวจและดาวน์โหลดไฟล์สำคัญใน Studio ด้วยตัวเอง รายการนี้ไม่รวมงานที่สั่งตรงผ่าน API';
+  } catch { result.textContent='ตรวจไม่ได้ อย่าเพิ่งปิด Pod ให้ตรวจแชทและดาวน์โหลดผลงานใน Studio ก่อน'; }
+};
 function gpuDraw() {
+  $('#gpuPaired').innerHTML=providers.filter(p=>(p.chatOnly || p.type==='facefusion') && isRunPodBase(p.baseUrl)).map(p=>
+    `<div data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div></div>`).join('');
   const saved = providers.filter(isGpuEndpoint);
   const rows = [...saved, ...gpuDrafts];
   if (!rows.length) gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 });
@@ -3849,34 +3898,22 @@ $('#gpuPair').onclick=async()=>{
   });
 };
 $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 }); gpuDraw(); };
-function gpuPodId(row) {
-  const raw = row.querySelector('[data-field="url"]').value;
+function gpuAddress(row) {
   try {
-    const url = gpuEndpointUrl(raw, row.querySelector('[data-field="port"]').value);
-    return /^https:\/\/([a-z0-9-]+)-800[123]\.proxy\.runpod\.net\/v1$/i.exec(url)?.[1] || '';
-  } catch { return ''; }
+    const url = row.dataset.pairedUrl || gpuEndpointUrl(row.querySelector('[data-field="url"]').value,row.querySelector('[data-field="port"]').value);
+    return /^https:\/\/([a-z0-9-]+)-(\d{4,5})\.proxy\.runpod\.net\/v1$/i.exec(url);
+  } catch { return null; }
 }
 async function gpuInstallStatus(row) {
-  const podId = gpuPodId(row), target = row.querySelector('[data-install]');
-  if (!podId || row.dataset.polling || !row.isConnected) return;
+  const address = gpuAddress(row), target = row.querySelector('[data-install]');
+  if (!address || row.dataset.polling || !row.isConnected) return;
+  const [url,podId,rawPort]=address, port=Number(rawPort);
   row.dataset.polling = '1';
   try {
-    const endpoint = gpuEndpointUrl(row.querySelector('[data-field="url"]').value,row.querySelector('[data-field="port"]').value);
-    const port = Number(endpoint.match(/-(800[123])\.proxy/i)?.[1]);
     const info = await api('studio/gpu/bootstrap', { method: 'POST', body: JSON.stringify(port === 8001 ? { podId } : { podId, port }) });
-    if (gpuPodId(row) !== podId) return;
-    const labels = { setup: 'ติดตั้ง ComfyUI และ Bridge', download: 'ดาวน์โหลด Qwen v23', verify: 'ตรวจ SHA-256' };
-    if (info.status === 'installing') {
-      target.textContent = labels[info.phase] + (info.phase === 'setup' ? '…' : ' · ' + info.percent + '%');
-      row.querySelector('[data-status]').textContent = '';
-    } else {
-      target.textContent = row.querySelector('[data-status]').classList.contains('ok') ? '' : 'Bridge ตอบแล้ว · ใส่ API Key แล้วกดทดสอบ';
-    }
+    if (gpuAddress(row)?.[0] === url) renderInstallation(target,info);
   } catch (error) {
-    if (gpuPodId(row) === podId) {
-      target.textContent = error.message;
-      row.querySelector('[data-status]').textContent = '';
-    }
+    if (gpuAddress(row)?.[0] === url) target.textContent=error.message;
   } finally { delete row.dataset.polling; }
 }
 $('#gpuEndpoints').addEventListener('input', event => {
@@ -3899,6 +3936,7 @@ async function gpuRefreshTelemetry(row) {
 }
 setInterval(() => {
   if (window.AdminLock.leaving || document.hidden || !$('#cfg').classList.contains('on') || location.hash !== '#gpu' || !$('#gpuBox').open) return;
+  for (const row of $('#gpuPaired').children) gpuInstallStatus(row);
   for (const row of gpuRows()) {
     gpuInstallStatus(row);
     const saved = providers.find(p => p.id === row.dataset.id);

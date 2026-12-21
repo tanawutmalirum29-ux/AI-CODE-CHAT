@@ -1,5 +1,6 @@
 """Private HyperSwap image API. The official FaceFusion CLI handles inference and content checks."""
 import asyncio
+from pod_pair import register_pairing, installation
 import base64
 import hmac
 import io
@@ -20,6 +21,7 @@ MODEL = "hyperswap_1a_256"
 MAX_BYTES = 24 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 16_000_000
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+register_pairing(app, 8001, "hyperswap", KEY)
 slot = asyncio.Lock()
 
 
@@ -31,8 +33,8 @@ def auth(request):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "model": MODEL, "busy": slot.locked(),
-            "inference_verified": False}
+    return {**installation(), "status": "ok", "model": MODEL, "busy": slot.locked(),
+            "inference_verified": installation().get("installation", {}).get("phase") == "ready"}
 
 
 @app.get("/v1/models")

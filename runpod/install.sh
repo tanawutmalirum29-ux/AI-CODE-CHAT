@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Parse the complete function before executing a streamed installer.
+install_aicc() (
+  set -Eeuo pipefail
+  umask 077
+  export GIT_TERMINAL_PROMPT=0 AICC_STARTED="$(date +%s)"
+  local profile="${AICC_MODEL:-${1:-}}" ref="${AICC_REF:-main}"
+  local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
+  local root src temp cmd
+  if [[ -z "$profile" ]]; then
+    printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) Qwen3 VL 8B' \
+      '4) ภาพ Qwen Rapid AIO v23' '5) ภาพ + VL' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2'
+    read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
+  fi
+  case "$profile" in
+    1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
+    4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
+    7|video) profile=video ;; wan) ;; *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
+  esac
+  if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
+    local packages=()
+    command -v git >/dev/null || packages+=(git)
+    command -v ss >/dev/null || packages+=(iproute2)
+    command -v flock >/dev/null || packages+=(util-linux)
+    if [[ "$profile" == hyperswap ]]; then
+      command -v ffmpeg >/dev/null || packages+=(ffmpeg)
+    elif [[ "$profile" =~ ^(vl|combo|14|32)$ ]]; then
+      command -v zstd >/dev/null || packages+=(zstd)
+    fi
+    if (( ${#packages[@]} )); then
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+    fi
+  fi
+  for cmd in git flock realpath python3 curl; do
+    command -v "$cmd" >/dev/null || { echo "ต้องมี $cmd" >&2; exit 1; }
+  done
+  export AICC_LOCAL_ROOT="${AICC_LOCAL_ROOT:-/opt/aicc}"
+  # Check the backing mount BEFORE creating any runtime file, including the lock.
+  python3 - "$AICC_LOCAL_ROOT" <<'PY'
+from pathlib import Path
+import os, re, sys
+local = Path(sys.argv[1])
+if not re.fullmatch(r"/[A-Za-z0-9_./-]+", sys.argv[1]) or local.resolve() != local or len(local.parts) < 3:
+    sys.exit("ใช้ AICC_LOCAL_ROOT เป็นโฟลเดอร์เฉพาะบนดิสก์ใน Pod")
+for line in Path("/proc/self/mountinfo").read_text().splitlines():
+    mount = Path(line[4])
+    if mount != Path("/") and (mount.is_relative_to(local) or local.is_relative_to(mount)):
+        sys.exit("runtime ต้องอยู่บน container disk นอกทุก Volume")
+if local.exists() and (local.stat().st_uid != os.geteuid() or local.stat().st_mode & 0o022):
+    sys.exit("โฟลเดอร์ runtime มีเจ้าของอื่นหรือเปิดให้ผู้อื่นเขียน")
+PY
+  root="$AICC_LOCAL_ROOT/runpod"
+  [[ "$(realpath -m "$root")" == "$root" && ! -L "$root/bootstrap.lock" ]] || exit 1
+  mkdir -p "$root" "$AICC_LOCAL_ROOT/tmp"
+  export TMPDIR="$AICC_LOCAL_ROOT/tmp" PIP_CACHE_DIR="$AICC_LOCAL_ROOT/.cache/pip"
+  cd "$AICC_LOCAL_ROOT"
+  exec 9>"$root/bootstrap.lock"
+  flock -n 9 || { echo 'กำลังติดตั้งใน Pod นี้' >&2; exit 1; }
+  src="$root/source"
+  git check-ref-format --branch "$ref" >/dev/null
+  if [[ ! -e "$src" && ! -L "$src" ]]; then
+    temp="$(mktemp -d "$root/.source.XXXXXXXX")"
+    git clone --single-branch --branch "$ref" "$remote" "$temp"
+    mv -T "$temp" "$src"
+  else
+    [[ ! -L "$src" && -d "$src/.git" && "$(git -C "$src" config --get remote.origin.url)" == "$remote" ]] ||
+      { echo "พบโฟลเดอร์อื่นที่ $src จึงไม่เขียนทับ" >&2; exit 1; }
+    git -C "$src" fetch --no-tags origin "refs/heads/$ref"
+    git -C "$src" diff --quiet HEAD && git -C "$src" merge-base --is-ancestor HEAD FETCH_HEAD ||
+      { echo 'checkout มีการแก้ไขหรือประวัติแยกจาก GitHub จึงไม่เขียนทับ' >&2; exit 1; }
+    git -C "$src" merge --ff-only FETCH_HEAD
+  fi
+  git -C "$src" log -1 --format='Git %h'
+  export AICC_HOME="$src/runpod" AICC_PROFILE="$profile"
+  bash "$AICC_HOME/launch.sh" 9>&-
+)
+install_aicc "$@"
