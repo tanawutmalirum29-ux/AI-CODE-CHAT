@@ -47,7 +47,11 @@ def detect(local, table, mode="auto", path="", network_id=""):
             kind = mode
         elif mount == Path("/workspace-global") or re.search(r'global[-_]?volume|gcsfuse|s3fs|mountpoint-s3|goofys|rclone', signature):
             kind = "global"
-        elif fs in NETWORK or (network_id and (network_id in source or mount == Path("/workspace"))):
+        elif fs in NETWORK or (network_id and network_id in source):
+            kind = "network"
+        elif network_id and (mount == Path("/workspace-2") or
+                             (mount == Path("/workspace") and Path("/workspace-2") not in table
+                              and (Path("/workspace-global") in table or not fs.startswith("fuse")))):
             kind = "network"
         elif fs.startswith("fuse") and mount == Path("/workspace"):
             print("พบ FUSE ที่ /workspace ใช้ข้อจำกัดของ Global ตรวจชนิดจริงใน Console")
@@ -62,6 +66,26 @@ def detect(local, table, mode="auto", path="", network_id=""):
         print("ไม่พบชนิด Volume ที่ยืนยันได้ ใช้ Pod ชั่วคราว (กำหนด AICC_STORAGE และ AICC_VOLUME ได้)")
         return "ephemeral", None
     return min(options, key=lambda item: (item[0] != "global", str(item[1]) != "/workspace", str(item[1])))
+
+
+def import_mount(local, table, mode, volume, path="", network_id=""):
+    """Optional read-only source while moving a legacy Pod to a Global Volume."""
+    if mode != "global" or path == "off":
+        return None
+    if path:
+        _, source = detect(local, table, "network", path)
+        if (source.is_relative_to(volume) or volume.is_relative_to(source)):
+            raise ValueError("AICC_IMPORT_NETWORK ต้องเป็นอีก mount หนึ่ง")
+        return source
+    for mount in (Path("/workspace"), Path("/workspace-2")):
+        if mount not in table or mount.is_relative_to(volume) or volume.is_relative_to(mount):
+            continue
+        try:
+            if detect(local, table, "auto", str(mount), network_id)[0] == "network":
+                return mount
+        except ValueError:
+            continue
+    return None
 
 
 def catalog():
@@ -93,7 +117,7 @@ def atomic(path, data):
 class Report:
     def __init__(self, local, **state):
         self.local = local
-        self.path = local / "runpod/install.json"
+        self.path = Path(os.environ["AICC_STATUS"]) if "AICC_STATUS" in os.environ else local / "runpod/install.json"
         self.state = state
         self.start = float(os.environ.get("AICC_STARTED", time.time()))
         self.last = 0
@@ -118,10 +142,22 @@ class Report:
 
 class Store:
     """Index immutable objects once. Never trust a remote filename or manifest for integrity."""
-    def __init__(self, local, mode, volume, report, writer=False, other=None):
+    def __init__(self, local, mode, volume, report, writer=False, other=None, legacy=None):
         self.local, self.mode, self.volume, self.report = local, mode, volume, report
         self.directory = volume / "aicc-models-v1" if volume else None
         self.index = {}
+        self.legacy = legacy if mode == "global" else None
+        self.legacy_index = {}
+        if self.legacy:
+            print(f"ค้นหาโมเดลเดิมแบบอ่านอย่างเดียวที่ {self.legacy}")
+            try:
+                for file in checked(self.legacy, "aicc-models-v1").iterdir():
+                    if match := NAME.fullmatch(file.name):
+                        self.legacy_index.setdefault(match[1], []).append(file)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                print("ข้ามดัชนี Network ที่อ่านไม่ได้")
         self.used = 0
         self.writer = bool(writer and volume)
         self.remaining = None
@@ -148,20 +184,26 @@ class Store:
                     if self.writer:
                         if file.is_symlink() or not file.is_file():
                             raise OSError("unsafe entry")
-                        self.used += file.stat().st_size
+                        actual = file.stat().st_size
+                        self.used += actual
                         self.reserved.pop(file.name, None)
+                        if match and actual != int(match[2]):
+                            continue
                     elif match:
                         self.used += int(match[2])
                     if match:
                         self.index.setdefault(match[1], []).append(file)
                 # Charge attempts that have not become visible in this Pod yet.
                 self.used += sum(self.reserved.values())
+                # The writer may see its own upload by name before the next
+                # directory listing. Avoid re-publishing a verified local hit.
+                for name in self.reserved:
+                    if match := NAME.fullmatch(name):
+                        self.index.setdefault(match[1], []).append(self.directory / name)
                 if mode == "network":
                     self.remaining = shutil.disk_usage(volume).free
                 elif other is not None:
                     self.remaining = max(0, LIMIT - other - self.used)
-                    if self.remaining < LIMIT // 10:
-                        print("เตือน ใกล้เต็มหรือเกินเพดาน Global ที่ตั้งไว้")
         except OSError:
             print("อ่านรายการแคชไม่ครบ ปิดการเขียน ใช้ต้นทางเมื่อจำเป็น")
             self.writer = False
@@ -176,15 +218,22 @@ class Store:
         self.remaining -= size
 
     def status(self):
+        if self.mode == "global" and self.remaining is not None and self.remaining < LIMIT // 10:
+            print("เตือน ใกล้เต็มหรือเกินเพดาน Global ที่ตั้งไว้")
         self.report.update(mode=self.mode, cacheBytes=self.used, budget=self.remaining, writable=self.writer)
         print(f"{self.mode} cache={self.used} bytes budget={self.remaining} write={self.writer}")
 
     def sources(self, asset):
         if not self.volume:
             return
-        yield from self.index.get(asset.sha256, [])
+        for source in self.index.get(asset.sha256, []):
+            yield self.mode, source
         if self.mode == "network":
-            yield self.volume / asset.path  # old installation, models only
+            yield self.mode, self.volume / asset.path
+        if self.legacy:
+            for source in self.legacy_index.get(asset.sha256, []):
+                yield "network", source
+            yield "network", self.legacy / asset.path
 
     def restore(self, source, asset, target):
         stage = target.with_name(target.name + ".restore")
@@ -265,10 +314,12 @@ class Store:
             return "local"
         part = target.with_name(target.name + ".part")
         if not part.exists() or shutil.disk_usage(target.parent).free >= asset.size + 2 * http.GIB:
-            for source in self.sources(asset):
+            for kind, source in self.sources(asset):
                 http.check_space(target.parent, asset.size, 2 * http.GIB)
                 if self.restore(source, asset, target):
-                    return self.mode
+                    if self.mode == "global" and kind == "network":
+                        self.publish(asset, target)
+                    return kind
         if target.exists():
             http.quarantine(target)
         try:
@@ -281,16 +332,11 @@ class Store:
         return "origin"
 
 
-def prepare(store, profile, reserve, token=""):
-    groups = catalog()
-    completed = []
-    seen = {}
-    report = store.report
-    models = selection(profile)
+def check_capacity(local, models, groups, reserve):
     unique = {a.sha256: a for group in models for a in groups[group]}
     need = 0
     for asset in unique.values():
-        path = checked(store.local, asset.path)
+        path = checked(local, asset.path)
         if http.length(path) != asset.size:
             partial = http.length(path.with_name(path.name + ".part"))
             ranges = path.with_name(path.name + ".part.ranges")
@@ -299,7 +345,19 @@ def prepare(store, profile, reserve, token=""):
                 partial = asset.size - sum(b-p for p,b in zip(state["offsets"], state["bounds"][1:]))
             need += asset.size - (partial if partial <= asset.size else 0)
     print(f"เลือก {models} รวม {sum(a.size for a in unique.values())} bytes ก่อนหักไฟล์เดิม")
-    http.check_space(store.local, need, reserve)
+    http.check_space(local, need, reserve)
+
+
+def prepare(store, profile, reserve, token=""):
+    groups = catalog()
+    completed = []
+    seen = {}
+    report = store.report
+    models = selection(profile)
+    if store.volume:
+        report.update(cached=[k for k, group in groups.items()
+                              if all(a.sha256 in store.index for a in group)])
+    check_capacity(store.local, models, groups, reserve)
     for group in models:
         report.update(model=group, phase="verify", percent=0, bytesPerSecond=0)
         for asset in groups[group]:

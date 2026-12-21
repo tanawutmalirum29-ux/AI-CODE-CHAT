@@ -405,10 +405,12 @@ class ComfyClient:
         q = urllib.parse.urlencode({"filename": ref.filename, "subfolder": ref.subfolder, "type": ref.type})
         return await asyncio.to_thread(self._http, "GET", f"/view?{q}", timeout=180.0, max_bytes=MAX_VIDEO_BYTES)
 
-    async def free_memory(self) -> None:
+    async def free_memory(self, *, wait=False) -> None:
         await asyncio.to_thread(self._json, "POST", "/free", {"unload_models": True, "free_memory": True})
         self._active_model_id = None
         self._loaded_model_id = None
+        if wait:
+            await self._wait_for_unload()
 
     async def cancel(self, prompt_id: str) -> bool:
         """Only use atomic targeted cancellation; never call legacy global /interrupt.

@@ -87,6 +87,7 @@ fi
 printf '%s\n' "$COMFYUI_SHA" > "$STORAGE_PATH/runpod/comfyui-commit.txt"
 mkdir -p "$COMFYUI_OUTPUT_DIR" "$COMFYUI_PATH/models/checkpoints"
 
+source "$SCRIPT_DIR/create-venv.sh"
 install_env() {
   local name="$1" req="$2" venv="$VENV_DIR/$1" stamp lib
   local args=()
@@ -97,17 +98,8 @@ install_env() {
     return
   fi
   log "ติดตั้ง dependencies ของ $name"
-  if [[ -d "$venv" && ! -x "$venv/bin/python" ]] ||
-     [[ -x "$venv/bin/python" && "$("$venv/bin/python" -V 2>&1)" != "$("$PYTHON_BIN" -V)" ]]; then
-    mv "$venv" "$venv.previous.$(date +%s%N)"
-  fi
   if [[ "$name" == comfyui ]]; then args+=(--system-site-packages); fi
-  if ! "$PYTHON_BIN" -m venv "${args[@]}" "$venv"; then
-    log "template ไม่มี ensurepip ใช้ virtualenv"
-    local tools="$VENV_DIR/tools"
-    "$PYTHON_BIN" -m pip install --target "$tools" virtualenv
-    PYTHONPATH="$tools" "$PYTHON_BIN" -m virtualenv "${args[@]}" "$venv"
-  fi
+  create_local_venv "$PYTHON_BIN" "$venv" "${args[@]}"
   if [[ "$name" == comfyui ]]; then
     # A RunPod template may itself put torch in a virtualenv.
     lib="$("$venv/bin/python" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')"

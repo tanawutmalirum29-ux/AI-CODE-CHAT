@@ -61,12 +61,12 @@ model="hf.co/mradermacher/Qwen3-${size}-abliterated-GGUF:Q4_K_M"
 python3 - "$port" "$model" <<'PY'
 import json,sys,urllib.request
 port,model=sys.argv[1:]
-body=json.dumps({"model":model,"prompt":"Reply with OK.","stream":False,"options":{"num_predict":16}}).encode()
+body=json.dumps({"model":model,"prompt":"Reply with OK. /no_think","stream":False,"options":{"num_predict":64}}).encode()
 req=urllib.request.Request(f"http://127.0.0.1:{port}/api/generate",data=body,headers={"Content-Type":"application/json"})
 with urllib.request.urlopen(req,timeout=600) as r:
     result=json.load(r)
     if not result.get("done") or result.get("error"): raise RuntimeError(result)
-if not (result.get("response") or result.get("thinking")): raise RuntimeError("Empty inference")
+if not result.get("response", "").strip(): raise RuntimeError("Empty inference")
 PY
 handoff_api
   bash "$AICC_HOME/pair-chat.sh" "$public_port" "$port" "$model" 9>&-

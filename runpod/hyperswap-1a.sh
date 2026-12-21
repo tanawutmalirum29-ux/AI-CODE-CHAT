@@ -34,16 +34,27 @@ main() (
   fi
   [[ ! -L "$root/facefusion" && "$(git -C "$root/facefusion" remote get-url origin)" == "$repo" ]] || exit 1
   [[ "$(git -C "$root/facefusion" describe --tags --exact-match HEAD)" == "$tag" ]] || exit 1
+  [[ "$(git -C "$root/facefusion" rev-parse HEAD)" == 816ece1dace81bb70ba670e35f5cc997dfb490a0 ]] || exit 1
   git -C "$root/facefusion" diff --quiet HEAD || { echo "FaceFusion checkout has local edits" >&2; exit 1; }
-  python3.12 -m venv "$root/venv"
+  base_python="$(command -v python3.12)"
   export PATH="$root/venv/bin:$PATH"
-  python -m pip install --upgrade pip
-  (
-    cd "$root/facefusion"
-    python install.py cuda@12 --skip-conda
-  )
-  python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3' 'segno==1.6.6'
-  python -m pip check
+  stamp="$(python3.12 -V)-$tag-$(sha256sum "$AICC_HOME/hyperswap-1a.sh" | cut -d' ' -f1)"
+  if [[ -x "$root/venv/bin/python" && -f "$root/venv/.installed" && "$(<"$root/venv/.installed")" == "$stamp" ]] &&
+     python -m pip check; then
+    echo 'ใช้ FaceFusion และ dependencies ที่ตรวจแล้ว'
+  else
+    source "$AICC_HOME/create-venv.sh"
+    create_local_venv "$base_python" "$root/venv"
+    hash -r
+    python -m pip install --upgrade pip
+    (
+      cd "$root/facefusion"
+      python install.py cuda@12 --skip-conda
+    )
+    python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3' 'segno==1.6.6'
+    python -m pip check
+    printf '%s\n' "$stamp" > "$root/venv/.installed"
+  fi
   # Make CUDA libraries installed by pip visible to the inference subprocess.
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

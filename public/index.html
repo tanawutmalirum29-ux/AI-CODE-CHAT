@@ -868,6 +868,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR RunPod</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
     <div id="gpuPaired"></div>
     <div class="gpu-row"><button id="gpuReview" type="button">ตรวจผลงานก่อน Terminate</button><small id="gpuReviewResult" role="status">รอให้เว็บได้รับผลงานและดาวน์โหลดไฟล์สำคัญก่อนปิด Pod</small></div>
+    <div id="gpuFiles" class="gpu-row" hidden>
+      <label>ผลงานบนเว็บ <select id="gpuFile" style="max-width:min(70vw,360px)"></select></label>
+      <button type="button" id="gpuRead">ตรวจไฟล์</button>
+      <a id="gpuDownload" hidden>ดาวน์โหลด</a>
+      <small id="gpuFileStatus" role="status"></small>
+    </div>
   <details id="gpuBox" open>
     <summary>ตั้งค่า GPU ด้วยตัวเอง <span id="gpuSum"></span></summary>
     <small>ใส่ Pod ID เพื่อดูการติดตั้ง เมื่อ Terminal แสดง Key ให้ใส่แล้วกดทดสอบ</small>
@@ -916,7 +922,7 @@ const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
-import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, swapBridgeError } from "/studio-utils.mjs";
+import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap, swapBridgeError } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -2864,7 +2870,8 @@ function stFillModel() {
   stModelOverrideDraw(); stModelDefaults();
   if (st.kind === 'swap') {
     $('#stNote').textContent = !p ? 'ใช้ FaceFusion ผ่าน GPU หรือเลือก API สำหรับสลับหน้า'
-      : swapBridgeError(p) || (p.type === 'facefusion' ? 'FaceFusion Cloud GPU · ใบหน้าต้นทางเป็นภาพ · เป้าหมายรองรับภาพหรือวิดีโอ MP4/WebM สูงสุด 128 MB · ประมวลผลบน GPU Worker ของคุณ'
+      : swapBridgeError(p) || (isPodHyperSwap(p) ? 'HyperSwap 1a · ภาพ PNG, JPG หรือ WebP สองใบ ไม่เกิน 8 MiB ต่อไฟล์ · ต้องได้รับอนุญาตให้ใช้ทั้งสองภาพ'
+      : p.type === 'facefusion' ? 'FaceFusion Cloud GPU · ใบหน้าต้นทางเป็นภาพ · เป้าหมายรองรับภาพหรือวิดีโอ MP4/WebM สูงสุด 128 MB · ประมวลผลบน GPU Worker ของคุณ'
       : isSwapOnlyType(p.type) ? 'โมเดลสลับหน้าเฉพาะทาง · ใบหน้าต้นทาง → วางลงบนภาพเป้าหมาย (ช่องข้อความไม่จำเป็น)'
       : 'ใช้โมเดลแก้ภาพ AI สลับหน้า — ผลอาจไม่เหมือนเป๊ะ และบางรุ่นอาจปฏิเสธภาพคน · ใส่คำสั่งเพิ่มเติมได้');
     return;
@@ -3316,6 +3323,7 @@ async function stPrepareFrame(body) {
 
 // ---- สลับหน้า: ช่องเลือก ใบหน้าต้นทาง / ภาพเป้าหมาย ----
 const SLOT_LABEL = { face: ['① ใบหน้าต้นทาง', 'ใบหน้าที่จะนำไปใช้'], target: ['② ภาพเป้าหมาย', 'ภาพที่จะถูกเปลี่ยนใบหน้า'] };
+const stAllowsSwapVideo = () => stProv()?.type === 'facefusion' && !isPodHyperSwap(stProv());
 const stSwapBlock = () => st.kind === 'swap' ? swapBridgeError(stProv() || {}) : '';
 function stSwapDraw() {
   const reason = stSwapBlock();
@@ -3326,7 +3334,7 @@ function stSwapDraw() {
     el.setAttribute('aria-disabled',String(!!reason && !v));
     el.title = reason;
     const isVideo = v?.mime?.startsWith('video/');
-    const hint = slot === 'target' && stProv()?.type === 'facefusion' ? 'ภาพหรือวิดีโอ MP4 / WebM' : sub;
+    const hint = slot === 'target' && stAllowsSwapVideo() ? 'ภาพหรือวิดีโอ MP4 / WebM' : sub;
     el.classList.toggle('has', !!v && !v.busy); el.classList.toggle('busy', !!v?.busy);
     el.innerHTML = v && !v.busy
       ? `${isVideo ? `<video src="${stMedia(v.id)}" muted playsinline preload="metadata"></video>` : `<img src="${localThumbnail(v.id) || stMedia(v.id)}" data-lb="${esc(v.id)}" alt="${esc(title)}">`}<button class="x" type="button" data-clear="${slot}" aria-label="เอาออก">✕</button><span class="cap">${esc(title)}${isVideo ? ' · วิดีโอ' : ''}</span>${stArchiveButton(v.id, v.mime)}`
@@ -3337,9 +3345,9 @@ async function stSetSlot(slot, file) {
   if (!file) return;
   if (stSwapBlock()) return toast(stSwapBlock());
   const faceImage = isImageFile(file);
-  const fusionVideo = slot === 'target' && stProv()?.type === 'facefusion' && /^video\/(mp4|webm)$/.test(file.type);
-  if (!faceImage && !fusionVideo) return toast(slot === 'target' && stProv()?.type === 'facefusion' ? 'เป้าหมายรองรับ PNG, JPG, WebP, MP4 หรือ WebM; ใบหน้าต้นทางต้องเป็นภาพ' : 'รองรับภาพ PNG, JPG, WebP เท่านั้น');
-  const maxBytes = fusionVideo ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes;
+  const fusionVideo = slot === 'target' && stAllowsSwapVideo() && /^video\/(mp4|webm)$/.test(file.type);
+  if (!faceImage && !fusionVideo) return toast(slot === 'target' && stAllowsSwapVideo() ? 'เป้าหมายรองรับ PNG, JPG, WebP, MP4 หรือ WebM; ใบหน้าต้นทางต้องเป็นภาพ' : 'รองรับภาพ PNG, JPG, WebP เท่านั้น');
+  const maxBytes = isPodHyperSwap(stProv()) ? 8 * 1024 * 1024 : fusionVideo ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes;
   if (file.size > maxBytes) return toast(`${file.name} ใหญ่เกิน ${Math.round(maxBytes / 1048576)} MB`);
   const tmp = { id: 'tmp', name: file.name, mime: file.type, busy: true }; st.swap[slot] = tmp; stSwapDraw();
   try {
@@ -3354,9 +3362,9 @@ $('#stSwap').onclick = e => {
   const clr = e.target.closest('[data-clear]'); if (clr) { st.swap[clr.dataset.clear] = null; return stSwapDraw(); }
   const slot = e.target.closest('[data-slot]')?.dataset.slot; if (!slot) return;
   if (stSwapBlock()) return toast(stSwapBlock());
-  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile'));
+  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stAllowsSwapVideo() ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile'));
 };
-$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); if (stSwapBlock()) return toast(stSwapBlock()); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stProv()?.type === 'facefusion' ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
+$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); if (stSwapBlock()) return toast(stSwapBlock()); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stAllowsSwapVideo() ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
 $('#stSlotFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (st.slotPick) stSetSlot(st.slotPick, f); };
 for (const el of [$('#stFace'), $('#stTarget')]) {
   ['dragenter', 'dragover'].forEach(t => el.addEventListener(t, e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); } }));
@@ -3680,7 +3688,7 @@ async function stSubmit(body) {
     if (!body.faceId || !body.targetId) { stSetOptions(true); return toast('เลือกทั้ง ① ใบหน้าต้นทาง และ ② ภาพเป้าหมายก่อน'); }
     if (!body.model) return toast('ใส่ชื่อโมเดลสลับหน้าก่อน');
     if (!body.consent) { stSetOptions(true); return toast('ติ๊กยืนยันสิทธิ์การใช้ใบหน้าก่อน'); }
-    if (st.swap.target?.mime?.startsWith('video/') && body.provider.type !== 'facefusion') return toast('วิดีโอเป้าหมายรองรับเฉพาะ FaceFusion Cloud GPU');
+    if (st.swap.target?.mime?.startsWith('video/') && (body.provider.type !== 'facefusion' || isPodHyperSwap(body.provider))) return toast('วิดีโอเป้าหมายรองรับเฉพาะ FaceFusion Cloud GPU');
   } else {
   if (!body.prompt) return toast('พิมพ์สิ่งที่ต้องการให้เจนก่อน');
   if (!body.model) return toast('ใส่ชื่อโมเดลเจนภาพ/วิดีโอก่อน');
@@ -3754,26 +3762,61 @@ function renderInstallation(target, info) {
   line('div', mode + (info.mode==='global' ? (info.writable?' · เปิดเขียน':' · อ่านอย่างเดียว') : ' · ไม่ได้ใช้ Global Volume'));
   if (info.mode!=='ephemeral') line('small', 'แคชที่พบประมาณ '+(info.cacheBytes==null?'ไม่ทราบขนาด':gb(info.cacheBytes))+
     (info.budget==null?' · ไม่ทราบพื้นที่คงเหลือทั้งบัญชี':' · '+(info.mode==='global'?'เหลือถึงเพดาน 90 GB ':'ว่าง ')+gb(info.budget)));
+  if (info.mode==='global' && info.budget!=null && info.budget<9e9) line('strong','พื้นที่ใกล้เต็มหรือถึงเพดานแล้ว ตรวจยอดทั้งบัญชีก่อนเพิ่มโมเดล');
   if (info.mode==='global') line('small','Runpod คิดค่าคำขออ่านและเขียนแยกจากพื้นที่ฟรี');
+  if (info.cached?.length) line('small','พบในแคชตามชื่อไฟล์ · '+info.cached.map(k=>names[k]).join(' · '));
   if (info.verified?.length) line('div','ตรวจไฟล์แล้ว · '+info.verified.map(k=>names[k]).join(' · '));
   if (info.gpu) line('small',info.gpu+' · VRAM ว่างก่อนติดตั้ง '+info.vramFree+' / '+info.vram+' MiB · RAM ว่าง '+gb(info.ramFree));
   line('small','ดิสก์ Pod ว่าง '+gb(info.localFree)+' · ติดตั้ง '+info.seconds+' วินาที'+
     (info.gpuRate ? ' · ค่า GPU ช่วงติดตั้งประมาณ $'+(info.gpuRate*info.seconds/3600).toFixed(4) : ''));
 }
+$('#gpuFile').onchange=()=>{
+  $('#gpuDownload').hidden=true;
+  $('#gpuFileStatus').textContent='';
+};
+$('#gpuRead').onclick=async()=>{
+  const id=$('#gpuFile').value;
+  if (!id) return;
+  const status=$('#gpuFileStatus');
+  status.textContent='ตรวจการอ่านไฟล์จากเว็บ…';
+  $('#gpuDownload').hidden=true;
+  $('#gpuRead').disabled=true;
+  try {
+    const url='/api/studio/media/'+encodeURIComponent(id);
+    const response=await fetch(url,{method:'HEAD',cache:'no-store',redirect:'error'});
+    if ($('#gpuFile').value!==id) return;
+    const size=Number(response.headers.get('content-length'));
+    if (!response.ok || !/^(image|video)\//.test(response.headers.get('content-type')) || !(size>0)) throw new Error();
+    status.textContent='เซิร์ฟเวอร์พบไฟล์ '+size.toLocaleString('th-TH')+' ไบต์ · ดาวน์โหลดแล้วเปิดตรวจอีกครั้ง';
+    $('#gpuDownload').href=url+'?download=1';
+    $('#gpuDownload').hidden=false;
+  } catch {
+    if ($('#gpuFile').value===id) status.textContent='ยังยืนยันไฟล์ไม่ได้ ให้ลองเปิดผลงานใน Studio ก่อนปิด Pod';
+  } finally { $('#gpuRead').disabled=false; }
+};
 $('#gpuReview').onclick=async()=>{
   const result=$('#gpuReviewResult');
+  $('#gpuFiles').hidden=true;
+  $('#gpuFile').replaceChildren();
+  $('#gpuFile').onchange();
   result.textContent='กำลังอ่านรายการจากเว็บ…';
   try {
     const {items}=await api('studio/items?snapshot=1');
     const waiting=items.filter(i=>i.status==='running'||i.vaultSaving).length;
-    const received=items.filter(i=>i.status==='done').flatMap(i=>i.outputs);
+    const done=items.filter(i=>i.status==='done').sort((a,b)=>b.createdAt-a.createdAt);
+    const received=done.flatMap(i=>i.outputs);
+    for (const i of done) for (const output of i.outputs) {
+      const label=new Date(i.createdAt).toLocaleString('th-TH')+' · '+i.model+' · '+output.id.slice(0,8);
+      $('#gpuFile').add(new Option(label,output.id));
+    }
+    $('#gpuFiles').hidden=!received.length;
     const warnings=received.filter(o=>o.vaultError).length;
     const saved=await persistChain.catch(()=>false);
     const chat=history.length || chatRuns.length ? await chatGet(chatId) : null;
-    const chatStatus=!history.length && !chatRuns.length ? 'ไม่มีแชทที่เปิดอยู่' :
+    const chatStatus=ctl ? 'แชทยังตอบไม่จบ' : !history.length && !chatRuns.length ? 'ไม่มีแชทที่เปิดอยู่' :
       saved && chat && JSON.stringify(chat.history)===JSON.stringify(history) && chat.runs?.length===chatRuns.length ?
       'พบประวัติแชทปัจจุบันบนเว็บ' : 'ยังยืนยันแชทไม่ได้ ให้รอจนตอบจบแล้วส่งออกประวัติ';
-    result.textContent=(waiting?'ยังไม่ควรปิด Pod · รอ '+waiting+' งาน · ':'')+
+    result.textContent=(ctl?'รอให้แชทตอบจบก่อน · ':'')+(waiting?'ยังไม่ควรปิด Pod · รอ '+waiting+' งาน · ':'')+
       'Studio บัญชีนี้มีผลลัพธ์ '+received.length+' ไฟล์ · เก็บเข้า Vault ไม่ผ่าน '+warnings+' ไฟล์ · '+chatStatus+
       ' · เปิดตรวจและดาวน์โหลดไฟล์สำคัญใน Studio ด้วยตัวเอง รายการนี้ไม่รวมงานที่สั่งตรงผ่าน API';
   } catch { result.textContent='ตรวจไม่ได้ อย่าเพิ่งปิด Pod ให้ตรวจแชทและดาวน์โหลดผลงานใน Studio ก่อน'; }

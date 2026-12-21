@@ -90,6 +90,7 @@ export function installationStatus(info) {
   if (['setup','verify','download','restore','publish','ready','failed','unverified'].includes(state.phase))
     out.phase = state.phase;
   if (known.includes(state.model)) out.model = state.model;
+  if (Array.isArray(state.cached)) out.cached = known.filter(k=>state.cached.includes(k));
   if (Array.isArray(state.verified)) out.verified = known.filter(k=>state.verified.includes(k));
   if (typeof state.writable === 'boolean') out.writable = state.writable;
   if (typeof state.gpu === 'string' && /^[\w .()+-]{1,80}$/.test(state.gpu)) out.gpu = state.gpu;

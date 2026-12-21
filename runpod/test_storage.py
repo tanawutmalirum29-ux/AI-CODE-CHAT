@@ -134,8 +134,9 @@ def test_stale_listing_keeps_budget(tmp_path, models, monkeypatch):
     pod = tmp_path / "pod"
     before = run(pod, cache)
     monkeypatch.setattr(Path, "iterdir", lambda p: iter(()))
-    after = storage.Store(pod, "global", cache, storage.Report(pod), True, 0)
+    after = run(pod, cache)
     assert before.remaining == after.remaining < storage.LIMIT
+    assert len(list(before.directory.glob("*.model"))) == 1
 
 
 def test_disk_full_before_network(tmp_path, models, monkeypatch):
@@ -224,3 +225,97 @@ def test_parallel_resume_and_range_fallback(tmp_path, monkeypatch, ignore_range)
     if not ignore_range:
         assert len(starts) == 4
     assert not list(tmp_path.glob("*.ranges"))
+
+
+def test_inference_gate_requires_valid_image_and_video(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    import base64
+    import httpx
+    import verify_media
+    buf = BytesIO()
+    Image.new("RGB", (512, 512)).save(buf, "PNG")
+    monkeypatch.setattr(verify_media.time, "sleep", lambda n: None)
+    image = buf.getvalue()
+    clip = b"\0\0\0 ftyp"
+
+    def serve(request):
+        assert request.headers["Authorization"] == "Bearer test"
+        if request.url.path == "/v1/images/generations":
+            return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(image).decode()}]})
+        if request.url.path == "/v1/videos":
+            assert b"wan-2.2-ti2v-5b" in request.content
+            return httpx.Response(202, json={"status": "queued", "id":"video"})
+        if request.url.path == "/v1/videos/video":
+            return httpx.Response(200, json={"status":"completed"})
+        assert request.url.path == "/v1/videos/video/content"
+        return httpx.Response(200, content=clip)
+
+    with httpx.Client(base_url="http://localhost/v1", transport=httpx.MockTransport(serve),
+                      headers={"Authorization":"Bearer test"}) as client:
+        verify_media.verify(client, True)
+        clip = b""
+        with pytest.raises(RuntimeError):
+            verify_media.verify(client, True)
+        image = b"invalid"
+        with pytest.raises(OSError):
+            verify_media.verify(client, False)
+
+
+def test_profile_switch_stops_only_owned_chat(tmp_path):
+    import pod_runtime
+    folder = tmp_path / "runpod/chat-gateway"
+    folder.mkdir(parents=True)
+    script = folder / "pod_chat.py"
+    script.write_text("import time; time.sleep(90)")
+    pid = folder / "server.pid"
+    for root in (tmp_path / "other", tmp_path):
+        proc = subprocess.Popen([sys.executable, script], env={**os.environ, "AICC_LOCAL_ROOT": str(root)})
+        try:
+            pid.write_text(str(proc.pid))
+            pod_runtime.stop_local(folder.parent)
+            if root == tmp_path:
+                assert proc.wait(timeout=3) == -15
+            else:
+                assert proc.poll() is None
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=3)
+
+
+def test_network_import_mount_is_separate():
+    local, network, volume = map(Path, ("/opt/aicc", "/workspace", "/workspace-global"))
+    table = {network: ("nfs4", "network"), volume: ("fuse", "global")}
+    assert storage.import_mount(local, table, "global", volume) == network
+    assert storage.import_mount(local, table, "global", volume, "off") is None
+    assert storage.import_mount(local, table, "ephemeral", None) is None
+    with pytest.raises(ValueError):
+        storage.import_mount(local, table, "global", volume, str(volume))
+    table[network] = ("overlay", "overlay")
+    assert storage.import_mount(local, table, "global", volume) is None
+    assert storage.import_mount(local, table, "global", volume, str(network)) == network
+
+
+@pytest.mark.parametrize("writer", [False, True])
+def test_import_legacy_only_matching_weights(tmp_path, models, writer):
+    network, volume, root = [tmp_path / name for name in ("network", "global", "pod")]
+    for folder in (network, volume, root):
+        folder.mkdir()
+    (network / "models").mkdir()
+    (network / "models/a").write_bytes(DATA+b"/a")
+    (network / "models/b").write_bytes(DATA+b"/x")
+    (network / ".env").write_text("private user data")
+    before = {p:p.read_bytes() for p in network.rglob("*") if p.is_file()}
+    store = storage.Store(root, "global", volume, storage.Report(root), writer, 0, network)
+    storage.prepare(store, "two", 0)
+    assert models == [("/b", 0), ("/b", 109)]
+    assert {p:p.read_bytes() for p in network.rglob("*") if p.is_file()} == before
+    assert (root / "models/a").read_bytes() == DATA+b"/a"
+    assert not (root / ".env").exists()
+    if writer:
+        run(tmp_path / "replacement", volume, "two", writer=False)
+        assert len(models) == 2
+        assert {p.read_bytes() for p in volume.rglob("*.model")} == {DATA+b"/a", DATA+b"/b"}
+    else:
+        assert list(volume.iterdir()) == []

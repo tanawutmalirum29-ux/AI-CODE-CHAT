@@ -2,117 +2,98 @@
 
 แชตและทำงานกับโค้ดใน GitHub พร้อม Studio สำหรับสร้างภาพ แก้ภาพ และวิดีโอ เว็บกับ GPU รันแยกเครื่องกันได้
 
-## จับคู่ RunPod ด้วย QR
+## ติดตั้งบน Runpod ภายในคำสั่งเดียว
 
-1. ใน RunPod เปิด **HTTP Port** ของบริการที่ติดตั้ง เช่น 8001 สำหรับ Studio หรือชุดภาพพร้อมแชท และ 8000 สำหรับแชทเดี่ยว ใช้พอร์ตอื่นได้ตามที่ตัวติดตั้งนั้นรองรับ
-2. รันคำสั่งติดตั้งด้านล่าง เมื่อผ่านการตรวจ เปิด File Browser ของ Pod หรือ JupyterLab แล้วเปิดภาพ `/workspace/RunPod-8001.png` เปลี่ยนเลขท้ายไฟล์ตามพอร์ตจริง Terminal แสดงพาธไฟล์ พร้อม URL และ API Key สำหรับวิธีกรอกเอง
-3. ล็อกอินแอดมิน เปิด **การเชื่อมต่อ** หรือ **GPU และ RunPod** หรือหน้าเลือกแชทใน **Media Studio** กด **สแกน QR RunPod** แล้วส่องภาพผ่านกล้องในเว็บ หากใช้เครื่องเดียวกันให้เลือกภาพ PNG ได้เลย ระบบตรวจพอร์ต คีย์ และรายชื่อโมเดลก่อนบันทึก ใช้ HTTPS เพื่อเปิดกล้อง
+**รุ่น 1.59.0 อยู่ระหว่างทดสอบใน [PR #30](https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT/pull/30)** คำสั่งด้านล่างใช้สาขา PR เพื่อให้ทดสอบก่อนรวมเข้า main ผ่านการตรวจเส้นทางติดตั้งด้วย `AICC_PLAN=1` แล้ว ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
 
-QR มีสิทธิ์แลกคีย์ได้ครั้งเดียวภายใน 10 นาที เก็บภาพเป็นความลับ ใช้ภาพของตนเองเท่านั้น เว็บอ่านภาพบนอุปกรณ์และส่งเพียงรหัสจับคู่ให้เซิร์ฟเวอร์แอดมิน หลังจับคู่ Pod จะลบภาพกับข้อมูลการแลกคีย์ หากหมดอายุหรือสแกนพลาด ให้รัน `bash /workspace/runpod/new-qr-8001.sh` (เปลี่ยนพอร์ตตามจริง) รหัสก่อนหน้าจะใช้ไม่ได้ทันที คีย์บริการเดิมยังคงเดิม หากคีย์รั่วต้องเปลี่ยนคีย์บริการด้วย
+1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP port ตามตารางเพียงพอร์ตเดียว **รอให้งานเดิมจบก่อน** การเปลี่ยนชุดอาจหยุด Ollama, ComfyUI, Bridge, nginx และโปรเซส GPU ที่อยู่ใน Pod รวมทั้งยกเลิกงานค้าง
+2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนไฟล์ถาวร** ดูตัวอย่างเปิดเขียนด้านล่าง
+3. เลือกหนึ่งคำสั่ง รอผลทดสอบ แล้วสแกน QR ในหน้า **GPU และ RunPod** ระหว่างติดตั้งกรอก Pod ID กับพอร์ตเพื่อดูความคืบหน้าได้
 
-แชทเดี่ยวใช้ Gateway ที่ต้องมี Bearer key และเปิดเฉพาะรายการโมเดลกับ Chat Completions บนพอร์ตที่เลือก Ollama รับการเชื่อมต่อภายในเครื่องเท่านั้น ชุดภาพพร้อมแชทใช้ QR เดียวที่ 8001 ไม่ต้องเปิด 8000 เพิ่ม เว็บเลือกโมเดลแชทที่จับคู่และจำ GPU สำหรับ Studio ส่วนตัวในเบราว์เซอร์นี้ โดยไม่เปลี่ยนการเปิดสิทธิ์สาธารณะ
+| ชุด | HTTP | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
+|---|---:|---:|---:|
+| Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,755,562 | 25 GB |
+| Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,151,885 | 35 GB |
+| Qwen3-VL-8B Instruct Abliterated | 8000 | 6,140,399,363 | 20 GB |
+| Qwen Rapid AIO v23 | 8001 | 28,431,840,023 | 60 GB |
+| ภาพ + VL | 8001 | 34,572,239,386 | 70 GB |
+| HyperSwap 1a และโมเดลประกอบ | 8001 | 1,465,626,690 | 30 GB |
+| ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,576,806,728 | 85 GB |
 
-Pod รุ่นเก่าที่ไม่มีระบบจับคู่ต้องอัปเดตตัวติดตั้งก่อน อ่านข้อควรระวังเรื่องการหยุดงานเดิมด้านล่าง การทดสอบ QR ใช้ `node scripts/check-pod-qr.mjs` กับ PNG จริง กล้องจำลอง และ API ทดสอบในเครื่องตามขั้นตอน CI การเชื่อมผ่าน RunPod Proxy จริงยังต้องตรวจบน Pod
+ขนาดไฟล์ทุกชุดหลังหัก SHA-256 ที่ซ้ำกันรวม 82,946,738,623 ไบต์ ไม่รวม manifest ไฟล์เก่าหรือไฟล์ที่เขียนค้าง ตัวเลขดิสก์เผื่อ runtime และงานบางส่วน ขนาดจริงขึ้นกับ template และผลงานเดิม ตัวติดตั้งตรวจพื้นที่ว่างก่อนดาวน์โหลด
 
-## ติดตั้ง AI เจนภาพ + Qwen3-VL-8B พร้อมกันใน Pod เดียว
-
-**คำสั่งเดียว — ลิงก์เดียว — API Key เดียว (HTTP 8001)**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install-image-and-vl.sh | bash
-```
-
-เลือก RunPod PyTorch, Python 3.11–3.12, แนะนำ GPU VRAM 48 GB ขึ้นไปและ Network Volume อย่างน้อย 100 GB ที่ `/workspace` (ขึ้นกับโมเดลเดิมและพื้นที่จริง) เปิด HTTP port 8001 เท่านั้น
-
-- หยุดบริการ AI เดิม คืนพอร์ต 8000, 8001, 8188 และยกเลิกงานภาพ/วิดีโอค้างใน journal มาตรฐานก่อนติดตั้ง โดยไม่ลบ checkpoint หรือผลลัพธ์ที่เสร็จแล้ว
-- เปิด ComfyUI และ Qwen3-VL-8B Instruct Abliterated ร่วมกัน โดย Ollama อยู่ภายในที่ 127.0.0.1:8000
-- ใช้ URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดงสำหรับทั้งสองโมเดล
-- `GET /v1/models` แสดงโมเดลภาพและ `wut-friend`; `POST /v1/chat/completions` รองรับข้อความและภาพแบบ data URL ส่วน API เจนภาพใช้เส้นทางเดิม
-- แบ่ง GPU ด้วยคิวร่วมทีละงานและพยายามคืนหน่วยความจำเมื่อสลับโมเดล ไม่รับประกันว่าประมวลผล GPU ทั้งสองพร้อมกันได้
-- ใช้กับ Pod ส่วนตัวเท่านั้น เพราะงานเดิมจะถูกยกเลิกโดยไม่ถามยืนยัน หากมีบริการระบบหรือ GPU PID ที่เข้าถึงไม่ได้จะรายงานข้อผิดพลาด
-
-สถานะ: เพิ่มชุดติดตั้งและ Bridge แล้ว ยังไม่ได้ทดสอบ GPU จริงหรือยืนยันว่าหน้าเว็บแสดงและใช้งานโมเดลทั้งสองอัตโนมัติ
-
-## เริ่มใช้ภาพบน RunPod
-
-เลือก **RunPod PyTorch** ที่มี Python 3.11 หรือ 3.12 และ CUDA ใช้ GPU NVIDIA Ampere ขึ้นไปที่มี VRAM ระดับ **16 GB** ขึ้นไป แนะนำ 24 GB ขึ้นไปกับ RAM 48 GB ต่อ **Network Volume 60 GB ขึ้นไป** ที่ `/workspace` และเปิด **HTTP 8001** เท่านั้นสำหรับ Bridge
-
-วางบรรทัดนี้ใน Terminal ของ Pod ใช้ซ้ำได้ทั้งเครื่องใหม่และเครื่องเดิม
+### เมนูภาษาไทย
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache bash
 ```
 
-คำสั่งดึงโค้ด ติดตั้ง ComfyUI และ Bridge ดาวน์โหลด Qwen Rapid AIO v23 และตรวจ SHA-256 ให้อัตโนมัติ โดยไม่ดาวน์โหลด Wan
+### เลือกชุดอัตโนมัติ
 
-1. ใน **Studio → ตั้งค่าโมเดล → เชื่อม GPU** ใส่ Pod ID เพื่อดูความคืบหน้า
-2. รอ Terminal ตรวจบริการและ RunPod Proxy ผ่าน แล้วคัดลอก API Key ลงช่อง Key กด **ทดสอบ / รีเฟรชโมเดล**
-3. เลือกโหมดภาพ พิมพ์คำสั่งเพื่อสร้างภาพ หรือแนบภาพต้นฉบับหนึ่งภาพพร้อมบอกสิ่งที่ต้องการแก้ไข
-
-อ่าน [คู่มือ RunPod ภาษาไทย](runpod/IMAGE_QUICKSTART_TH.md) สำหรับพื้นที่จริง การเปลี่ยน Pod การกู้คืน และวิธีตรวจผล
-
-## เริ่มใช้ AI เขียนเนื้อเรื่องบน RunPod (Abliterated / Uncensored)
-
-เลือกติดตั้งเพียงหนึ่งตัวตาม GPU ใช้ RunPod PyTorch และ Network Volume ที่ /workspace โมเดล 14B และ 32B เป็น GGUF Q4_K_M ผ่าน Ollama
-
-**โหมดครอง Pod สำหรับ AI สนทนาทั้ง 3 รุ่น:** ใช้เฉพาะ Pod ส่วนตัวที่ยอมให้หยุดงานเดิมได้ คำสั่งล่าสุดจะหยุด Ollama, ComfyUI, Image Bridge และโปรเซสที่ครองพอร์ต 8000/8001 หรือพอร์ตที่เลือก รวมถึงโปรเซส GPU ที่ตรวจสอบได้ว่าอยู่ใน Pod โดยไม่ถามยืนยัน เริ่มด้วย SIGTERM และบังคับ SIGKILL หากไม่ยอมหยุด งานเจนภาพและแชทที่กำลังรันอาจถูกตัดกลางทาง ไม่ลบโมเดล ผลงาน หรือคิวงานที่บันทึกบน Volume; สถานะงานค้างถาวรยังต้องตรวจสอบแยกต่างหาก หากพบ PID ที่เข้าถึงไม่ได้หรือบริการเปิดซ้ำไม่สิ้นสุด จะรายงานข้อผิดพลาดแทนการฆ่า PID ของระบบหรือเครื่องอื่น ทุกชุดใช้ [ตัวจัดการร่วม](runpod/chat-takeover.py) และล็อก bootstrap ร่วมกันเพื่อกันการติดตั้งชนกัน.
-
-### Qwen3-32B Abliterated — เน้นคุณภาพบทและกำกับฉาก
-
-แนะนำ VRAM 48 GB
+**Qwen3-14B Abliterated · แนะนำ VRAM 16–24 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-32b-abliterated.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=14 bash
 ```
 
-### Qwen3-14B Abliterated — เน้นประหยัดและรวดเร็ว
-
-แนะนำ VRAM 16–24 GB
+**Qwen3-32B Abliterated · แนะนำ VRAM 48 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-14b-abliterated.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=32 bash
 ```
 
-คำสั่งติดตั้ง Ollama ดาวน์โหลดและเก็บโมเดลใน `/workspace/runpod/story/models` เปิด API และทดสอบการตอบกลับก่อนแจ้ง MODEL READY ทั้งสองตัวใช้พอร์ต 8000 แบบสลับกัน และเคลียร์บริการที่ครองพอร์ต 8000/8001 ก่อนเปิดตัวใหม่
-
-แชทเดี่ยวเชื่อมผ่าน `https://<POD_ID>-8000.proxy.runpod.net/v1` ด้วย QR หรือ API Key เปลี่ยนพอร์ตได้ด้วย `STORY_PORT=9213 bash` ที่ท้ายคำสั่งและเปิดพอร์ต HTTP ให้ตรงกัน
-
-สถานะ: เพิ่มระบบเคลียร์ Pod ร่วมแล้ว ยังไม่ได้ยืนยันการดาวน์โหลด checkpoint และทดสอบบน RunPod GPU จริงหรือการเชื่อมต่อหน้าเว็บ
-
-## เริ่มใช้ AI เพื่อนสนิทและวิเคราะห์ภาพบน RunPod
-
-### Qwen3-VL-8B Instruct Abliterated
-
-แนะนำ GPU VRAM 24 GB, RunPod PyTorch, Ollama รุ่นที่รองรับ Qwen3-VL และ Network Volume ที่ `/workspace`
+**Qwen3-VL-8B Instruct Abliterated · แนะนำ VRAM 24 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/qwen3-vl-8b-abliterated.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=vl bash
 ```
 
-สคริปต์ติดตั้ง Ollama หากยังไม่มี ดาวน์โหลดโมเดล สร้างบุคลิกเพื่อนภาษาไทยชื่อ `wut-friend` ตั้ง Context 16,384 tokens และ temperature 0.8 ตรวจความสามารถ Vision และส่งคำขอทดสอบข้อความและภาพ โดยต้องตรวจความถูกต้องของคำตอบเอง
-
-- โมเดลเก็บที่ `/workspace/runpod/vision-friend/models` ไม่ลบโมเดลเนื้อเรื่องเดิม
-- เชื่อม `wut-friend` ด้วย QR หรือ API Key ที่ `https://<POD_ID>-8000.proxy.runpod.net/v1`
-- ใช้ระบบเคลียร์ Pod ร่วมกับ 14B/32B อัตโนมัติ หากต้องการเปลี่ยนพอร์ต API ให้ใช้ `VISION_PORT=8002 bash` แทน `bash` ท้ายคำสั่งติดตั้ง (ยังเคลียร์พอร์ต 8000/8001 เช่นเดิม)
-- รองรับข้อความและภาพที่ระดับโมเดล ไม่ใช่ระบบสร้างภาพหรือสนทนาด้วยเสียง
-
-สถานะ: เพิ่มสคริปต์ใน GitHub แล้ว ยังไม่ได้ทดสอบบน RunPod GPU จริงหรือยืนยันการแนบภาพจากหน้าเว็บ
-
-## เริ่มใช้ HyperSwap 1a — AI สลับใบหน้าบน RunPod
+**Qwen Rapid AIO v23 · แนะนำ VRAM 24 GB และ RAM 48 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/hyperswap-1a.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=image bash
 ```
 
-- โหมดเฉพาะ Pod: หยุดบริการ AI เดิมและยกเลิกคิวภาพ/วิดีโอที่ยังไม่เสร็จใน journal มาตรฐาน (เก็บโมเดลและผลลัพธ์เดิมไว้)
-- ใช้ FaceFusion 3.10.1 รุ่นทางการ กับ `hyperswap_1a_256` และ pixel boost 512×512 ไม่ได้เปลี่ยนระบบตรวจสอบเนื้อหาของ FaceFusion
-- เตรียม RunPod CUDA 12, Python 3.12, ffmpeg, Network Volume ที่ `/workspace` และ HTTP port 8001; ต้องมีพื้นที่เพียงพอสำหรับ dependencies และ model assets
-- Terminal แสดง URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่จัดเก็บบน Volume เมื่อผ่าน health check และ authentication
-- `GET /v1/models` และ `POST /v1/images/face-swap` ใช้ Authorization: Bearer API Key
-- รับ JSON: `model: "hyperswap_1a_256"`, `source_image` และ `target_image` เป็น base64 หรือ data URL, `consent: true` เมื่อได้รับอนุญาตจากบุคคลในภาพแล้ว; ผลลัพธ์เป็น `data[0].b64_json` พร้อมป้าย AI FACE SWAP
-- รองรับภาพนิ่ง JPEG/PNG/WEBP หนึ่งใบหน้าต่อคำขอ ไม่ใช่ endpoint สร้างภาพทั่วไปหรือวิดีโอ; ใช้เฉพาะภาพที่ได้รับอนุญาต และตรวจสอบเงื่อนไข ResearchRAIL ของโมเดลก่อนใช้งานเชิงพาณิชย์
+**เจนภาพ + Qwen3-VL-8B ใน Pod เดียว · ผลัดกันใช้ GPU แนะนำ VRAM 48 GB หากต้องการพื้นที่เผื่อ**
 
-สถานะ: เพิ่ม installer และ API แล้ว ยังไม่ได้ทดสอบ inference บน RunPod GPU จริง และยังไม่ได้เชื่อมหน้าเว็บ Studio ให้รองรับ endpoint ใหม่
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=combo bash
+```
+
+**HyperSwap 1a · Python 3.12, CUDA 12 และ ffmpeg**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=hyperswap bash
+```
+
+**ภาพ + Wan 2.2 · เพิ่มไฟล์วิดีโอ 18,144,966,705 ไบต์**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=video bash
+```
+
+คำสั่งเดิมที่ใช้ `bootstrap.sh`, `install-image-and-vl.sh`, `qwen3-14b-abliterated.sh`, `qwen3-32b-abliterated.sh`, `qwen3-vl-8b-abliterated.sh` และ `hyperswap-1a.sh` ยังคงเรียกได้ โดยส่งต่อไปตัวติดตั้งเดียวกัน
+
+### เก็บโมเดลลง Global ครั้งแรก
+
+ตัวอย่างนี้ใช้เฉพาะเมื่อยืนยันใน Console แล้วว่าพื้นที่อื่นนอกแคชนี้ของ **ทุก Global Volume รวมกันเป็น 0 ไบต์** และยอมรับค่าคำขอ ให้รันบน Pod ผู้เขียนเครื่องเดียว ถ้ามีข้อมูลอื่นให้แทน 0 ด้วยยอดจริงที่ปัดขึ้นเป็นไบต์ หากไม่ทราบให้ใช้คำสั่งอ่านอย่างเดียวด้านบน
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/codex/runpod-volume-cache/runpod/install.sh | AICC_REF=codex/runpod-volume-cache AICC_MODEL=combo AICC_STORAGE=global AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
+```
+
+เพดาน 90 GB เผื่อ 10 GB จากสิทธิ์ฟรี 100 GB ต่อบัญชี ระบบไม่รู้ยอดจริงทั้งบัญชีและมองเห็นไฟล์ใหม่ช้าได้ ตรวจยอดใน Console ก่อนเขียนทุกครั้ง ไม่เปิดการเขียนพร้อมกันหลาย Pod เมื่อต้องการใช้อีกครั้งให้แนบ Volume เดิมแล้วใช้คำสั่งปกติ
+
+ถ้ามี Network Volume เดิมพร้อมไฟล์ภาพ ให้แนบคู่กับ Global ใน Pod สำหรับย้ายโมเดล เลือกชุดภาพในคำสั่งข้างบนด้วย `AICC_MODEL=image` ระบบตรวจไฟล์เดิมบน Network ก่อนดึงจากต้นทาง ใช้เฉพาะโมเดลที่ขนาดและ SHA-256 ตรงกัน และเขียนลง Global เมื่อเปิดสิทธิ์แล้ว [ดูรายละเอียด](runpod/IMAGE_QUICKSTART_TH.md#ย้ายโมเดลจาก-network-ไป-global)
+
+### จับคู่และตรวจผลงาน
+
+- เปิด **GPU และ RunPod → สแกน QR RunPod** ด้วยกล้องผ่าน HTTPS หรือเลือก PNG จาก `/opt/aicc/RunPod-8001.png` เปลี่ยนเลขพอร์ตตามบริการ QR แลกคีย์ได้ครั้งเดียวใน 10 นาที ออกใหม่ด้วย `bash /opt/aicc/runpod/new-qr-8001.sh` เก็บภาพและ Terminal เป็นความลับ
+- กรอกเองได้ด้วย URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดง ชุดภาพพร้อม VL ใช้ **8001, URL เดียว, คีย์เดียว, QR เดียว** ทั้ง `qwen-rapid-aio-nsfw-v23` และ `wut-friend` ใช้คิว GPU ร่วมกัน ไม่เปิด Ollama หรือ ComfyUI สู่ภายนอก แชทเดี่ยวใช้ 8000 หรือกำหนด `STORY_PORT` / `VISION_PORT`
+- HyperSwap ใช้ FaceFusion 3.10.1 รุ่นทางการและการตรวจเนื้อหาเดิม เลือกโหมดสลับหน้า ใช้เฉพาะภาพนิ่ง JPEG, PNG หรือ WebP ที่ได้รับอนุญาต ยืนยันสิทธิ์ทั้งสองภาพ ผลลัพธ์ติดป้าย AI FACE SWAP หากไม่มีคู่ภาพทดสอบ จะแสดงเพียง API READY
+- ก่อน Terminate ให้กด **ตรวจผลงานก่อน Terminate** รอให้การส่งกลับเว็บและการบันทึกเสร็จ เปิดดูไฟล์สำคัญใน Studio ดาวน์โหลดหรือเก็บเข้า Vault และ [ส่งออกประวัติ](HISTORY_EXPORT_GUIDE.md) งานจาก API โดยตรงต้องรับผลเอง เมื่อ Terminate ไฟล์ใน Pod รวมทั้งคิวและคีย์จะหาย ให้จับคู่ Pod ใหม่ทุกครั้ง
+
+อ่าน [คู่มือ Runpod](runpod/IMAGE_QUICKSTART_TH.md) สำหรับการตรวจ mount, การกู้คืน, ค่าใช้จ่ายและวิธีวัดผล
 
 ## รันเว็บไซต์
 

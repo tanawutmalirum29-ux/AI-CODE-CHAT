@@ -84,7 +84,7 @@ bash /opt/aicc/runpod/source/runpod/update-bridge.sh
 | `IMAGE_COMFY_TIMEOUT` | 240 | วินาทีรอ ComfyUI ต่อภาพ; video jobs เป็น async และรอได้ถึง 30 นาที |
 | `IMAGE_MASK_BLUR` | 4 | รัศมีเบลอขอบมาสก์ (พิกเซล) |
 
-`IMAGE_REQUEST_TIMEOUT` / `IMAGE_COMFY_TIMEOUT` ใช้กับ API ภาพ synchronous เดิม ไม่ใช่อายุ Async Image Job ซึ่งใช้ queue/load/processing/no-progress/network/download budgets แยกกันและค่าเริ่มต้นสูงสุด 4 ชั่วโมง ดูตารางใน [คู่มือ Async](../ASYNC_IMAGE_JOBS_TH.md) และ `.env.example` สำหรับค่าที่ปรับได้ ใช้ `IMAGE_JOB_DIR` / `VIDEO_JOB_DIR` บน storage ถาวร พร้อมรักษา `DATA_DIR` และ `SESSION_SECRET` ของ Studio เดิมเพื่อให้กู้ ownership/job history ได้
+`IMAGE_REQUEST_TIMEOUT` / `IMAGE_COMFY_TIMEOUT` ใช้กับ API ภาพ synchronous เดิม ไม่ใช่อายุ Async Image Job ซึ่งใช้ queue/load/processing/no-progress/network/download budgets แยกกันและค่าเริ่มต้นสูงสุด 4 ชั่วโมง ดูตารางใน [คู่มือ Async](../ASYNC_IMAGE_JOBS_TH.md) และ `.env.example` สำหรับค่าที่ปรับได้ ใช้ `IMAGE_JOB_DIR` / `VIDEO_JOB_DIR` บนดิสก์ใน Pod ห้ามวางคิวบน Global Volume ตรวจว่าผลงานถึงเว็บก่อน Terminate และรักษา `DATA_DIR` และ `SESSION_SECRET` ของ Studio เดิมเพื่อให้กู้ ownership/job history ได้
 
 ## config/models.json
 ```json

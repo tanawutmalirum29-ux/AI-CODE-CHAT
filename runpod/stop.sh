@@ -95,6 +95,9 @@ if [[ "$STORAGE_PATH" != $AICC_LOCAL_ROOT ]]; then
   printf '[stop] ERROR: STORAGE_PATH ไม่ใช่โฟลเดอร์ใน Pod; ไม่แตะ PID files\n' >&2
   exit 1
 fi
+if [[ "$TARGET" == all ]]; then
+  python3 "$SCRIPT_DIR/pod_runtime.py" --stop-local
+fi
 if [[ ! -d "$PID_DIR" ]]; then
   log "ไม่มี PID directory — ไม่มีบริการที่จัดการอยู่"
   exit 0

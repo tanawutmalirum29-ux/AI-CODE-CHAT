@@ -73,6 +73,11 @@ PY
   fi
   git -C "$src" log -1 --format='Git %h'
   export AICC_HOME="$src/runpod" AICC_PROFILE="$profile"
+  # The template may point HOME or caches at a mounted /workspace.
+  export HOME="$AICC_LOCAL_ROOT/home" XDG_CACHE_HOME="$AICC_LOCAL_ROOT/.cache"
+  export XDG_CONFIG_HOME="$HOME/.config" HF_HOME="$XDG_CACHE_HOME/huggingface"
+  export CUDA_CACHE_PATH="$XDG_CACHE_HOME/cuda" TORCH_HOME="$XDG_CACHE_HOME/torch"
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
   bash "$AICC_HOME/launch.sh" 9>&-
 )
 install_aicc "$@"

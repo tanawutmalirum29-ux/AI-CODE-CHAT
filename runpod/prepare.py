@@ -1,4 +1,5 @@
 """Hardware checks, asset staging, and a secret-free installation heartbeat."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,13 @@ def main(action):
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
         storage.Report(root, **state).update(phase=action[2:])
         return
-    mode, volume = storage.detect(root, storage.mounts(), env.get("AICC_STORAGE", "auto"), env.get("AICC_VOLUME", ""), env.get("RUNPOD_VOLUME_ID", ""))
+    table = storage.mounts()
+    network_id = env.get("RUNPOD_VOLUME_ID", "")
+    mode, volume = storage.detect(root, table, env.get("AICC_STORAGE", "auto"),
+                                  env.get("AICC_VOLUME", ""), network_id)
+    legacy = storage.import_mount(root, table, mode, volume, env.get("AICC_IMPORT_NETWORK", ""), network_id)
+    if legacy:
+        print(f"Network เดิม {legacy} อ่านเฉพาะไฟล์โมเดล")
     models = storage.selection(profile)
     assets = storage.catalog()
     sizes = {a.sha256: a.size for group in models for a in assets[group]}
@@ -39,7 +46,16 @@ def main(action):
     if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
         raise RuntimeError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
     print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")
+    writer = env.get("AICC_WRITER_POD") == env["RUNPOD_POD_ID"]
+    other = int(env["AICC_OTHER_BYTES"]) if "AICC_OTHER_BYTES" in env else None
+    token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
+    reserve = {"image": 10, "video": 10, "combo": 15, "hyperswap": 12, "wan": 2}.get(profile, 6)
+    if other is not None and other < 0:
+        raise ValueError("AICC_OTHER_BYTES ต้องไม่ติดลบ")
+    if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:
+        raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
     if action == "--check":
+        storage.check_capacity(root, models, assets, reserve * 1024**3)
         image_install.ensure_idle()
         return
     if "image" in models:
@@ -52,13 +68,8 @@ def main(action):
     report.update(phase="setup", verified=[])
     progress = image_install.Progress()
     image_install.BRIDGE_PORT = int(action)
-    writer = env.get("AICC_WRITER_POD") == env["RUNPOD_POD_ID"]
-    other = int(env["AICC_OTHER_BYTES"]) if "AICC_OTHER_BYTES" in env else None
-    token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
-    reserve = {"image": 10, "video": 10, "combo": 15, "hyperswap": 12, "wan": 2}.get(profile, 6)
-    import contextlib
     with contextlib.nullcontext() if profile == "wan" else progress.serve():
-        store = storage.Store(root, mode, volume, report, writer, other)
+        store = storage.Store(root, mode, volume, report, writer, other, legacy)
         storage.prepare(store, profile, reserve * 1024**3, token)
     if profile == "wan":
         report.update(phase="unverified")

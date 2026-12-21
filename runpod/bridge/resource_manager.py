@@ -70,7 +70,18 @@ def _cgroup_memory(root: Path = Path("/sys/fs/cgroup")) -> dict:
             if limit is not None and 0 < limit < (1 << 60):
                 limits.append(int(limit))
                 if used is not None:
-                    free.append(max(0, int(limit - used)))
+                    # A freshly hashed checkpoint can fill the page cache. Count
+                    # clean inactive files, never dirty or in-flight writes, as
+                    # reclaimable (cgroup v2 working set, bounded by host free RAM).
+                    reclaim = 0
+                    if used_name == "memory.current":
+                        try:
+                            rows = (path / "memory.stat").read_text().splitlines()
+                            stats = {key:int(value) for key,value in (row.split() for row in rows)}
+                            reclaim = max(0, stats["inactive_file"] - stats["file_dirty"] - stats["file_writeback"])
+                        except (KeyError, ValueError, OSError):
+                            pass
+                    free.append(max(0, int(limit - used + min(used, reclaim))))
     return {"limitBytes": min(limits) if limits else None,
             "availableBytes": min(free) if free else None}
 

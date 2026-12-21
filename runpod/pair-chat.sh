@@ -9,9 +9,16 @@ model="$3"
 mkdir -p "$root"
 [[ "$(realpath "$root")" == "$root" ]] || exit 1
 cp "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/pod_chat.py" "$root/"
-python3 -m venv "$root/venv"
 py="$root/venv/bin/python"
-"$py" -m pip install --quiet 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'httpx>=0.27,<1' 'segno==1.6.6'
+source "$AICC_HOME/create-venv.sh"
+stamp="$(python3 -V)-$(sha256sum "$AICC_HOME/pair-chat.sh" | cut -d' ' -f1)"
+if [[ ! -x "$py" || ! -f "$root/venv/.installed" || "$(<"$root/venv/.installed")" != "$stamp" ]] ||
+   ! "$py" -m pip check; then
+  create_local_venv python3 "$root/venv"
+  "$py" -m pip install --quiet 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'httpx>=0.27,<1' 'segno==1.6.6'
+  "$py" -m pip check
+  printf '%s\n' "$stamp" > "$root/venv/.installed"
+fi
 nohup "$py" "$root/pod_chat.py" "$port" "$local_port" "$model" > "$root/server.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" > "$root/server.pid"

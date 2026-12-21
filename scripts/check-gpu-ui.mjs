@@ -101,8 +101,16 @@ try {
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
   for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3 VL','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  await page.route('**/api/studio/items?snapshot=1',route=>route.fulfill({json:{items:[
+    {status:'done',createdAt:Date.now(),model:'test',outputs:[{id:'private-file'}]}, {status:'running'}
+  ]}}));
+  await page.route('**/api/studio/media/private-file',route=>route.fulfill({headers:{'Content-Length':'456','Content-Type':'image/png'}}));
   await page.locator('#gpuReview').click();
   await page.locator('#gpuReviewResult').filter({hasText:'Studio บัญชีนี้'}).waitFor({timeout:5000});
+  assert.match(await page.locator('#gpuReviewResult').innerText(),/ยังไม่ควรปิด/);
+  await page.locator('#gpuRead').click();
+  await page.locator('#gpuFileStatus').filter({hasText:'456'}).waitFor({timeout:5000});
+  assert.equal(await page.locator('#gpuDownload').getAttribute('href'),'/api/studio/media/private-file?download=1');
   await row.locator('[data-action="test"]').click();
   await row.locator('[data-status]').filter({hasText:'ใส่ Key ของ Pod ใหม่'}).waitFor({timeout:5000});
   await page.route('**/api/models', route => {

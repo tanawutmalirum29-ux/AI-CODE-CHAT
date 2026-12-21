@@ -10,7 +10,7 @@ import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeI
 import {
   STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
-  SWAP_PROFILES, swapProfileFor, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
+  SWAP_PROFILES, swapProfileFor, isPodHyperSwap, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
 } from './public/studio-utils.mjs';
 import {
   PUBLIC_CREDIT_POLICY, publicEntitlements, reservePublicCredits, bindPublicOutputs,
@@ -374,7 +374,9 @@ export function createAdapters(http, { pollMs } = {}) {
     if (!SWAP_TARGET_MIMES.has(target.mime)) throw new StudioError('ภาพเป้าหมายต้องเป็น PNG, JPG, WebP, MP4 หรือ WebM', 400);
     const model = String(p.model || '').trim();
     if (!/^[a-z0-9_]+$/i.test(model)) throw new StudioError('ชื่อ FaceFusion model ไม่ถูกต้อง', 400);
-    if (/^https:\/\/[a-z0-9-]+-\d+\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
+    if (isPodHyperSwap(p)) {
+      if ([face, target].some(ref => ref.buffer?.length > 8 * 1024 * 1024))
+        throw new StudioError('HyperSwap รองรับภาพขนาดไม่เกิน 8 MiB ต่อไฟล์', 400);
       if (o.consent !== true || model !== 'hyperswap_1a_256' || !REF_MIMES.has(target.mime))
         throw new StudioError('HyperSwap ต้องใช้ภาพสองใบและยืนยันสิทธิ์ใช้ใบหน้า', 400);
       const result = await request(p.base + '/images/face-swap', {
@@ -898,7 +900,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       /^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(p.base) &&
       settings.providers?.some(row => row.id && row.id === providerInput.id && row.baseUrl?.replace(/\/+$/, '') === p.base);
     const refs = kind === 'swap'
-      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
+      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' && !isPodHyperSwap(p) ? SWAP_TARGET_MIMES : REF_MIMES)]
       : await loadRefs(entry, refIds, REF_MIMES, {metadataOnly:!!direct});
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);

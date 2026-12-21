@@ -96,3 +96,46 @@ def archive(state, here):
             dest.rename(source)
         raise
 
+
+def stop_local(state):
+    """Release managed chat/swap processes before switching profiles on Linux."""
+    import select
+    import signal
+
+    for name in ("chat-gateway", "hyperswap", "story", "vision-friend"):
+        folder = state / name
+        marker = folder / "server.pid"
+        if marker.resolve() != marker or not marker.is_file():
+            continue
+        text = marker.read_text().strip()
+        if not text.isdigit() or not 1 < int(text) < 2**31:
+            continue
+        # Hold a kernel reference before inspecting process identity to avoid
+        # signalling an unrelated process after PID reuse.
+        try:
+            with contextlib.closing(os.fdopen(os.pidfd_open(int(text)), "rb", buffering=0)) as handle:
+                proc = Path("/proc") / text
+                argv = (proc / "cmdline").read_bytes().split(b"\0")
+                env = (proc / "environ").read_bytes().split(b"\0")
+                if b"AICC_LOCAL_ROOT=" + bytes(state.parent) not in env:
+                    continue
+                if name == "chat-gateway":
+                    match = argv[1:2] == [bytes(folder / "pod_chat.py")]
+                elif name == "hyperswap":
+                    match = argv[1:4] == [b"-m", b"uvicorn", b"hyperswap_api:app"]
+                else:
+                    match = (os.path.basename(argv[0]) == b"ollama" and argv[1:2] == [b"serve"]
+                             and b"OLLAMA_MODELS=" + bytes(folder / "models") in env)
+                if not match:
+                    continue
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
+                if not select.select([handle], [], [], 30)[0]:
+                    raise RuntimeError(f"ยังปิด {name} ไม่สำเร็จ จึงยังไม่เริ่มชุดใหม่")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--stop-local"]:
+        stop_local(Path(os.environ["AICC_LOCAL_ROOT"]) / "runpod")

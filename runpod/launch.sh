@@ -5,6 +5,8 @@ umask 077
 cd "$AICC_HOME"
 export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json"
 profile="$AICC_PROFILE"
+export ENV_FILE="$AICC_HOME/.env"
+if [[ "$profile" == wan ]]; then export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/wan-install.json"; fi
 if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 prepare.py --plan; fi
 [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo "ไม่พบ RUNPOD_POD_ID"; exit 1; }
 for cmd in nvidia-smi ss timeout; do command -v "$cmd" >/dev/null || { echo "ต้องมี $cmd"; exit 1; }; done

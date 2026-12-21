@@ -29,6 +29,13 @@ export function isRunPodBase(base) {
   try { return /\.proxy\.runpod\.net$/i.test(new URL(String(base || '')).hostname); } catch { return false; }
 }
 
+// The paired Pod API accepts two images as JSON. The standalone worker
+// uses multipart and also accepts video targets.
+export function isPodHyperSwap(provider) {
+  return provider?.type === 'facefusion' &&
+    /^https:\/\/[a-z0-9-]+-\d+\.proxy\.runpod\.net\/v1\/?$/i.test(provider.base || provider.baseUrl || '');
+}
+
 // The bundled image bridge consumes only one input image. Do not silently
 // submit two-image identity edits to an endpoint with unverified support.
 export function swapBridgeError(provider = {}) {
@@ -299,7 +306,8 @@ export function vaultInputs({kind,slot='reference',provider={},model='',meta={},
     const blocked = swapBridgeError(provider);
     max = blocked ? 0 : 1;
     note = blocked;
-    if (slot==='target' && provider.type==='facefusion') types.push('video/mp4','video/webm');
+    if (isPodHyperSwap(provider)) maxBytes = Math.min(maxBytes, 8 * 1024 * 1024);
+    else if (slot==='target' && provider.type==='facefusion') types.push('video/mp4','video/webm');
   } else if (kind==='video') {
     const twoFrames = provider.type==='gemini' && /veo-3[.]1/i.test(model);
     max=twoFrames ? 2 : 1;

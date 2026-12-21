@@ -33,7 +33,7 @@ import {
   checkPublicPrompt, PUBLIC_CREDIT_POLICY
 } from './public-access.mjs';
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './diagnostics.js';
-import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, swapBridgeError } from './public/studio-utils.mjs';
+import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, isPodHyperSwap, swapBridgeError } from './public/studio-utils.mjs';
 
 // Runtime-dependent state is deliberately constructed after binding validation
 // in Workers; uploading a Worker must not require database or auth secrets.
@@ -1799,7 +1799,7 @@ async function probeProviderForDiagnostics(saved, settings) {
     if (p.type === 'anthropic') { url = diagnosticUrl(p.base, 'v1/models?limit=1'); headers = { 'x-api-key': p.key, 'anthropic-version': '2023-06-01' }; }
     else if (p.type === 'gemini') { url = diagnosticUrl(p.base, 'models?pageSize=1'); headers = { 'x-goog-api-key': p.key }; }
     else if (p.type === 'replicate') { url = diagnosticUrl(p.base, 'account'); headers = { Authorization: `Bearer ${p.key}` }; }
-    else if (p.type === 'facefusion') { url = diagnosticUrl(p.base, 'v1/info'); headers = { 'x-api-key': p.key }; }
+    else if (p.type === 'facefusion' && !isPodHyperSwap(p)) { url = diagnosticUrl(p.base, 'v1/info'); headers = { 'x-api-key': p.key }; }
     else { url = diagnosticUrl(p.base, 'models'); headers = p.key ? { Authorization: `Bearer ${p.key}` } : {}; }
     const response = await diagnosticFetch(url, { headers }, 9000);
     const text = await cappedResponseText(response, 128 * 1024);
@@ -2234,7 +2234,7 @@ async function listModelCatalog(p) {
   };
   const idOf = m => String(m?.id || m?.name || m?.model || '').replace(/^models\//, '').trim();
   if (p.type === 'facefusion') {
-    if (isRunPodBase(p.base) && p.base.endsWith('/v1')) {
+    if (isPodHyperSwap(p)) {
       const j = await fetchJson(p.base + '/models', {Authorization:'Bearer '+p.key});
       return (j.data || []).filter(m=>m.id==='hyperswap_1a_256' && m.type==='face_swap');
     }
