@@ -472,9 +472,12 @@ class VideoService:
         finally:
             if watcher:
                 watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
+            # Terminal state is already observable. Return the settled GPU slot
+            # before yielding to telemetry teardown or another cancellation.
             if slot is not None and not quarantined:
                 self.image_service.release_gpu_slot(slot)
+            if watcher:
+                await asyncio.gather(watcher, return_exceptions=True)
 
     def _owned(self, job_id, owner):
         if not JOB_ID.fullmatch(job_id or ""):

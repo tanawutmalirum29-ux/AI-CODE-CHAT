@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
 import time
 import uuid
 from dataclasses import asdict
 
+import httpx
 from PIL import Image, ImageOps
 
 from comfy_client import ComfyClient
@@ -99,11 +101,33 @@ class ImageService:
         finally:
             self._waiting -= 1
 
+    async def _wait_for_vl(self, deadline):
+        # Ollama can return from unload while the runner is still exiting.
+        # Check actual residency on every admission, including after a Bridge restart.
+        stop = min(deadline, time.monotonic() + 60)
+        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+            while True:
+                try:
+                    response = await client.get("http://127.0.0.1:8000/api/ps")
+                    response.raise_for_status()
+                    models = response.json()["models"]
+                    if not isinstance(models, list):
+                        raise ValueError
+                except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                    raise BridgeError(503, "chat_unavailable", "ตรวจหน่วยความจำของ Ollama ไม่ได้")
+                if not models:
+                    return
+                if time.monotonic() >= stop:
+                    raise BridgeError(503, "model_unload_timeout", "VL ยังไม่คืนหน่วยความจำ จึงยังไม่โหลดโมเดลอื่น")
+                await asyncio.sleep(.25)
+
     async def _wait_gpu_idle(self, slot, deadline):
         try:
             while True:
                 queue = await self.comfy.queue_state()
                 if not (queue.get("queue_running") or queue.get("queue_pending")):
+                    if os.environ.get("RUNPOD_COMBO") == "1":
+                        await self._wait_for_vl(deadline)
                     return slot
                 if time.monotonic() >= deadline:
                     raise BridgeError(504, "timeout", "GPU ยังมีงานเดิมอยู่; ไม่โหลดโมเดลซ้อน")

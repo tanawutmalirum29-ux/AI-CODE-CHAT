@@ -39,7 +39,9 @@ class ImageAssetTests(unittest.TestCase):
         self.assertEqual(cfg["models"][0]["checkpoint"], "v23/Qwen-Rapid-AIO-NSFW-v23.safetensors")
 
     def test_image_bootstrap_uses_only_the_pinned_publisher_checkpoint(self):
-        self.assertIn("image_quickstart.sh", self.read("bootstrap.sh"))
+        self.assertIn("install.sh", self.read("bootstrap.sh"))
+        self.assertIn("launch.sh", self.read("install.sh"))
+        self.assertIn("image_quickstart.sh", self.read("launch.sh"))
         self.assertIn("image_install.py", self.read("image_quickstart.sh"))
         download = self.read("qwen_download.py")
         self.assertIn("Phr00t/Qwen-Image-Edit-Rapid-AIO", download)

@@ -1,0 +1,29 @@
+{
+  "path": "runpod/story/models/manifests/hf.co/mradermacher/Qwen3-32B-abliterated-GGUF/Q4_K_M",
+  "manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+    "config": {
+      "digest": "sha256:808f9498e440dfdbd51b4b0a5f7137f2cd2d14f9ec02444bec2700cd6d7abc76",
+      "mediaType": "application/vnd.docker.container.image.v1+json",
+      "size": 552
+    },
+    "layers": [
+      {
+        "digest": "sha256:399e200c23c9e9c94026acdc9034f00298e59c9164abd95ebff0532fc8c8349e",
+        "mediaType": "application/vnd.ollama.image.model",
+        "size": 19762149728
+      },
+      {
+        "digest": "sha256:2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9",
+        "mediaType": "application/vnd.ollama.image.template",
+        "size": 1506
+      },
+      {
+        "digest": "sha256:4a6ce91d86a89da52cb2e933cd34c731b4106ba641fd123f44e7e18e199e5ab8",
+        "mediaType": "application/vnd.ollama.image.params",
+        "size": 99
+      }
+    ]
+  }
+}

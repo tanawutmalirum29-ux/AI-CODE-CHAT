@@ -92,7 +92,7 @@ HTTP 202 หลัง cancel จึงอาจหมายถึงรับค
 | Output พร้อมแต่ download ขาด | ดึงภาพที่บันทึกแล้วซ้ำ; ไม่สั่ง GPU สร้างภาพใหม่ |
 | Submit ถึง Comfy แต่ response หาย | ค้น client/prompt ใน queue/history; ไม่ replay sampling เมื่อผลยังไม่แน่นอน |
 
-SQLite ใช้ WAL และ synchronous FULL; ไฟล์สำคัญเขียน temp → fsync → rename มี process lock เพื่อไม่เปิดหลาย Bridge workers แข่งกันบนฐานข้อมูลเดียว การใช้ SQLite/WAL ต้องเป็น filesystem ที่รองรับ locking ของ worker เดียว ห้ามแชร์ job directory ให้หลาย Pod/หลาย host ประมวลผลพร้อมกัน ตรวจชนิด Network Volume และการรับประกัน locking/fsync ของผู้ให้บริการก่อนใช้จริง
+SQLite ใช้ WAL และ synchronous FULL; ไฟล์สำคัญเขียน temp → fsync → rename มี process lock เพื่อไม่เปิดหลาย Bridge workers แข่งกันบนฐานข้อมูลเดียว การใช้ SQLite/WAL ต้องเป็น filesystem ที่รองรับ locking ของ worker เดียว ห้ามแชร์ job directory ให้หลาย Pod/หลาย host ประมวลผลพร้อมกัน รุ่น 1.59.0 ใช้ดิสก์ใน Pod เท่านั้น ห้ามวาง SQLite หรือคิวบน Global Volume
 
 ## OOM และพื้นที่จัดเก็บ
 
@@ -100,14 +100,14 @@ CUDA OOM แยกจาก system RAM OOM, architecture/dtype ไม่รอ�
 
 ผลภาพค่าเริ่มต้นเก็บ 7 วัน, key tombstone 30 วัน, สูงสุด 1000 records และ 10 GiB พร้อม disk reserve 1 GiB งานที่รับแล้วจองงบพื้นที่รวมเพื่อไม่รับคิวจนเกิน storage budget ผลหมดอายุคืน 410 ตามกรณี ต้องดาวน์โหลดภาพที่ต้องการเก็บระยะยาวเอง นโยบาย Bridge แยกจากอายุ preview/history ของ Studio สาธารณะซึ่งยังคงนโยบายเดิมหลังงานเสร็จ
 
-ผลของ ComfyUI ถูกคัดลอกให้ถาวรก่อน cleanup และลบเฉพาะไฟล์จาก history ของ prompt นั้น โดยปฏิเสธ path traversal/symlink/hardlink ที่เสี่ยง ไม่ล้างไฟล์อื่นทั้งโฟลเดอร์ ไม่มีการสร้าง swap file หรือใช้ SSD เป็นหน่วยความจำหลักให้อัตโนมัติ
+ผลของ ComfyUI ถูกคัดลอกไปยังคิวใน Pod ก่อน cleanup และลบเฉพาะไฟล์จาก history ของ prompt นั้น โดยปฏิเสธ path traversal/symlink/hardlink ที่เสี่ยง ไม่ล้างไฟล์อื่นทั้งโฟลเดอร์ ไม่มีการสร้าง swap file หรือใช้ SSD เป็นหน่วยความจำหลักให้อัตโนมัติ
 
 ## อัปเดต RunPod เดิม
 
-1. สำรอง config และเลือกช่วงคิวว่างก่อนอัปเดต production นำ source รุ่นใหม่เข้า checkout เดิมโดยรักษาโมเดล, `.env` และ job directory
-2. กำหนด `IMAGE_JOB_DIR=/workspace/runpod/jobs/images`, `VIDEO_JOB_DIR=/workspace/runpod/jobs/videos` และ `BRIDGE_MEMORY_MODE=auto` ใน environment ของ Pod/`.env` คง key เดิมและปรับ budget ที่จำเป็นตาม `.env.example`
-3. รัน `bash runpod/update-bridge.sh` เพื่ออัปเดต dependencies/Bridge โดยคง ComfyUI; หากต้องใช้ adaptive launch policy ใหม่ด้วย ให้รอคิวว่างแล้ว `stop.sh all` / `start.sh image` ตามคำสั่งที่สคริปต์รองรับ
-4. Deploy เว็บรุ่นเดียวกันพร้อม persistent DATA_DIR และ SESSION_SECRET เดิม ตรวจ `/api/meta/version` เป็น 1.56.0 และ `/v1/capabilities` เป็น protocol v1
+1. รอให้คิวจบ ตรวจไฟล์บนเว็บ ดาวน์โหลดผลงานสำคัญและเก็บค่าตั้งเดิมไว้ รุ่นนี้ไม่ย้ายประวัติงานและคีย์จาก Network Volume ไปยัง Pod ใหม่
+2. ใช้ [ตัวติดตั้ง](IMAGE_QUICKSTART_TH.md) เพื่อเตรียม runtime ใน Pod ค่าเริ่มต้นคือ `/opt/aicc/runpod/jobs/images` และ `/opt/aicc/runpod/jobs/videos` ข้อมูลคิวหายเมื่อ Terminate
+3. หากมี source รุ่นนี้ใน Pod แล้ว ใช้ `bash /opt/aicc/runpod/source/runpod/update-bridge.sh` เพื่ออัปเดตเฉพาะ Bridge ชุดภาพ สำหรับชุดรวมให้ใช้คำสั่งติดตั้งชุดเดิมเพื่อคงการเชื่อมต่อกับ VL
+4. Deploy เว็บรุ่นเดียวกันพร้อม persistent DATA_DIR และ SESSION_SECRET เดิม ตรวจ `/api/meta/version` เป็น 1.59.0 และ `/v1/capabilities` เป็น protocol v1
 5. ใน admin Studio ตรวจ diagnostics, ทดลองภาพเล็กตามขนาดที่ต้องการทดสอบ แล้วทดสอบปิด/เปิดหน้าและกู้ Job ID เดิม ตรวจว่าไม่เกิด prompt ซ้ำ
 6. รัน [benchmark](benchmark/README_TH.md) บน GPU จริง เก็บ cold/warm, success rate, RAM/VRAM และราคาเช่าจริงก่อนตัดสินใจเลือกเครื่อง
 

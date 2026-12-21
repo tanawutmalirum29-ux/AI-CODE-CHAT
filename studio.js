@@ -10,7 +10,7 @@ import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeI
 import {
   STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
-  SWAP_PROFILES, swapProfileFor, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
+  SWAP_PROFILES, swapProfileFor, isPodHyperSwap, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
 } from './public/studio-utils.mjs';
 import {
   PUBLIC_CREDIT_POLICY, publicEntitlements, reservePublicCredits, bindPublicOutputs,
@@ -374,6 +374,19 @@ export function createAdapters(http, { pollMs } = {}) {
     if (!SWAP_TARGET_MIMES.has(target.mime)) throw new StudioError('ภาพเป้าหมายต้องเป็น PNG, JPG, WebP, MP4 หรือ WebM', 400);
     const model = String(p.model || '').trim();
     if (!/^[a-z0-9_]+$/i.test(model)) throw new StudioError('ชื่อ FaceFusion model ไม่ถูกต้อง', 400);
+    if (isPodHyperSwap(p)) {
+      if ([face, target].some(ref => ref.buffer?.length > 8 * 1024 * 1024))
+        throw new StudioError('HyperSwap รองรับภาพขนาดไม่เกิน 8 MiB ต่อไฟล์', 400);
+      if (o.consent !== true || model !== 'hyperswap_1a_256' || !REF_MIMES.has(target.mime))
+        throw new StudioError('HyperSwap ต้องใช้ภาพสองใบและยืนยันสิทธิ์ใช้ใบหน้า', 400);
+      const result = await request(p.base + '/images/face-swap', {
+        method:'POST', headers:{Authorization:'Bearer '+p.key,'Content-Type':'application/json'},
+        body:JSON.stringify({consent:o.consent, model, source_image:dataUrl(face), target_image:dataUrl(target)})
+      }, {what:'HyperSwap',timeoutMs:260000});
+      const data = JSON.parse((await readCapped(result, 64*1024*1024)).toString());
+      if (!data.ai_modified || !data.data?.[0]?.b64_json) throw new StudioError('ไม่ได้ภาพจาก HyperSwap',502);
+      return [Buffer.from(data.data[0].b64_json, 'base64')];
+    }
     const extOf = mime => ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' })[mime];
     const form = new FormData();
     form.set('source_face', new Blob([face.buffer], { type: face.mime }), `source.${extOf(face.mime)}`);
@@ -887,7 +900,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       /^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(p.base) &&
       settings.providers?.some(row => row.id && row.id === providerInput.id && row.baseUrl?.replace(/\/+$/, '') === p.base);
     const refs = kind === 'swap'
-      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' ? SWAP_TARGET_MIMES : REF_MIMES)]
+      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' && !isPodHyperSwap(p) ? SWAP_TARGET_MIMES : REF_MIMES)]
       : await loadRefs(entry, refIds, REF_MIMES, {metadataOnly:!!direct});
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);
@@ -985,7 +998,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       throw error;
     }
     if (independent && !await isolateStudioTask(login,entry,store,{item})) return publicItem(item);
-    const execution = executeItem(login, entry, item, p, { prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed, manifest, deferredInputs:!!direct });
+    const execution = executeItem(login, entry, item, p, { consent:b.consent === true, prompt: preserve ? buildPreservePrompt(prompt, { masked: !!mask }) : prompt, note, n, aspect, seconds, refs, params, mask }, { ...access, moderationProvider, nsfwAllowed, manifest, deferredInputs:!!direct });
     if (isWorker) { await execution; await checkpointMedia(); }
     return publicItem(item);
   }

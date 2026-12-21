@@ -95,10 +95,22 @@ try {
   }
   await page.route('**/api/studio/gpu/bootstrap', route => {
     assert.deepEqual(route.request().postDataJSON(), {podId:'testpod123'});
-    return route.fulfill({json:{status:'installing',phase:'download',percent:54}});
+    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
+  const reading=await row.locator('[data-install]').innerText();
+  for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3 VL','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  await page.route('**/api/studio/items?snapshot=1',route=>route.fulfill({json:{items:[
+    {status:'done',createdAt:Date.now(),model:'test',outputs:[{id:'private-file'}]}, {status:'running'}
+  ]}}));
+  await page.route('**/api/studio/media/private-file',route=>route.fulfill({headers:{'Content-Length':'456','Content-Type':'image/png'}}));
+  await page.locator('#gpuReview').click();
+  await page.locator('#gpuReviewResult').filter({hasText:'Studio บัญชีนี้'}).waitFor({timeout:5000});
+  assert.match(await page.locator('#gpuReviewResult').innerText(),/ยังไม่ควรปิด/);
+  await page.locator('#gpuRead').click();
+  await page.locator('#gpuFileStatus').filter({hasText:'456'}).waitFor({timeout:5000});
+  assert.equal(await page.locator('#gpuDownload').getAttribute('href'),'/api/studio/media/private-file?download=1');
   await row.locator('[data-action="test"]').click();
   await row.locator('[data-status]').filter({hasText:'ใส่ Key ของ Pod ใหม่'}).waitFor({timeout:5000});
   await page.route('**/api/models', route => {
@@ -121,6 +133,46 @@ try {
   assert.equal(await row.locator('[data-field="key"]').inputValue(), '');
   assert.equal(await page.locator('#stModel').inputValue(), 'qwen-rapid-aio-nsfw-v23');
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
+  // Six ten-second ticks with one saved, ready Pod. Count real browser
+  // requests against local fixtures, independently of Cloudflare CPU time.
+  const requests={bootstrap:0,diagnostics:0};
+  await page.route('**/api/studio/gpu/bootstrap', route => {
+    requests.bootstrap++;
+    return route.fulfill({json:{status:'online',phase:'ready',mode:'ephemeral',verified:['image']}});
+  });
+  await page.route('**/api/studio/gpu/test-gpu/diagnostics', route => {
+    requests.diagnostics++;
+    return route.fulfill({json:{status:'ok',diagnostics:{}}});
+  });
+  const now=Date.now();
+  await page.clock.install({time:new Date(now)});
+  await page.clock.pauseAt(new Date(now+2000));
+  await page.goto('about:blank');
+  await page.goto(base+'/admin/coding#gpu');
+  await row.waitFor({state:'visible',timeout:5000});
+  const tick = async () => {
+    await page.clock.fastForward(10_000);
+    await row.locator('[data-install]').evaluate(async el=>{
+      const card=el.closest('.gpu-endpoint');
+      if (!card.dataset.polling && !card.dataset.telemetryBusy) return;
+      await new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if (card.dataset.polling || card.dataset.telemetryBusy) return;
+          observer.disconnect(); resolve();
+        });
+        observer.observe(card,{attributes:true});
+      });
+    });
+  };
+  for(let i=0;i<6;i++) await tick();
+  console.log('GPU panel requests in 60 simulated seconds',requests);
+  assert.deepEqual(requests,{bootstrap:1,diagnostics:2});
+  await row.locator('[data-action="telemetry"]').evaluate(button=>button.click());
+  await tick();
+  assert.equal(requests.diagnostics,3,'manual refresh remains available');
+  await page.locator('#gpuBox').evaluate(el=>el.open=false);
+  for(let i=0;i<6;i++) await tick();
+  assert.deepEqual(requests,{bootstrap:1,diagnostics:3},'no polling in collapsed GPU panel');
   assert.deepEqual(errors, [], 'No browser JavaScript exceptions');
 } finally {
   if (browser) await browser.close();

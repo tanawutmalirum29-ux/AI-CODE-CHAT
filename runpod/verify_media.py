@@ -1,0 +1,40 @@
+"""Local authenticated inference smoke tests. Do not upload test output to Studio."""
+import base64
+import io
+import os
+import sys
+import time
+
+import httpx
+from PIL import Image
+
+
+def verify(client, video):
+    prompt = "A yellow paper kite in a blue sky"
+    reply = client.post("/images/generations",
+                        json={"prompt": prompt, "model": "qwen-rapid-aio-nsfw-v23", "size": "512x512"})
+    raw = base64.b64decode(reply.raise_for_status().json()["data"][0]["b64_json"], validate=True)
+    with Image.open(io.BytesIO(raw)) as image:
+        image.load()
+        if image.size != (512, 512):
+            raise RuntimeError("ขนาดภาพทดสอบไม่ตรง")
+    if not video:
+        return
+    fields = {"prompt": prompt, "model": "wan-2.2-ti2v-5b", "size": "640x640", "seconds": "1"}
+    job = client.post("/videos", files={k: (None, v) for k, v in fields.items()}).raise_for_status().json()
+    path = "/videos/" + job["id"]
+    deadline = time.monotonic() + 1800
+    while job["status"] != "completed":
+        if job["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+            raise RuntimeError("วิดีโอทดสอบไม่สำเร็จ")
+        time.sleep(3)
+        job = client.get(path).raise_for_status().json()
+    clip = client.get(path + "/content").raise_for_status().content
+    if clip[4:8] != b"ftyp" and not clip.startswith(b"\x1aE\xdf\xa3"):
+        raise RuntimeError("วิดีโอไม่ถูกต้อง")
+
+
+if __name__ == "__main__":
+    with httpx.Client(base_url="http://127.0.0.1:8001/v1", trust_env=False, timeout=900,
+                      headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}) as client:
+        verify(client, sys.argv[1] == "video")

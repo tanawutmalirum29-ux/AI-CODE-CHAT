@@ -2,18 +2,23 @@
 # Start only after a successful local Ollama inference check.
 set -Eeuo pipefail
 umask 077
-root=/workspace/runpod/chat-gateway
+root=$AICC_LOCAL_ROOT/runpod/chat-gateway
 port="$1"
 local_port="$2"
 model="$3"
-raw=https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod
 mkdir -p "$root"
 [[ "$(realpath "$root")" == "$root" ]] || exit 1
-curl -fsSL --retry 3 "$raw/bridge/pod_pair.py" -o "$root/pod_pair.py"
-curl -fsSL --retry 3 "$raw/pod_chat.py" -o "$root/pod_chat.py"
-python3 -m venv "$root/venv"
+cp "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/pod_chat.py" "$root/"
 py="$root/venv/bin/python"
-"$py" -m pip install --quiet 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'httpx>=0.27,<1' 'segno==1.6.6'
+source "$AICC_HOME/create-venv.sh"
+stamp="$(python3 -V)-$(sha256sum "$AICC_HOME/pair-chat.sh" | cut -d' ' -f1)"
+if [[ ! -x "$py" || ! -f "$root/venv/.installed" || "$(<"$root/venv/.installed")" != "$stamp" ]] ||
+   ! "$py" -m pip check; then
+  create_local_venv python3 "$root/venv"
+  "$py" -m pip install --quiet 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'httpx>=0.27,<1' 'segno==1.6.6'
+  "$py" -m pip check
+  printf '%s\n' "$stamp" > "$root/venv/.installed"
+fi
 nohup "$py" "$root/pod_chat.py" "$port" "$local_port" "$model" > "$root/server.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" > "$root/server.pid"
@@ -38,6 +43,6 @@ with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
         response.raise_for_status()
         if not response.json()["data"]:
             raise SystemExit("No chat models")
-print(f"QR PNG  /workspace/RunPod-{port}.png (10 min)\nRenew   bash /workspace/runpod/new-qr-{port}.sh")
 print(f"URL     {url}\nAPI Key {key}")
 PY
+"$py" "$root/pod_pair.py" "$port" chat

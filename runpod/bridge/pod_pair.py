@@ -16,7 +16,21 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 TTL = 600
-ROOT = Path("/workspace")
+ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
+
+
+def installation():
+    path = os.environ.get("AICC_STATUS")
+    if not path:
+        return {}
+    try:
+        state = json.loads(Path(path).read_text())
+        if state["phase"] not in {"ready", "failed", "unverified"}:
+            state["seconds"] = max(0, int(time.time() - float(os.environ["AICC_STARTED"])))
+        return {"installation": state}
+    except (OSError, ValueError, KeyError):
+        return {}
+
 
 
 def _write(path, data):
@@ -33,7 +47,7 @@ class Pairing:
             raise ValueError("Unknown service")
         self.pod, self.port, self.role = pod, port, role
         self.folder = root / "runpod"
-        self.folder.mkdir(exist_ok=True, mode=0o700)
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.folder.resolve() != self.folder:
             raise ValueError("Unexpected service directory")
         self.png = root / f"RunPod-{port}.png"
@@ -55,14 +69,17 @@ class Pairing:
         token = secrets.token_urlsafe(32)
         payload = f"AICC1:{self.pod}:{self.port}:{token}"
         image = BytesIO()
-        segno.make_qr(payload, error="m").save(image, kind="png", scale=10, border=4)
+        qr = segno.make_qr(payload, error="m")
+        qr.save(image, kind="png", scale=10, border=4)
         state = {"pod": self.pod, "role": self.role, "expires": int(time.time()) + TTL,
                      "digest": hashlib.sha256(token.encode()).hexdigest()}
         with self.locked():
             _write(self.state, json.dumps(state).encode())
             _write(self.png, image.getvalue())
-            command = shlex.join([sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
+            command = shlex.join(["env", "AICC_LOCAL_ROOT=" + str(self.folder.parent), sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
             _write(self.renew, ("#!/bin/sh\nexec " + command + "\n").encode())
+        if sys.stdout.isatty() and __name__ == "__main__":
+            qr.terminal(compact=True)
         print(f"QR PNG  {self.png} (10 min, single use)\nRenew   bash {self.renew}", flush=True)
 
     def claim(self, token):
@@ -88,7 +105,8 @@ def register_pairing(app, port, role, key, *, root=ROOT):
     if not pod:
         return
     pair = Pairing(pod, port, role, root=root)
-    pair.issue()
+    if not os.environ.get("AICC_STATUS"):
+        pair.issue()
 
     @app.post("/v1/pair", include_in_schema=False)
     def redeem(request: Request):

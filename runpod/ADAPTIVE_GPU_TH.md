@@ -72,11 +72,11 @@ CUDA OOM ต่างจาก system RAM OOM, missing model/node, unsupported d
 
 การยกเลิกตาม prompt ใช้ atomic Comfy job-cancel endpoint เพื่อไม่ให้ interrupt กระทบผู้ใช้อื่น หากรุ่นที่ติดตั้งยังไม่มี endpoint นี้และ prompt กำลังรัน จะกัน slot/quarantine จนยืนยันว่า executor จบหรือไม่มีงานนั้นแล้ว ไม่ปล่อยงานใหม่ไปชน GPU ที่ยังทำงานค้าง
 
-`IMAGE_JOB_DIR` อยู่บน Network Volume `/workspace/runpod/jobs/images` หรือ Local data directory ทั้ง metadata, idempotency และผลภาพเขียนถาวร หลัง Bridge restart จะ reconcile งานกับ Comfy queue/history ที่ยังอยู่ หลัง executor/Pod restart ไม่สามารถต่อ sampling step เดิมได้ หากไม่มีผลที่บันทึกไว้ต้องแจ้งงานล้มเหลวอย่างชัดเจน ไม่สุ่มเริ่มงานใหม่เอง
+`IMAGE_JOB_DIR` ใช้ดิสก์ใน Pod ที่ `/opt/aicc/runpod/jobs/images` หรือ Local data directory เก็บ metadata, idempotency และผลภาพจนถึงกำหนดล้างงานหรือ Terminate หลัง Bridge restart จะ reconcile งานกับ Comfy queue/history ที่ยังอยู่ หลัง executor/Pod restart ไม่สามารถต่อ sampling step เดิมได้ หากไม่มีผลที่บันทึกไว้ต้องแจ้งงานล้มเหลวอย่างชัดเจน ไม่สุ่มเริ่มงานใหม่เอง
 
 ผลภาพเก็บเริ่มต้น 7 วัน, idempotency tombstone 30 วัน, สูงสุด 1000 records และ 10 GiB ค่าจริงปรับได้ใน `.env.example` ผลที่หมดอายุถูกลบตามนโยบาย การ retention ไม่ใช่ backup ของผู้ใช้ ควรดาวน์โหลดภาพที่ต้องการเก็บระยะยาว
 
-งานวิดีโอใช้ GPU slot เดียวกันและเพิ่ม ownership/cancel รวมทั้ง metadata/ผลวิดีโอถาวรใน `VIDEO_JOB_DIR` ความคืบหน้าวิดีโอเดิมที่คำนวณจากเวลาโดยประมาณถูกถอดออก ใช้ Comfy events จริงหรือ stage/elapsed เช่นเดียวกับภาพ หลัง Bridge restart ผลที่บันทึกไว้ยังอ่านได้ งานที่ยังไม่ได้ส่งหรือไม่พบผลจะล้มเหลวอย่างตรงไปตรงมาและไม่มีการ sampling ใหม่อัตโนมัติ
+งานวิดีโอใช้ GPU slot เดียวกันและเพิ่ม ownership/cancel รวมทั้ง metadata/ผลวิดีโอใน `VIDEO_JOB_DIR` ความคืบหน้าวิดีโอเดิมที่คำนวณจากเวลาโดยประมาณถูกถอดออก ใช้ Comfy events จริงหรือ stage/elapsed เช่นเดียวกับภาพ หลัง Bridge restart ผลที่บันทึกไว้ยังอ่านได้ งานที่ยังไม่ได้ส่งหรือไม่พบผลจะล้มเหลวอย่างตรงไปตรงมาและไม่มีการ sampling ใหม่อัตโนมัติ
 
 ## Diagnostics และต้นทุน
 

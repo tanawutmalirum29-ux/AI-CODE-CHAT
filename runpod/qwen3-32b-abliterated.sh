@@ -2,9 +2,10 @@
 main() (
   set -Eeuo pipefail
   local tmp
-  tmp="$(mktemp)"
+  tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/story-bootstrap.sh -o "$tmp"
-  bash "$tmp" 32B
+  export AICC_MODEL="32" AICC_REF="main"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
+  bash "$tmp"
 )
 main "$@"

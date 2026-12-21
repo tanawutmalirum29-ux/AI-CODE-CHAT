@@ -1,60 +1,82 @@
-# เปิดระบบภาพบน RunPod
+# ติดตั้งและเก็บโมเดล Runpod
 
-## ก่อนเปิด Pod
+ใช้ [คำสั่งตามชุด AI ใน README](../README.md) บน Pod ที่เตรียมไว้แล้ว ตัวติดตั้งไม่สร้าง Pod ไม่สร้างหรือลบ Volume และไม่ Terminate ให้
 
-- เลือก RunPod PyTorch ที่มี CUDA, torch, torchvision, Python 3.11 หรือ 3.12, git, curl และ util-linux
-- เกณฑ์ที่ตัวติดตั้งใช้คือ NVIDIA Ampere ขึ้นไป (compute capability 8 ขึ้นไป) ระดับ 16 GB หรือมากกว่า ขั้นต่ำ 15,000 MiB และว่าง 12,000 MiB ก่อนเริ่ม พร้อม RAM ว่างอย่างน้อย 24 GiB ตัวอย่างเช่น RTX A4000 16 GB ที่ต้องใช้ offload แนะนำ RTX 3090/4090 24 GB ขึ้นไป และ RAM 48 GB ขึ้นไป เกณฑ์นี้เป็นเงื่อนไขตรวจเครื่อง ยังไม่มีผลวัด inference ขั้นต่ำบน GPU จริง
-- ต่อ Network Volume **60 GB ขึ้นไป** ที่ `/workspace` ตอนสร้าง Pod ครั้งแรกต้องว่างอย่างน้อย 36.5 GiB (ประมาณ 39.2 GB) รวมพื้นที่สำรองติดตั้ง 10 GiB ควรเผื่อไฟล์งานและ cache เพิ่ม ตัวติดตั้งตรวจว่าเป็น mount ที่เขียนได้ ให้เลือก Network Volume ในหน้า RunPod เพื่อเก็บข้อมูลหลังย้ายเครื่อง
-- เปิด **Expose HTTP Ports → 8001** สำหรับ Bridge ให้ ComfyUI ใช้ `127.0.0.1:8188` ภายในเครื่องเท่านั้น ใช้ Volume กับ Pod ที่ทำงานทีละเครื่อง
+## ตรวจแผนก่อนติดตั้ง
 
-## วางใน Terminal เพียงบรรทัดเดียว
+คำสั่งนี้ดึงซอร์สจาก main ตรวจ mount และคำนวณขนาดเท่านั้น ไม่เปิดบริการ ไม่อ่านหรือเขียนแคชโมเดล
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PLAN=1 AICC_MODEL=combo bash
 ```
 
-ใช้คำสั่งเดียวกันเมื่อหยุดแล้วเปิด Pod อีกครั้งหรือย้ายไปใช้ Volume เดิม ไม่ต้องอัปโหลด ZIP
+ใช้บรรทัดนี้บน **Pod ส่วนตัวที่ได้รับอนุญาตให้ใช้ GPU** เพื่อเริ่มตัวติดตั้งจริงจาก main เลือกชุดในเมนู หยุดงานเดิมและสำรองผลงานก่อน
 
-1. สคริปต์ตรวจ mount และใช้ lock กันการติดตั้งพร้อมกัน ดึง GitHub ไปที่ `/workspace/runpod/source` การอัปเดตใช้ fast-forward และหยุดหากพบไฟล์ที่แก้ไขใน Git ทำงานแยกจากโฟลเดอร์เดิม `/workspace/AI-CODE-CHAT`
-2. ตรวจ GPU, VRAM, RAM ตามข้อจำกัด container, CUDA kernel, Python, พื้นที่และพอร์ต
-3. ตรวจ [ComfyUI v0.49.3](https://github.com/Comfy-Org/ComfyUI/tree/a75193d3fb7218b5bc53d8be6f2542a6cbcc5def) กับ dependencies ของสอง venv ใช้โหนดในรุ่นนี้ทั้งหมด รวมถึง `TextEncodeQwenImageEditPlus` จึงปิดการโหลด custom nodes ภายนอกในโหมด Bootstrap
-4. ดาวน์โหลด [Qwen Rapid AIO v23 ของ Phr00t](https://huggingface.co/Phr00t/Qwen-Image-Edit-Rapid-AIO/tree/691024f438640508f8aa86414863fc15edfb8a84/v23) ตามโปรไฟล์เดิมของเว็บ ผู้เผยแพร่ระบุ Apache 2.0 ไฟล์สาธารณะปกติไม่ต้องมี Token หากจำเป็นให้ตั้ง RunPod Secret ชื่อ `HF_TOKEN` แบบ read-only โดยไม่ใส่ในคำสั่งหรือ Git
-5. ตรวจคิวและเปิดบริการ ตรวจ `/health` และ `/v1/models` ทั้งกรณีไม่มี Key และมี Key ตรวจ checkpoint กับโหนดสร้างและแก้ภาพ
-6. ตรวจ RunPod Proxy แล้วจึงแสดง URL, Pod ID, ชื่อโมเดล และ API Key ใน Terminal เก็บหน้าจอนี้เป็นความลับ การผ่านขั้นนี้ยืนยัน API และโมเดลในรายการ การโหลด weights และประมวลผล GPU เกิดเมื่องานแรกเข้าคิว
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
+```
 
-## การย้าย Pod และคืนพอร์ตอัตโนมัติ
+## ตั้งค่า Storage
 
-คำสั่งเดียวด้านบนทำงานโดยไม่ถามยืนยัน เมื่อย้าย Volume ไป Pod ใหม่ ระบบสำรองเฉพาะชุดรันภาพเก่าไว้ใต้ `/workspace/runpod/previous-image-*` และแยก venv ใน /opt ไว้ข้างโฟลเดอร์เดิม สร้างชุด Python และการตั้งค่า Bridge ใหม่ เก็บโมเดล ไฟล์งาน และประวัติคิวไว้ รันซ้ำบน Pod ID เดิมเพื่อทำต่อโดยไม่เปลี่ยนคีย์ซ้ำ
+ตัวแปรทั้งหมดใส่หลัง `|` ก่อน `bash` ได้ในบรรทัดเดิม เช่น `AICC_MODEL=vl AICC_STORAGE=global AICC_VOLUME=/models bash`
 
-ตัวติดตั้งจะคืนพอร์ต 8001 และ 8188 ที่มีบริการเฉพาะพอร์ตนั้นฟังอยู่โดยอัตโนมัติ ตรวจคิวก่อนส่ง SIGTERM และส่ง SIGKILL หากยังไม่หยุดเมื่อครบ 4 วินาที เว้น PID 1, SSH, Jupyter และบริการที่มีการเชื่อมต่ออยู่ หากคิวยังทำงานหรือระบุเจ้าของพอร์ตไม่ได้ ระบบจะหยุดการติดตั้ง ตั้ง RUNPOD_FORCE_PORTS=0 หากต้องการปิดการคืนพอร์ต
+| ตัวแปร | วิธีใช้ |
+|---|---|
+| `AICC_STORAGE=auto` | อ่าน Linux mountinfo และข้อมูล Network เมื่อมี `RUNPOD_VOLUME_ID` ตรวจชื่อ mount, filesystem และ source เลือก Global ก่อน Network หากระบุชนิดไม่ได้ใช้ ephemeral และแจ้งเตือน |
+| `AICC_STORAGE=global` หรือ `network` | เลือกชนิดที่ต้องการ ใช้ `AICC_VOLUME` ร่วมด้วยหากใช้เส้นทางเฉพาะหรือชนิด filesystem ไม่ชัดเจน |
+| `AICC_VOLUME=/workspace-global` | ชี้ที่ mount จริงเท่านั้น หากตั้งทั้งชนิดและ path ผู้ใช้เป็นผู้ยืนยันชนิดเอง ตรวจให้ตรง Console |
+| `AICC_STORAGE=ephemeral` | ไม่อ่านหรือเขียนคลังถาวร แม้มี Volume แนบอยู่ |
+| `AICC_IMPORT_NETWORK` | ระบุ mount ของ Network เดิมที่ต้องการอ่านเมื่อใช้ Global ตั้ง `off` เพื่อข้าม |
+| `AICC_WRITER_POD` | ID ของ Pod เดียวที่อนุญาตให้เผยแพร่โมเดล เมื่อไม่ได้กำหนดอ่านอย่างเดียวทั้ง Network และ Global |
+| `AICC_OTHER_BYTES` | สำหรับผู้เขียน Global ต้องกรอกจำนวนไบต์รวมทั้งบัญชีนอกโฟลเดอร์แคชนี้ หากไม่ทราบให้เว้นตัวแปร ระบบปิดการเขียน |
+| `AICC_LOCAL_ROOT=/opt/aicc` | ต้องเป็นโฟลเดอร์เฉพาะบน container disk ต้องไม่มี mount ซ้อนหรือ symlink |
+| `AICC_DOWNLOAD_WORKERS=4` | เลือก 1–8 การเชื่อมต่อสำหรับไฟล์ใหญ่ ตั้ง 1 เพื่อดาวน์โหลดตามลำดับ |
+| `GPU_HOURLY_RATE` | ค่า GPU เป็น USD ต่อชั่วโมงจากหน้าค่าเช่าจริง เว้นว่างหากไม่ทราบ |
 
-ถ้า 8001 เป็นของบริการระบบหรือใช้ร่วมหลายพอร์ต ระบบเลือก 8002 หรือ 8003 ที่ว่างให้ Bridge โดยไม่ปิดบริการนั้น เปิด HTTP Port ตามที่ Terminal แสดง และใช้ URL เต็มที่ได้ในหน้า GPU และ RunPod
+ตรวจด้วย `findmnt -o TARGET,SOURCE,FSTYPE` เทียบ Console ไม่ควรเดาจากชื่อโฟลเดอร์ โดยเฉพาะเมื่อใช้ mount กำหนดเอง Runpod ไม่ได้สัญญาชื่อ filesystem คงที่ การตรวจอัตโนมัติจึงอาจผิดได้ โดยเฉพาะ FUSE ที่ `/workspace` ซึ่งโปรแกรมใช้ข้อจำกัดของ Global ไว้ก่อนเมื่อไม่มีข้อมูล Network
 
-## เชื่อม Studio และทดสอบ
+[Storage overview](https://docs.runpod.io/storage/overview) · [Global](https://docs.runpod.io/storage/globalvolume/overview) · [Global สำหรับ Pods](https://docs.runpod.io/storage/globalvolume/globalvolume-pods) · [Network](https://docs.runpod.io/storage/network-volumes) · [Pod disks](https://docs.runpod.io/pods/storage/types)
 
-ในเว็บที่อัปเดตเป็นรุ่นนี้ เปิด **AI Code Chat → GPU และ RunPod** แล้วกรอก Pod ID เพื่อดูขั้นติดตั้งและเปอร์เซ็นต์ดาวน์โหลด ระหว่างติดตั้งพอร์ต 8001 จะแสดงเฉพาะสถานะผ่าน `/health` อาจขาดการติดต่อสั้น ๆ ระหว่างเปลี่ยนเป็น Bridge เมื่อ Terminal แสดง Key ให้กรอกแล้วกด **ทดสอบ / รีเฟรชโมเดล** หากย้าย Pod ให้เปลี่ยน ID และใส่ Key อีกครั้ง เว็บจะไม่ส่ง Key ที่บันทึกไว้ไปยังโฮสต์ใหม่เอง
+- Global ใช้กับ GPU Pod ได้หนึ่ง Volume ต่อ Pod ข้ามศูนย์ข้อมูลที่รองรับได้ ตรวจตัวเลือกหลังเลือก GPU ใน Console เอกสารไม่ได้กำหนดรายชื่อ GPU และศูนย์ข้อมูลตายตัว บัญชีทีมต้องให้ Admin สร้าง ค่าเริ่มต้น `/workspace` หรือ `/workspace-global` เมื่อแนบ Network ด้วย การกำหนด path เองอาจทำให้ Network ไปที่ `/workspace-2` ใช้ Runpod PyTorch เพราะ template ที่ติดตั้ง Python ลง Global เช่น ComfyUI ทางการอาจใช้ไม่ได้
+- Global เป็น object storage ไม่มี permission bits, file lock, atomic rename, hard link หรือ S3 API ของ Network เมื่อเขียนชื่อเดียวกันครั้งสุดท้ายชนะ การเปลี่ยนแปลงอาจมองเห็นช้า รายการ directory มีแคชหนึ่งนาที การเขียนอาจช้า ไม่มีความเร็วที่รับประกันในเอกสาร
+- Network มี filesystem เต็มรูปแบบ เห็นข้อมูลทันที แนบได้สูงสุดสี่ Volume ในศูนย์ข้อมูลเดียวกับ Pod หน้าคู่มือระบุ 200–400 MB/s สูงสุด 10 GB/s เลือก path เองเมื่อมีหลายชุด คลังเดิมใต้ `ComfyUI/models`, `runpod/story/models`, `runpod/vision-friend/models` และ `runpod/hyperswap/facefusion/.assets/models` ใช้ได้เมื่อชื่อและ SHA-256 ตรง ไม่ย้ายคีย์หรือโปรแกรมเก่ามา
 
-เลือก `qwen-rapid-aio-nsfw-v23` ทดสอบสร้างภาพด้วย “กาน้ำชาสีขาวบนโต๊ะไม้” แล้วแนบภาพที่ได้พร้อมสั่ง “เปลี่ยนกาน้ำชาเป็นสีฟ้า” ตรวจว่าทั้งสองงานได้ภาพกลับมาและภาพหลังแก้ตามคำสั่ง การวัดเวลาและ VRAM ดูได้ที่ [คู่มือ benchmark](benchmark/README_TH.md)
+## ย้ายโมเดลจาก Network ไป Global
 
-ตัวติดตั้งใช้ค่าเดิม 4 steps, CFG 1, euler_ancestral, beta และ batch 1 คิวภาพและวิดีโอใช้ GPU ร่วมกันทีละงาน ระบบเลือกโปรไฟล์ตามทรัพยากรจริง คืนหน่วยความจำก่อนสลับโมเดล และจำกัดการลองใหม่เมื่อ OOM โดยไม่ลดความละเอียดเอง ภาพใหญ่ยังอาจใช้หน่วยความจำเกินได้ วิดีโอใช้ได้เมื่อมีไฟล์ Wan ครบแล้ว หากต้องการเพิ่มภายหลังใช้ [ตัวติดตั้ง Wan แยก](install-wan-video-model.sh)
+ใช้ Pod ในศูนย์ข้อมูลเดียวกับ Network เดิม แนบ Network และ Global ตั้งแต่เริ่ม ตรวจใน Console ว่า Network อยู่ที่ `/workspace` และ Global อยู่ที่ `/workspace-global` หากตำแหน่งต่างออกไปให้ใช้ค่าจริง ในโหมด Global จะค้นหา Network ที่ระบุชนิดได้บน `/workspace` หรือ `/workspace-2` โดยอัตโนมัติ
 
-## ไฟล์และการกู้คืน
+ตัวอย่างสำหรับ **ผู้เขียนเครื่องเดียว** เมื่อแน่ใจว่ายอด Global ส่วนอื่นรวมทุก Volume เท่ากับ 0 ไบต์ และอนุญาตค่าอ่านเขียนแล้ว เปลี่ยน `AICC_OTHER_BYTES` ให้ตรงยอดอื่นจริงก่อนใช้ หากยังไม่ทราบให้เอาทั้ง `AICC_WRITER_POD` และ `AICC_OTHER_BYTES` ออก ระบบยังอ่านโมเดลเก่ามาใช้ได้
 
-| รายการ | ตำแหน่งหรือวิธีแก้ |
-| --- | --- |
-| โมเดล | `/workspace/ComfyUI/models/checkpoints/v23/Qwen-Rapid-AIO-NSFW-v23.safetensors` ขนาด 28,431,840,023 ไบต์ |
-| SHA-256 | `fdb919fc81bea63f13759967fc92c9118142e5c70d4e6795199233a35eefa233` |
-| การเชื่อมต่อหลุด | เก็บไฟล์ `.part` เพื่อต่อจากไบต์เดิม รันบรรทัดเดิมหากลองอัตโนมัติครบแล้ว ไฟล์เสียจะแยกเป็น `.invalid-*` เพื่อป้องกันข้อมูลสูญหาย |
-| คีย์ | `/workspace/runpod/source/runpod/.env` สิทธิ์ 600 ใช้คีย์ที่แสดงเมื่อจบขั้น 6 ของ Pod ใหม่ |
-| Cache และงาน | `/workspace/.cache` และ `/workspace/runpod/jobs` |
-| บริการหยุด | ตัวดูแลเริ่มโปรเซสใหม่และเพิ่มเวลารอสูงสุด 60 วินาที ดู `/workspace/logs/comfyui.log` และ `/workspace/logs/bridge.log` งานที่ถูกตัดกลางการประมวลผลอาจต้องส่งใหม่ |
-| รีสตาร์ตเอง | รอคิวว่าง ใช้ `bash /workspace/runpod/source/runpod/stop.sh image` แล้ววางบรรทัดติดตั้งเดิม การหยุดแบบนี้ไม่แตะบริการแชต |
-| HTTP 401/403 | ตรวจว่าใส่ API Key ของ Bridge ถูกเครื่อง โดยแยกจาก RunPod API Key และ HF_TOKEN |
-| Proxy ตอบ HTTP 403 | หากใช้รุ่นเก่าที่ส่งชื่อไคลเอนต์ Python เริ่มต้น ให้รัน Bootstrap จาก main อีกครั้ง หากยังเกิดปัญหา ตรวจสิทธิ์เข้าถึง HTTP Proxy ของ Pod |
-| Proxy ไม่ตอบ | ตรวจว่า Pod ทำงานและเปิด HTTP 8001 แล้ว รันซ้ำเพื่อทดสอบอีกครั้ง หากพอร์ตถูกเปิดกลับเอง ให้ตรวจบริการที่เริ่มพร้อม Template |
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=image AICC_STORAGE=global AICC_VOLUME=/workspace-global AICC_IMPORT_NETWORK=/workspace AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
+```
 
-## ดูความคืบหน้าระหว่างติดตั้ง
+ลำดับค้นหาคือดิสก์ใน Pod, แคช Global, แคช Network และพาธโมเดลรุ่นเดิม จากนั้นจึงใช้ต้นทางหากไม่มีไฟล์ที่ตรวจผ่าน อ่านเฉพาะโมเดลที่ชุดนั้นต้องใช้ ตรวจไปพร้อมกับการคัดลอกลง Pod แล้วเผยแพร่ไฟล์ที่ผ่านเท่านั้น ไม่ต้องย้ายทั้ง `/workspace` การคัดลอกทั้งโฟลเดอร์อาจพาคีย์ ประวัติ และคิวไปด้วย
 
-ขั้น 3 แสดงชื่อชุดแพ็กเกจ เวลาที่ผ่านไป และจำนวนครั้งที่ pip เรียกเขียนข้อมูลทุก 15 วินาทีบน Linux หากอ่านได้จาก /proc ตัวเลขนี้รวมไฟล์ชั่วคราวด้วย เปิด Terminal อีกแท็บแล้วใช้ `watch -n 5 curl -fsS http://127.0.0.1:8001/health` เพื่อดูเวลาช่วง setup และเปอร์เซ็นต์ช่วงดาวน์โหลดหรือตรวจโมเดล
+ตรวจผลโดยใช้ Pod อีกเครื่องที่แนบเฉพาะ Global แบบอ่านอย่างเดียว แล้วดูว่า log ของไฟล์ใหญ่แสดง `global` และ SHA-256 ผ่าน การมีชื่อไฟล์ในรายการอย่างเดียวไม่ยืนยันว่าเขียนสำเร็จ ไม่ลบ Network อัตโนมัติ ค่าเช่า Network อาจดำเนินต่อแม้ Terminate Pod
 
-เครื่องใหม่ที่เขียน /opt ได้และเหลือพื้นที่อย่างน้อย 10 GiB ใช้ /opt/runpod-image-venvs บน Container Disk เพื่อลดการเขียนไฟล์เล็กผ่าน Network Volume เมื่อ Container Disk ถูกล้างจะสร้าง venv ใหม่ โดยโมเดลและแคช pip ยังอยู่บน /workspace หากเคยติดตั้ง venv สำเร็จบน /workspace/venvs หรือพื้นที่เครื่องไม่พอ ระบบใช้ venv บน Volume ต่อ
+## ลำดับการติดตั้งและกู้คืน
+
+1. ตรวจ GPU, VRAM, RAM และพื้นที่ว่าง ใช้ NVIDIA Ampere ขึ้นไปสำหรับภาพ ต้องมี VRAM รวมอย่างน้อย 15,000 MiB ว่าง 12,000 MiB และ RAM ว่าง 24 GiB ตรวจ kernel CUDA, PyTorch FP8 และ torchvision ก่อนใช้ ComfyUI รุ่น v0.49.3 ที่ตรึง commit ถ้าไม่มี git, ss, flock, zstd หรือ ffmpeg ที่ชุดนั้นต้องใช้ จะพยายามติดตั้งบน Debian/Ubuntu เมื่อเป็น root
+2. ตรวจคิวก่อนหยุดบริการ คำสั่งแชท ชุดรวม และ HyperSwap อาจหยุดโปรเซส GPU หรือบริการที่ใช้พอร์ต 8000, 8001, 8188 หรือพอร์ตแชทที่เลือก รวมถึง nginx และอาจใช้ SIGKILL ห้ามใช้กับเครื่องที่แชร์งาน ชุดภาพใช้ `RUNPOD_FORCE_PORTS=0` เพื่อปฏิเสธการคืนพอร์ตจากโปรเซสอื่น
+3. ตรวจไฟล์ใน Pod ก่อน แล้วอ่านจาก `<mount>/aicc-models-v1` พร้อมตรวจขนาดและ SHA-256 ระหว่างคัดลอก ถ้าไม่มีสำเนาที่ถูกต้องจึงดาวน์โหลดจากผู้เผยแพร่ ตรวจ [manifest](manifests/assets.json) และ [v23](qwen_download.py) ตามเวอร์ชันใน Git โดยไม่เชื่อข้อมูลจาก Volume ติดตั้งเฉพาะชุดที่เลือก Ollama ใช้ native manifest กับ blobs ในเครื่อง ComfyUI และ FaceFusion อ่านจากดิสก์ในเครื่อง การอ่านตรงจาก Global สำหรับ mmap และการเปิดโมเดลซ้ำยังไม่ได้ยืนยัน
+4. หากเน็ตหลุด รันคำสั่งเดิมใน Pod เดิมเพื่อใช้ `.part` และจุดต่อใน `.ranges` ถ้าต้นทางไม่รองรับ Range อาจเริ่มใหม่ ไฟล์เสียที่มีอยู่จะถูกแยกไว้ในเครื่อง ตรวจไฟล์ `.invalid-*` และพื้นที่คงเหลือเอง หากใช้ HF_TOKEN ให้เก็บใน Runpod Secrets เท่านั้น
+5. ผู้เขียนใช้ชื่อใหม่ต่อการส่งไฟล์ มี digest ขนาดและเลขสุ่ม ไม่เขียนทับหรือลบข้อมูลถาวร เก็บ manifest เมื่อส่งสำเร็จ โปรแกรมนับไฟล์ทุกชิ้นที่มองเห็นในโฟลเดอร์และสำรองงบใน Pod สำหรับไฟล์ที่ยังไม่เห็น การเขียนขาดช่วงอาจทิ้งไฟล์บางส่วน ผู้ใช้ต้องตรวจเอง อย่าเปิดผู้เขียนหลายเครื่อง เพราะรายการที่ล้าหลังอาจทำให้เกิดสำเนาซ้ำและคิดพื้นที่ผิด ไม่มี distributed lock หรือ API รับประกันยอดทั้งบัญชี
+6. สร้าง runtime, venv, logs, SQLite, ไฟล์งานและคีย์ใต้ `/opt/aicc` ใน Pod ใช้ cache ของ pip และตรวจ dependency ก่อนติดตั้ง ComfyUI ซ้ำ ติดตั้งภาพทดสอบด้วยคำขอ 512×512 โดยคง 4 steps, CFG 1, euler_ancestral และ beta ชุด video ทดสอบ Wan 640×640 หนึ่งวินาทีด้วย การทดสอบใช้เวลา GPU จริง คำสั่ง `install-wan-video-model.sh` เดิมเตรียมเฉพาะไฟล์ ไม่เปิดบริการ
+7. ตรวจการปฏิเสธคำขอไม่มีคีย์และรายชื่อโมเดลผ่าน API แชททดสอบข้อความ VL ส่งภาพสีแดงเพิ่ม ชุดรวมเปิด Ollama เฉพาะ 127.0.0.1:8000 และ ComfyUI 127.0.0.1:8188 ภายนอกใช้ 8001 เท่านั้น ใช้คิว GPU เดียว รอ ComfyUI คืนหน่วยความจำก่อนส่งให้ VL และตรวจรายการที่โหลดใน Ollama ก่อนเริ่มงาน GPU ถัดไป เมื่อผ่านจึงแสดง MODEL READY ตรวจคำตอบและคุณภาพงานด้วยตนเองด้วย
+8. HyperSwap ใช้ `hyperswap_1a_256` และ pixel boost 512×512 ผ่าน FaceFusion 3.10.1 ใช้เฉพาะภาพที่ได้รับอนุญาต ถ้าต้องการทดสอบจริงตอนติดตั้ง กำหนด `AICC_SWAP_CONSENT=1 AICC_SWAP_SOURCE=/path/source.png AICC_SWAP_TARGET=/path/target.png` ภาพละไม่เกิน 8 MiB ผลทดสอบประมวลผลใน Pod ไม่จัดเก็บบน Volume เว็บใช้ POST `/v1/images/face-swap` พร้อมคีย์และ consent ทุกครั้ง
+
+ไฟล์สถานะ `/opt/aicc/runpod/install.json` แสดงเวลาติดตั้งและขนาดที่ตรวจได้ ค่าในหน้า GPU เป็นข้อมูลล่าสุดจากการติดตั้ง ส่วนสถานะ GPU ขณะทำงานให้ดูปุ่มสถานะ GPU / RAM ใน Bridge ห้ามเผยแพร่ API Key หรือ PNG ถ้าพอร์ตไม่ตรงให้ตรวจ Expose HTTP Ports, Pod ID และ logs ใน `/opt/aicc/logs` ก่อนรันซ้ำ
+
+## ก่อน Terminate
+
+การเชื่อมต่อหลุดไม่ได้ยกเลิกคิวเสมอ ให้เปิด Studio และตรวจรายการอีกครั้ง หน้า GPU ตรวจจำนวนผลงานที่เว็บบันทึกในบัญชี สถานะรอบันทึก และประวัติแชทที่เปิดอยู่ ไม่สามารถยืนยันไฟล์ในเครื่องผู้ใช้หรือบัญชีอื่นได้ ดาวน์โหลดและเปิดผลงานสำคัญก่อนปิด Pod โดยเฉพาะวิดีโอและงาน API โดยตรง การเก็บข้อมูลเว็บขึ้นกับ backend และการสำรองเว็บด้วย
+
+Bridge ใช้การเก็บผลตามอายุเดิม 7 วันเมื่อ Pod ยังอยู่ รายการป้องกันการส่งซ้ำ 30 วัน คิวภาพจำกัดพื้นที่เริ่มต้น 10 GiB และสำรองดิสก์ 1 GiB ดู [รายละเอียด](ASYNC_IMAGE_JOBS_TH.md) ภาพชั่วคราว HyperSwap ถูกล้างเมื่อคำขอจบ การ Terminate ทำให้ไฟล์ชั่วคราวและคีย์หายทันที
+
+## ค่าใช้จ่ายและระยะเวลา
+
+- Global ฟรีเฉพาะ 100 GB แรก **รวมทั้งบัญชี** ส่วนเกิน $0.09/GB/เดือน คำขอ Class A เช่นสร้าง เขียนและแสดงรายการ $0.005/1,000 คำขอ ส่วน Class B เช่นอ่านและดู metadata $0.0005/1,000 คำขอ หนึ่งการเปิดไฟล์อาจเกิดหลายคำขอ ใช้ยอดจริงใน Dashboard
+- เมื่อยอดเงินเป็นศูนย์และค้างค่าบริการ Global อาจถูกลบถาวรหลัง 15 วัน แม้อยู่ในพื้นที่ฟรี บัญชีระดับ $0 ที่ไม่มี paid usage 180 วันอาจถูกลบหลังแจ้งเตือนอีก 30 วัน ควรตั้งแจ้งเตือนยอดคงเหลือและมีสำเนาของข้อมูลสำคัญ
+- Container disk ตามหน้า Pod disks $0.10/GB/เดือน คิดช่วงใช้งาน ประมาณด้วยจำนวน GB ที่จัดสรร × $0.10 × ชั่วโมง / 730 เอกสาร Network แสดง $0.09/GB/เดือนสำหรับ Standard แต่ตาราง Pod disks แสดง $0.07 สำหรับ TB แรก ตรวจราคาจริงใน Console ก่อนตัดสินใจ
+- เวลา GPU เป็นค่าเช่าต่อชั่วโมง × วินาที / 3,600 เปรียบเทียบเวลาตอนดาวน์โหลดจากต้นทาง ตอนอ่านแคช และตอนเตรียม runtime รวมค่าเก็บและค่าคำขอด้วย [วิธีวัด](benchmark/README_TH.md) ยังไม่มีผลวัด Runpod จริง จึงยังสรุปไม่ได้ว่าวิธีใดประหยัดที่สุด

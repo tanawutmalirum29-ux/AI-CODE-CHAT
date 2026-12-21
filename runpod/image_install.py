@@ -25,7 +25,7 @@ import qwen_download as weights
 import pod_runtime
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path("/workspace")
+ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
 STATE = ROOT / "runpod"
 MODEL = "qwen-rapid-aio-nsfw-v23"
 BRIDGE_PORT, COMFY_PORT = 8001, 8188
@@ -104,6 +104,9 @@ class Progress:
                 if state["phase"] == "setup":
                     state.pop("percent")
                     state["elapsed_seconds"] = int(time.monotonic() - progress.started)
+                if path := os.environ.get("AICC_STATUS"):
+                    state = json.loads(Path(path).read_text())
+                    state["seconds"] = max(0, int(time.time() - float(os.environ["AICC_STARTED"])))
                 data = json.dumps({"status": "installing", "comfyui": False, **state}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -113,6 +116,7 @@ class Progress:
                 self.wfile.write(data)
 
         class Server(HTTPServer):
+            allow_reuse_address = True
             def get_request(self):
                 request, address = super().get_request()
                 request.settimeout(2)
@@ -181,7 +185,7 @@ def running(name):
         pid = int((STATE / "pids" / (name + ".pid")).read_text())
         args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         suffix = b"/runpod/bridge/main.py" if name == "bridge" else b"/ComfyUI/main.py"
-        return any(arg.startswith(b"/workspace/") and arg.endswith(suffix) for arg in args)
+        return any(arg.startswith(bytes(ROOT) + b"/") and arg.endswith(suffix) for arg in args)
     except (OSError, ValueError):
         return False
 
@@ -250,41 +254,12 @@ def main():
     pod = os.environ.get("RUNPOD_POD_ID", "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod):
         raise RuntimeError("ไม่พบ RUNPOD_POD_ID ที่ถูกต้อง ให้รันใน Terminal ของ RunPod")
-    token = os.environ.pop("HF_TOKEN", "") or os.environ.get("HUGGING_FACE_HUB_TOKEN", "")
-    os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
-    if token and not re.fullmatch(r"[A-Za-z0-9_.-]+", token):
-        raise RuntimeError("รูปแบบ HF_TOKEN ไม่ถูกต้อง ตรวจ RunPod Secrets")
     os.environ.update(IMAGE_BOOTSTRAP="1", PYTHON_BIN=sys.executable, ENV_FILE=str(HERE / ".env"))
     print("[2/6] ตรวจ GPU, CUDA, RAM, Volume และพอร์ต")
     target = ROOT / "ComfyUI/models/checkpoints" / weights.CHECKPOINT
     for folder in (STATE, ROOT / "venvs", ROOT / ".cache", target.parent):
         if not folder.resolve().is_relative_to(ROOT):
-            raise RuntimeError("ตำแหน่งไฟล์อยู่นอก Network Volume")
-    # Run migration from the freshly fetched installer, even if bootstrap was cached.
-    import signal
-    def legacy_processes():
-        for proc in Path("/proc").iterdir():
-            if not proc.name.isdigit():
-                continue
-            try:
-                args = (proc / "cmdline").read_bytes().split(b"\0")
-                if any(arg.startswith(b"/workspace/") and arg.endswith(b"/runpod/bridge/main.py") for arg in args):
-                    yield int(proc.name)
-            except OSError:
-                continue
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        pids = list(legacy_processes())
-        if not pids:
-            break
-        for pid in pids:
-            print(f"  Stop old Bridge PID {pid}")
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                pass
-        time.sleep(3)
-    if list(legacy_processes()):
-        raise RuntimeError("Old local Bridge still running")
+            raise RuntimeError("ตำแหน่งไฟล์อยู่นอก ดิสก์ใน Pod")
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
@@ -302,16 +277,9 @@ def main():
     runtime = preflight()
     stamp = STATE / "image-runtime.sha256"
     revision = None if fresh else fingerprint(runtime)
-    part = target.with_suffix(target.suffix + ".part")
-    remaining = weights.SIZE - min(weights.SIZE, max(weights.length(target), weights.length(part)))
-    unchanged = not fresh and stamp.exists() and stamp.read_text() == revision
-    weights.check_space(ROOT, remaining, (2 if unchanged else 10) * GIB)
+    if weights.length(target) != weights.SIZE or not os.environ.get("AICC_STATUS"):
+        raise RuntimeError("ใช้ runpod/install.sh เพื่อตรวจ SHA-256 ก่อนติดตั้ง")
     progress = Progress()
-    # Validate live weights before making any changes to the running service.
-    reuse = active and unchanged and weights.verified(target, progress)
-    if active and not reuse:
-        ensure_idle()
-        subprocess.run(["bash", HERE / "stop.sh", "image"], check=True)
     if fresh:
         ensure_idle()
         pod_runtime.archive(STATE, HERE)
@@ -324,11 +292,6 @@ def main():
     with contextlib.nullcontext() if running("bridge") else progress.serve():
         print("[3/6] ตรวจ ComfyUI, โหนด Qwen และ Bridge")
         subprocess.run(["bash", HERE / "setup.sh"], check=True)
-        print("[4/6] ตรวจและดาวน์โหลด Qwen Rapid AIO v23")
-        if reuse:
-            print("SHA-256 ตรง ใช้ checkpoint เดิม")
-        else:
-            weights.download(target, token, progress)
     print("[5/6] เปิดบริการและตรวจ API Key, โมเดล และ workflow")
     subprocess.run(["bash", HERE / "start.sh", "image"], check=True)
     ready(f"http://127.0.0.1:{BRIDGE_PORT}", key)
@@ -336,13 +299,19 @@ def main():
     print("[6/6] ตรวจ RunPod HTTP Proxy")
     proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
     check_proxy(proxy)
+    ready(proxy, key)
     if os.environ.get("RUNPOD_COMBO") == "1":
         for base in (f"http://127.0.0.1:{BRIDGE_PORT}", proxy):
             catalog = get(base + "/v1/models", key)
             if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
                 raise RuntimeError("Combined Bridge does not list wut-friend")
         print("  Shared authenticated model catalog verified (image + wut-friend)")
-    print(f"QR PNG  /workspace/RunPod-{BRIDGE_PORT}.png (10 min)\nRenew   bash /workspace/runpod/new-qr-{BRIDGE_PORT}.sh")
+    role = "combo" if os.environ.get("RUNPOD_COMBO") == "1" else "studio"
+    venv = ROOT / "venvs"
+    python = venv / "bridge/bin/python"
+    subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],
+                   env={**os.environ, "IMAGE_API_KEY": key}, check=True)
+    subprocess.run([python, HERE / "bridge/pod_pair.py", str(BRIDGE_PORT), role], check=True)
     print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 
@@ -350,6 +319,6 @@ if __name__ == "__main__":
     try:
         main()
     except urllib.error.HTTPError as error:
-        sys.exit(f"ตรวจบริการไม่ผ่าน HTTP {error.code} ตรวจ Key, โหนด และ /workspace/logs")
+        sys.exit(f"ตรวจบริการไม่ผ่าน HTTP {error.code} ตรวจ Key, โหนด และ โฟลเดอร์ logs ใน Pod")
     except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, sqlite3.Error) as error:
         sys.exit(f"ติดตั้งไม่ผ่าน — {error}")

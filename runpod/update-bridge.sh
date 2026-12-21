@@ -4,7 +4,8 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-STORAGE_PATH=/workspace
+source "$SCRIPT_DIR/local-root.sh"
+STORAGE_PATH="$AICC_LOCAL_ROOT"
 source "$SCRIPT_DIR/venv-path.sh" use
 BRIDGE_PY="$BRIDGE_VENV/bin/python"
 STOPPED=0
@@ -19,8 +20,7 @@ restart_bridge() {
 }
 trap restart_bridge ERR
 
-[[ -d /workspace && -w /workspace ]] || die "ไม่พบ Network Volume /workspace ที่เขียนได้"
-mountpoint -q /workspace || die "/workspace ไม่ใช่ mount point; หยุดเพื่อไม่ให้แก้ container disk ชั่วคราว"
+[[ "$STORAGE_PATH" == "$AICC_LOCAL_ROOT" && -w "$STORAGE_PATH" ]] || die "runtime ต้องอยู่บนดิสก์ใน Pod"
 [[ -x "$BRIDGE_PY" ]] || die "ไม่พบ Bridge venv; รัน setup.sh ครั้งแรกก่อน"
 [[ -f "$SCRIPT_DIR/bridge/requirements.txt" && -f "$SCRIPT_DIR/bridge/main.py" ]] || die "ไม่พบ source ของ Bridge"
 if [[ ! -f "$SCRIPT_DIR/.env" && -z "${IMAGE_API_KEY:-}" ]]; then

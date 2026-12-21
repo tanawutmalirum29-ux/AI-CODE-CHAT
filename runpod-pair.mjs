@@ -46,6 +46,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
     if (typeof id!=='string' || !/^[a-zA-Z0-9_./:+@-]{1,160}$/.test(id) ||
         id.includes(key) || id.includes(token) || id==='ai-code-chat-fiction') return [];
     const kind = row.kind || row.type;
+    if (role === 'hyperswap') return kind === 'face_swap' && id === 'hyperswap_1a_256' ? [{id,kind}] : [];
     if (!['image','video','chat'].includes(kind)) return [];
     const meta = {id,kind};
     if (row.vision===true || row.capabilities?.includes?.('vision')) meta.vision=true;
@@ -61,20 +62,41 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
   });
   const find = kind => models.find(m=>m.kind===kind)?.id;
   const chat = ['chat','combo'].includes(role), media = ['studio','combo'].includes(role);
-  if ((!chat && !media) || (chat && !find('chat')) || (media && !find('image') && !find('video')))
+  const swap = role==='hyperswap', type = swap ? 'facefusion' : 'openai';
+  if ((swap && !find('face_swap')) || (!chat && !media && !swap) || (chat && !find('chat')) || (media && !find('image') && !find('video')))
     problem(422,'Pod ยังไม่มีโมเดลพร้อมใช้ ตรวจบริการแล้วสร้าง QR ใหม่');
   const st = await load();
   const providers = [...(st.providers || [])];
-  const index = providers.findIndex(p=>p.type==='openai' && p.baseUrl===baseUrl && !p.envKey && !!p.chatOnly===!media);
+  const index = providers.findIndex(p=>p.type===type && p.baseUrl===baseUrl && !p.envKey && !!p.chatOnly===(!media && !swap));
   if (index<0 && providers.length>=200) problem(409,'จำนวนการเชื่อมต่อเต็มแล้ว');
   const old = providers[index], id = old?.id || randomUUID();
-  const name = {chat:'RunPod Chat',combo:'RunPod Studio + Chat',studio:'RunPod Studio'}[role];
-  const rec = {...old, id, name: old?.name || name+' · '+port, type:'openai', baseUrl,
-    model: chat ? find('chat') : find('image') || find('video'), models:models.map(m=>m.id),
-    apiKey:key,envKey:'',gpuPort:port,gpuEndpoint:media,chatOnly:!media,pairedRunPod:true,
+  const name = {hyperswap:'RunPod HyperSwap',chat:'RunPod Chat',combo:'RunPod Studio + Chat',studio:'RunPod Studio'}[role];
+  const rec = {...old, id, name: old?.name || name+' · '+port, type, baseUrl,
+    model: swap ? find('face_swap') : chat ? find('chat') : find('image') || find('video'), models:models.map(m=>m.id),
+    apiKey:key,envKey:'',gpuPort:port,gpuEndpoint:media,chatOnly:!media && !swap,pairedRunPod:true,
     studioModelsFetchedAt: Date.now(),studioModelMetadata:models};
   const pos = index<0 ? providers.length : index;
   providers[pos]=rec;
   await save({...st,providers,cur:chat ? pos : st.cur || 0});
   return {role,pod,port,id,model:rec.model,image:media && find('image'),video:media && find('video')};
+}
+
+// Never forward arbitrary fields from a user-supplied Pod's public health endpoint.
+export function installationStatus(info) {
+  const state = info.status === 'installing' ? info : info.installation || {};
+  const out = { status: info.status === 'installing' ? 'installing' : 'online' };
+  const known = ['14','32','vl','image','wan','hyperswap'];
+  if (['global','ephemeral','network'].includes(state.mode)) out.mode = state.mode;
+  if (['setup','verify','download','restore','publish','ready','failed','unverified'].includes(state.phase))
+    out.phase = state.phase;
+  if (known.includes(state.model)) out.model = state.model;
+  if (Array.isArray(state.cached)) out.cached = known.filter(k=>state.cached.includes(k));
+  if (Array.isArray(state.verified)) out.verified = known.filter(k=>state.verified.includes(k));
+  if (typeof state.writable === 'boolean') out.writable = state.writable;
+  if (typeof state.gpu === 'string' && /^[\w .()+-]{1,80}$/.test(state.gpu)) out.gpu = state.gpu;
+  for (const key of ['cacheBytes','localFree','budget','vram','vramFree','ramFree','seconds','percent','bytesPerSecond','gpuRate']) {
+    if (Number.isFinite(state[key]) && state[key]>=0 && state[key]<=Number.MAX_SAFE_INTEGER) out[key]=state[key];
+  }
+  if (out.percent != null) out.percent = Math.min(100,Math.floor(out.percent));
+  return out;
 }

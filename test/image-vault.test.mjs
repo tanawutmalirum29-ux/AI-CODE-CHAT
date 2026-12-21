@@ -372,6 +372,9 @@ test('Picker limits use catalog capabilities and adapter-specific media types',a
   assert.equal(vaultInputs({kind:'video',meta:{supports_image_input:false}}).max,0);
   assert.equal(vaultInputs({kind:'swap',slot:'face',provider:{type:'facefusion'}}).types.includes('video/mp4'),false);
   assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'facefusion'}}).types.includes('video/mp4'),true);
+  const hyper = vaultInputs({kind:'swap',slot:'target',provider:{type:'facefusion',baseUrl:'https://pod123-8001.proxy.runpod.net/v1'}});
+  assert.equal(hyper.types.includes('video/mp4'),false);
+  assert.equal(hyper.maxBytes,8*1024*1024);
   assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'replicate'}}).types.includes('video/mp4'),false);
 });
 

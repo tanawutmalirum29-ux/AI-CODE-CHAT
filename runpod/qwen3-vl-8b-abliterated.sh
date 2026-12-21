@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
+legacy() (
+  set -Eeuo pipefail
+  local tmp
+  tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  export AICC_MODEL="vl" AICC_REF="main"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
+  bash "$tmp"
+)
+if [[ -z "${AICC_HOME:-}" ]]; then legacy "$@"; exit $?; fi
 main() (
 set -Eeuo pipefail
 umask 077
-root=/workspace/runpod/vision-friend
+root=$AICC_LOCAL_ROOT/runpod/vision-friend
 port="${VISION_PORT:-8000}"
 combo=0
 if [[ "${1:-}" == "--combo" ]]; then combo=1; port=8000; fi
 [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 && port != 8001 )) || exit 2
-mountpoint -q /workspace || { echo "Attach persistent /workspace volume"; exit 1; }
 nvidia-smi
 mkdir -p "$root/models"
-if (( ! combo )); then
-  exec 9>/workspace/runpod/bootstrap.lock
-  flock -n 9 || { echo "Another RunPod installer is running"; exit 1; }
-fi
 export OLLAMA_MODELS="$root/models"
 public_port="$port"
 if (( ! ${combo:-0} )); then
@@ -36,14 +41,13 @@ if (( combo )); then export OLLAMA_KEEP_ALIVE=0; fi
 for cmd in python3 ss curl nvidia-smi; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 1; }
 done
-helper="$(mktemp)"
-trap 'rm -f "$helper"' EXIT
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/chat-takeover.py -o "$helper"
+source "$AICC_HOME/monitor.sh"
+monitor_install "${AICC_PUBLIC_PORT}"
+export OLLAMA_NOPRUNE=true
 if ! command -v ollama >/dev/null; then
   curl -fsSL --retry 3 https://ollama.com/install.sh -o "$root/install-ollama.sh"
   bash "$root/install-ollama.sh" 9>&-
 fi
-if (( ! combo )); then python3 "$helper" "$public_port" 9>&-; fi
 nvidia-smi
 nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
 echo $! > "$root/server.pid"
@@ -53,7 +57,6 @@ for i in {1..60}; do
 done
 curl -fsS "http://127.0.0.1:$port/api/tags" >/dev/null
 base=huihui_ai/qwen3-vl-abliterated:8b-instruct
-ollama pull "$base"
 cat > "$root/Modelfile" <<'MODEL'
 FROM huihui_ai/qwen3-vl-abliterated:8b-instruct
 PARAMETER temperature 0.8
@@ -79,13 +82,14 @@ for message in [{"role":"user","content":"สวัสดี แนะนำต�
 print("TEXT AND IMAGE REQUESTS COMPLETED; review answers for accuracy.")
 PY
 if (( combo )); then
+  handoff_api
   ollama stop wut-friend
   echo "VL ready; model unloaded until requested by the shared Bridge"
 fi
 echo "Model: wut-friend"
 if (( ! ${combo:-0} )); then
-  curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/pair-chat.sh -o "$helper"
-  bash "$helper" "$public_port" "$port" wut-friend 9>&-
+  handoff_api
+  bash "$AICC_HOME/pair-chat.sh" "$public_port" "$port" wut-friend 9>&-
 fi
 )
 main "$@"
