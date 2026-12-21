@@ -93,6 +93,8 @@ def verify_route(pod, port):
             self.end_headers()
             self.wfile.write(expected)
 
+    # Even a fresh Pod's template can occupy its only exposed HTTP port.
+    # Reclaim it before probing so the same install command works without manual cleanup.
     # Only answer the random probe. No credentials or model calls during discovery.
     with port_cleanup.acquire(port, lambda: HTTPServer(("0.0.0.0", port), Probe)) as server:
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
