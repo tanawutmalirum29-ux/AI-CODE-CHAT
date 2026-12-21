@@ -619,7 +619,7 @@ function withRunpodEnvironmentProvider(settings = {}) {
     models: previousEnvironmentProvider?.models || [],
     recommendedModels: previousEnvironmentProvider?.recommendedModels || [],
     gpuEndpoint: true,
-    gpuPort: 8001
+    gpuPort: runpodEndpointInfo(baseUrl)?.port || 8001
   });
   return { ...settings, providers };
 }
@@ -1843,7 +1843,7 @@ app.post('/api/studio/gpu/bootstrap', async (req, res) => {
   const wait = takeHeavySlot('gpu-bootstrap:' + req.login, 60, Date.now());
   if (wait) return res.set('Retry-After', String(wait)).status(429).json({ error: 'ตรวจสถานะถี่เกินไป' });
   const port = req.body?.port ?? 8001;
-  if (!Number.isInteger(port) || port < 1024 || port > 65535 || pod.length + String(port).length > 62)
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || pod.length + String(port).length > 62)
     return res.status(400).json({ error: 'พอร์ตไม่ถูกต้อง' });
   const url = `https://${pod}-${port}.proxy.runpod.net/health`;
   try {
@@ -2025,7 +2025,8 @@ function resolveProvider(p = {}, saved = []) {
           base !== baseOf({type:'openai', baseUrl:runtimeEnv.RUNPOD_IMAGE_BASE_URL})) {
         throw new Error('Pod ใหม่ต้องใส่ API Key ของ Pod นั้นเอง');
       }
-      const isRunPodImageHost = name === 'RUNPOD_IMAGE_API_KEY' && /-8001\.proxy\.runpod\.net$/i.test(u.hostname);
+      const isRunPodImageHost = name === 'RUNPOD_IMAGE_API_KEY' && !!runtimeEnv.RUNPOD_IMAGE_BASE_URL &&
+        /^[a-z0-9-]+-[1-9]\d{0,4}\.proxy\.runpod\.net$/i.test(u.hostname);
       if (!KNOWN_HOSTS.has(u.hostname) && !isRunPodImageHost) throw new Error(`ใช้ key จาก env กับ ${u.hostname} ไม่ได้ — ใส่ API Key ในช่อง หรือเพิ่มโฮสต์นี้ใน env EXTRA_ALLOWED_HOSTS`);
       key = runtimeEnv[name] || '';
       if (!key) throw new Error(`บนเซิร์ฟเวอร์ยังไม่ได้ตั้ง env ${name}`);
@@ -2119,7 +2120,7 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png', purp
   }
   if (!response.ok && response.status === 404) {
     throw new Error(isRunPodBase(provider.base)
-      ? 'RunPod ตอบ HTTP 404: Bridge ที่ URL นี้ยังไม่มี POST /v1/moderation — ตรวจว่า Provider ชี้ไปพอร์ต 8001 แล้วอัปเดตเฉพาะ Bridge ด้วย bash runpod/update-bridge.sh'
+      ? 'RunPod ตอบ HTTP 404: Bridge ที่ URL นี้ยังไม่มี POST /v1/moderation — ตรวจว่า Provider ชี้ไปพอร์ต HTTP ที่ตัวติดตั้งเลือก แล้วอัปเดตเฉพาะ Bridge ด้วย bash runpod/update-bridge.sh'
       : 'Provider ตัวตรวจนี้ไม่มี POST /moderation — เลือก RunPod Bridge ที่มี /v1/moderation แทน Provider สร้างภาพทั่วไป');
   }
   if (!response.ok) throw new Error(`ตัวตรวจภาพไม่พร้อมหรือส่งข้อผิดพลาด HTTP ${response.status}`);
@@ -2255,7 +2256,7 @@ async function listModelCatalog(p) {
     return [...SWAP_MODELS.replicate].map(id => ({ id, kind: 'image' }));
   }
   if (p.type === 'fal') return [...SWAP_MODELS.fal].map(id => ({ id, kind: 'image' }));
-  if (/^https:\/\/[a-z0-9-]+-800[123]\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
+  if (/^https:\/\/[a-z0-9-]+-[1-9]\d{0,4}\.proxy\.runpod\.net\/v1$/i.test(p.base)) {
     const health = await fetchJson(new URL('/health', p.base));
     if (health.status !== 'ok' || (health.comfyui !== true && health.service !== 'chat')) {
       throw Object.assign(new Error(health.status === 'installing' ? 'Pod กำลังติดตั้งโมเดล' : 'Bridge ติดต่อ ComfyUI ไม่ได้'), {status: 503});

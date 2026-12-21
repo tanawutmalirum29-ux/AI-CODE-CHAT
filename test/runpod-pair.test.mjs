@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { pairRunPod } from '../runpod-pair.mjs';
 
 const pod='testpod42', key=randomBytes(36).toString('base64url'), token=randomBytes(32).toString('base64url');
-for (const [role,port] of [['studio',8001],['combo',8001],['chat',8000],['chat',9008]]) {
+for (const [role,port] of [['studio',8001],['combo',8001],['chat',8000],['chat',9008],['chat',8001],['studio',80],['combo',8000],['combo',8188],['studio',65535]]) {
   test('pair '+role+' on port '+port+' without exposing credentials',async()=>{
     const url='https://'+pod+'-'+port+'.proxy.runpod.net/v1';
     const code=['AICC1',pod,port,token].join(':');
@@ -58,9 +58,9 @@ test('only expose recognized installation fields, never private Pod files or key
 test('HyperSwap pairing uses the two-image provider and requires consent on inference',async()=>{
   let state={providers:[]};
   const deps={load:async()=>state,save:async s=>{state=s;},fetchPod:async path=>path.endsWith('/pair')
-    ? Response.json({pod,port:8001,key,role:'hyperswap'})
+    ? Response.json({pod,port:12041,key,role:'hyperswap'})
     : Response.json({data:[{type:'face_swap',id:'hyperswap_1a_256'}]})};
-  const result=await pairRunPod('AICC1:'+pod+':8001:'+token,deps);
+  const result=await pairRunPod('AICC1:'+pod+':12041:'+token,deps);
   const provider=state.providers[0];
   assert.equal(provider.type,'facefusion');
   assert.equal(provider.model,'hyperswap_1a_256');

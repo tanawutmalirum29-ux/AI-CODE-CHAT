@@ -8,6 +8,8 @@ import math
 import time
 
 import image_install
+import pod_ports
+import pod_runtime
 import storage
 from bridge.resource_manager import gpu_info, memory_info
 
@@ -40,7 +42,7 @@ def main(action):
     if action == "--plan":
         return
     if action == "--ports":
-        image_install.check_ports(force=env.get("RUNPOD_FORCE_PORTS", "1") == "1")
+        image_install.check_ports(force=env.get("RUNPOD_FORCE_PORTS", "0") == "1")
         return
     gpu, ram = gpu_info(), memory_info()
     if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
@@ -56,7 +58,9 @@ def main(action):
         raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
     if action == "--check":
         storage.check_capacity(root, models, assets, reserve * 1024**3)
-        image_install.ensure_idle()
+        # A previous Bridge may still be serving on a different public port.
+        live = pod_ports.current_services(root / "runpod")
+        pod_runtime.check_idle(root / "runpod", live["bridge"], live["comfy"], image_install.get)
         return
     if "image" in models:
         image_install.preflight()

@@ -21,7 +21,7 @@ MODEL = "hyperswap_1a_256"
 MAX_BYTES = 24 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 16_000_000
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-register_pairing(app, 8001, "hyperswap", KEY)
+register_pairing(app, int(os.environ.get("AICC_PUBLIC_PORT", "8001")), "hyperswap", KEY)
 slot = asyncio.Lock()
 
 

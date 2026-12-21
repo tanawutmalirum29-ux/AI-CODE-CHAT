@@ -26,7 +26,8 @@ main() (
   trap 'rm -rf -- "$temp"' EXIT
   cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$temp/"
   source "$AICC_HOME/monitor.sh"
-  monitor_install 8001
+  port="$AICC_PUBLIC_PORT"
+  monitor_install "$port"
   echo "[2/5] Install pinned FaceFusion release"
   if [[ ! -e "$root/facefusion/.git" ]]; then
     git clone --depth 1 --branch "$tag" "$repo" "$temp/code"
@@ -83,11 +84,11 @@ PY
   export HYPERSWAP_HOME="$root"
   cd "$root"
   handoff_api
-  nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port 8001 --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
+  nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port "$port" --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
   pid=$!
   printf '%s\n' "$pid" > "$root/server.pid"
   for i in {1..40}; do
-    curl -fsS --max-time 2 http://127.0.0.1:8001/health >/dev/null 2>&1 && break
+    curl -q --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && break
     kill -0 "$pid" 2>/dev/null || { echo "API failed; see $root/server.log" >&2; exit 1; }
     sleep 1
   done
@@ -96,11 +97,13 @@ PY
 import json, os, sys, time, urllib.request, urllib.error
 from pathlib import Path
 key = (Path(sys.argv[1]) / "api.key").read_text().strip()
-public = "https://" + os.environ["RUNPOD_POD_ID"] + "-8001.proxy.runpod.net"
+port = int(os.environ["AICC_PUBLIC_PORT"])
+local_url = f"http://127.0.0.1:{port}"
+public = f"https://{os.environ['RUNPOD_POD_ID']}-{port}.proxy.runpod.net"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
-for base in ("http://127.0.0.1:8001", public):
+for base in (local_url, public):
     opener = urllib.request.build_opener(NoRedirect(), *([urllib.request.ProxyHandler({})] if base.startswith("http:") else []))
     for attempt in range(12):
         try:
@@ -130,7 +133,7 @@ if os.environ.get("AICC_SWAP_CONSENT") == "1":
         if not path.is_file() or path.stat().st_size > 8 * 1024**2:
             raise SystemExit("ใช้ภาพที่ได้รับอนุญาต ขนาดไม่เกิน 8 MiB")
         data[field] = base64.b64encode(path.read_bytes()).decode()
-    req = urllib.request.Request("http://127.0.0.1:8001/v1/images/face-swap",
+    req = urllib.request.Request(local_url + "/v1/images/face-swap",
           data=json.dumps(data).encode(), headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
     local = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
     with local.open(req, timeout=270) as response:
@@ -145,6 +148,6 @@ print("URL     " + public + "/v1")
 print("API Key " + key)
 print("Model   hyperswap_1a_256")
 PY
-  python pod_pair.py 8001 hyperswap
+  python pod_pair.py "$port" hyperswap
 )
 main "$@"

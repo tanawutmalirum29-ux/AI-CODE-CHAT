@@ -28,7 +28,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
 STATE = ROOT / "runpod"
 MODEL = "qwen-rapid-aio-nsfw-v23"
-BRIDGE_PORT, COMFY_PORT = 8001, 8188
+BRIDGE_PORT = int(os.environ.get("AICC_PUBLIC_PORT", "8001"))
+COMFY_PORT = int(os.environ.get("AICC_COMFY_PORT", "8188"))
 GIB = weights.GIB
 
 
@@ -61,9 +62,10 @@ def configure(fresh=False):
     config = path.read_text() if path.exists() else (HERE / ".env.example").read_text()
     if not re.search(r"(?m)^IMAGE_API_KEY=", config):
         config += "\nIMAGE_API_KEY=\n"
-    config = re.sub(r"(?m)^IMAGE_PORT=.*$", f"IMAGE_PORT={BRIDGE_PORT}", config)
-    if not re.search(r"(?m)^IMAGE_PORT=", config):
-        config += f"\nIMAGE_PORT={BRIDGE_PORT}\n"
+    for name, port in (("IMAGE_PORT", BRIDGE_PORT), ("COMFYUI_PORT", COMFY_PORT)):
+        config, count = re.subn(rf"(?m)^{name}=.*$", f"{name}={port}", config)
+        if not count:
+            config += f"\n{name}={port}\n"
     updated = re.sub(r"(?m)^IMAGE_API_KEY=.*$", "IMAGE_API_KEY=" + shlex.quote(key), config)
     if not path.exists() or path.read_text() != updated:
         atomic_write(path, updated)
@@ -245,7 +247,6 @@ def fingerprint(runtime):
 
 
 def select_bridge_port(fresh, force):
-    # The public image API always uses 8001, including existing installations.
     check_ports(force=force)
 
 
@@ -263,7 +264,7 @@ def main():
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
-    select_bridge_port(fresh, force=os.environ.pop("RUNPOD_FORCE_PORTS", "1") == "1")
+    select_bridge_port(fresh, force=os.environ.pop("RUNPOD_FORCE_PORTS", "0") == "1")
     if fresh:
         print("  พบ Pod ใหม่ ตรวจ Volume และเตรียมสร้างชุดรันภาพใหม่")
         ensure_idle()

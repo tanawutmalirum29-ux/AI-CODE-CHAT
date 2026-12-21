@@ -35,6 +35,7 @@ def verify(client, video):
 
 
 if __name__ == "__main__":
-    with httpx.Client(base_url="http://127.0.0.1:8001/v1", trust_env=False, timeout=900,
+    port = int(os.environ["AICC_PUBLIC_PORT"])
+    with httpx.Client(base_url=f"http://127.0.0.1:{port}/v1", trust_env=False, timeout=900,
                       headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}) as client:
         verify(client, sys.argv[1] == "video")

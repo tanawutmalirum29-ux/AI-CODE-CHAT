@@ -11,9 +11,7 @@ from pathlib import Path
 
 root = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
 port = int(sys.argv[1])
-ports = {port, 8000, 8001}
-if "--combo" in sys.argv[2:]:
-    ports.add(8188)
+ports = {port}
 protected = {1, os.getpid()}
 p = os.getppid()
 while p > 1 and p not in protected:
