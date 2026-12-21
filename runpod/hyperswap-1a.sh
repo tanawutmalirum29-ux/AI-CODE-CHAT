@@ -84,6 +84,7 @@ PY
   export HYPERSWAP_HOME="$root"
   cd "$root"
   handoff_api
+  python3 "$AICC_HOME/port_cleanup.py" "$port"
   nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port "$port" --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
   pid=$!
   printf '%s\n' "$pid" > "$root/server.pid"

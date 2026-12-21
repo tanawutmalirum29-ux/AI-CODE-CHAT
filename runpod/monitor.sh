@@ -12,6 +12,7 @@ handoff_api() {
 start_ollama() {
   local root="$1" pid i
   echo "กำลังเปิด Ollama เฉพาะใน Pod ที่ $OLLAMA_HOST"
+  python3 "$AICC_HOME/port_cleanup.py" "${OLLAMA_HOST##*:}"
   nohup ollama serve >"$root/server.log" 2>&1 </dev/null 9>&- &
   pid=$!
   echo "$pid" > "$root/server.pid"
