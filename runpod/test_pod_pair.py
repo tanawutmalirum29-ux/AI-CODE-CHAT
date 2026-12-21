@@ -17,8 +17,17 @@ import pod_pair
 import pod_chat
 
 
+@pytest.fixture(autouse=True)
+def workspace(tmp_path, monkeypatch):
+    jupyter = tmp_path / "workspace"
+    jupyter.mkdir()
+    monkeypatch.setattr(pod_pair, "WORKSPACE", jupyter)
+    monkeypatch.delenv("AICC_WORKSPACE_QR", raising=False)
+    return jupyter
+
+
 @pytest.mark.parametrize("port,role", [(8000, "chat"), (8001, "combo"), (13001, "studio"), (80, "chat"), (65535, "hyperswap"), (8188, "combo")])
-def test_png_and_single_redemption(monkeypatch, tmp_path, port, role, capsys):
+def test_png_and_single_redemption(monkeypatch, tmp_path, port, role, capsys, workspace):
     monkeypatch.setenv("RUNPOD_POD_ID", "pod1122")
     token, key = secrets.token_urlsafe(32), secrets.token_urlsafe(36)
     app = FastAPI()
@@ -27,7 +36,12 @@ def test_png_and_single_redemption(monkeypatch, tmp_path, port, role, capsys):
     pair = pod_pair.Pairing("pod1122", port, role, root=tmp_path)
     assert pair.png.read_bytes().startswith(b"\x89PNG")
     assert pair.png.stat().st_mode & 0o777 == 0o600
+    visible = workspace / f"RunPod-{port}.png"
+    assert list(workspace.iterdir()) == [visible]
+    assert visible.read_bytes() == pair.png.read_bytes()
+    assert visible.stat().st_mode & 0o777 == 0o600
     output = capsys.readouterr().out + pair.renew.read_text() + pair.state.read_text()
+    assert f"QR PNG  {visible}" in output
     assert key not in output and token not in output
     with TestClient(app) as client:
         assert client.post("/v1/pair").status_code == 401
@@ -40,7 +54,7 @@ def test_png_and_single_redemption(monkeypatch, tmp_path, port, role, capsys):
         result = next(r for r in replies if r.status_code == 200)
         assert result.json() == {"pod": "pod1122", "role": role, "port": port, "key": key}
         assert "no-store" in result.headers["cache-control"]
-        assert not pair.png.exists() and not pair.state.exists()
+        assert not pair.png.exists() and not pair.state.exists() and not visible.exists()
 
 
 def test_renewal_expiry(tmp_path):
@@ -48,12 +62,42 @@ def test_renewal_expiry(tmp_path):
     old, fresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     with patch.object(pod_pair.secrets, "token_urlsafe", side_effect=[old, fresh]):
         pair.issue()
+        first = pair.workspace_png.read_bytes()
         pair.issue()
+    assert first != pair.workspace_png.read_bytes() == pair.png.read_bytes()
     assert not pair.claim(old)
+    assert pair.workspace_png.exists()
     assert not pod_pair.Pairing("another", 8000, "chat", root=tmp_path).claim(fresh)
     with patch.object(pod_pair.time, "time", return_value=json.loads(pair.state.read_text())["expires"]):
         assert not pair.claim(fresh)
-    assert not pair.png.exists()
+    assert not pair.png.exists() and not pair.workspace_png.exists()
+
+
+def test_different_pod_keeps_its_workspace_qr(tmp_path):
+    older = pod_pair.Pairing("oldpod", 8001, "chat", root=tmp_path / "a")
+    newer = pod_pair.Pairing("newpod", 8001, "studio", root=tmp_path / "b")
+    token = secrets.token_urlsafe(32)
+    with patch.object(pod_pair.secrets, "token_urlsafe", return_value=token):
+        older.issue()
+    newer.issue()
+    assert older.claim(token)
+    assert newer.workspace_png.read_bytes() == newer.png.read_bytes()
+
+
+def test_workspace_fallback_and_opt_out(tmp_path, monkeypatch, capsys):
+    pair = pod_pair.Pairing("testpod", 8001, "chat", root=tmp_path)
+    target = tmp_path / "other"
+    target.write_text("unchanged")
+    pair.workspace_png.symlink_to(target)
+    pair.issue()
+    output = capsys.readouterr()
+    assert f"QR PNG  {pair.png}" in output.out and str(pod_pair.WORKSPACE) in output.err
+    assert target.read_text() == "unchanged"
+    pair.workspace_png.unlink()
+    monkeypatch.setenv("AICC_WORKSPACE_QR", "0")
+    pair.issue()
+    assert not pair.workspace_png.exists() and pair.png.exists()
+    assert "AICC_WORKSPACE_QR=0" in pair.renew.read_text()
 
 
 def test_chat_proxy_rejects_unauthorized_or_unrelated_requests(monkeypatch):

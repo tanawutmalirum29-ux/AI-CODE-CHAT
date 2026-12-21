@@ -17,14 +17,16 @@ import os, socket, sys, secrets, uvicorn
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 sys.path.insert(0, 'runpod/bridge')
-from pod_pair import register_pairing
+import pod_pair
 root=Path(sys.argv[1])
+pod_pair.WORKSPACE=root/'workspace'
+pod_pair.WORKSPACE.mkdir()
 os.environ['RUNPOD_POD_ID']='testpod42'
 main=FastAPI()
 def service(port,role):
     app=FastAPI()
     key=secrets.token_urlsafe(36)
-    register_pairing(app,port,role,key,root=root)
+    pod_pair.register_pairing(app,port,role,key,root=root)
     @app.get('/v1/models')
     async def models(request:Request):
         if request.headers.get('authorization')!='Bearer '+key:
@@ -66,7 +68,28 @@ try {
     await context.grantPermissions([]);
     await page.goto(url);
     assert.equal(await page.evaluate(()=>Boolean(window.jsQR)),false);
-    const png=readFileSync(join(dir,'RunPod-'+num+'.png'));
+    const visible=join(dir,'workspace','RunPod-'+num+'.png');
+    const png=readFileSync(visible);
+    // A light Jupyter terminal renders Segno's compact QR white on black.
+    // Exercise a full tablet screenshot, including the file picker downscale.
+    const upload=num===8001 ? Buffer.from(await page.evaluate(async base64=>{
+      const img=new Image();
+      img.src='data:image/png;base64,'+base64;
+      await img.decode();
+      const canvas=document.createElement('canvas');
+      canvas.width=1888; canvas.height=1311;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='white';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle='#242629';
+      ctx.fillRect(0,0,canvas.width,220);
+      ctx.font='22px monospace';
+      ctx.fillText('RunPod HTTP Proxy 8001',480,490);
+      ctx.fillText('MODEL READY',480,1190);
+      ctx.globalCompositeOperation='difference';
+      ctx.drawImage(img,480,505,576,612);
+      return canvas.toDataURL().split(',')[1];
+    },png.toString('base64')),'base64') : png;
     // Headless Shell on Linux does not reliably provide a camera device. Feed
     // the real QR through a live video track and exercise the same video decoder.
     if (num===8000) await page.evaluate(base64=>{
@@ -99,9 +122,10 @@ try {
         return bounds.right < lock.left;
       }),'QR status should clear the quick lock');
     }
-    if (num!==8000) await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:png});
+    if (num!==8000) await page.setInputFiles('#podScan input',{name:'pair.png',mimeType:'image/png',buffer:upload});
     const response=await result;
     assert.equal(response.status(),200);
+    assert.equal(existsSync(visible),false);
     const data=await response.json();
     assert.equal(data.port,num);
     assert(!('key' in data) && !('apiKey' in data));
@@ -116,7 +140,7 @@ try {
       await page.waitForSelector('#podScan .bad');
       await page.click('#podScan [data-close]');
     }
-    console.log('QR passed',num,width,num===8000?'simulated camera':'PNG upload');
+    console.log('QR passed',num,width,num===8000?'simulated camera':num===8001?'inverted terminal screenshot':'PNG upload');
   }
   const state=await (await context.request.get('/api/settings')).json();
   assert.equal(state.providers[state.cur].gpuPort,8000);

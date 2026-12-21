@@ -9,7 +9,7 @@ import shlex
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 TTL = 600
 ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
+WORKSPACE = Path("/workspace")
 
 
 def installation():
@@ -34,9 +35,15 @@ def installation():
 
 
 def _write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-    os.replace(tmp.name, path)
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".qr-", delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp.name)
+        raise
 
 
 class Pairing:
@@ -51,6 +58,7 @@ class Pairing:
         if self.folder.resolve() != self.folder:
             raise ValueError("Unexpected service directory")
         self.png = root / f"RunPod-{port}.png"
+        self.workspace_png = WORKSPACE / self.png.name
         self.state = self.folder / f".pair-{port}.json"
         self.renew = self.folder / f"new-qr-{port}.sh"
 
@@ -61,6 +69,33 @@ class Pairing:
         with os.fdopen(fd, "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
+
+    def publish_png(self, image):
+        # JupyterLab opens /workspace. Only the one-time PNG belongs there.
+        if self.workspace_png == self.png or os.environ.get("AICC_WORKSPACE_QR") == "0":
+            return self.png
+        try:
+            WORKSPACE.mkdir(mode=0o700, exist_ok=True)
+            if WORKSPACE.is_symlink() or self.workspace_png.is_symlink():
+                raise OSError("Unexpected QR symlink")
+            _write(self.workspace_png, image)
+            return self.workspace_png
+        except OSError:
+            print(f"บันทึก QR ใน {WORKSPACE} ไม่ได้ ใช้ไฟล์ใน Pod หรือสแกนจาก Terminal", file=sys.stderr)
+            return self.png
+
+    def remove_workspace_png(self):
+        # Another Pod may have replaced the same filename on a shared volume.
+        if self.workspace_png == self.png or os.environ.get("AICC_WORKSPACE_QR") == "0":
+            return
+        with suppress(OSError):
+            path = self.workspace_png
+            if WORKSPACE.is_symlink() or path.is_symlink() or not path.is_file():
+                return
+            original = self.png.read_bytes()
+            with path.open("rb") as copy:
+                if copy.read(len(original) + 1) == original:
+                    path.unlink()
 
     def issue(self):
         from io import BytesIO
@@ -76,11 +111,15 @@ class Pairing:
         with self.locked():
             _write(self.state, json.dumps(state).encode())
             _write(self.png, image.getvalue())
-            command = shlex.join(["env", "AICC_LOCAL_ROOT=" + str(self.folder.parent), sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
+            env = ["env", "AICC_LOCAL_ROOT=" + str(self.folder.parent)]
+            if os.environ.get("AICC_WORKSPACE_QR") == "0":
+                env.append("AICC_WORKSPACE_QR=0")
+            command = shlex.join([*env, sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
             _write(self.renew, ("#!/bin/sh\nexec " + command + "\n").encode())
+            visible = self.publish_png(image.getvalue())
         if sys.stdout.isatty() and __name__ == "__main__":
             qr.terminal(compact=True)
-        print(f"QR PNG  {self.png} (10 min, single use)\nRenew   bash {self.renew}", flush=True)
+        print(f"QR PNG  {visible} (10 min, single use)\nRenew   bash {self.renew}", flush=True)
 
     def claim(self, token):
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
@@ -96,6 +135,7 @@ class Pairing:
             if valid and not hmac.compare_digest(data["digest"], hashlib.sha256(token.encode()).hexdigest()):
                 return False
             self.state.unlink()
+            self.remove_workspace_png()
             self.png.unlink(missing_ok=True)
             return valid
 
