@@ -47,6 +47,40 @@ try {
     providers:[{id:'fixture',name:'Test',type:'openai',baseUrl:'https://api.example.test/v1',model:'gpt-4o',models:['gpt-4o']}],cur:0,amode:'off'
   }});
   assert.equal(settings.status(),200);
+  // A restored job must attach to the old id instead of becoming a
+  // legacy interrupted run. Exercise real chat persistence and browser controls.
+  const jobId='browser-job', chatId='browser-chat';
+  const record={title:'Job UI',history:[{role:'user',text:'test'}],view:[{r:'a',runId:jobId,text:''}],
+    runs:[{id:jobId,status:'background',background:true,events:[]}]};
+  assert.equal((await context.request.put(base+'/api/chats/'+chatId,{headers:{origin:base},data:record})).status(),200);
+  const job={id:jobId,model:'mock',status:'running',stage:'กำลังอ่านไฟล์',recent:[],output:'',
+    requests:{attempted:2,completed:2,failed:0,unknown:0},usage:{in:12,out:3},github:5,subrequests:7,alarms:3,
+    hits:0,slice:2,peak:3,tools:4,retries:0,callCap:300};
+  for(const pass of [1,2]){
+    const tab=await context.newPage();
+    await tab.addInitScript(id=>localStorage.setItem('lastChat',JSON.stringify(id)), chatId);
+    await tab.route('**/api/agent-jobs/'+jobId+'/*',route=>{
+      const command=route.request().url().split('/').at(-1);
+      if(command==='pause')job.status='paused';
+      if(command==='resume')job.status='running';
+      if(command==='cancel')Object.assign(job,{status:'cancelled',stage:'ยกเลิกงานแล้ว',finished:Date.now()});
+      return route.fulfill({json:job});
+    });
+    await tab.goto(base+'/admin/coding');
+    await tab.getByText(/Subrequest ที่นับได้ 7/).first().waitFor();
+    if(pass===1){
+      await tab.locator('.job-watch').getByText('พักงาน',{exact:true}).click();
+      await tab.getByText('พักงานแล้ว',{exact:true}).waitFor();
+    }else{
+      await tab.locator('.job-watch').getByText('ทำงานต่อ',{exact:true}).click();
+      await tab.getByText(/ทำงานเบื้องหลังอยู่/).waitFor();
+      await tab.locator('.job-watch').getByText('ยกเลิกงาน',{exact:true}).click();
+      await tab.getByText(/ยกเลิกงานแล้ว/).first().waitFor();
+      await tab.evaluate(()=>localStorage.removeItem('lastChat'));
+    }
+    await tab.close();
+  }
+  await context.request.delete(base+'/api/chats/'+chatId,{headers:{origin:base}});
   const pages = [];
   let publicPage;
   const errors = [];

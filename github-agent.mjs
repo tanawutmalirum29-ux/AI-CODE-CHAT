@@ -416,7 +416,7 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     if (creating) {
       updatedRef = await request('POST', root(repo) + '/git/refs', { body: { ref: 'refs/heads/' + branch, sha: commitSha } });
     } else {
-      const latest = (await request('GET', refPath, { freshHead: true })).data.object.sha;
+      const latest = (await request('GET', refPath)).data.object.sha;
       if (latest !== baseSha) throw new GithubError('Branch changed while preparing the commit. The branch was not updated. Inspect its new head before retrying.', { code: 'HEAD_CHANGED', status: 409, expectedSha: baseSha, actualSha: latest, preparedCommit: commitSha });
       // GitHub REST has no atomic expected-head parameter. Checking twice plus a
       // non-forced update rejects concurrent forward/divergent writes without

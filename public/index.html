@@ -2190,11 +2190,11 @@ function watchJob(initial, problem) {
     const paused = job.status === 'paused';
     title.textContent = paused ? 'พักงานแล้ว' : 'ทำงานเบื้องหลังอยู่ · ' + job.stage;
     stats.textContent = jobSummary(job) + (job.due > Date.now() ? ' · ลองใหม่ ' + new Date(job.due).toLocaleTimeString('th-TH') : '');
-    out.textContent = [job.output, ...job.recent.map(t => (t.ok ? '✓ ' : '✗ ') + t.name + ' ' + t.path + '\n' + t.preview)].join('\n\n');
+    out.textContent = [job.output, ...job.recent.map(t => (t.ok ? '✓ ' : '✗ ') + t.name + ' ' + t.path + ' · GitHub API ' + t.requests + '\n' + t.preview)].join('\n\n');
     controls.replaceChildren();
     button(paused ? 'ทำงานต่อ' : 'พักงาน', paused ? 'resume' : 'pause');
     button('ยกเลิกงาน', 'cancel');
-    if (!paused) timer = setTimeout(refresh, 4000);
+    timer = setTimeout(refresh, paused ? 30000 : 4000);
   }
   async function request(command) {
     if (!valid()) return;
@@ -2237,7 +2237,7 @@ async function enqueueGithub(run, provider, wait) {
   view.push(item);
   try {
     const messages = await visionMessages(provider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
-    saved = await persist();
+    saved = await persist(true, true);
     if (!saved) throw new Error('บันทึกแชทไม่ได้ จึงยังไม่เริ่มงาน');
     if (ctl.signal.aborted) throw new Error('ยกเลิกก่อนส่งงาน');
     $('#send').disabled = true;
@@ -2326,7 +2326,7 @@ async function send() {
   const segs = []; let last = {}, tm = 0, activityTimer = null, reasoningStatusSegment = null, requestMeter = { attempted: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, retries: 0 };
   const runProvider = providers[cur] || {}, runModel = runProvider.model || '', rawRunRate = runProvider.modelRates?.[runModel], runCreditRate = rawRunRate == null ? null : Number(rawRunRate);
   const run = {
-    id: uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
+    id: backgroundGithub && runGithub ? crypto.randomUUID() : uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
     provider: runProvider.name || runProvider.type || '', providerType: runProvider.type || '',
     model: runModel, agentMode: runMode, projectId: runProjectId || null, github: runGithub,
     gameTarget:resume ? resume.run.gameTarget : runProjectId && runProjectId===gameProjectId ? gameTarget : undefined,
@@ -2695,7 +2695,9 @@ async function refreshMetas() {
   metas = rows.filter(m => !removed.has(m.id)).sort((a, b) => b.updated - a.updated);
   drawChats();
 }
-async function persist(refresh = true) {
+async function persist(refresh = true, submitting = false) {
+  // After dispatch the server owns this snapshot, including its terminal write.
+  if (activeJob() && !submitting) return true;
   if (!history.length && !chatRuns.length) return true;
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
   save('lastChat', chatId);

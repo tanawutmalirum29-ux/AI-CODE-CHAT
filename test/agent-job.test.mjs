@@ -181,3 +181,50 @@ test('one 70-file commit, eviction between chunks, PATCH applied but response lo
   assert.ok(s.peak <= FETCH_BUDGET);
   assert.equal(f.keys.length, 2);
 });
+
+test('existing PR and repeated branch command never create duplicates', async () => {
+  const post = (id, path, body) => ({ id, name:'github_request', input:{method:'POST',path,body} });
+  const branch = {ref:'refs/heads/feature',sha:sha('a')};
+  const pr = {head:'feature',base:'main',title:'feature'};
+  let branches = 0, prs = 0;
+  const f = fixture(n => completion(n === 1 ? [post('a','git/refs',branch),post('b','git/refs',branch),
+    post('c','pulls',pr)] : []), (url, init) => {
+    if (init.method === 'GET') return json([{head:{label:'test:feature'},base:{ref:'main'},number:7}]);
+    if (url.pathname.endsWith('/pulls')) prs++;
+    else branches++;
+    return json({object:{sha:sha('a')}});
+  });
+  const s = await f.drain();
+  assert.equal(s.status, 'completed');
+  assert.equal(branches,1);
+  assert.equal(prs,0);
+  assert.equal(s.tools,3);
+  assert.equal(s.recent[2].ok,true);
+});
+
+test('ambiguous write without authoritative confirmation cannot be retried by another model turn', async () => {
+  const f = fixture(() => completion([{ id:'a', name:'github_request',
+    input:{method:'POST',path:'issues',body:{title:'Check'}} }]), () => { throw new Error('timeout'); });
+  const s = await f.drain();
+  assert.equal(s.code,'UNKNOWN_WRITE');
+  assert.equal(f.keys.length,1);
+  assert.equal(f.requests.filter(x=>x.startsWith('POST')).length,1);
+});
+
+test('a rejected model request and a failed GitHub read do not charge extra model calls on resume', async () => {
+  const f = fixture(n => {
+    if (n===1) throw Object.assign(new Error('rate'),{phase:'http_response',status:429});
+    return completion(n===2?[read(0)]:[]);
+  }, (()=>{let failed=false;return ()=>{
+    if (!failed) { failed=true; throw Error('connection reset'); }
+    return json({sha:sha('f'), encoding:'base64',content:'eA=='});
+  };})());
+  const s=await f.drain();
+  assert.equal(s.status,'completed');
+  assert.equal(s.retries,2);
+  assert.equal(s.meter.failed,1);
+  assert.equal(s.meter.completed,2);
+  assert.equal(s.meter.attempted,3);
+  assert.equal(f.keys[0],f.keys[1]);
+  assert.notEqual(f.keys[1],f.keys[2]);
+});

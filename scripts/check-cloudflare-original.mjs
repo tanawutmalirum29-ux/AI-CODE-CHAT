@@ -246,6 +246,7 @@ try{
  assert.equal(job.requests.attempted,2);
  assert.equal(job.github,3);
  assert.equal(job.subrequests,5);
+ console.log('CodingJob closed-browser verification',job.alarms,'alarms,',job.github,'GitHub requests,',job.requests.attempted,'model requests.');
  assert.ok(job.alarms>=3);
  assert.equal(finalChat.runs[0].status,'completed');
  assert.match(finalChat.history.at(-1).text,/Durable job finished/);

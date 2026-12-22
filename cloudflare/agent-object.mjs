@@ -67,10 +67,11 @@ export class CodingJob extends DurableObject {
         await initializeWorkerApplication(this.env);
         if (!s.finished) {
           const services = await agentServices.prepare(this.db.get('config'), s);
-          if (!services) {
+          if (!services && !s.finished) {
+            if (s.flight?.kind === 'model') s.meter.unknown++;
             Object.assign(s, { status: 'attention', stage: 'ตรวจสอบการเชื่อมต่อ GitHub หรือ Provider และประวัติแชท', code: 'SETTINGS_CHANGED', finished: Date.now() });
             this.db.save(s);
-          } else await runSlice(this.db, s, services);
+          } else if (services) await runSlice(this.db, s, services);
         }
         if (s.finished) {
           await agentServices.publish(s.login, s.chatId, statusOf(s));
@@ -87,7 +88,7 @@ export class CodingJob extends DurableObject {
         saved.failures = (saved.failures || 0) + 1;
         if (saved.failures <= 5) {
           saved.due = Date.now() + 2000 * 2 ** saved.failures;
-          saved.stage = 'กำลังรอ API · ฐานข้อมูล';
+          if (!saved.finished) saved.stage = 'กำลังรอ API · ฐานข้อมูล';
         } else {
           if (!saved.finished) {
             if (saved.flight?.kind === 'model') saved.meter.unknown++;
@@ -95,7 +96,7 @@ export class CodingJob extends DurableObject {
           }
           saved.published = true; // status remains retrievable even if chat sync failed
         }
-        this.db.save(saved);
+        this.db.save(saved, saved.finished ? { config: undefined } : {});
       }
     } finally {
       this.busy = false;

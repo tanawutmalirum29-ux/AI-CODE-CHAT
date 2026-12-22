@@ -3040,7 +3040,8 @@ if (isWorker && runtimeEnv.CODING_JOBS) {
             return res.status(409).json({ error: 'งานเดิมถูกทำต่อแล้ว กรุณาเปิด Run ล่าสุด' });
         }
         input = { id, login: req.login, chatId, provider, github, messages, system: String(body.system || ''),
-          rate: saved?.modelRates?.[p.model] ?? null };
+          githubIdentity: crypto.createHash('sha256').update(githubToken(settings, runtimeEnv)).digest('hex'),
+          requiresKey: Boolean(p.key), rate: saved?.modelRates?.[p.model] ?? null };
       }
       const name = crypto.createHash('sha256').update(JSON.stringify([req.login, id])).digest('hex');
       const response = await runtimeEnv.CODING_JOBS.getByName(name).fetch('https://job.internal/', {
@@ -3058,12 +3059,13 @@ const agentServices = {
     const settings = await loadSettings(config.login);
     const token = githubToken(settings, runtimeEnv);
     if (!token || !await store.jobActive(config.login, config.chatId, state.id)) return null;
+    if (config.githubIdentity !== crypto.createHash('sha256').update(token).digest('hex')) return null;
     const p = resolveProvider(config.provider, settings.providers);
-    if (p.base !== config.provider.baseUrl || !p.key && !p.gpuEndpoint) return null;
+    if (p.base !== config.provider.baseUrl || config.requiresKey && !p.key) return null;
     await assertPublic(p.base, ALLOW_PRIVATE);
     return {
       token, overflow: contextOverflow,
-      model: async (input, target, messages, id, signal) => {
+      model: async (input, target, messages, id, signal, progress) => {
         const system = input.system + GITHUB_AGENT_NOTE + '\n[Selected GitHub repository]\n' +
           JSON.stringify({ ...target, runtime: 'Cloudflare Worker: no local shell. Use GitHub Actions and inspect actual results.' }) +
           autonomy() + MODEL_AUTONOMY_NOTE +
@@ -3074,7 +3076,7 @@ const agentServices = {
         if (p.base === 'https://api.openai.com/v1') headers['X-Client-Request-Id'] = id;
         if (String(runtimeEnv.AGENT_IDEMPOTENT_BASES || '').split(',').map(v => v.trim()).includes(p.base))
           headers['Idempotency-Key'] = id;
-        return streamerOf(p)({ ...p, jobHeaders: headers }, system, messages, GITHUB_TOOLS, signal, () => {});
+        return streamerOf(p)({ ...p, jobHeaders: headers }, system, messages, GITHUB_TOOLS, signal, progress);
       }
     };
   },

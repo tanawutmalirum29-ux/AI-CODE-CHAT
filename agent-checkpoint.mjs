@@ -24,14 +24,19 @@ export function checkpointStore(storage, env) {
     purge(state) {
       storage.transactionSync(() => {
         sql.exec('DELETE FROM checkpoint');
-        put('state', { ...state, output: '', recent: [], expired: true });
+        put('state', { ...state, summary: '', partial: '', output: '', recent: [], flight: null, expired: true });
       });
     },
     save(state, records = {}) {
-      storage.transactionSync(() => {
-        for (const [key, value] of Object.entries(records)) put(key, value);
-        put('state', state);
-      });
+      try {
+        storage.transactionSync(() => {
+          for (const [key, value] of Object.entries(records)) put(key, value);
+          put('state', state);
+        });
+      } catch {
+        // A storage failure must never be passed back as a model tool result.
+        throw Object.assign(new Error('Checkpoint write failed'), { code: 'CHECKPOINT_WRITE' });
+      }
     }
   };
 }
