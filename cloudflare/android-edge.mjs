@@ -38,10 +38,9 @@ export default {
     if (url.pathname==='/install' && request.method==='GET') {
       if (!/^[0-9a-f]{64}$/.test(env.INSTALL_SHA256)) return unavailable(request);
       return new Response(`set -eu
-pkg install -y curl
 f=$(mktemp)
 trap 'rm -f "$f"' EXIT
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.2/self-hosted/android/bootstrap.sh -o "$f"
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.3/self-hosted/android/bootstrap.sh -o "$f"
 echo "${env.INSTALL_SHA256}  $f" | sha256sum -c -
 AICC_OWNER_LINK=ai-code-chat-android bash "$f"
 `,{headers:{...noStore,'content-type':'text/plain; charset=utf-8'}});
