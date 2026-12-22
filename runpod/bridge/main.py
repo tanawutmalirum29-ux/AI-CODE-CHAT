@@ -235,6 +235,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         if not isinstance(body, dict) or body.get("model") not in {"wut-friend", "wut-friend:latest"}:
             raise BridgeError(400, "invalid_model", "ใช้โมเดล wut-friend")
         body["model"] = "wut-friend"
+        if not body.get("tools"):
+            body.setdefault("reasoning_effort", "none")
         # Only inline images are accepted; do not fetch arbitrary remote URLs.
         for msg in body.get("messages", []) if isinstance(body.get("messages"), list) else []:
             if isinstance(msg, dict) and isinstance(msg.get("content"), list):

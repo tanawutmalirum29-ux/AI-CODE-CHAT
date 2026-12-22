@@ -9,8 +9,8 @@ install_aicc() (
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
   if [[ -z "$profile" ]]; then
-    printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) Qwen3 VL 8B' \
-      '4) ภาพ Qwen Rapid AIO v23' '5) ภาพ + VL' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI'
+    printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) แชทและอ่านภาพ Qwen3.5 27B Abliterated' \
+      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI'
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in

@@ -6,19 +6,43 @@ import re
 import storage
 
 
-def ollama_files(root, name):
-    """Keep blobs referenced by any other Ollama tag in this model store."""
-    spec = json.loads((storage.HERE / f"manifests/{name}.json").read_text())
-    tag = storage.checked(root, spec["path"])
-    store = storage.checked(root, spec["path"].split("/manifests/")[0])
-    tags = {tag}
-    if name == "vl":
-        tags.add(storage.checked(store, "manifests/registry.ollama.ai/library/wut-friend/latest"))
-    keep = set()
-    for entry in (store / "manifests").rglob("*"):
+# Only these two blobs were exclusive to the old pinned vision model.
+OLD_VISION_CONFIG = "sha256:a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b"
+OLD_VISION_WEIGHT = "sha256:0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9"
+
+
+def retired_vision(store):
+    tag = storage.checked(store, "manifests/registry.ollama.ai/huihui_ai/qwen3-vl-abliterated/8b-instruct")
+    tags = set()
+    if tag.exists():
+        data = json.loads(tag.read_text())
+        if (data["config"]["digest"] == OLD_VISION_CONFIG and
+                any(layer["digest"] == OLD_VISION_WEIGHT for layer in data["layers"])):
+            tags.add(tag)
+    blobs = {storage.checked(store, "blobs/" + digest.replace(":", "-"))
+             for digest in (OLD_VISION_CONFIG, OLD_VISION_WEIGHT)}
+    return tags, blobs
+
+
+def entries(path):
+    # Do not silently ignore a directory we can't read when deciding what to delete.
+    for entry in path.iterdir():
         if entry.is_symlink():
             raise ValueError("พบ symlink ในรายการโมเดล Ollama")
-        if entry in tags or entry.is_dir():
+        if entry.is_dir():
+            yield from entries(entry)
+        else:
+            yield entry
+
+
+def shared_blobs(store, tags):
+    """Keep blobs referenced by any other Ollama tag in this model store."""
+    manifests = storage.checked(store, "manifests")
+    keep = set()
+    if not manifests.exists():
+        return keep
+    for entry in entries(manifests):
+        if entry in tags:
             continue
         if not entry.is_file():
             raise ValueError("ไฟล์รายการโมเดล Ollama ไม่ถูกต้อง")
@@ -31,7 +55,7 @@ def ollama_files(root, name):
                 keep.add(store / "blobs" / digest.replace(":", "-"))
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"ตรวจไฟล์ที่ใช้ร่วมกับโมเดล Ollama อื่นไม่ได้ที่ {entry}") from exc
-    return tags, keep
+    return keep
 
 
 def plan(root, old, new):
@@ -48,13 +72,23 @@ def plan(root, old, new):
     files, tags = set(), set()
     for name in remove:
         if name in ("14", "32", "vl"):
-            native, shared = ollama_files(root, name)
-            tags.update(native)
-            protected.update(shared)
+            spec = json.loads((storage.HERE / f"manifests/{name}.json").read_text())
+            store = storage.checked(root, spec["path"].split("/manifests/")[0])
+            tags.add(storage.checked(root, spec["path"]))
+            if name == "vl":
+                tags.add(storage.checked(store, "manifests/registry.ollama.ai/library/wut-friend/latest"))
+                retired, blobs = retired_vision(store)
+                tags.update(retired)
+                files.update(blobs)
+            protected.update(shared_blobs(store, tags))
         for asset in assets[name]:
             files.add(storage.checked(root, asset.path))
+    return local_files(root, tags, files - protected)
+
+
+def local_files(root, tags, files):
     targets = sorted(tags)
-    for path in sorted(files - protected):
+    for path in sorted(files):
         targets.extend([path, path.with_name(path.name + ".part"), path.with_name(path.name + ".part.ranges")])
     selected = []
     for path in targets:
@@ -65,6 +99,17 @@ def plan(root, old, new):
                 raise ValueError(f"ไม่ใช่ไฟล์บนดิสก์ใน Pod {path}")
             selected.append(path)
     return selected
+
+
+def retire_vision(root):
+    """Called under the installer lock only after the replacement API is ready."""
+    store = storage.checked(root, "runpod/vision-friend/models")
+    tags, blobs = retired_vision(store)
+    files = local_files(root, tags, blobs - shared_blobs(store, tags))
+    for path in files:
+        path.unlink()
+    if files:
+        print(f"ลบไฟล์แชทภาพรุ่นเก่าใน Pod แล้ว {len(files)} ไฟล์")
 
 
 def cleanup(root, old, new, *, apply=False):

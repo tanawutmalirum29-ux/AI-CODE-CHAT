@@ -53,34 +53,34 @@
   ],
   "vl": [
     {
-      "path": "runpod/vision-friend/models/blobs/sha256-a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b",
-      "size": 625,
-      "sha256": "a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b",
-      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3-vl-abliterated/blobs/sha256:a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b"
+      "path": "runpod/vision-friend/models/blobs/sha256-ab6ef9d94f6e7e0312b8845a03c9ad35183e5c9404013e7b49d72ed728e590ec",
+      "size": 530,
+      "sha256": "ab6ef9d94f6e7e0312b8845a03c9ad35183e5c9404013e7b49d72ed728e590ec",
+      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:ab6ef9d94f6e7e0312b8845a03c9ad35183e5c9404013e7b49d72ed728e590ec"
     },
     {
-      "path": "runpod/vision-friend/models/blobs/sha256-0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9",
-      "size": 6140387328,
-      "sha256": "0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9",
-      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3-vl-abliterated/blobs/sha256:0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9"
+      "path": "runpod/vision-friend/models/blobs/sha256-10aa4f639021bf57bee8f43057539343d6d62c79ee0b67c1f24f2c07cea81795",
+      "size": 17420420832,
+      "sha256": "10aa4f639021bf57bee8f43057539343d6d62c79ee0b67c1f24f2c07cea81795",
+      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:10aa4f639021bf57bee8f43057539343d6d62c79ee0b67c1f24f2c07cea81795"
     },
     {
       "path": "runpod/vision-friend/models/blobs/sha256-b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
       "size": 13,
       "sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
-      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3-vl-abliterated/blobs/sha256:b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315"
+      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315"
     },
     {
       "path": "runpod/vision-friend/models/blobs/sha256-7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
       "size": 11355,
       "sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
-      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3-vl-abliterated/blobs/sha256:7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
     },
     {
       "path": "runpod/vision-friend/models/blobs/sha256-f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2",
       "size": 42,
       "sha256": "f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2",
-      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3-vl-abliterated/blobs/sha256:f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2"
+      "url": "https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2"
     }
   ],
   "wan": [
