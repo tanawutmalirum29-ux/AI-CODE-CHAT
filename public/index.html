@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.62.0">
+<meta name="app-version" content="1.63.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -945,6 +945,7 @@ async function api(path, o = {}) {
   return j;
 }
 // ---- ต้องผ่านรหัสผ่านก่อนโหลดข้อมูลแอป ----
+let outbox;
 let stArchiveAdmin = false, storeChatImages = false, backgroundGithub = false;
 {
   const me = await codingSession;
@@ -954,7 +955,11 @@ let stArchiveAdmin = false, storeChatImages = false, backgroundGithub = false;
     $('#codingNav').inert = true;
     $('main').inert = true;
     const input = $('#accessPassword'), submit = $('#passwordSubmit');
-    if (me.configured === false) {
+    if (me.offline || !('loggedIn' in me)) {
+      err.textContent = navigator.onLine ? 'ติดต่อเซิร์ฟเวอร์ไม่ได้ กำลังเชื่อมต่อใหม่ หากปิดอยู่ให้เปิด Termux' : 'อินเทอร์เน็ตขาดการเชื่อมต่อ';
+      input.disabled = submit.disabled = true;
+      setTimeout(() => location.reload(),15000);
+    } else if (me.configured === false) {
       err.textContent = me.configurationError || 'ยังไม่ได้ตั้งค่ารหัสแอดมิน';
       input.disabled = submit.disabled = true;
     } else input.focus();
@@ -979,6 +984,13 @@ let stArchiveAdmin = false, storeChatImages = false, backgroundGithub = false;
   backgroundGithub = me.backgroundGithub === true;
   storeChatImages = stArchiveAdmin && me.studioStorage === 'r2';
   if (!window.AdminLock.enable()) await new Promise(() => {});
+  if (me.selfHosted) {
+    try {
+      const {phoneQueue} = await import('/phone-queue.mjs');
+      outbox = await phoneQueue(me.selfHosted, text => { $('#cStat').textContent = text; });
+    } catch { $('#cStat').textContent = 'เก็บคิวออฟไลน์ไม่ได้ ใช้งานออนไลน์เท่านั้น'; }
+    navigator.serviceWorker?.register('/phone-sw.js').catch(()=>{});
+  }
   $('#sharedName').textContent = me.login || 'แอดมิน';
   $('#lockApp').onclick = window.AdminLock.lock;
 }
@@ -2235,6 +2247,11 @@ function watchJob(initial, problem) {
   async function request(command) {
     if (!valid()) return;
     clearTimeout(timer);
+    if (outbox?.waiting(run.id)) {
+      title.textContent = 'รอเซิร์ฟเวอร์รับงาน · เก็บคำสั่งเข้ารหัสในเบราว์เซอร์นี้แล้ว เปิดหน้าแชทเมื่อออนไลน์';
+      timer = setTimeout(refresh, 4000);
+      return;
+    }
     const seq = ++revision;
     try {
       const job = await jobApi(run.id, command);
@@ -2274,6 +2291,14 @@ async function enqueueGithub(run, provider, wait) {
   view.push(item);
   try {
     const messages = await visionMessages(provider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
+    if (outbox && !provider.apiKey) {
+      await persistChain.catch(()=>{});
+      const snapshot = chatSnapshot();
+      initial = await outbox.submit(run.id, snapshot, {chatId, github:run.github, provider, messages, system:systemPrompt});
+      saved = true;
+      if (initial) refreshMetas().catch(()=>{});
+      return;
+    }
     saved = await persist(true, true);
     if (!saved) throw new Error('บันทึกแชทไม่ได้ จึงยังไม่เริ่มงาน');
     if (ctl.signal.aborted) throw new Error('ยกเลิกก่อนส่งงาน');
@@ -2732,14 +2757,17 @@ async function refreshMetas() {
   metas = rows.filter(m => !removed.has(m.id)).sort((a, b) => b.updated - a.updated);
   drawChats();
 }
+function chatSnapshot() {
+  if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
+  save('lastChat', chatId);
+  const github = githubWorkspace.snapshot();
+  return { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
+}
 async function persist(refresh = true, submitting = false) {
   // After dispatch the server owns this snapshot, including its terminal write.
   if (activeJob() && !submitting) return true;
   if (!history.length && !chatRuns.length) return true;
-  if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
-  save('lastChat', chatId);
-  const github = githubWorkspace.snapshot();
-  const snapshot = { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
+  const snapshot = chatSnapshot();
   // serialize writes so a delayed autosave cannot overwrite a newer final snapshot
   persistChain = persistChain.catch(() => false).then(() => chatPut(snapshot));
   const ok = await persistChain;

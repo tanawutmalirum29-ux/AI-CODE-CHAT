@@ -427,6 +427,10 @@ async function boot() {
     const workspace = new URLSearchParams(location.search).get('workspace');
     if (['studio', 'manga', 'game'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
     $('loginScreen').hidden = true; $('dashboard').hidden = false; $('adminName').textContent = me.login || 'แอดมิน';
+    if (me.selfHosted) {
+      $('phoneLink').hidden = false;
+      navigator.serviceWorker?.register('/phone-sw.js').catch(()=>{});
+    }
     $('avatar').textContent = ($('adminName').textContent || 'A').slice(0,1).toUpperCase();
     const mode = new URLSearchParams(location.search).get('mode');
     if (kinds.includes(mode)) chooseMode(mode);

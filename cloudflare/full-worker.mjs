@@ -1,3 +1,4 @@
+import { phoneOrigin } from './phone-origin.mjs';
 export { CodingJob } from './agent-object.mjs';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
@@ -26,7 +27,7 @@ export class StudioSession extends DurableObject {
   }
 }
 
-const pages=new Map([['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
+const pages=new Map([['/admin/server','/server.html'],['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
@@ -40,6 +41,7 @@ export default {
       }
       return response;
     }
+    if (env.SELF_HOSTED_ORIGIN) return phoneOrigin(request,env.SELF_HOSTED_ORIGIN);
     const configurationError=workerConfigurationError(env);
     if(configurationError)return Response.json({error:configurationError,configurationRequired:true},{status:503,headers:{'Cache-Control':'no-store'}});
     const headers=new Headers(request.headers);
