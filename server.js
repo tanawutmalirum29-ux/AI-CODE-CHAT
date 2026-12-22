@@ -2555,8 +2555,12 @@ function modelInputCapabilities(model) {
 app.post('/api/ai/pair', async (req,res) => {
   if (req.admin !== true) return res.sendStatus(403);
   try {
+    // A forwarded origin only scopes the QR digest. It is never fetched.
+    const forwardedSite = host && req.get('x-aicc-pair-origin');
+    const origin = forwardedSite && /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(forwardedSite)
+      ? forwardedSite : req.protocol+'://'+req.get((cloudflareContainer || isWorker) ? 'x-forwarded-host' : 'host');
     res.json(await pairAI(req.body?.code, {
-      dispatch:aiDispatch, origin:req.protocol+'://'+req.get((cloudflareContainer || isWorker) ? 'x-forwarded-host' : 'host'),
+      dispatch:aiDispatch, origin,
       load:()=>loadSettings(req.login),
       save:settings=>store.putSettings(req.login,seal(JSON.stringify(settings)))
     }));

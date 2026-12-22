@@ -70,3 +70,20 @@ test('only a matching agent can take jobs, stream sequential chunks and observe 
   await revokeAI(dispatch,{pairedAI:true,apiKey});
   assert.deepEqual(await (await waiting).json(),{kind:'revoke'});
 });
+
+test('opt-in Cloudflare phone proxy preserves only scoped worker credentials and the actual site',async()=>{
+  const {phoneOrigin}=await import('../cloudflare/phone-origin.mjs');
+  const auth='Pair '+random();
+  for (const path of ['worker','pair']) {
+    const url=origin+'/api/ai/'+path;
+    const req=new Request(url,{method:'POST',headers:{authorization:auth,'x-aicc-pair-origin':'https://untrusted.example'}});
+    const r=await phoneOrigin(req,'https://mobile.example',async (dest,opts)=>{
+      assert.equal(dest,'https://mobile.example/api/ai/'+path);
+      assert.equal(opts.headers.get('authorization'),path==='worker'?auth:null);
+      assert.equal(opts.headers.get('x-aicc-pair-origin'),path==='pair'?origin:null);
+      assert.equal(opts.redirect,'manual');
+      return new Response(null,{status:204});
+    });
+    assert.equal(r.status,204);
+  }
+});
