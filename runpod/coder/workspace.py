@@ -179,4 +179,4 @@ class Workspace:
         return f"Wrote {name} ({self.index[name]} bytes)"
 
     def diff(self):
-        return redact(git(self.work,"diff","--cached","--no-ext-diff","--no-textconv","--no-renames"))[:120000]
+        return redact(git(self.work,"diff","--cached","--no-ext-diff","--no-textconv","--no-renames"))

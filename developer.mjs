@@ -66,7 +66,8 @@ function checkpoint(job,input) {
   const data={files:safeFiles,plan:list(input.plan,16,160),done:list(input.done,16,200),
     memory:list(input.memory,10,3000),errors:list(input.errors,10,800),seen:list(input.seen,24,128),
     summary:clean(input.summary,2500),risks:clean(input.risks,1200),architecture:clean(input.architecture,1200),
-    diff:clean(input.diff,120000),inspected:!!input.inspected,reviewed:!!input.reviewed,
+    diff:clean(input.diff,120000),diffOffset:number(input.diffOffset??0,0,64*1024*1024),
+    inspected:!!input.inspected,reviewed:!!input.reviewed,
     tests:Array.isArray(tests)?tests.slice(-24).map(t=>({command:clean(t.command,200),code:number(t.code,-255,255),
       output:clean(t.output,1500),current:t.current===true})):[]};
   return data;

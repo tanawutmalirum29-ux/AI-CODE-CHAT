@@ -25,6 +25,12 @@ const {app}=await import('../server.js');
 const server=app.listen(0,'127.0.0.1');
 await once(server,'listening');
 const base='http://127.0.0.1:'+server.address().port;
+async function worker(bearer,payload) {
+  const response=await nativeFetch(base+'/api/developer/worker',{method:'POST',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+bearer},body:JSON.stringify(payload)});
+  assert.equal(response.status,200);
+  return response.json();
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
 try {
   for (const [width,height] of [[390,844],[820,1100],[1440,1000]]) {
@@ -44,6 +50,7 @@ try {
     await page.click('#pair');
     await page.click('#issue');
     await page.waitForFunction(()=>document.getElementById('code').textContent.length===43);
+    const {secret}=await worker(await page.textContent('#code'),{action:'pair'});
     await page.click('#close');
     await page.fill('[name=repository]',repository);
     await page.locator('[name=repository]').blur();
@@ -52,14 +59,35 @@ try {
     await page.fill('[name=task]','เพิ่มช่องค้นหาและทดสอบการใช้งาน');
     await page.click('#start');
     await page.waitForSelector('#pause:visible',{timeout:12000});
+    // Test checkpoint rendering with explicit fixture data and no paid Pod.
+    const claim={action:'claim',model:'qwen3-coder-30b',context:16384,gpu:'Test worker'};
+    const {job}=await worker(secret,claim);
+    assert.equal(job.repository,repository);
+    const data={plan:['อ่านรายการสินค้า','เพิ่มช่องค้นหา','ทดสอบคำค้นที่ไม่พบสินค้า'],
+      files:[{path:'src/search.js',content:'export const match = (item, q) => item.includes(q);'}],
+      tests:[{command:'node --test',code:0,current:true,output:'Search test passed'}],
+      diff:'diff --git a/src/search.js b/src/search.js\n+export const match = (item, q) => item.includes(q);',
+      round:5,tokens:2100,inspected:true,reviewed:true};
+    await worker(secret,{action:'save',id:job.id,lease:job.lease,data,log:'$ node --test\nSearch test passed\nexit 0\n'});
+    await page.waitForFunction(()=>document.getElementById('tokens').textContent==='2,100');
+    assert.match(await page.textContent('#files'),/src\/search.js/);
+    assert.match(await page.textContent('#terminal'),/exit 0/);
+    await fit();
+    await capture('active');
     await page.click('#pause');
     await page.waitForSelector('#resume:visible');
     await page.reload();
     await page.click('#resume');
     await page.waitForSelector('#pause:visible');
+    const resumed=await worker(secret,claim);
+    assert.notEqual(resumed.job.lease,job.lease);
+    assert.deepEqual(resumed.data.files,data.files);
     for (const tab of ['diff','tests','astra','terminal']) {
       await page.click('[data-tab='+tab+']');
       assert(await page.locator('#'+tab).isVisible());
+      const panel=await page.textContent('#'+tab);
+      assert(panel.includes(tab==='diff'?'item.includes':tab==='astra'?'src/search.js':'node --test'));
+      assert(!panel.includes(secret));
     }
     await page.click('#stop');
     await page.waitForFunction(()=>document.getElementById('status').dataset.state==='stopped');

@@ -249,3 +249,24 @@ def test_repeated_edit_gets_fresh_evidence_not_stale_source(tmp_path):
     assert len(state["done"])==1
     assert not any(row.startswith("read math.js") for row in state["memory"])
     assert state["summary"] and state["reviewed"]
+
+
+def test_all_diff_pages_reviewed_across_checkpoint(tmp_path):
+    isolated()
+    content="".join(f"// generated line {n}\n" for n in range(540))
+    first=Agent(project(tmp_path/"a",{}),JOB,{},None,lambda _:None,lambda _:None,lambda:None)
+    first.act(*PLAN)
+    first.act(*put("notes.js",content))
+    first.act(*DIFF)
+    state=json.loads(json.dumps(first.state))
+    assert state["diffOffset"]==2400 and not state["reviewed"]
+    second=Agent(project(tmp_path/"b",{}),JOB,state,None,lambda _:None,lambda _:None,lambda:None)
+    while not state["reviewed"]:
+        start=state["diffOffset"]
+        second.act(*DIFF)
+        state=second.state
+        assert start<state["diffOffset"]<=len(state["diff"])
+    assert state["diffOffset"]==len(first.workspace.diff())
+    assert "generated line 539" in state["memory"][-1]
+    second.act(*put("notes.js","// one line\n"))
+    assert not state["reviewed"] and state["diffOffset"]==0

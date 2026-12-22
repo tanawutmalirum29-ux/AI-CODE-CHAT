@@ -22,7 +22,7 @@ Never disclose secrets. Call one tool at a time. Finish in Thai. Do not claim to
 
 def initial(job,data):
     defaults=dict(files=[],plan=[],done=[],memory=[],errors=[],seen=[],tests=[],diff="",inspected=False,
-                  reviewed=False,summary="",architecture="",risks="")
+                  reviewed=False,diffOffset=0,summary="",architecture="",risks="")
     return {**defaults,**data,"round":job["round"],"tokens":job["tokens"],"partial":job.get("partial",False)}
 
 
@@ -63,6 +63,8 @@ class Agent:
             context["next"]="Give a brief design and 2-4 short steps, one per line."
         elif not self.review and not self.workspace.index:
             context["next"]="The workspace is empty. Write the first requested file."
+        elif s["diffOffset"] and not s["reviewed"]:
+            context["next"]="Review this page. Use diff to see the remaining changes before finishing."
         elif current and all(t["code"]==0 for t in current) and self.workspace.files:
             context["next"]="Checks passed. Do not re-run them. If implementation is ready, use "+("finish now." if s["reviewed"] else "diff now.")
         elif current and any(t["code"] for t in current):
@@ -212,7 +214,8 @@ class Agent:
         elif name=="write":
             result=w.write(args["path"],args["content"],args.get("old"))
             s["files"]=[{"path":k,"content":v} for k,v in w.files.items()]
-            s["diff"]=w.diff()
+            s["diff"]=w.diff()[:120000]
+            s["diffOffset"]=0
             s["reviewed"]=False
             for t in s["tests"]:
                 t["current"]=False
@@ -228,9 +231,18 @@ class Agent:
             if self.command(cmd)==0 and sandbox.CHECK.fullmatch(cmd) and w.files and not s["reviewed"]:
                 self.act("diff",{})
         elif name=="diff":
-            s["diff"]=w.diff()
-            s["reviewed"]=bool(s["diff"])
-            self.remember("diff",s["diff"] or "No changes")
+            # The UI preview is bounded separately from model review. Advance
+            # one page per turn and restart at the beginning after every edit.
+            patch=w.diff()
+            s["diff"]=patch[:120000]
+            start=s["diffOffset"]
+            if start>=len(patch):
+                start=0
+            page=patch[start:start+2400]
+            s["diffOffset"]=start+len(page)
+            s["reviewed"]=bool(page) and s["diffOffset"]==len(patch)
+            suffix="" if s["reviewed"] else "\nMore changes remain. Call diff again."
+            self.remember("diff",page+suffix if page else "No changes")
         elif name=="finish":
             if not self.review:
                 self.verify()
@@ -259,6 +271,8 @@ class Agent:
                     s["tokens"]+=usage
                     s["partial"]=partial
                 revision="" if name=="write" else hashlib.sha256(s["diff"].encode()).hexdigest()
+                if name in ("diff","finish"):
+                    revision+=":"+str(s["diffOffset"])
                 marker=hashlib.sha256(json.dumps([name,args,revision],sort_keys=True).encode()).hexdigest()
                 repeated=s["seen"][-6:].count(marker)
                 s["seen"]=(s["seen"]+[marker])[-24:]
