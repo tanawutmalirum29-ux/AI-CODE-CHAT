@@ -1,5 +1,9 @@
 # Runtime version display
 
+## v1.61.0 — นักพัฒนา AI
+
+เวอร์ชันของแพ็กเกจและหน้า AI Code Chat เป็น `1.61.0` ตรวจเวอร์ชันเว็บที่กำลังใช้งานผ่าน `/api/meta/version` ตรวจ Worker ผ่านสถานะ Pod ที่ `/admin/developer`
+
 ## v1.60.0 — เลือกพอร์ต HTTP บน Runpod
 
 `package.json`, lockfile และ UI meta `app-version` ใช้ `1.60.0` ตรงกัน รุ่นนี้ตรวจพอร์ต HTTP ก่อนโหลดโมเดลและส่งพอร์ตที่เลือกไปกับ QR ตรวจ `/api/meta/version` หลัง Deploy เพื่อยืนยันว่า process ที่ให้บริการเป็นรุ่นใหม่จริง การ Merge repository เพียงอย่างเดียวไม่ยืนยันว่าเว็บหรือ Pod ถูก Deploy แล้ว

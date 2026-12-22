@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Outbound queue, loopback-only inference. Never take over a chat or media port.
+set -Eeuo pipefail
+umask 077
+cd "$AICC_HOME"
+if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 coder/preflight.py; fi
+for cmd in nvidia-smi nvcc cmake g++ make python3 tar sha256sum; do
+  command -v "$cmd" >/dev/null || { echo "ต้องใช้ RunPod CUDA development template ที่มี $cmd"; exit 1; }
+done
+[[ "$(uname -m)" == x86_64 ]] || exit 1
+root="$AICC_LOCAL_ROOT/coder"
+mkdir -p "$root" "$AICC_LOCAL_ROOT/runpod/pids"
+pids="$AICC_LOCAL_ROOT/runpod/pids"
+bash stop.sh coder
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY GITHUB_TOKEN
+python3 -u coder/preflight.py
+read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/config.json" "$1"; }
+ctx="$(read_setting context)"
+gpu="$(read_setting gpu)"
+model="$(read_setting model)"
+arch="$(read_setting compute)"
+file="$(read_setting file)"
+# The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
+node_home="$root/node-v24.22.3"
+if [[ ! -x "$node_home/bin/node" ]]; then
+  curl --retry 3 -fLsS https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz -o "$root/node.tar.xz"
+  echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $root/node.tar.xz" | sha256sum -c -
+  mkdir -p "$node_home"
+  tar xJf "$root/node.tar.xz" --strip-components=1 -C "$node_home"
+fi
+export PATH="$node_home/bin:$PATH"
+[[ "$(node -v)" == v24.22.3 && "$(npm -v)" == 11.19.1 ]] || exit 1
+python3 coder/sandbox.py setup
+python3 coder/sandbox.py self-test
+# Build only the selected Compute Capability. Pin native Qwen3-Coder parser.
+src="$root/llama-b11000"
+if [[ ! -d "$src/.git" ]]; then
+  git clone --depth=1 --branch b11000 https://github.com/ggml-org/llama.cpp.git "$src"
+fi
+[[ "$(git -C "$src" rev-parse HEAD)" == 60199339bcff9092dd7273d371b52308c85a92de ]] || exit 1
+build="$root/build-b11000-$arch"
+cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+  -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
+cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+port=18175
+if ss -ltnH "sport = :$port" | grep -q .; then echo "พอร์ตภายใน $port ไม่ว่าง"; exit 1; fi
+export CUDA_VISIBLE_DEVICES=0
+export AICC_CODER_KEY_FILE="$root/local.key"
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_FILE"
+trap 'bash stop.sh coder' ERR
+nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja --parallel 1 --api-key-file "$AICC_CODER_KEY_FILE" --cors-origins localhost \
+  --model "$file" --alias "$model" --ctx-size "$ctx" --n-gpu-layers 999 \
+  >"$root/llama.log" 2>&1 </dev/null &
+pid=$!
+echo "$pid" >"$pids/coder-model.pid"
+for ((i=0; i<300; i++)); do
+  kill -0 "$pid"
+  if curl -fs --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then break; fi
+  sleep 2
+done
+options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
+python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
+site="${AICC_SITE:-}"
+if [[ -z "$site" && ! -s "$root/connection.json" ]]; then
+  read -rp 'URL ของเว็บ AI Code Chat (https://...): ' site </dev/tty
+fi
+if [[ -n "$site" ]]; then
+  python3 "$AICC_HOME/coder/worker.py" --site "$site" </dev/tty
+fi
+stamp="$root/starting"
+touch "$stamp"
+nohup python3 -u "$AICC_HOME/coder/worker.py" "${options[@]}" >"$root/worker.log" 2>&1 </dev/null &
+worker=$!
+echo "$worker" >"$pids/coder-worker.pid"
+for ((i=0; i<30; i++)); do
+  kill -0 "$worker"
+  if [[ "$root/online" -nt "$stamp" ]]; then
+    echo "Worker เชื่อมต่อแล้ว • นักพัฒนา AI • $model • $ctx tokens"
+    exit 0
+  fi
+  sleep 1
+done
+echo "ตรวจ $root/worker.log หรือกำหนด AICC_SITE เพื่อจับคู่ใหม่"
+bash stop.sh coder
+exit 1

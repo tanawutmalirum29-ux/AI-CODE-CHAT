@@ -44,6 +44,8 @@ jobs:
           npx playwright install --with-deps chromium --only-shell
       - name: Verify admin quick lock and private media picker in Chromium
         run: node scripts/check-admin-lock.mjs
+      - name: Verify developer queue, worker checkpoints and Astra handoff in Chromium
+        run: node scripts/check-developer-ui.mjs
       - name: Verify mobile and tablet memory settings in Chromium
         run: node scripts/check-gpu-ui.mjs
       - uses: actions/setup-python@v6

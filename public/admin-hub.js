@@ -11,6 +11,7 @@
     ['image','Studio ในแชท','/admin/coding#studio','สร้างภาพ'],
     ['link', 'การเชื่อมต่อ', '/admin#providers', 'ผู้ให้บริการ provider API'],
     ['gpu', 'ตั้งค่า GPU', '/admin/coding#gpu', 'runpod endpoint'],
+    ['spark','นักพัฒนา AI','/admin/developer','agent worker github runpod PR'],
     ['globe', 'โมเดลสาธารณะ', '/admin#public', 'ผู้ใช้ทั่วไป'],
     ['shield', 'ความปลอดภัยของสื่อ', '/admin#safety', 'ตัวตรวจ scanner moderation'],
     ['users', 'รหัสเชิญและสิทธิ์', '/admin#invites', 'เครดิต invite'],

@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/local-root.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 TARGET="${1:-all}"
-case "$TARGET" in all|bridge|image) ;; *) printf '[stop] ใช้: stop.sh [all|bridge|image]\n' >&2; exit 2 ;; esac
+case "$TARGET" in all|bridge|image|coder) ;; *) printf '[stop] ใช้: stop.sh [all|bridge|image|coder]\n' >&2; exit 2 ;; esac
 
 log() { printf '[stop] %s\n' "$*"; }
 if [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
@@ -30,6 +30,8 @@ matches_expected() {
   [[ -r "/proc/$pid/cmdline" ]] || return 1
   cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
   case "$name" in
+    coder-worker) [[ "$cmdline" == *"$SCRIPT_DIR/coder/worker.py"* ]] ;;
+    coder-model) [[ "$cmdline" == "$AICC_LOCAL_ROOT"/coder/build-*/bin/llama-server\ * ]] ;;
     comfyui) [[ "$cmdline" == *"/ComfyUI/main.py"* ]] ;;
     bridge) [[ "$cmdline" == *"/runpod/bridge/main.py"* ]] ;;
     ollama-chat) [[ "$cmdline" == *"ollama serve"* ]] ;;
@@ -103,6 +105,11 @@ if [[ ! -d "$PID_DIR" ]]; then
   exit 0
 fi
 
+if [[ "$TARGET" == all || "$TARGET" == coder ]]; then
+  stop_one coder-worker
+  stop_one coder-model
+  if [[ "$TARGET" == coder ]]; then exit 0; fi
+fi
 if [[ "$TARGET" == "bridge" ]]; then
   stop_one bridge
   log "หยุดเฉพาะ Bridge; ComfyUI และไฟล์โมเดลยังทำงาน/อยู่เหมือนเดิม"

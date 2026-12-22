@@ -369,6 +369,9 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     const prepared = [];
     for (const item of files) {
       const previous = await findEntry(item.path);
+      if (options.regularFilesOnly && previous && !['100644','100755'].includes(previous.mode)) {
+        throw new GithubError('Only regular files can be changed by the worker.', { code: 'UNSAFE_MODE', status: 409 });
+      }
       if (previous && previous.type !== 'blob') throw new GithubError(`Cannot replace a directory or submodule as a file: ${item.path}`, { code: 'PATH_CONFLICT', status: 409 });
       if (!previous && (item.delete || item.edits)) throw new GithubError(`File does not exist at base_sha: ${item.path}`, { code: 'FILE_NOT_FOUND', status: 404 });
       const before = previous ? await readBlob(repo, previous.sha) : null;
