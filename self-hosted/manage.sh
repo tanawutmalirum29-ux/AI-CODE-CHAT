@@ -8,7 +8,7 @@ app=$AICC_HOME/current
 repo=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
 # Serialize lifecycle operations. Do not let daemon children inherit the lock.
 exec 9>manage.lock
-flock -n 9 || { echo "กำลังจัดการ Service อยู่"; exit 1; }
+flock -w 10 9 || { echo "กำลังจัดการ Service อยู่"; exit 1; }
 probe() { node "$app/self-hosted/probe.mjs" "$@"; }
 setup() {
   mkdir -p "$services"

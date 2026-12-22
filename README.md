@@ -1,11 +1,19 @@
 # AI Code Chat
 
-## Android Self-hosted · 1.63.1
+## Android Self-hosted · 1.63.2
 
-**ติดตั้งครั้งแรก** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
+**สำหรับเจ้าของเว็บ AI Code Chat เดิม** ใช้คำสั่งนี้บนโทรศัพท์เครื่องเดียว จะได้ URL คงที่ `https://ai-code-chat-android.tanawutmalirum29.workers.dev/admin` โดยไม่ต้องซื้อโดเมน
 
 ```bash
-pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.1/self-hosted/android/bootstrap.sh -o "$f" && echo "4fca88359efd5eea422f775b83b6a3946da7c1b3a1defef824b0b1d579175514  $f" | sha256sum -c - && bash "$f"
+bash -c "$(curl -fsSL --retry 3 https://ai-code-chat-android.tanawutmalirum29.workers.dev/install)"
+```
+
+ตั้งรหัสแอดมินใหม่สำหรับมือถือ แล้วกรอกรหัสแอดมินของเว็บเดิมเพื่อยืนยันสิทธิ์จับคู่ครั้งแรก ไม่ต้องกรอก Tunnel Token เอง เปิด Termux:Boot และอนุญาตการทำงานเบื้องหลังตามข้อ 4 ห้ามติดตั้งบนหลายเครื่องพร้อมกัน เพราะ Tunnel อาจกระจายคำขอไปคนละเครื่อง คำสั่งนี้ต้องใช้สิทธิ์แอดมินเว็บเดิมและไม่เปลี่ยนการเชื่อมต่อของเครื่องที่ตั้งค่าแล้ว
+
+**ติดตั้งครั้งแรกสำหรับโดเมนอื่นหรือ URL ทดลอง** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
+
+```bash
+pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.2/self-hosted/android/bootstrap.sh -o "$f" && echo "70f87c0ec8dd583c9c816d2ee9f2aeb7f656e48b5ff49d1e0bac6371ae3c7b74  $f" | sha256sum -c - && bash "$f"
 ```
 
 1. ตั้งรหัส Admin 14–256 ตัวอักษร **ถ้าต้องการลิงก์เดิมหลังรีบูต** ใส่ชื่อใหม่ในโดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` เปิดลิงก์อนุญาตและเลือกโดเมนนั้น ตัวติดตั้งสร้าง Named Tunnel และ DNS โดยไม่สั่งทับรายการเดิม หากมี Tunnel อยู่แล้วพิมพ์ `token` แล้วทำตามหน้าจอ

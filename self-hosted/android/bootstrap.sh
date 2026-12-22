@@ -24,7 +24,7 @@ exec 8>install.lock
 flock -n 8 || { echo 'มีตัวติดตั้งกำลังทำงาน'; exit 1; }
 if [[ ! -e current ]]; then
   # An immutable release tag plus the release API commit, never a floating branch.
-  version=1.63.1
+  version=1.63.2
   api=https://api.github.com/repos/tanawutmalirum29-ux/AI-CODE-CHAT
   sha=$(curl -fsS --retry 3 "$api/releases/tags/v$version" | node -e '
     const data=JSON.parse(require("fs").readFileSync(0,"utf8"));
@@ -46,7 +46,12 @@ if [[ ! -f credentials.json ]]; then
   [[ ${#password} -ge 14 && ${#password} -le 256 ]] || { echo 'ใช้รหัสผ่าน 14–256 ตัวอักษร'; exit 1; }
   [[ $password == "$confirm" ]] || { echo 'รหัสผ่านไม่ตรงกัน'; exit 1; }
 fi
-if [[ ! -f config.json ]]; then
+if [[ ! -f config.json && ${AICC_OWNER_LINK:-} == ai-code-chat-android ]]; then
+  mode=paired
+  echo 'จับคู่กับ ai-code-chat.tanawutmalirum29.workers.dev ผ่าน HTTPS สำหรับเจ้าของเว็บเท่านั้น'
+  read -rsp 'รหัสแอดมินเว็บเดิมเพื่ออนุญาต Tunnel (ไม่บันทึก): ' token </dev/tty
+  echo
+elif [[ ! -f config.json ]]; then
   echo 'มีโดเมนใน Cloudflare ให้ใส่ชื่อใหม่ เช่น phone.example.com แล้วอนุญาตผ่านเบราว์เซอร์'
   echo 'พิมพ์ token หากมี Named Tunnel อยู่แล้ว หรือกด Enter เพื่อทดลองใช้ URL ชั่วคราว'
   read -rp 'ชื่อเว็บไซต์: ' choice </dev/tty
@@ -102,7 +107,7 @@ exec 8>&-
 # The first 1.63.0 launcher compared a symlink to the real path and
 # could skip the release check. Upgrade it through the regular backup flow.
 if [[ $(node -p 'require("./current/package.json").version') == 1.63.0 ]]; then
-  NODE_OPTIONS=--preserve-symlinks-main aicc update
+  bash -c "$(sed 's|node "$app/self-hosted/release.mjs"|node "$(readlink -f "$app/self-hosted/release.mjs")"|' current/self-hosted/manage.sh)" aicc update
 fi
 aicc start
 echo 'ตรวจ HTTPS และหน้าเว็บแล้ว เข้าด้วย admin และรหัสที่ตั้งไว้'
