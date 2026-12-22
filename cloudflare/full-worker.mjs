@@ -1,3 +1,4 @@
+export { CodingJob } from './agent-object.mjs';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { httpServerHandler } from 'cloudflare:node';
@@ -46,11 +47,14 @@ export default {
     headers.set('x-forwarded-host',url.host);headers.set('x-forwarded-proto',url.protocol.slice(0,-1));
     if(request.headers.get('cf-connecting-ip'))headers.set('x-forwarded-for',request.headers.get('cf-connecting-ip'));
     const incoming=new Request(request,{headers});
-    if(url.pathname.startsWith('/api/developer')||/^\/api\/(?:public\/)?studio(?:\/|$)/.test(url.pathname)){
+    // The Free fetch CPU allowance is too short for large JSON histories,
+    // PostgreSQL saves and streaming /api/chat, even without GitHub tools.
+    const coding = /^\/api\/(?:chats?|agent-jobs)(?:\/|$)/i.test(url.pathname);
+    if(coding||url.pathname.startsWith('/api/developer')||/^\/api\/(?:public\/)?studio(?:\/|$)/.test(url.pathname)){
       // Keep requests from the same network together for public throttling.
       // Neither the IP nor a session credential is used as an object name.
       const key=createHmac('sha256',env.SESSION_SECRET).update(headers.get('x-forwarded-for') || 'local').digest('hex');
-      return env.STUDIO_SESSIONS.getByName(key).fetch(incoming);
+      return env.STUDIO_SESSIONS.getByName(coding ? 'chat-'+key : key).fetch(incoming);
     }
     return serveApi(incoming,env,ctx);
   }

@@ -2,9 +2,12 @@
   "name": "ai-code-chat",
   "main": "cloudflare/full-worker.mjs",
   "durable_objects": {
-    "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }]
+    "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }, { "name": "CODING_JOBS", "class_name": "CodingJob" }]
   },
-  "migrations": [{ "tag": "studio-v1", "new_sqlite_classes": ["StudioSession"] }],
+  "migrations": [
+    { "tag": "studio-v1", "new_sqlite_classes": ["StudioSession"] },
+    { "tag": "coding-jobs-v1", "new_sqlite_classes": ["CodingJob"] }
+  ],
   "compatibility_date": "2026-12-03",
   "services": [{ "binding": "IMAGE_VAULT", "service": "image-save", "entrypoint": "StudioVault" }],
   "assets": {
@@ -37,7 +40,7 @@
   },
   "previews": {
     "durable_objects": {
-      "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }]
+      "bindings": [{ "name": "STUDIO_SESSIONS", "class_name": "StudioSession" }, { "name": "CODING_JOBS", "class_name": "CodingJob" }]
     },
     "vars": {
       "CLOUDFLARE_WORKER": "1",

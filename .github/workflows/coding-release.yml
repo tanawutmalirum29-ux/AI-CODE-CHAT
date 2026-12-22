@@ -1,0 +1,20 @@
+name: Observe coding release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/check-coding-release.mjs']
+  push:
+    branches: [main]
+    paths: ['package.json', 'scripts/check-coding-release.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: node scripts/check-coding-release.mjs

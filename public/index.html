@@ -12,7 +12,14 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.61.1">
+<meta name="app-version" content="1.62.0">
+<style>
+.job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.job-watch small{color:var(--mute);line-height:1.65}
+.job-watch pre{white-space:pre-wrap;max-height:22rem;overflow:auto;font-size:13px}
+.job-watch summary{cursor:pointer}
+.job-watch button{margin:4px 8px 0 0}
+</style>
 <style>
 :root{--bg:#0b1020;--panel:#111a2b;--panel2:#19253a;--line:#26354d;--text:#edf3fc;--mute:#9baac0;--acc:#8bb4ff;--ok:#85dca7;--warn:#f6c177;--bad:#ff9292;--r:13px;color-scheme:dark}
 *{box-sizing:border-box}
@@ -910,6 +917,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgMsg"><div class="dbox"><div id="dlgMsg"></div><input id="dlgIn" autocomplete="off" hidden><div class="drow"><button class="g" id="dlgNo" type="button">ยกเลิก</button><button class="g" id="dlgCancel" type="button" hidden>ปิดหน้าต่าง</button><button id="dlgOk" type="button">ตกลง</button></div></div></div>
 <script src="/vault-picker.js"></script>
 <script type="module">
+import { projectJob, jobSummary } from "/job-progress.mjs";
 import { isResumeIntent, findPendingResume, buildResumeInstruction } from "/resume-utils.mjs"
 import { createGithubWorkspace } from "/github-workspace.mjs";
 import { checkVideo } from "/game-video.mjs";
@@ -937,7 +945,7 @@ async function api(path, o = {}) {
   return j;
 }
 // ---- ต้องผ่านรหัสผ่านก่อนโหลดข้อมูลแอป ----
-let stArchiveAdmin = false, storeChatImages = false;
+let stArchiveAdmin = false, storeChatImages = false, backgroundGithub = false;
 {
   const me = await codingSession;
   if (!me.loggedIn || window.AdminLock.locked()) {
@@ -968,6 +976,7 @@ let stArchiveAdmin = false, storeChatImages = false;
     await new Promise(() => {});
   }
   stArchiveAdmin = me.loggedIn === true && me.role === 'admin' && /^\/admin\/coding\/?$/.test(location.pathname);
+  backgroundGithub = me.backgroundGithub === true;
   storeChatImages = stArchiveAdmin && me.studioStorage === 'r2';
   if (!window.AdminLock.enable()) await new Promise(() => {});
   $('#sharedName').textContent = me.login || 'แอดมิน';
@@ -2049,6 +2058,7 @@ const segHtml = (segs, live) => {
 };
 
 function pendingResumeState() {
+  if (chatRuns.at(-1)?.background) return null;
   return findPendingResume({ runs: chatRuns, history, view, selectedProjectId });
 }
 function appendResumeAction() {
@@ -2132,11 +2142,165 @@ $('#log').onclick = async e => {
 $('#log').addEventListener('toggle', e => { const d = e.target; if (d instanceof HTMLDetailsElement && d.dataset.k) uiOpen.set(d.dataset.k, d.open); }, true);
 
 
+function activeJob() {
+  const run = chatRuns.at(-1);
+  return run?.background && run.status === 'background' ? run : null;
+}
+function jobApi(id, command, body = {}) {
+  return api('agent-jobs/' + encodeURIComponent(id) + '/' + command, { method:'POST', body:JSON.stringify(body) });
+}
+function jobTools(node, id) {
+  const box = document.createElement('details'), title = document.createElement('summary');
+  title.textContent = 'ผลเครื่องมือทั้งหมด · เก็บ 7 วันหลังจบงาน';
+  const list = document.createElement('div'), more = document.createElement('button');
+  more.textContent = 'ดูผลก่อนหน้า';
+  more.type = 'button';
+  let cursor;
+  async function loadResults() {
+    if (more.disabled) return;
+    more.disabled = true;
+    try {
+      const data = await jobApi(id, 'tools', { cursor });
+      for (const item of data.items) {
+        const row = document.createElement('details'), label = document.createElement('summary'), text = document.createElement('pre');
+        label.textContent = (item.ok ? '✓ ' : '✗ ') + '#' + item.number + ' · ' + item.name + ' ' + item.path + ' · GitHub API ' + item.requests;
+        text.textContent = item.content;
+        row.append(label, text);
+        list.append(row);
+      }
+      cursor = data.next;
+      more.hidden = !cursor;
+      if (!list.children.length) list.textContent = 'ยังไม่มีผลเครื่องมือ';
+    } catch (error) { more.textContent = error.message + ' · ลองอีกครั้ง'; }
+    finally { more.disabled = false; }
+  }
+  box.ontoggle = () => {
+    if (!box.open) return;
+    cursor = undefined;
+    list.replaceChildren();
+    loadResults();
+  };
+  more.onclick = loadResults;
+  box.append(title, list, more);
+  node.append(box);
+}
+let stopWatching;
+function watchJob(initial, problem) {
+  stopWatching?.();
+  const run = activeJob();
+  if (!run) return;
+  const node = add('assistant', '');
+  node.classList.add('job-watch');
+  const title = document.createElement('strong'), stats = document.createElement('small');
+  const details = document.createElement('details'), summary = document.createElement('summary');
+  const out = document.createElement('pre'), controls = document.createElement('div');
+  summary.textContent = 'ความคืบหน้าและผลเครื่องมือล่าสุด';
+  details.append(summary, out);
+  title.setAttribute('role','status');
+  node.append(title, stats, details, controls);
+  jobTools(node, run.id);
+  let timer, revision = 0, failures = 0;
+  const valid = () => activeJob() === run && node.isConnected;
+  const refresh = () => { if (!document.hidden && valid()) request('status'); };
+  stopWatching = () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', refresh);
+    node.remove();
+  };
+  document.addEventListener('visibilitychange', refresh);
+  function button(label, command) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'g';
+    b.textContent = label;
+    b.onclick = () => request(command);
+    controls.append(b);
+  }
+  function show(job) {
+    if (!valid()) return;
+    if (projectJob({ runs:chatRuns, view, history }, job)) {
+      stopWatching();
+      paintChat(); paintUsageStats(); refreshMetas();
+      return;
+    }
+    const paused = job.status === 'paused';
+    title.textContent = paused ? 'พักงานแล้ว' : 'ทำงานเบื้องหลังอยู่ · ' + job.stage;
+    stats.textContent = jobSummary(job) + (job.due > Date.now() ? ' · ลองใหม่ ' + new Date(job.due).toLocaleTimeString('th-TH') : '');
+    out.textContent = [job.output, ...job.recent.map(t => (t.ok ? '✓ ' : '✗ ') + t.name + ' ' + t.path + ' · GitHub API ' + t.requests + '\n' + t.preview)].join('\n\n');
+    controls.replaceChildren();
+    button(paused ? 'ทำงานต่อ' : 'พักงาน', paused ? 'resume' : 'pause');
+    button('ยกเลิกงาน', 'cancel');
+    timer = setTimeout(refresh, paused ? 30000 : 4000);
+  }
+  async function request(command) {
+    if (!valid()) return;
+    clearTimeout(timer);
+    const seq = ++revision;
+    try {
+      const job = await jobApi(run.id, command);
+      if (!valid() || seq !== revision) return;
+      failures = 0;
+      show(job);
+    } catch (error) {
+      if (!valid() || seq !== revision) return;
+      title.textContent = 'ต้องการการดำเนินการจากผู้ใช้ · ' + (problem || error.message);
+      controls.replaceChildren();
+      button('ตรวจสอบสถานะอีกครั้ง', 'status');
+      failures++;
+      if (error.providerStatus === 404 && failures >= 3) {
+        const release = document.createElement('button');
+        release.textContent = 'จบการติดตามงานที่ไม่พบ';
+        release.onclick = () => {
+          if (!valid()) return;
+          run.status = 'attention';
+          run.finishedAt = Date.now();
+          view.at(-1).text = 'ไม่พบงานบนเซิร์ฟเวอร์ ตรวจสอบ GitHub และ Provider ก่อนส่งคำสั่งใหม่';
+          stopWatching(); paintChat(); persist();
+        };
+        controls.append(release);
+      } else if (failures < 6) timer = setTimeout(refresh, Math.min(30000, 2000 * 2 ** failures));
+    }
+  }
+  if (initial) show(initial);
+  else { title.textContent = 'กำลังตรวจสอบงานเบื้องหลัง'; refresh(); }
+  $('#log').scrollTop = 1e9;
+}
+
+async function enqueueGithub(run, provider, wait) {
+  let saved = false, initial, problem;
+  run.background = true;
+  run.status = 'background';
+  const item = { r:'a', at:run.startedAt, text:'', runId:run.id };
+  view.push(item);
+  try {
+    const messages = await visionMessages(provider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
+    saved = await persist(true, true);
+    if (!saved) throw new Error('บันทึกแชทไม่ได้ จึงยังไม่เริ่มงาน');
+    if (ctl.signal.aborted) throw new Error('ยกเลิกก่อนส่งงาน');
+    $('#send').disabled = true;
+    initial = await jobApi(run.id, 'start', { chatId, github:run.github, provider, messages, system:systemPrompt });
+  } catch (error) {
+    problem = error.message;
+    if (!saved || ctl.signal.aborted) {
+      run.status = 'attention'; run.finishedAt = Date.now();
+      item.text = problem;
+      await persist();
+    }
+  } finally {
+    ctl = null; setProjectControlsBusy(false);
+    $('#send').disabled = false; $('#send').textContent = 'ส่ง'; $('#send').classList.remove('stop');
+    wait.remove();
+    if (activeJob()) watchJob(initial, problem);
+    else paintChat();
+  }
+}
+
 let ctl = null;
 const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 async function send() {
   if (ctl) { ctl.abort(); return; }
+  if (activeJob()) return toast('ใช้ปุ่มควบคุมงานด้านบน หรือเปิดแชทใหม่เพื่อทำงานอื่น');
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
@@ -2199,7 +2363,7 @@ async function send() {
   const segs = []; let last = {}, tm = 0, activityTimer = null, reasoningStatusSegment = null, requestMeter = { attempted: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, retries: 0 };
   const runProvider = providers[cur] || {}, runModel = runProvider.model || '', rawRunRate = runProvider.modelRates?.[runModel], runCreditRate = rawRunRate == null ? null : Number(rawRunRate);
   const run = {
-    id: uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
+    id: backgroundGithub && runGithub ? crypto.randomUUID() : uid(), startedAt: Date.now(), finishedAt: null, status: 'running',
     provider: runProvider.name || runProvider.type || '', providerType: runProvider.type || '',
     model: runModel, agentMode: runMode, projectId: runProjectId || null, github: runGithub,
     gameTarget:resume ? resume.run.gameTarget : runProjectId && runProjectId===gameProjectId ? gameTarget : undefined,
@@ -2212,6 +2376,7 @@ async function send() {
     toolCalls: 0, wrote: false, events: []
   };
   chatRuns.push(run);
+  if (backgroundGithub && run.github) return enqueueGithub(run, runProvider, wait);
   const runChatId = chatId;
   let runPersistTimer = null;
   const scheduleRunPersist = () => {
@@ -2567,7 +2732,9 @@ async function refreshMetas() {
   metas = rows.filter(m => !removed.has(m.id)).sort((a, b) => b.updated - a.updated);
   drawChats();
 }
-async function persist(refresh = true) {
+async function persist(refresh = true, submitting = false) {
+  // After dispatch the server owns this snapshot, including its terminal write.
+  if (activeJob() && !submitting) return true;
   if (!history.length && !chatRuns.length) return true;
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
   save('lastChat', chatId);
@@ -2599,10 +2766,12 @@ function paintChat() {
     if (v.r === 'u') renderUserMessage(v);
     else {
       const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
-      add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
+      const node = add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
+      if (v.runId && chatRuns.some(r => r.id === v.runId && r.background && r.finishedAt && r.toolCalls)) jobTools(node, v.runId);
     }
   }
   appendResumeAction();
+  watchJob();
   $('#log').scrollTop = 1e9;
 }
 async function openChat(id) {
@@ -2616,7 +2785,7 @@ async function openChat(id) {
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
   save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github) refreshProjects(selectedProjectId).then(refreshLocal);
 }
-function newChat() { if (ctl) return; chatOpenRevision++; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
+function newChat() { if (ctl) return; stopWatching?.(); chatOpenRevision++; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
 async function downloadHistoryArchive(scope) {
   if (ctl) return toast('รอให้งานปัจจุบันจบหรือกดหยุดก่อนส่งออก');
