@@ -1,4 +1,5 @@
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export function validateRelease(data) {
   if (data.draft || data.prerelease || !/^v\d+\.\d+\.\d+$/.test(data.tag_name) ||
@@ -11,7 +12,7 @@ export async function latestRelease() {
   if (!response.ok) throw Error('No verified release');
   return validateRelease(await response.json());
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const {version,sha} = await latestRelease();
   console.log(version,sha);
 }

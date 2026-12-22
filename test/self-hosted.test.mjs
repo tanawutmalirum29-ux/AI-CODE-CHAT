@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -174,3 +174,12 @@ test('gateway authorizes controls, respawns the backend, idles and buffers simul
     t.diagnostic(JSON.stringify({boot,recovery,wake:Date.now()-wake,idleGatewayRSS:s.gatewayRss,
       backendRSS:s.rss,upload:s.uploaded,download:s.downloaded,cpu:before.cpu+before.gatewayCpu}));
   });
+
+test('release check works via the installed current symlink', {skip:process.platform==='win32'}, t=>{
+  const root = tmp(t);
+  symlinkSync(process.cwd(),join(root,'current'),'dir');
+  const fixture = join(root,'mock.mjs');
+  writeFileSync(fixture, "globalThis.fetch = async () => Response.json({tag_name:'v1.63.1',target_commitish:'b'.repeat(40)})");
+  const output = execFileSync(process.execPath,['--import',fixture,join(root,'current/self-hosted/release.mjs')],{encoding:'utf8'});
+  assert.equal(output.trim(),'1.63.1 '+'b'.repeat(40));
+});

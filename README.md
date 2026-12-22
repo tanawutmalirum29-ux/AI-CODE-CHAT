@@ -1,11 +1,11 @@
 # AI Code Chat
 
-## Android Self-hosted · 1.63.0
+## Android Self-hosted · 1.63.1
 
 **ติดตั้งครั้งแรก** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
 
 ```bash
-pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.0/self-hosted/android/bootstrap.sh -o "$f" && echo "f51e909fdf4fe1c70d2c1fb8f74ea286ee4851352739dbe48b3d4397e793a7c3  $f" | sha256sum -c - && bash "$f"
+pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.1/self-hosted/android/bootstrap.sh -o "$f" && echo "4fca88359efd5eea422f775b83b6a3946da7c1b3a1defef824b0b1d579175514  $f" | sha256sum -c - && bash "$f"
 ```
 
 1. ตั้งรหัส Admin 14–256 ตัวอักษร **ถ้าต้องการลิงก์เดิมหลังรีบูต** ใส่ชื่อใหม่ในโดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` เปิดลิงก์อนุญาตและเลือกโดเมนนั้น ตัวติดตั้งสร้าง Named Tunnel และ DNS โดยไม่สั่งทับรายการเดิม หากมี Tunnel อยู่แล้วพิมพ์ `token` แล้วทำตามหน้าจอ

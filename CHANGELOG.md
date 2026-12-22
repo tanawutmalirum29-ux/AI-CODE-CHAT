@@ -1,5 +1,7 @@
 # บันทึกการปรับปรุง
 
+## 1.63.1 · แก้การตรวจ GitHub Release ผ่านลิงก์ current หลังติดตั้งใน Termux
+
 ## 1.63.0 · Android Self-hosted
 
 เพิ่ม Gateway, คิว GitHub Agent แบบ SQLite บน Node, ตัวติดตั้ง Termux และหน้าแอดมินสำหรับเซิร์ฟเวอร์ส่วนตัว Cloudflare ใช้ระบบเดิมจนกว่าจะตั้ง SELF_HOSTED_ORIGIN ดู [คู่มือ](docs/android-self-hosted-th.md)
