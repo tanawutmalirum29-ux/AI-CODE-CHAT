@@ -16,15 +16,37 @@ if (( ${ram_kb:-0} < 3600000 )); then echo 'แนะนำ RAM 4 GB และ�
 pkg update -y
 nodepkg=nodejs-lts
 if dpkg -s nodejs 2>/dev/null | grep -q '^Status: install ok installed'; then nodepkg=nodejs; fi
-pkg install -y "$nodepkg" npm git cloudflared runit util-linux curl coreutils tar gzip sed
+# An older Termux bootstrap may already satisfy Node's unversioned libc++
+# dependency while lacking std::__ndk1::__hash_memory. Explicitly request the
+# runtime libraries in the same package transaction as Node.
+runtime=(libc++ openssl c-ares libicu libsqlite zlib)
+echo 'กำลังตรวจและอัปเดตไลบรารีของ Node.js ใน Termux'
+pkg install -y "$nodepkg" "${runtime[@]}" npm git cloudflared runit util-linux curl coreutils tar gzip sed
 for tool in node npm git sv runsv flock curl cloudflared; do command -v "$tool" >/dev/null; done
-node -e 'require("node:sqlite")'
+check_node_runtime() {
+  node -e 'const db = new (require("node:sqlite").DatabaseSync)(":memory:"); db.exec("SELECT 1"); db.close()' && npm --version
+}
+if ! diagnostic=$(check_node_runtime 2>&1); then
+  if [[ $diagnostic == *'CANNOT LINK EXECUTABLE'* || $diagnostic == *'cannot locate symbol'* ]]; then
+    echo 'Node.js โหลดไลบรารีไม่ได้ กำลังซ่อมแพ็กเกจที่เกี่ยวข้องหนึ่งครั้ง'
+    apt-get install -y --no-remove --reinstall "$nodepkg" "${runtime[@]}"
+    if ! diagnostic=$(check_node_runtime 2>&1); then
+      printf '%s\n' "$diagnostic" >&2
+      echo 'ยังเปิด Node.js ไม่ได้ กรุณาตรวจแหล่งแพ็กเกจด้วย termux-change-repo แล้วรันคำสั่งติดตั้งเดิมอีกครั้ง' >&2
+      exit 1
+    fi
+  else
+    printf '%s\n' "$diagnostic" >&2
+    exit 1
+  fi
+fi
+echo "Node.js $(node --version) และ SQLite พร้อมใช้งาน"
 cd "$AICC_HOME"
 exec 8>install.lock
 flock -n 8 || { echo 'มีตัวติดตั้งกำลังทำงาน'; exit 1; }
 if [[ ! -e current ]]; then
   # An immutable release tag plus the release API commit, never a floating branch.
-  version=1.63.2
+  version=1.63.3
   api=https://api.github.com/repos/tanawutmalirum29-ux/AI-CODE-CHAT
   sha=$(curl -fsS --retry 3 "$api/releases/tags/v$version" | node -e '
     const data=JSON.parse(require("fs").readFileSync(0,"utf8"));

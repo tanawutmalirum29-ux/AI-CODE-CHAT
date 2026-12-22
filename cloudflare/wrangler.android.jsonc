@@ -8,6 +8,6 @@
   "services": [{ "binding": "AUTH", "service": "ai-code-chat" }],
   "vpc_services": [{ "binding": "PHONE", "service_id": "01a29e36-33cc-7932-a8dc-6518bf4d23b2" }],
   "vars": {
-    "INSTALL_SHA256": "70f87c0ec8dd583c9c816d2ee9f2aeb7f656e48b5ff49d1e0bac6371ae3c7b74"
+    "INSTALL_SHA256": "9b8c521eedd0b5f0e2d20c9e8408e760b6d78b02b72abfb87b18e98a01ea645d"
   }
 }

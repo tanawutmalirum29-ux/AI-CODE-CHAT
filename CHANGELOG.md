@@ -1,5 +1,7 @@
 # บันทึกการปรับปรุง
 
+## 1.63.3 · อัปเดต libc++ พร้อม Node.js ใน Termux และทดสอบ SQLite ก่อนเริ่มติดตั้ง
+
 ## 1.63.2 · จับคู่ Termux กับ Named Tunnel ผ่าน Workers VPC สำหรับเจ้าของเว็บเดิม
 
 ## 1.63.1 · แก้การตรวจ GitHub Release ผ่านลิงก์ current หลังติดตั้งใน Termux
