@@ -127,7 +127,9 @@ case ${1:-status} in
   uninstall)
     stop
     for name in watchdog tunnel gateway; do sv exit "$services/$name" || true; done
-    rm -f "$HOME/.termux/boot/70-aicc" "${PREFIX:-$HOME/.local}/bin/aicc"
+    for file in "$HOME/.termux/boot/70-aicc" "${PREFIX:-$HOME/.local}/bin/aicc"; do
+      if [[ -f $file ]] && grep -q 'AI-CODE-CHAT managed' "$file"; then rm -f "$file"; fi
+    done
     if command -v termux-wake-unlock >/dev/null; then termux-wake-unlock || true; fi
     echo "ถอนบริการแล้ว เก็บข้อมูลและสำรองไว้ใน $AICC_HOME" ;;
   *) echo 'aicc start|stop|restart|status|repair|backup|update|uninstall'; exit 2 ;;
