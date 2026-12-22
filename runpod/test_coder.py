@@ -158,7 +158,7 @@ CASES=[
 const db=new DatabaseSync(':memory:');db.exec("create table items(id int);insert into items values(7)");
 exports.api=(req,res)=>res.end(JSON.stringify(db.prepare('select id from items').get()));"""),
      put("api.test.js",ASSERT+"test('API and SQLite',()=>require('./api').api({url:'/items'},{end:x=>assert.equal(JSON.parse(x).id,7)}))")]),
-    ("build",{"package.json":json.dumps({"scripts":{"build":"node --check math.js"}}),"math.js":"export !!!"},
+    ("build",{"package.json":json.dumps({"scripts":{"build":"node --check math.js"}}),"math.js":"exports.add = (a,b) => a + ;"},
      [("run",{"command":"npm run build"}),put("math.js",MATH),put("math.test.js",MATH_TEST)]),
     ("bug",{"math.js":MATH.replace("+","-"),"math.test.js":MATH_TEST},[TEST,put("math.js",MATH)]),
     ("multi",{"a.js":"module.exports=0","b.js":"module.exports=0"},
@@ -177,7 +177,11 @@ def test_scenarios(tmp_path,name,files,steps):
     assert state["reviewed"] and state["summary"] and state["diff"]
     assert state["tests"][-1]["code"]==0
     if name in ("build","bug"):
-        assert state["tests"][0]["code"]!=0 and not state["tests"][0]["current"]
+        first = state["tests"][0]
+        assert first["code"]!=0 and not first["current"]
+        assert any(t["current"] and t["command"]==first["command"] and t["code"]==0 for t in state["tests"])
+        if name=="build":
+            assert "SyntaxError" in first["output"]
     print(name,round(time.monotonic()-start,3),"s",state["round"],"steps",[t["code"] for t in state["tests"]])
 
 
@@ -232,3 +236,16 @@ def test_worker_saves_before_finish_and_hides_terminal_secrets(tmp_path):
     assert saved[-1]["reviewed"] and saved[-1]["tests"][0]["current"]
     assert saved[-1]["files"][0]["content"]==MATH
     assert "ghp_"+"a"*30 not in str(calls)
+
+
+def test_repeated_edit_gets_fresh_evidence_not_stale_source(tmp_path):
+    isolated()
+    work=project(tmp_path,{"math.js":MATH.replace("+","-"),"math.test.js":MATH_TEST})
+    edit=put("math.js",MATH)
+    agent=Agent(work,{**JOB,"task":"Fix math.js, run node --test"},{},Decisions([PLAN,edit,edit,FINISH]),
+                lambda _:None,lambda _:None,lambda:None)
+    state=agent.loop()
+    assert [check["code"] for check in state["tests"]]==[1,0]
+    assert len(state["done"])==1
+    assert not any(row.startswith("read math.js") for row in state["memory"])
+    assert state["summary"] and state["reviewed"]

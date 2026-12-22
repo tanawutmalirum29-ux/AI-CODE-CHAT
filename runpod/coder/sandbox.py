@@ -200,7 +200,7 @@ def install(work, cache, command, cancel, emit):
         args=[str(NODE),str(NPM),command.split()[1],"--ignore-scripts","--no-audit","--no-fund",
               "--registry=https://registry.npmjs.org","--allow-git=none","--allow-remote=none","--allow-file=none","--allow-directory=none"]
         env={**NETWORK,"HOME":folder,"PATH":str(NODE.parent),"npm_config_userconfig":"/dev/null",
-             "npm_config_globalconfig":str(target/"globalrc"),"npm_config_fetch_retries":"1"}
+             "npm_config_globalconfig":str(target/"globalrc"),"npm_config_fetch_retries":"1","npm_config_update_notifier":"false"}
         code, out=execute(args,folder,env,cancel,emit)
         if code==0:
             if cache.exists():

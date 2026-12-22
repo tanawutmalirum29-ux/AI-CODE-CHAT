@@ -68,7 +68,11 @@ class Agent:
         elif current and any(t["code"] for t in current):
             context["next"]="Use write to correct the failure shown in observations. Do not repeat the check before editing."
         elif self.workspace.files:
-            context["next"]="Implement remaining requirements. If ready, run tests then finish."
+            remaining=[path for path in self.focus if path not in self.workspace.files]
+            if remaining:
+                context["next"]="Previous edit applied. Check the requested changes in "+", ".join(remaining)+". If needed, write that file now."
+            else:
+                context["next"]="Previous edit applied. Implement remaining requirements. If ready, run tests then finish."
         elif s["inspected"] and not self.review:
             context["next"]="Use write to implement the requested change. Do not read the same file twice."
         tools=self.tools()
@@ -213,7 +217,12 @@ class Agent:
             for t in s["tests"]:
                 t["current"]=False
             s["done"]=(s["done"]+[result])[-16:]
-            self.remember("write "+args["path"],result)
+            # Keep historical failures for handoff, but never show stale source or
+            # stale build output as the current version after a successful edit.
+            path=args["path"]
+            stale=("read "+path+" → ","write "+path+" → ","diff → ")+tuple(t["command"]+" → " for t in s["tests"])
+            s["memory"]=[line for line in s["memory"] if not line.startswith(stale)]
+            self.remember("write "+path,result+"\n"+w.files.get(path,"Reverted to base")[:1200])
         elif name=="run":
             cmd=args["command"]
             if self.command(cmd)==0 and sandbox.CHECK.fullmatch(cmd) and w.files and not s["reviewed"]:
@@ -257,7 +266,11 @@ class Agent:
                     self.checkpoint()
                     raise RuntimeError("Stopped after repeated actions without progress")
                 if name=="write" and repeated and not any(t["current"] and t["code"] for t in s["tests"]):
-                    raise ValueError("Repeated write blocked. Inspect the current file and test results.")
+                    if self.workspace.files and not any(t["current"] for t in s["tests"]):
+                        # Use this turn to get fresh evidence without overwriting
+                        # a file twice or resetting the iteration counter.
+                        self.verify()
+                    raise ValueError("Repeated write blocked. Inspect the current checks and continue with another file or finish.")
                 if self.act(name,args):
                     self.checkpoint()
                     return s

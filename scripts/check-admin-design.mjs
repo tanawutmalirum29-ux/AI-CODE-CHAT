@@ -36,6 +36,8 @@ export async function checkAdminDesign(browser, base, storageState) {
     await click('#adminMain [data-jump]');
     await by('.admin-hub input[type="search"]').fill('RunPod');
     assert.equal(await by('.admin-hub nav a').first().getAttribute('href'),'/admin/coding#gpu');
+    await by('.admin-hub input[type="search"]').fill('นักพัฒนา AI');
+    assert.equal(await by('.admin-hub nav a').first().getAttribute('href'),'/admin/developer');
     await page.keyboard.press('Escape');
     for (const route of ['public','safety','providers','invites','system']) {
       await click('#adminNav [data-page="'+route+'"]');

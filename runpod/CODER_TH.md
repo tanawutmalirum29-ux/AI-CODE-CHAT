@@ -39,7 +39,7 @@
 
 - ให้สิทธิ์เฉพาะ repository ที่เชื่อถือได้ การจับคู่คือการอนุญาตให้เครื่องนั้นอ่าน snapshot ของงานและส่งการแก้ไขเป็น Draft PR แม้ป้องกันการเขียน workflow แต่การเปิดสาขาอาจกระตุ้น CI ของ repo ควรจำกัดสิทธิ์ workflow ของปลายทางและตรวจการเข้าถึง secrets ก่อนใช้
 - Worker ถือข้อความในไฟล์และผล Terminal เป็นข้อมูลที่ไม่เชื่อถือ จำกัดเครื่องมือฝั่งโปรแกรมและปิด write/run ในโหมดตรวจสอบ ห้ามส่งข้อมูลลับในคำสั่ง ไฟล์หรือ log การกรองรูปแบบความลับตรวจไม่พบทุกกรณี
-- รัน Node และ Python บนสำเนาชั่วคราวใน Bubblewrap หรือ chroot ที่ลดสิทธิ์และเปิด seccomp ถ้าตั้งค่าไม่ได้จะหยุด ขั้นดาวน์โหลด dependencies แยกออกจากคำสั่งทดสอบ รองรับ npm registry แบบ semver หรือ lockfile v3 ที่ระบุ SHA-512 ปิด install scripts และไม่ใช้ .npmrc ไม่มี shell อิสระ, pip, Docker, SSH, submodules หรือ Git LFS งานที่ต้องเปิด socket อาจต้องทดสอบ handler แทนใน chroot
+- รัน Node 24.22.3, npm 11.19.1 และ Python บนสำเนาชั่วคราวใน Bubblewrap หรือ chroot ที่ลดสิทธิ์และเปิด seccomp ถ้าตั้งค่าไม่ได้จะหยุด ขั้นดาวน์โหลด dependencies แยกออกจากคำสั่งทดสอบ รองรับ npm registry แบบ semver หรือ lockfile v3 ที่ระบุ SHA-512 ปิด install scripts และไม่ใช้ .npmrc ไม่มี shell อิสระ, pip, Docker, SSH, submodules หรือ Git LFS งานที่ต้องเปิด socket อาจต้องทดสอบ handler แทนใน chroot
 - รองรับไฟล์ข้อความ UTF-8 ที่สร้างหรือแก้ไขสูงสุด 40 ไฟล์ ไฟล์ละ 256 KiB รวมประมาณ 1 MiB โปรเจกต์สูงสุด 50,000 ไฟล์ หรือ 512 MiB หลังแตก ZIP ขนาด ZIP สูงสุด 256 MiB ห้ามลบไฟล์ เขียน symlink หรือแก้ `.github` การแสดงผล diff จำกัด 120,000 ตัวอักษร
 - ตรวจ build, lint, check และ test ที่ประกาศใน package.json ก่อนเปิด PR และต้องมีผลคำสั่งตรวจล่าสุด exit 0 การผ่านชุดทดสอบไม่ได้รับประกันความถูกต้องของข้อกำหนดทั้งหมด ตรวจว่าชุดทดสอบเดิมยังครอบคลุมและไม่ถูกทำให้อ่อนลงด้วย
 
@@ -51,7 +51,7 @@
 
 ```bash
 cd /opt/aicc/coder
-PATH="$PWD/node/bin:$PATH" AICC_CODER_KEY_FILE="$PWD/local.key" python3 ../runpod/source/runpod/coder/benchmark.py bug feature site --model qwen3-coder-30b --context 16384 --rate 0.50
+PATH="$PWD/node-v24.22.3/bin:$PATH" AICC_CODER_KEY_FILE="$PWD/local.key" python3 ../runpod/source/runpod/coder/benchmark.py bug feature site --model qwen3-coder-30b --context 16384 --rate 0.50
 ```
 
 ดู [หลักฐานทดสอบและข้อจำกัด](CODER_VALIDATION_TH.md)

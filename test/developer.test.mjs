@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
+import {spawn,spawnSync} from 'node:child_process';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -72,7 +73,7 @@ async function fixture(t) {
   await api('/worker',{action:'pair'},code,401);
   const worker=(input,status)=>api('/worker',input,secret,status);
   const claim=()=>worker({action:'claim',model:task.model,context:8192,gpu:'CPU test'});
-  return {api,worker,claim,calls,db,tick:ms=>{now+=ms;},revoke:()=>{settings={};}};
+  return {api,worker,claim,calls,db,secret,origin:'http://127.0.0.1:'+server.address().port,tick:ms=>{now+=ms;},revoke:()=>{settings={};}};
 }
 
 test('worker credentials, exclusive queue, encrypted checkpoint, pause, fencing, restart and stop',async t=>{
@@ -176,4 +177,51 @@ test('public site and Pod cannot access admin queue and admin cannot bypass work
   const cookie=login.headers.get('set-cookie').split(';')[0];
   assert.equal((await request('/api/developer',undefined,cookie)).status,200);
   assert.equal((await request('/api/developer/worker',{action:'claim'},cookie)).status,401);
+});
+
+test('HTTP worker resumes after pause and abrupt process loss in three fresh workspaces',{timeout:30000},async t=>{
+  if (process.platform!=='linux' || spawnSync('bwrap',['--unshare-all','--ro-bind','/','/','/bin/true']).status!==0 ||
+      spawnSync('python3',['-c','import sys;assert sys.version_info>=(3,10)']).status!==0)
+    return t.skip('Needs Linux, Python and Bubblewrap namespaces');
+  const {api,calls,tick,secret,origin}=await fixture(t);
+  const {id}=await api('/jobs',{...task,mode:'create'});
+  const detail='/jobs/'+id;
+  for (const stage of [0,1,2]) {
+    const root=await mkdtemp(path.join(tmpdir(),'aicc-restore-'));
+    const child=spawn('python3',['-u','test/developer-worker.py'],{
+      env:{PATH:process.env.PATH,HOME:root,NO_PROXY:'127.0.0.1'},timeout:10000,killSignal:'SIGKILL'
+    });
+    const ended=once(child,'close');
+    let error='';
+    child.stderr.on('data',chunk=>{error+=chunk;});
+    try {
+      child.stdin.end(JSON.stringify({secret,origin,model:task.model,stage,root}));
+      if (stage<2) {
+        const event=await Promise.race([once(child.stdout,'data'),ended]);
+        assert.equal(String(event[0]).trim(),'checkpoint reached',error);
+        const {job}=await api(detail);
+        assert.equal(job.paths.length,stage+1);
+        if (stage===0) await api(detail+'/pause',{});
+        else child.kill('SIGKILL');
+      }
+      const [code,signal]=await ended;
+      if (stage===1) assert.equal(signal,'SIGKILL');
+      else assert.equal(code,0,error);
+    } finally {
+      if (child.exitCode==null && !child.signalCode) child.kill('SIGKILL');
+      await ended;
+      await rm(root,{recursive:true,force:true});
+    }
+    if (stage===0) {
+      assert.equal((await api(detail)).job.status,'paused');
+      await api(detail+'/resume',{});
+    }
+    if (stage===1) tick(31000);
+  }
+  const {job,data}=await api(detail);
+  assert.equal(job.status,'submitted',job.reason);
+  assert.equal(job.partial,true);
+  assert.equal(data.tests.at(-1).code,0);
+  assert.deepEqual(calls[0].files.map(f=>f.path),['math.js','math.test.js']);
+  assert.equal(calls.length,2);
 });

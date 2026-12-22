@@ -20,13 +20,16 @@ gpu="$(read_setting gpu)"
 model="$(read_setting model)"
 arch="$(read_setting compute)"
 file="$(read_setting file)"
-if [[ ! -x "$root/node/bin/node" ]]; then
-  curl --retry 3 -fLsS https://nodejs.org/dist/v22.22.2/node-v22.22.2-linux-x64.tar.xz -o "$root/node.tar.xz"
-  echo "88fd1ce767091fd8d4a99fdb2356e98c819f93f3b1f8663853a2dee9b438068a  $root/node.tar.xz" | sha256sum -c -
-  mkdir -p "$root/node"
-  tar xJf "$root/node.tar.xz" --strip-components=1 -C "$root/node"
+# The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
+node_home="$root/node-v24.22.3"
+if [[ ! -x "$node_home/bin/node" ]]; then
+  curl --retry 3 -fLsS https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz -o "$root/node.tar.xz"
+  echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $root/node.tar.xz" | sha256sum -c -
+  mkdir -p "$node_home"
+  tar xJf "$root/node.tar.xz" --strip-components=1 -C "$node_home"
 fi
-export PATH="$root/node/bin:$PATH"
+export PATH="$node_home/bin:$PATH"
+[[ "$(node -v)" == v24.22.3 && "$(npm -v)" == 11.19.1 ]] || exit 1
 python3 coder/sandbox.py setup
 python3 coder/sandbox.py self-test
 # Build only the selected Compute Capability. Pin native Qwen3-Coder parser.
