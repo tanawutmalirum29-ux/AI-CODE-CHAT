@@ -11,6 +11,7 @@ const port=8791,base='http://127.0.0.1:'+port,pw='ci-only-long-password',session
 let worker,fixture,logs='';
 const local=await mkdtemp(join(tmpdir(),'studio-vault-test-'));
 const config=join(local,'wrangler.jsonc');
+const workerConfig=resolve('.agent-ci-'+randomUUID()+'.jsonc');
 async function call(path,method='GET',data,cookie='',timeout=25000){
  const r=await fetch(base+path,{method,headers:{origin:base,'content-type':'application/json',cookie},body:data===undefined?undefined:JSON.stringify(data),redirect:'manual',signal:AbortSignal.timeout(timeout)});
  return r;
@@ -31,8 +32,10 @@ try{
    durable_objects:{bindings:[{name:'VAULT_QUOTA',class_name:'VaultQuota'},{name:'VAULT_AUTH',class_name:'VaultAuth'}]},
    migrations:[{tag:'v1',new_sqlite_classes:['VaultQuota','VaultAuth']}]
  }));
+ const original=JSON.parse(await readFile('wrangler.jsonc','utf8'));
+ await writeFile(workerConfig, JSON.stringify({...original, main:'scripts/agent-worker-fixture.mjs'}));
  // This isolated local test alone permits its loopback fake provider.
- worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.1','dev','-c','wrangler.jsonc','-c',config,'--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
+ worker=spawnWorkerTestProcess('npx',['--yes','wrangler@4.172.1','dev','-c',workerConfig,'-c',config,'--local','--ip','127.0.0.1','--inspector-port','0','--port',String(port),'--var','ADMIN_PASSWORD:'+pw,'--var','SESSION_SECRET:'+session,'--var','DATABASE_URL:postgresql://test:test@127.0.0.1:5432/aicodechat?sslmode=disable','--var','GITHUB_TOKEN:mock-github','--var','CF_LOCAL_TEST:1','--var','ALLOW_PRIVATE_URLS:1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
  const {child}=worker;
  for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-25000);});
  let ready=false;
@@ -216,12 +219,43 @@ try{
  assert.ok(snapshot?.version?.id,chatText);
  const restoredFile=await jsonCall('/api/projects/'+codeProject.id+'/file?version='+encodeURIComponent(snapshot.version.id)+'&path='+encodeURIComponent(fixture.codingFile.path),'GET',undefined,cookie);
  assert.equal(restoredFile.content,fixture.codingFile.content);
+ // Reproduce the two CPU-sensitive production routes with the real HTTP
+ // adapter, SQL database and alarm dispatcher. No polling drives execution.
+ const jobId=randomUUID(), chatId=randomUUID(), github={repository:'test/repo',branch:'main'};
+ const jobPath='/api/agent-jobs/'+jobId+'/';
+ assert.equal((await call(jobPath+'status','POST',{})).status,401);
+ const savedChat={title:'Long CI history',github,history:[{role:'user',text:'read a file'}],
+   view:[{r:'u',text:'read a file'},{r:'a',runId:jobId,text:''}],
+   runs:[{id:jobId,background:true,github,status:'background',events:[],model:coding.model}]};
+ savedChat.history.unshift({role:'user',text:'long previous turn '.repeat(50000)});
+ await jsonCall('/api/chats/'+chatId,'PUT',savedChat,cookie);
+ const payload={chatId,github,provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model:coding.model},
+   messages:[{role:'user',text:'read a file'}]};
+ const started=await jsonCall(jobPath+'start','POST',payload,cookie);
+ assert.equal(started.status,'running');
+ assert.equal((await jsonCall(jobPath+'start','POST',payload,cookie)).id,jobId);
+ await sleep(4000); // browser gone
+ let finalChat;
+ for(let i=0;i<30;i++){
+   finalChat=await jsonCall('/api/chats/'+chatId,'GET',undefined,cookie);
+   if(finalChat.runs[0].status!=='background')break;
+   await sleep(1000);
+ }
+ const job=await jsonCall(jobPath+'status','POST',{},cookie);
+ assert.equal(job.status,'completed',JSON.stringify(job));
+ assert.equal(job.requests.attempted,2);
+ assert.equal(job.github,3);
+ assert.equal(job.subrequests,5);
+ assert.ok(job.alarms>=3);
+ assert.equal(finalChat.runs[0].status,'completed');
+ assert.match(finalChat.history.at(-1).text,/Durable job finished/);
+ assert.equal(JSON.stringify(job).includes(fixture.key),false);
  assert.deepEqual(fixture.errors,[]);
  assert.equal((await call('/api/auth/logout','POST',{},cookie)).status,200);
  assert.equal((await call('/api/studio/vault/items','GET',undefined,cookie)).status,401);
  assert.equal((await call('/api/settings','GET',undefined,cookie)).status,401);
 }catch(error){console.error(logs);if(fixture)console.error('Fake provider diagnostics:',JSON.stringify({calls:fixture.calls.slice(-20),errors:fixture.errors.slice(-5)}).slice(0,8000));throw error;}finally{
- const results=await Promise.allSettled([worker?.stop(),fixture?.close()]);
+ const results=await Promise.allSettled([worker?.stop(),fixture?.close(),rm(workerConfig,{force:true})]);
  await rm(local,{recursive:true,force:true});
  const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(errors.length)throw new AggregateError(errors,'Worker integration fixture cleanup failed.');

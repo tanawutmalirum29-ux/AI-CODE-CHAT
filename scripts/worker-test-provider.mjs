@@ -36,6 +36,15 @@ export async function createWorkerTestProvider() {
         }
         if (url.pathname === '/v1/chat/completions') {
           assert.equal(body.model, codingModel); assert.equal(body.stream, true);
+          if (body.tools.some(tool => tool.function.name === 'github_read_file')) {
+            const result = body.messages.find(message => message.role === 'tool');
+            if (result) assert.match(result.content, /fixture/);
+            const delta = result ? { content:'Durable job finished.' } : { tool_calls:[{
+              index:0, id:'ci-read', type:'function', function:{name:'github_read_file',arguments:JSON.stringify({path:'README.md'})}
+            }] };
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            return res.end('data: ' + JSON.stringify({ choices:[{ index:0, delta, finish_reason: result ? 'stop' : 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+          }
           assert.ok(body.tools.some(tool => tool.function.name === 'local_write_files'));
           assert.ok(body.tools.every(tool => tool.function.name !== 'local_run'), 'Workers must keep shell execution disabled.');
           const followup = body.messages.some(message => message.role === 'tool');
