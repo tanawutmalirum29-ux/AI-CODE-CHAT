@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.63.3">
+<meta name="app-version" content="1.64.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -834,7 +834,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div id="cfgList"></div>
     <div class="cfg-form" id="cfgStart" hidden>
       <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg>เริ่มต้นเชื่อมต่อ</h3>
-      <p>เพิ่มผู้ให้บริการสำหรับแชทและสร้างภาพ หากใช้เครื่อง RunPod ให้กรอก Pod ID ที่หน้า GPU</p>
+      <p>เพิ่มผู้ให้บริการสำหรับแชทและสร้างภาพ หรือ <a href="#gpu">สแกน QR เชื่อมต่อ AI</a></p>
       <div class="cfg-bar"><a href="#add-key">เพิ่ม API Key →</a><a href="#gpu">เชื่อม GPU →</a></div>
     </div>
     <p id="cfgEmpty" hidden>ไม่พบการเชื่อมต่อที่ตรงกัน</p>
@@ -873,7 +873,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <section data-settings="gpu" hidden>
     <div class="desk-label">COMPUTE</div>
     <h1>GPU และ RunPod</h1>
-    <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR RunPod</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
+    <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR เชื่อมต่อ AI</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
+    <div id="aiPaired"></div>
     <div id="gpuPaired"></div>
     <div class="gpu-row"><button id="gpuReview" type="button">ตรวจผลงานก่อน Terminate</button><small id="gpuReviewResult" role="status">รอให้เว็บได้รับผลงานและดาวน์โหลดไฟล์สำคัญก่อนปิด Pod</small></div>
     <div id="gpuFiles" class="gpu-row" hidden>
@@ -929,6 +930,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
+import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
 import { createStudioDeletes } from "/studio-deletes.mjs";
@@ -1432,6 +1434,7 @@ function drawProviders() {
 }
 function fillForm() {
   const p = providers[+$('#pSel').value] || {};
+  for (const field of ['pType','pUrl','pKey','pEnv']) $('#'+field).disabled=!!p.pairedAI;
   $('#pName').value = p.name || ''; $('#pType').value = p.type || 'anthropic'; $('#pUrl').value = p.baseUrl || '';
   $('#pModel').value = p.model || ''; $('#pKey').value = ''; $('#pKey').placeholder = p.hasKey ? '✓ บันทึกบนเซิร์ฟเวอร์แล้ว (เว้นว่าง = ใช้ค่าเดิม)' : 'API Key (หรือเว้นว่างแล้วตั้งใน env)'; $('#pEnv').value = p.envKey || '';
   $('#pCreditRate').value = p.model && p.modelRates && p.modelRates[p.model] != null ? p.modelRates[p.model] : '';
@@ -1651,7 +1654,7 @@ function drawCfg() {
   const cards = providerCards(), current = providers[cur]?.id;
   $('#cfgList').innerHTML = cards.map(p => `<div class="kc ${p.id === current ? 'cur' : ''}" data-id="${esc(p.id)}">
     <div class="kc-copy"><div class="t"><b>${esc(p.name)}</b>${p.id === current ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
-    <small>${esc(p.type)} · ${esc(hostOf(p))}</small>
+    <small>${p.pairedAI ? 'AI Server · <span data-ai-status="'+esc(p.id)+'"></span>' : esc(p.type)+' · '+esc(hostOf(p))}</small>
     <small>โมเดล: ${esc(p.model || '(ยังไม่เลือก)')}</small>
     <small>${deletingProviders.has(p.id) ? 'กำลังลบคีย์…' : p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.hasEnvKey ? 'ใช้คีย์จากเซิร์ฟเวอร์' : p.envKey ? 'ตัวแปรเซิร์ฟเวอร์ · ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
     <small class="st" role="status"></small></div>
@@ -1659,6 +1662,7 @@ function drawCfg() {
       <details><summary aria-label="ตัวเลือกการลบ">•••</summary><div>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></details></div></div>`).join('');
   $('#cfgDelAll').disabled = deletingProviders.size > 0 || !cards.some(p => p.hasKey);
   filterProviders();
+  checkAI();
 }
 function filterProviders() {
   const query = $('#findProvider').value.toLowerCase().trim();
@@ -3012,6 +3016,7 @@ function badge() {
   const sel = $('#qModel'); if (!sel) return;
   const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p) })).filter(({ p, models }) => {
     if (isSwapOnlyType(p.type) || isRunpodQwenProvider(p) || !models.length) return false;
+    if (p.pairedAI) return p.hasKey;
     if (p.hasKey || p.hasEnvKey) return true;
     return !!(p.baseUrl && (p.model || p.models?.length));
   });
@@ -4145,7 +4150,12 @@ $('#gpuReview').onclick=async()=>{
       ' · เปิดตรวจและดาวน์โหลดไฟล์สำคัญใน Studio ด้วยตัวเอง รายการนี้ไม่รวมงานที่สั่งตรงผ่าน API';
   } catch { result.textContent='ตรวจไม่ได้ อย่าเพิ่งปิด Pod ให้ตรวจแชทและดาวน์โหลดผลงานใน Studio ก่อน'; }
 };
+const checkAI=watchAI(()=>providers,badge);
 function gpuDraw() {
+  $('#aiPaired').innerHTML=providerCards().filter(p=>p.pairedAI).map(p=>
+    `<div class="gpu-row"><strong>${esc(p.name)}</strong><span data-ai-status="${esc(p.id)}"></span>
+     <small>${esc(p.model)}</small><a href="#providers">จัดการการเชื่อมต่อ</a></div>`).join('');
+  checkAI();
   $('#gpuPaired').innerHTML=providers.filter(p=>(p.chatOnly || p.type==='facefusion') && isRunPodBase(p.baseUrl)).map(p=>
     `<div data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div></div>`).join('');
   const saved = providerCards().filter(isGpuEndpoint);
@@ -4255,13 +4265,14 @@ $('#gpuPair').onclick=async()=>{
     const settings=await api('settings');
     providers=settings.providers || [];
     cur=settings.cur || 0;
+    if (result.pairedAI) { setMode('off'); applyMode(); }
     if (result.id) {
       gpuEdits.delete(result.id);
       for(let i=gpuDrafts.length-1;i>=0;i--) {
         const edited=gpuEdits.get(gpuDrafts[i].draftKey);
         if (!edited?.baseUrl && !edited?.name && !edited?.key) gpuDrafts.splice(i,1);
       }
-      gpuStatuses.set(result.id,{ok:true,text:'เชื่อมต่อแล้ว · พอร์ต '+result.port});
+      if (!result.pairedAI) gpuStatuses.set(result.id,{ok:true,text:'เชื่อมต่อแล้ว · พอร์ต '+result.port});
       delete st.models[result.id];
     }
     gpuDraw(); drawProviders(); badge(); stDrawProviders();

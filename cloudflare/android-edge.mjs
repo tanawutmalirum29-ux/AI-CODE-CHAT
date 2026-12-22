@@ -40,7 +40,7 @@ export default {
       return new Response(`set -eu
 f=$(mktemp)
 trap 'rm -f "$f"' EXIT
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.3/self-hosted/android/bootstrap.sh -o "$f"
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.64.0/self-hosted/android/bootstrap.sh -o "$f"
 echo "${env.INSTALL_SHA256}  $f" | sha256sum -c -
 AICC_OWNER_LINK=ai-code-chat-android bash "$f"
 `,{headers:{...noStore,'content-type':'text/plain; charset=utf-8'}});

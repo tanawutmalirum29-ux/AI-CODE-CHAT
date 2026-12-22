@@ -1,3 +1,4 @@
+import { createAIQueue } from '../ai-queue.mjs';
 import { phoneOrigin } from './phone-origin.mjs';
 export { CodingJob } from './agent-object.mjs';
 import { createServer } from 'node:http';
@@ -22,7 +23,14 @@ function serveApi(request,env,ctx){
 // The object only hosts the HTTP adapter. Authentication and ownership still
 // come from Express, and PostgreSQL/R2 remain the sole sources of truth.
 export class StudioSession extends DurableObject {
-  fetch(request){
+  async fetch(request){
+    // Only the private binding uses this path. Public routing below forwards
+    // /api/* only. All callers share one queue regardless of their IP / PoP.
+    const url = new URL(request.url);
+    if (url.origin === 'https://queue.internal' && url.pathname.startsWith('/_ai/')) {
+      this.aiQueue ||= createAIQueue();
+      return this.aiQueue(url.pathname.slice(5), request.headers.get('authorization'), await request.json(), request.signal);
+    }
     return serveApi(request,this.env,this.ctx);
   }
 }

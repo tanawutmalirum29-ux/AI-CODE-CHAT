@@ -1,6 +1,24 @@
 # AI Code Chat
 
-## Android Self-hosted · 1.63.3
+## สแกน QR เชื่อมต่อ AI · 1.64.0
+
+**Android ที่ติดตั้งแล้ว** รอให้งานเดิมจบ เปิด Termux บนเครื่องเดิม แล้วใช้ `aicc backup && aicc update && aicc status` เก็บไฟล์สำรองใน `~/.aicc/backups` เป็นความลับเพราะมีคีย์และรหัสผ่าน การอัปเดตใช้ Release และเก็บข้อมูลใน `~/.aicc/data` ห้ามล้างข้อมูลแอป ติดตั้งทับ หรือลบ `credentials.json` หลังอัปเดตให้โหลดเว็บใหม่ ตรวจรุ่นที่ [Android](https://ai-code-chat-android.tanawutmalirum29.workers.dev/api/meta/version) หรือ [Cloudflare](https://ai-code-chat.tanawutmalirum29.workers.dev/api/meta/version)
+
+**เครื่องรันโมเดล** ใช้คำสั่งเดียวบน Linux x64/arm64, PC ผ่าน WSL2, Mac Apple Silicon หรือ Termux 64 บิตที่มี Bash และ curl เตรียมพื้นที่ว่างประมาณ 4 GiB ขึ้นไปสำหรับมะลิรุ่น 4B
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.64.0/ai-server/install.sh | bash
+```
+
+1. รอการตรวจ CPU, GPU, RAM และพื้นที่ว่าง ตัวติดตั้งเลือก Qwen3-4B-Instruct-2507 (มะลิ), 1.7B หรือ 0.6B ในรูปแบบ GGUF Q4_K_M ตรวจ SHA-256 และเปิด llama.cpp จากนั้นจะเห็น QR ใน Terminal และไฟล์ `~/.aicc-ai/AICC2.png` เก็บภาพไว้ส่วนตัว
+2. ล็อกอินแอดมินบน **เว็บเดิมที่ต้องการใช้** เปิด [การเชื่อมต่อบน Android](https://ai-code-chat-android.tanawutmalirum29.workers.dev/admin#providers) หรือ [การเชื่อมต่อบน Cloudflare](https://ai-code-chat.tanawutmalirum29.workers.dev/admin#providers) กด **สแกน QR เชื่อมต่อ AI** ใช้กล้องหรือเลือกภาพ QR ได้ทั้งหน้าแอดมิน หน้า Coding ในเมนู GPU และ RunPod และหน้า Studio ส่วนตัว
+3. เมื่อยืนยันรายการโมเดลแล้ว กด **เริ่มแชต** ระบบเลือกโมเดลในตัวเลือก AI เดิมและเปิดโหมดแชตปกติ เปลี่ยนโมเดลจากแถบแชตหรือเปิด AI Agent ภายหลังได้ ดู Online / Offline ในการเชื่อมต่อ กด **จัดการคีย์ AI → ••• → ลบคีย์** เพื่อยกเลิก หรือ **ลบรายการ** เพื่อลบ Provider ประวัติแชตเดิมยังอยู่
+4. รหัสเดียวใช้กับเว็บเดียว อายุ 10 นาที สร้างใหม่จากอีก Terminal บนเครื่องโมเดลด้วย `~/.aicc-ai/aicc-ai --renew` ถ้าจะเพิ่มเว็บที่สองให้ใช้ QR ใหม่ การจับคู่ซ้ำบนเว็บเดิมจะหมุนคีย์และใช้ Provider เดิม
+5. เปิดเครื่องและโปรแกรมโมเดลค้างไว้ หลังรีบูตเปิดด้วย `~/.aicc-ai/aicc-ai` ใน HOME เดิม ไม่ต้องสแกนซ้ำหากคีย์ยังใช้ได้ เครือข่ายขาดแล้วจะลองเชื่อมใหม่เอง งานที่ขาดกลางคันอาจต้องกดส่งใหม่ เครื่อง Cloud ชั่วคราวจะ Offline เมื่อถูกพัก ปิด หรือลบ
+
+ดู[การใช้ Ollama, llama.cpp ที่เปิดอยู่, API แบบ OpenAI, Cloud GPU และการตั้งค่าเครือข่าย](docs/ai-server-th.md) QR **AICC1** ของ RunPod ใช้ช่องสแกนเดียวกันได้ตามเดิม
+
+## Android Self-hosted · 1.64.0
 
 **สำหรับเจ้าของเว็บ AI Code Chat เดิม** ใช้คำสั่งนี้บนโทรศัพท์เครื่องเดียว จะได้ URL คงที่ `https://ai-code-chat-android.tanawutmalirum29.workers.dev/admin` โดยไม่ต้องซื้อโดเมน
 
@@ -13,7 +31,7 @@ bash -c "$(curl -fsSL --retry 3 https://ai-code-chat-android.tanawutmalirum29.wo
 **ติดตั้งครั้งแรกสำหรับโดเมนอื่นหรือ URL ทดลอง** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
 
 ```bash
-pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.3/self-hosted/android/bootstrap.sh -o "$f" && echo "9b8c521eedd0b5f0e2d20c9e8408e760b6d78b02b72abfb87b18e98a01ea645d  $f" | sha256sum -c - && bash "$f"
+pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.64.0/self-hosted/android/bootstrap.sh -o "$f" && echo "71eb203446437fb6056a767bba4f2644a2790590435a97659059d39356fe53ca  $f" | sha256sum -c - && bash "$f"
 ```
 
 1. ตั้งรหัส Admin 14–256 ตัวอักษร **ถ้าต้องการลิงก์เดิมหลังรีบูต** ใส่ชื่อใหม่ในโดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` เปิดลิงก์อนุญาตและเลือกโดเมนนั้น ตัวติดตั้งสร้าง Named Tunnel และ DNS โดยไม่สั่งทับรายการเดิม หากมี Tunnel อยู่แล้วพิมพ์ `token` แล้วทำตามหน้าจอ
@@ -73,7 +91,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
 ```
 
-เลือก `14`, `32`, `vl`, `image`, `combo`, `hyperswap`, `qwen4` หรือ `video` เมื่อ API ใน Pod และผ่าน Proxy พร้อมแล้ว ทุกชุดจะแสดง QR หนึ่งรหัสและบรรทัด **QR PNG** กดรีเฟรชแถบซ้ายของ JupyterLab ที่ `/workspace` แล้วดาวน์โหลด `RunPod-8001.png` ตามพอร์ตจริง นำไปใช้ที่ **GPU และ RunPod → สแกน QR RunPod → เลือกภาพ QR**
+เลือก `14`, `32`, `vl`, `image`, `combo`, `hyperswap`, `qwen4` หรือ `video` เมื่อ API ใน Pod และผ่าน Proxy พร้อมแล้ว ทุกชุดจะแสดง QR หนึ่งรหัสและบรรทัด **QR PNG** กดรีเฟรชแถบซ้ายของ JupyterLab ที่ `/workspace` แล้วดาวน์โหลด `RunPod-8001.png` ตามพอร์ตจริง นำไปใช้ที่ **GPU และ RunPod → สแกน QR เชื่อมต่อ AI → เลือกภาพ QR**
 
 ตัวติดตั้งตรวจไฟล์โมเดลและรายชื่อโมเดลที่ API ให้บริการ จากนั้นออก QR โดยข้ามการลองแชท วิเคราะห์ภาพ หรือเจนผลงานตัวอย่าง จึงอาจใช้เวลาโหลดโมเดลตอนส่งงานแรก ถ้าต้องการทดสอบการประมวลผลจริงก่อนออก QR ให้เติม `AICC_TEST_INFERENCE=1` ก่อน `bash` สำหรับ HyperSwap ให้ใช้[ตัวเลือกยืนยันสิทธิ์ในภาพ](runpod/IMAGE_QUICKSTART_TH.md)
 
@@ -217,7 +235,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ### จับคู่และตรวจผลงาน
 
-- เปิด **GPU และ RunPod → สแกน QR RunPod** ด้วยกล้องผ่าน HTTPS หรือดาวน์โหลด `RunPod-8001.png` จาก `/workspace` ในแถบซ้ายของ JupyterLab แล้วกด **เลือกภาพ QR** ใช้เลขพอร์ตตามบรรทัด `QR PNG` ใน Terminal QR แลกคีย์ได้ครั้งเดียวใน 10 นาที ออกใหม่ด้วย `bash /opt/aicc/runpod/new-qr-8001.sh` เก็บภาพและ Terminal เป็นความลับ
+- เปิด **GPU และ RunPod → สแกน QR เชื่อมต่อ AI** ด้วยกล้องผ่าน HTTPS หรือดาวน์โหลด `RunPod-8001.png` จาก `/workspace` ในแถบซ้ายของ JupyterLab แล้วกด **เลือกภาพ QR** ใช้เลขพอร์ตตามบรรทัด `QR PNG` ใน Terminal QR แลกคีย์ได้ครั้งเดียวใน 10 นาที ออกใหม่ด้วย `bash /opt/aicc/runpod/new-qr-8001.sh` เก็บภาพและ Terminal เป็นความลับ
 - กรอกเองได้ด้วย URL `https://<POD_ID>-8001.proxy.runpod.net/v1` และ API Key ที่ Terminal แสดง ชุดภาพพร้อม VL ใช้ **URL เดียว คีย์เดียว และ QR เดียว** บนพอร์ตที่เลือก (ค่าแนะนำ `8001`) ทั้ง `qwen-rapid-aio-nsfw-v23` และ `wut-friend` ใช้คิว GPU ร่วมกัน ไม่เปิด Ollama หรือ ComfyUI สู่ภายนอก แชทเดี่ยวใช้ 8000 หรือกำหนด `STORY_PORT` / `VISION_PORT`
 - HyperSwap ใช้ FaceFusion 3.10.1 รุ่นทางการและการตรวจเนื้อหาเดิม เลือกโหมดสลับหน้า ใช้เฉพาะภาพนิ่ง JPEG, PNG หรือ WebP ที่ได้รับอนุญาต ยืนยันสิทธิ์ทั้งสองภาพ ผลลัพธ์ติดป้าย AI FACE SWAP หากไม่มีคู่ภาพทดสอบ จะแสดงเพียง API READY
 - ก่อน Terminate ให้กด **ตรวจผลงานก่อน Terminate** รอให้การส่งกลับเว็บและการบันทึกเสร็จ เปิดดูไฟล์สำคัญใน Studio ดาวน์โหลดหรือเก็บเข้า Vault และ [ส่งออกประวัติ](HISTORY_EXPORT_GUIDE.md) งานจาก API โดยตรงต้องรับผลเอง เมื่อ Terminate ไฟล์ใน Pod รวมทั้งคิวและคีย์จะหาย ให้จับคู่ Pod ใหม่ทุกครั้ง

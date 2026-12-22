@@ -1,3 +1,4 @@
+import { watchAI } from './ai-status.mjs';
 import { classifyMediaModel } from './studio-utils.mjs';
 
 const UIKit = window.UIKit;
@@ -95,6 +96,7 @@ function page(name) {
 function selectProviders(select, value = '') {
   select.replaceChildren(new Option('ไม่ได้เลือก', ''));
   for (const provider of providers) {
+    if (provider.pairedAI) continue;
     select.add(new Option(`${provider.name || provider.type}${provider.hasKey || provider.hasEnvKey ? '' : ' · คีย์ไม่พร้อม'}`, provider.id));
   }
   if (value && !providers.some(provider=>provider.id===value)) {
@@ -220,6 +222,7 @@ async function refreshModels(id, button) {
   } catch (error) { message(error.message, true); }
   finally { if (button) button.disabled = false; }
 }
+const checkAI=watchAI(()=>providers);
 function renderProviders() {
   const list = $('providerList'), term = $('providerSearch').value.trim().toLowerCase();
   list.replaceChildren();
@@ -239,9 +242,12 @@ function renderProviders() {
     const button = node('button','ทดสอบและดึงโมเดล');
     button.onclick = () => refreshModels(provider.id, button);
     const ready = provider.hasKey || provider.hasEnvKey;
-    row.append(description, node('span',ready?'มีคีย์แล้ว':'รอคีย์','badge'+(ready?' ok':'')),button);
+    const status=node('span',ready?'มีคีย์แล้ว':'รอคีย์','badge'+(ready?' ok':''));
+    if (provider.pairedAI) status.dataset.aiStatus=provider.id;
+    row.append(description,status,button);
     list.append(row);
   }
+  checkAI();
   if (!list.children.length) list.append(node('p',term?'ไม่พบการเชื่อมต่อที่ค้นหา':'ยังไม่มีผู้ให้บริการ เลือก “จัดการคีย์ AI” หรือ “ตั้งค่า GPU” เพื่อเริ่มเชื่อมต่อ','empty-note'));
 }
 $('providerSearch').oninput = renderProviders;

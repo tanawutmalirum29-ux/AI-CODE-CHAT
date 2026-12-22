@@ -3,6 +3,8 @@ import {developerStore, developerSchema} from './developer-store.mjs';
 import {developer} from './developer.mjs';
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
+import { createAIQueue, workerQueue, workerHandler } from './ai-queue.mjs';
+import { pairAI, aiCatalog, resolveAI, revokeAI } from './ai-pair.mjs';
 import { pairRunPod, installationStatus } from './runpod-pair.mjs';
 import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
@@ -84,7 +86,10 @@ app.use((req, res, next) => {
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
 app.use('/api/developer', express.json({limit:'2mb'}));
-app.use('/api/runpod/pair', express.json({limit:'1kb'}));
+const aiDispatch = isWorker ? workerQueue(runtimeEnv.STUDIO_SESSIONS) : createAIQueue();
+// Credential-only worker endpoint. It cannot submit jobs or invoke admin routes.
+app.post('/api/ai/worker', express.json({limit:'256kb'}), workerHandler(aiDispatch));
+app.use(['/api/runpod/pair','/api/ai/pair'], express.json({limit:'1kb'}));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
 const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
@@ -674,7 +679,7 @@ const publicSettings = st => ({ ...st, github: publicGithubSettings(st, runtimeE
   ...p,
   hasKey: !!apiKey,
   hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && runtimeEnv[p.envKey]),
-  keyTail: apiKey ? String(apiKey).slice(-4) : ''
+  keyTail: apiKey && !p.pairedAI ? String(apiKey).slice(-4) : ''
 })) }); // ไม่ส่ง key กลับไปที่เบราว์เซอร์
 
 // รหัสผ่านเป็นค่าจาก environment เท่านั้น; ทุก session ใช้ข้อมูล namespace เดียวกัน
@@ -1436,6 +1441,15 @@ app.put('/api/settings', async (req, res) => {
     }
     const providers = (Array.isArray(b.providers) ? b.providers : []).slice(0, 200).map(p => {
       const o = old.get(p.id), same = o && kindOf(o) === kindOf(p) && baseOf(o) === baseOf(p); // ไม่เอา key เดิมไปผูกกับโฮสต์ใหม่
+      if (o?.pairedAI) {
+        if (!same || p.apiKey || p.envKey || isRunpodQwenChatProvider(p))
+          throw Error('แก้ไขปลายทางหรือคีย์ของ AI Server ไม่ได้');
+        const models = (Array.isArray(p.models) ? p.models : o.models)
+          .filter(id => typeof id === 'string' && /^[\w./:+@-]{1,160}$/.test(id) && id !== 'ai-code-chat-fiction').slice(0,200);
+        return {...o, name:String(p.name || o.name).slice(0,60), model:models.includes(p.model) ? p.model : o.model,
+          models, studioModelMetadata:models.map(id => ({id,kind:'chat'})),
+          maxTokens:Math.min(65536,Math.max(1,Number(p.maxTokens) || o.maxTokens))};
+      }
       const baseUrl = String(p.baseUrl || o?.baseUrl || '').slice(0, 300);
       let legacyRunPod = false, detectedPort = 8001;
       try { const host = new URL(baseUrl).hostname; legacyRunPod = kindOf(p) !== 'facefusion' && /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
@@ -1464,6 +1478,10 @@ app.put('/api/settings', async (req, res) => {
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
       return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
     });
+    // A settings save from another open tab must not silently disconnect a server.
+    for (const record of old.values()) {
+      if (record.pairedAI && !providers.some(p=>p.id === record.id)) providers.push(record);
+    }
     const st = { providers, cur: Math.max(0, Math.min(Number(b.cur) | 0, providers.length - 1)), sys: String(b.sys ?? ''), amode: ['off', 'read', 'ask', 'auto', 'local'].includes(b.amode) ? b.amode : 'auto',
       ...(previousSettings.github ? { github: previousSettings.github } : {}),
       ...(previousSettings.qwenChatRetired ? { qwenChatRetired: true } : {}) };
@@ -1477,6 +1495,8 @@ const mutateSettings = fn => async (req, res) => {
     const st = await loadSettings(req.login), nx = fn(st, req);
     if (!nx) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
     await store.putSettings(req.login, seal(JSON.stringify(nx)));
+    await Promise.all((st.providers || []).filter(p=>p.pairedAI && !nx.providers.some(n=>n.id===p.id && n.apiKey))
+      .map(p=>revokeAI(aiDispatch,p)));
     res.json(publicSettings(nx));
   } catch (e) { res.status(500).json({ error: e.message }); }
 };
@@ -1515,6 +1535,7 @@ app.delete('/api/providers/:id', async (req, res) => {
     if (purgePlans) nx.qwenChatRetired = true;
     if (purgePlans) await store.applyChatPurge(req.login, purgePlans, seal(JSON.stringify(nx)));
     else await store.putSettings(req.login, seal(JSON.stringify(nx)));
+    await revokeAI(aiDispatch,provider);
     res.json({ ...publicSettings(nx), ...(qwenHistory ? { qwenHistory } : {}) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -1849,6 +1870,10 @@ async function probeProviderForDiagnostics(saved, settings) {
   try {
     const p = resolveProvider(saved, settings.providers || []);
     let url, headers = {};
+    if (p.aiKey) {
+      const catalog = await aiCatalog(aiDispatch,p.aiKey);
+      return {...summary, status:'ok', elapsedMs:Date.now()-started, modelsCount:catalog.length};
+    }
     if (p.type === 'fal') return { ...summary, status: 'not_tested', elapsedMs: 0, errorCode: 'NO_FREE_HEALTH_ENDPOINT' };
     if (p.type === 'anthropic') { url = diagnosticUrl(p.base, 'v1/models?limit=1'); headers = { 'x-api-key': p.key, 'anthropic-version': '2023-06-01' }; }
     else if (p.type === 'gemini') { url = diagnosticUrl(p.base, 'models?pageSize=1'); headers = { 'x-goog-api-key': p.key }; }
@@ -2058,6 +2083,8 @@ const ENV_OK = new Set([...CAND.map(c => c.env), 'TOGETHER_API_KEY', 'FIREWORKS_
 const ALLOW_PRIVATE = runtimeEnv.ALLOW_PRIVATE_URLS === '1'; // เปิดเมื่อจะต่อ Ollama / เซิร์ฟเวอร์ในเครือข่ายเดียวกัน
 
 function resolveProvider(p = {}, saved = []) {
+  const paired = saved.find(item => item.pairedAI && item.id === p.id);
+  if (paired) return resolveAI(p,paired);
   const savedEnvironmentProvider = saved.find(provider => provider.id === p.id && provider.envKey === 'RUNPOD_IMAGE_API_KEY');
   if (savedEnvironmentProvider) p = { ...p, baseUrl: savedEnvironmentProvider.baseUrl, apiKey: '', envKey: savedEnvironmentProvider.envKey };
   const type = kindOf(p);
@@ -2200,7 +2227,7 @@ async function gameProvider(login,selection) {
   const saved=providers.find(item=>item.id===selection?.providerId);
   if (!saved || !selection.model) throw new Error('เลือก Provider และ Model ใน Game Studio');
   const provider=resolveProvider({...saved,model:selection.model},providers);
-  await assertPublic(provider.base,ALLOW_PRIVATE);
+  if (!provider.aiKey) await assertPublic(provider.base,ALLOW_PRIVATE);
   if (isSwapOnlyType(provider.type)) throw new Error('เลือกโมเดลที่รองรับงานนี้');
   return provider;
 }
@@ -2276,6 +2303,7 @@ function providerStreamError(payload) {
 }
 
 async function listModelCatalog(p) {
+  if (p.aiKey) return aiCatalog(aiDispatch,p.aiKey);
   const fetchJson = async (url, headers = {}) => {
     let r, j;
     try {
@@ -2405,10 +2433,13 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
   };
   if (tools) body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
   const guard = prepareRunPodChat(p, body, tools);
-  const r = await fetchProvider(p.base + '/chat/completions', {
+  const r = p.aiKey
+    ? await aiDispatch('submit','Bearer '+p.aiKey,{kind:'chat',payload:body},signal)
+    : await fetchProvider(p.base + '/chat/completions', {
     method: 'POST', headers: { ...p.jobHeaders, ...(p.key ? { Authorization: 'Bearer ' + p.key } : {}), 'content-type': 'application/json' },
     body: JSON.stringify(body), signal, redirect: 'error'
   });
+  if (p.aiKey && !r.ok) throw Error(r.status === 413 ? 'ข้อความใหญ่เกิน 16 MiB' : 'AI Server ไม่พร้อมตอบ ตรวจสถานะเครื่องและโมเดล');
   if (!r.ok) throw await providerHttpError(r);
   send({ accepted: true });
   let fin = '', text = '', reasoningContent = '', terminal = false, reasoningSignaled = false;
@@ -2521,6 +2552,18 @@ function modelInputCapabilities(model) {
   if (Number.isSafeInteger(cap) && cap>=0) out.max_images=cap;
   return out;
 }
+app.post('/api/ai/pair', async (req,res) => {
+  if (req.admin !== true) return res.sendStatus(403);
+  try {
+    res.json(await pairAI(req.body?.code, {
+      dispatch:aiDispatch, origin:req.protocol+'://'+req.get((cloudflareContainer || isWorker) ? 'x-forwarded-host' : 'host'),
+      load:()=>loadSettings(req.login),
+      save:settings=>store.putSettings(req.login,seal(JSON.stringify(settings)))
+    }));
+  } catch (err) {
+    res.status(err.pairStatus || 502).json({error:err.pairStatus ? err.message : 'ยืนยัน AI Server ไม่สำเร็จ กรุณาสร้าง QR ใหม่'});
+  }
+});
 app.post('/api/runpod/pair', async (req,res) => {
   if (req.admin !== true) return res.sendStatus(403);
   res.set('Cache-Control','private, no-store');
@@ -2539,13 +2582,25 @@ app.post('/api/models', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);
     const rp = resolveProvider(req.body.provider, settings.providers || []);
-    await assertPublic(rp.base, ALLOW_PRIVATE);
+    if (!rp.aiKey) await assertPublic(rp.base, ALLOW_PRIVATE);
     const modelDetails = await listModelCatalog(rp);
     const models = modelDetails.map(m => m.id);
     if (rp.gpuEndpoint && !models.length) {
       throw Object.assign(new Error('ไม่พบโมเดลที่พร้อมใช้ ตรวจ checkpoint และโหนดใน ComfyUI'), {status: 503});
     }
     const saved = (settings.providers || []).find(x => x.id === req.body?.provider?.id && baseOf(x) === rp.base);
+    if (rp.aiKey && saved && JSON.stringify(models) !== JSON.stringify(saved.models)) {
+      // Re-read after waiting for the worker. Never restore a revoked key.
+      const current = await loadSettings(req.login);
+      const record = current.providers?.find(p=>p.id===saved.id && p.pairedAI && p.apiKey===rp.aiKey);
+      if (record) {
+        record.models = models;
+        record.studioModelMetadata = modelDetails;
+        record.studioModelsFetchedAt = Date.now();
+        if (!models.includes(record.model)) record.model=models[0];
+        await store.putSettings(req.login,seal(JSON.stringify(current)));
+      }
+    }
     const details = modelDetails.slice(0, 1500).map(m => {
       const out = { id: String(m.id).slice(0, 160), ...modelInputCapabilities(m) };
       for (const k of ['kind','type','task','modality','modalities','capabilities']) if (m[k] !== undefined) out[k] = m[k];
@@ -2957,7 +3012,7 @@ app.post('/api/chat', async (req, res) => {
     const p = game?.models.coding ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
     const savedProvider = (settings.providers || []).find(x => x.id === (game?.models.coding?.providerId || provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
-    await assertPublic(p.base, ALLOW_PRIVATE);
+    if (!p.aiKey) await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
     await ensureModel(p);
     await studioDiagnostics.vaultChatImages(req.login,messages,ac.signal,p,savedProvider?.studioModelMetadata?.find(m=>m.id===p.model));
@@ -3065,7 +3120,7 @@ if (backgroundJobs) {
         if (!githubToken(settings, runtimeEnv)) return res.status(409).json({ error: 'เชื่อมต่อ GitHub ก่อนเริ่มงาน' });
         const p = resolveProvider(body.provider, settings.providers);
         if (isSwapOnlyType(p.type)) return res.status(400).json({ error: 'เลือกโมเดลแชทสำหรับงานนี้' });
-        await assertPublic(p.base, ALLOW_PRIVATE);
+        if (!p.aiKey) await assertPublic(p.base, ALLOW_PRIVATE);
         await ensureModel(p);
         const saved = settings.providers?.find(x => x.id === body.provider.id && kindOf(x) === p.type && baseOf(x) === p.base);
         const provider = { id: body.provider.id, type: p.type, baseUrl: p.base, model: p.model,
@@ -3106,7 +3161,7 @@ const agentServices = {
     if (config.githubIdentity !== crypto.createHash('sha256').update(token).digest('hex')) return null;
     const p = resolveProvider(config.provider, settings.providers);
     if (p.base !== config.provider.baseUrl || config.requiresKey && !p.key) return null;
-    await assertPublic(p.base, ALLOW_PRIVATE);
+    if (!p.aiKey) await assertPublic(p.base, ALLOW_PRIVATE);
     return {
       token, overflow: contextOverflow,
       model: async (input, target, messages, id, signal, progress) => {

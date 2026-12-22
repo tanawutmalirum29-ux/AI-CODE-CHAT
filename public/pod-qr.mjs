@@ -39,9 +39,9 @@ export async function scanPod(onPaired) {
   dialog.id='podScan';
   dialog.setAttribute('aria-labelledby','podTitle');
   dialog.innerHTML=`
-    <div class="pod-top"><span>RUNPOD</span><button type="button" data-close aria-label="ปิด">×</button></div>
-    <h2 id="podTitle">สแกนเพื่อเชื่อมต่อ</h2>
-    <p data-note>เลือกไฟล์ RunPod-เลขพอร์ต.png ใน /workspace ทางซ้ายของ JupyterLab หรือสแกน QR จาก Terminal</p>
+    <div class="pod-top"><span>AI SERVER · RUNPOD</span><button type="button" data-close aria-label="ปิด">×</button></div>
+    <h2 id="podTitle">สแกน QR เชื่อมต่อ AI</h2>
+    <p data-note>สแกน QR จาก Terminal หรือเลือกภาพ AICC2.png หรือ RunPod-เลขพอร์ต.png จากแกลเลอรี</p>
     <div class="pod-lens"><video muted playsinline></video>
       <div class="pod-frame"></div><span aria-hidden="true">⌗</span></div>
     <p role="status" aria-live="polite"></p>
@@ -67,21 +67,22 @@ export async function scanPod(onPaired) {
   }
   async function pair(code) {
     if (!dialog.open || sending) return;
-    if (!/^AICC1:[a-z0-9-]{5,56}:[1-9]\d{0,4}:[A-Za-z0-9_-]{43}$/.test(code)) {
-      report('อ่าน QR ไม่ได้ ลองเลือกไฟล์ PNG ตามบรรทัด QR PNG ใน Terminal หรือครอปภาพให้เห็น QR ครบทั้งสี่มุม',true);
+    const ai = /^AICC2:\d{10}:[\w-]{43}$/.test(code);
+    if (!ai && !/^AICC1:[a-z0-9-]{5,56}:[1-9]\d{0,4}:[A-Za-z0-9_-]{43}$/.test(code)) {
+      report(code ? 'ใช้ QR จับคู่ AICC1 หรือ AICC2 เท่านั้น ลิงก์เปิดเว็บไซต์ใช้จับคู่ไม่ได้' : 'อ่าน QR ไม่ได้ ลองเลือกไฟล์ PNG ต้นฉบับให้เห็นครบทั้งสี่มุม',true);
       return;
     }
     stop();
     sending=close.disabled=camera.disabled=choose.disabled=true;
     const [,pod,port]=code.split(':');
-    report('กำลังตรวจ '+pod+' · พอร์ต '+port+'…');
+    report(ai ? 'กำลังยืนยัน AI Server และตรวจโมเดล…' : 'กำลังตรวจ '+pod+' · พอร์ต '+port+'…');
     let result;
     try {
-      const r=await fetch('/api/runpod/pair',{method:'POST',headers:{'content-type':'application/json'},
+      const r=await fetch(ai ? '/api/ai/pair' : '/api/runpod/pair',{method:'POST',headers:{'content-type':'application/json'},
         body:JSON.stringify({code}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(50000)});
       const body=await r.json();
       if (!r.ok) {
-        report((body.error || 'เชื่อมต่อไม่สำเร็จ')+' · สร้างใหม่ด้วยคำสั่ง Renew ใน Terminal หรือ bash /opt/aicc/runpod/new-qr-'+port+'.sh',true);
+        report((body.error || 'เชื่อมต่อไม่สำเร็จ')+(ai ? ' · สร้าง QR ใหม่ที่เครื่อง AI' : ' · สร้างใหม่ด้วยคำสั่ง Renew ใน Terminal หรือ bash /opt/aicc/runpod/new-qr-'+port+'.sh'),true);
         return;
       }
       result=body;
@@ -96,11 +97,19 @@ export async function scanPod(onPaired) {
     }
     dialog.classList.add('paired');
     get('h2').textContent='เชื่อมต่อแล้ว';
-    get('[data-note]').textContent=pod+' · พอร์ต '+port;
+    get('[data-note]').textContent=ai ? result.name : pod+' · พอร์ต '+port;
     report([result.model,result.image,result.video].filter((m,i,a)=>m && a.indexOf(m)===i).join(' · '));
     get('.pod-actions').replaceChildren();
     const done=document.createElement('button');
     done.type='button'; done.textContent='เสร็จแล้ว'; done.onclick=()=>dialog.close();
+    if (ai) {
+      done.textContent='เริ่มแชต';
+      done.onclick=()=>{
+        dialog.close();
+        if (location.pathname.startsWith('/admin/coding')) location.hash='chat';
+        else location.assign('/admin/coding#chat');
+      };
+    }
     get('.pod-actions').append(done);
     done.focus();
     try { await onPaired(result); } catch {report('บันทึกสำเร็จแล้ว รีเฟรชหน้านี้เพื่อดูการเชื่อมต่อ',true);}
@@ -126,7 +135,7 @@ export async function scanPod(onPaired) {
       function tick() {
         if (id!==epoch) return;
         const code=read(video,video.videoWidth,video.videoHeight,decode,850);
-        if (code.startsWith('AICC1:') && code.split(':').length===4) {
+        if (code) {
           void pair(code);
           if (sending) return;
         }

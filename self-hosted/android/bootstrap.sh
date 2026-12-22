@@ -46,7 +46,7 @@ exec 8>install.lock
 flock -n 8 || { echo 'มีตัวติดตั้งกำลังทำงาน'; exit 1; }
 if [[ ! -e current ]]; then
   # An immutable release tag plus the release API commit, never a floating branch.
-  version=1.63.3
+  version=1.64.0
   api=https://api.github.com/repos/tanawutmalirum29-ux/AI-CODE-CHAT
   sha=$(curl -fsS --retry 3 "$api/releases/tags/v$version" | node -e '
     const data=JSON.parse(require("fs").readFileSync(0,"utf8"));

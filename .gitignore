@@ -37,3 +37,10 @@ runpod/bridge/config/models.json
 /public/vendor/heic-to.LICENSE.txt
 /public/vendor/jsQR.js
 /public/vendor/jsQR.LICENSE.txt
+
+# Universal AI Server state belongs in the owner's private home
+/ai-server/.ready
+/ai-server/*.key
+/ai-server/sites.json
+/ai-server/*.gguf
+/ai-server/AICC2.png
