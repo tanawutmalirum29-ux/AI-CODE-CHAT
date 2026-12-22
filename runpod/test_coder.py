@@ -270,3 +270,28 @@ def test_all_diff_pages_reviewed_across_checkpoint(tmp_path):
     assert "generated line 539" in state["memory"][-1]
     second.act(*put("notes.js","// one line\n"))
     assert not state["reviewed"] and state["diffOffset"]==0
+
+
+def test_persistent_diagnostic_stops_cosmetic_retries(tmp_path):
+    isolated()
+    work=project(tmp_path,{"math.test.js":"missing();"})
+    actions=[PLAN,READ,TEST,put("math.test.js","// edit\nmissing();"),TEST,
+             put("math.test.js","// another edit\nmissing();"),TEST]
+    agent=Agent(work,JOB,{},Decisions(actions),lambda _:None,lambda _:None,lambda:None)
+    with pytest.raises(RuntimeError,match="three identical failures.*ReferenceError"):
+        agent.loop()
+    assert len(agent.state["tests"])==3 and not agent.state["summary"]
+
+
+def test_checked_revision_can_proceed_after_duplicate_reads(tmp_path):
+    isolated()
+    work=project(tmp_path,{"math.js":MATH.replace("+","-"),"math.test.js":MATH_TEST})
+    read=("read",{"path":"math.js"})
+    focused=("run",{"command":"node --test math.test.js"})
+    actions=[PLAN,put("math.js",MATH),read,read,focused,read,FINISH]
+    agent=Agent(work,{**JOB,"task":"Fix math.js then run node --test"},{},Decisions(actions),
+                lambda _:None,lambda _:None,lambda:None)
+    state=agent.loop()
+    assert state["reviewed"] and state["summary"]
+    assert [(t["command"],t["code"]) for t in state["tests"]]==[
+        ("node --test",1),("node --test math.test.js",0),("node --test",0)]
