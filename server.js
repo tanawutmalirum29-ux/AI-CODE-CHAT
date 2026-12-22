@@ -41,7 +41,8 @@ import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isR
 
 // Runtime-dependent state is deliberately constructed after binding validation
 // in Workers; uploading a Worker must not require database or auth secrets.
-async function createApplication(runtimeEnv) {
+export async function createApplication(runtimeEnv, host = null) {
+const backgroundJobs = host || (isWorker && runtimeEnv.CODING_JOBS);
 // Diagnostics: ring buffer อยู่ใน RAM เท่านั้น; redaction ทำก่อนบันทึกและก่อนส่งออก
 const envSecretValues = () => Object.keys(runtimeEnv).filter(k => /(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)/i.test(k)).map(k => runtimeEnv[k]);
 const diagnosticSecrets = createSecretRegistry(envSecretValues());
@@ -99,6 +100,7 @@ if (!isWorker) {
   app.get('/vendor/heic-to.LICENSE.txt', (_req,res) => res.sendFile(fileURLToPath(new URL('./node_modules/heic-to/LICENSE', import.meta.url))));
 }
 app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
+if (host) app.get('/admin/server', (_req, res) => res.sendFile(fileURLToPath(new URL('./public/server.html', import.meta.url))));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
@@ -126,9 +128,10 @@ const { seal, unseal } = createDataCrypto({ dataKey: runtimeEnv.DATA_KEY || '', 
 function fileStore() { // โหมดติดตั้งง่าย: ไม่ต้องมี PostgreSQL; ใช้ไฟล์ใน DATA_DIR และควรใช้ EB แบบ Instance เดียว
   const dir = runtimeEnv.DATA_DIR || './data', f = dir + '/db.json';
   let d = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createPublicAccessState() }, t = null;
-  try { d = { ...d, ...JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch { /* ยังไม่มีไฟล์ */ }
-  const flush = () => { t = null; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(d), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); try { fs.chmodSync(f, 0o600); } catch {} };
-  const touch = (durable = false) => { if (durable) { if (t) clearTimeout(t); flush(); } else if (!t) t = setTimeout(flush, 500); };
+  try { d = { ...d, ...JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch (error) { if (host && error.code !== 'ENOENT') throw error; }
+  const flush = () => { t = null; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(d), { mode: 0o600, flush:Boolean(host) }); fs.renameSync(f + '.tmp', f); try { fs.chmodSync(f, 0o600); } catch {} };
+  const touch = (durable = false) => { if (durable || host) { if (t) clearTimeout(t); flush(); } else if (!t) t = setTimeout(flush, 500); };
+  if (host) flush();
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
@@ -157,6 +160,19 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
     async listChatsFull(l) { return Object.values(d.chats[l] || {}); },
     async getChat(l, id) { return d.chats[l]?.[id] || null; },
     async putChat(l, c) { (d.chats[l] ||= {})[c.id] = c; touch(); },
+    async jobActive(l, id, runId) {
+      const run = d.chats[l]?.[id]?.runs?.at(-1);
+      return run?.id === runId && run.background && run.status === 'background';
+    },
+    async publishJob(l, id, result) {
+      const chat = d.chats[l]?.[id];
+      if (!chat) return;
+      const next = structuredClone(chat);
+      if (!projectJob(next, result)) return;
+      next.updated = Date.now();
+      d.chats[l][id] = next;
+      try { touch(true); } catch (error) { d.chats[l][id] = chat; throw error; }
+    },
     async delChat(l, id) { delete d.chats[l]?.[id]; touch(); },
     async applyChatPurge(l, plans, settings) {
       const oldChats = d.chats[l], oldSettings = d.settings[l];
@@ -769,7 +785,7 @@ app.use('/api', (req, res, next) => {
 });
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(isWorker && runtimeEnv.CODING_JOBS ? { backgroundGithub: true } : {}), ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
+  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(backgroundJobs ? { backgroundGithub: true } : {}), ...(host ? { selfHosted: hmac('server-id:' + adminCredentialVersion()) } : {}), ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
   res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
@@ -1710,6 +1726,16 @@ app.put('/api/chats/:id', async (req, res) => {
     if ((await loadSettings(req.login)).qwenChatRetired) {
       const plan = planRunpodQwenTurnPurge({ history: cleanHistory, view: cleanView, runs: cleanRuns });
       if (plan.changed || plan.skipped) return res.status(409).json({ error: 'ไม่บันทึกประวัติ Qwen Chat ที่ถูกลบแล้ว กรุณาปิดแท็บเก่าหรือรีโหลดหน้าเว็บ' });
+    }
+    if (host && req.get('x-job-snapshot')) {
+      const old = await store.getChat(req.login, id);
+      const last = old?.runs?.at(-1);
+      const incoming = cleanRuns.at(-1);
+      if (!incoming?.background || incoming.id !== req.get('x-job-snapshot')) return res.sendStatus(400);
+      if (last?.id === incoming.id) return res.json({ok:true});
+      if (last?.status === 'background' || (old && old.updated >= Number(updated)) ||
+          (last && last.id !== cleanRuns.at(-2)?.id))
+        return res.status(409).json({error:'แชทเปลี่ยนแล้ว ตรวจสอบก่อนส่งงาน'});
     }
     await store.putChat(req.login, {
       id, title: String(title || 'แชทใหม่').slice(0, 200), updated: Number(updated) || Date.now(),
@@ -3003,7 +3029,24 @@ app.post('/api/chat', async (req, res) => {
 
 // Only authenticated admin routes reach the private object namespace. Neither
 // session cookies nor GitHub credentials are included in durable job inputs.
-if (isWorker && runtimeEnv.CODING_JOBS) {
+if (host) {
+  // Only reachable after the shared session, origin and revocation middleware.
+  app.post('/api/server/:action', async (req, res) => {
+    if (!req.admin || !req.is('application/json')) return res.sendStatus(403);
+    try {
+      if (req.params.action === 'clone') {
+        const settings = await loadSettings(req.login);
+        const { repository, branch } = githubContext(settings.github);
+        const token = githubToken(settings, runtimeEnv);
+        if (!token || !branch) return res.status(409).json({error:'เลือก Repository และสาขาใน GitHub ก่อน'});
+        const archive = await host.clone(repository, branch, token, WORKSPACE_IMPORT_MAX_BYTES);
+        return res.type('application/zip').send(archive);
+      }
+      res.json(await host.control(req.params.action, req.body));
+    } catch (error) { res.status(409).json({error: error.publicMessage || 'คำสั่งไม่สำเร็จ ตรวจสถานะและการเชื่อมต่อ'}); }
+  });
+}
+if (backgroundJobs) {
   app.post('/api/agent-jobs/:id/:command', async (req, res) => {
     const id = safeRunId(req.params.id), command = req.params.command;
     if (!req.admin || !id || !['start','status','pause','resume','cancel','tools'].includes(command))
@@ -3044,7 +3087,8 @@ if (isWorker && runtimeEnv.CODING_JOBS) {
           requiresKey: Boolean(p.key), rate: saved?.modelRates?.[p.model] ?? null };
       }
       const name = crypto.createHash('sha256').update(JSON.stringify([req.login, id])).digest('hex');
-      const response = await runtimeEnv.CODING_JOBS.getByName(name).fetch('https://job.internal/', {
+      const response = host ? host.queue.command(name, {command, input, cursor:req.body?.cursor})
+        : await runtimeEnv.CODING_JOBS.getByName(name).fetch('https://job.internal/', {
         method: 'POST', body: JSON.stringify({ command, input, cursor: req.body?.cursor })
       });
       res.status(response.status).json(await response.json());
@@ -3067,7 +3111,7 @@ const agentServices = {
       token, overflow: contextOverflow,
       model: async (input, target, messages, id, signal, progress) => {
         const system = input.system + GITHUB_AGENT_NOTE + '\n[Selected GitHub repository]\n' +
-          JSON.stringify({ ...target, runtime: 'Cloudflare Worker: no local shell. Use GitHub Actions and inspect actual results.' }) +
+          JSON.stringify({ ...target, runtime: (host ? 'Self-hosted Node' : 'Cloudflare Worker') + ': no local shell. Use GitHub Actions and inspect actual results.' }) +
           autonomy() + MODEL_AUTONOMY_NOTE +
           '\nUse immutable commit SHA refs for groups of file reads. Stay within the current task budget. Report unresolved checks explicitly.';
         // Chat streams have no universal exactly-once contract. Only opt in
@@ -3083,7 +3127,8 @@ const agentServices = {
   publish: (login, chatId, result) => store.publishJob(login, chatId, result)
 };
 
-return { app, runAgent, agentServices };
+if (host) host.queue.start(agentServices);
+return { app, runAgent, agentServices, busy: () => activeProjectAgents.size > 0 || studioDiagnostics.busy() };
 }
 
 // Keep the regular Node/AWS startup contract. Workers initialize only after
@@ -3102,7 +3147,7 @@ export async function initializeWorkerApplication(runtimeEnv) {
   }
   await workerInitialization;
 }
-if (!isWorker) {
+if (!isWorker && process.env.SELF_HOSTED !== '1') {
   ({ app, runAgent } = await createApplication(process.env));
   if (process.env.NODE_ENV !== 'test') app.listen(Number(process.env.PORT) || 3000, () => console.log('AI Code Chat server ready'));
 }

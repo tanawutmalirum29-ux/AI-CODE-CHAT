@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10171c">
+<title>เซิร์ฟเวอร์ส่วนตัว · AI Code Chat</title>
+<link rel="icon" href="/admin-mark.svg">
+<link rel="stylesheet" href="/admin-design.css">
+<script src="/admin-lock.js"></script>
+<style>
+:root{color-scheme:dark;background:#10171c;color:#eff4f8;font:16px/1.6 system-ui}
+*{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:24px clamp(16px,4vw,44px) 60px}
+header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+a{color:#9be6dc}h1{margin:24px 0 0;font-size:clamp(24px,5vw,36px)}h2{font-size:19px;margin:0 0 14px}
+p,small,label,dt,time{color:#afbdc7}section{border-radius:18px;padding:20px;background:#19232c;margin-top:18px;border:1px solid #31404c}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:16px}
+dl{margin:0}dd{margin:0;font-weight:600;font-size:19px;overflow-wrap:anywhere}
+button,input,select{font:inherit;color:inherit;padding:9px 13px;border:1px solid #425665;background:#223440;border-radius:10px;min-height:44px}
+input:not([type=checkbox]),select{display:block;width:100%;margin-top:5px;background:#10171c}
+input[type=checkbox]{vertical-align:middle;accent-color:#72deca;width:20px}button{cursor:pointer}
+button:hover,button:focus-visible{border-color:#9be6dc}button:disabled{opacity:.6}
+.primary,#status{color:#0b3027;background:#99ead6;font-weight:650}#status{border-radius:24px;padding:4px 14px}
+#message{display:block;color:#ffdc98;overflow-wrap:anywhere;position:sticky;top:0;background:#10171c}
+li{padding:6px 0;border-bottom:1px solid #31404c}time{display:inline-block;min-width:170px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><a href="/admin">← ศูนย์ควบคุม</a><span id="status">กำลังตรวจสอบ</span></header>
+<h1>เซิร์ฟเวอร์ส่วนตัว</h1>
+<output role="status" id="message"></output>
+<main hidden>
+<p id="stamp"></p>
+<section>
+<h2>สถานะเครื่อง</h2>
+<dl class="grid" id="metrics"></dl>
+<p><a id="site" href="/admin/coding">เปิด AI Code Chat</a></p>
+<div class="row">
+<button data-action="check">ตรวจสอบระบบ</button><button data-action="recover">กู้คืนงานค้าง</button>
+<button data-action="restart">เริ่ม Backend ใหม่</button><button data-action="tunnel">เริ่ม Tunnel ใหม่</button>
+</div>
+</section>
+<section>
+<h2>การทำงานและเครือข่าย</h2>
+<form>
+<div class="grid">
+<label>โหมด<select name="mode"><option value="always">Always Online</option><option value="smart">Smart Idle</option><option value="low">Low Resource</option></select></label>
+<label>พักเมื่อว่าง (วินาที)<input type="number" name="idle" min="30" max="86400" required></label>
+<label>งาน GitHub พร้อมกัน<input type="number" name="concurrency" min="1" max="4" required></label>
+<label>ตรวจเครือข่ายทุก (วินาที)<input type="number" name="interval" min="5" max="300" required></label>
+<label>อัปโหลด (KiB/s)<input type="number" name="upload" min="0" max="102400" required></label>
+<label>ดาวน์โหลด (KiB/s)<input type="number" name="download" min="0" max="102400" required></label>
+</div>
+<p>จำกัดต่อการรับส่งผ่าน Gateway เท่านั้น ตั้ง 0 เพื่อไม่จำกัด โหมด Low ทำงานทีละงาน</p>
+<label><input name="wifiOnly" type="checkbox"> เริ่มงานและเปิด Tunnel เมื่อพบ Wi-Fi เท่านั้น (ต้องมี Termux:API)</label>
+<p>หากอ่าน Wi-Fi ไม่ได้ ระบบจะหยุด Tunnel ใช้ aicc mobile บนโทรศัพท์เพื่อกลับมาใช้ทุกเครือข่าย</p>
+<button class="primary">บันทึกการตั้งค่า</button>
+</form>
+</section>
+<section><h2>พื้นที่ทำงานและเวอร์ชัน</h2>
+<p>Clone สาขา GitHub ที่เลือกไว้เป็นโปรเจกต์ใหม่สำหรับแก้ไฟล์บนเครื่อง โดยไม่รันโค้ดในโปรเจกต์</p>
+<div class="row"><button data-action="clone">Clone จาก GitHub</button><button data-action="release">ตรวจสอบอัปเดต</button><button data-action="update">ติดตั้งอัปเดต</button></div>
+</section>
+<section><div class="row"><h2>เหตุการณ์ล่าสุด</h2><button id="log">ดาวน์โหลด Log</button></div><ol id="events"></ol></section>
+</main>
+<script type="module" src="/server-ui.mjs"></script>
+</body></html>

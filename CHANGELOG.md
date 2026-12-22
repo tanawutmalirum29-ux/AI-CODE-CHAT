@@ -1,5 +1,9 @@
 # บันทึกการปรับปรุง
 
+## 1.63.0 · Android Self-hosted
+
+เพิ่ม Gateway, คิว GitHub Agent แบบ SQLite บน Node, ตัวติดตั้ง Termux และหน้าแอดมินสำหรับเซิร์ฟเวอร์ส่วนตัว Cloudflare ใช้ระบบเดิมจนกว่าจะตั้ง SELF_HOSTED_ORIGIN ดู [คู่มือ](docs/android-self-hosted-th.md)
+
 ## 1.61.1
 
 - แชทภาพ `wut-friend` ใช้ Qwen3.5 27B Abliterated ในชุด `vl` และ `combo` ตัวเปิดอ่านชื่อโมเดลจากรายการไฟล์ที่ตรวจ SHA-256 แล้ว

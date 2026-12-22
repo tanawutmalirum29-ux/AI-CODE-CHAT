@@ -26,7 +26,7 @@ export function startJob(db, input, env = {}) {
     return old;
   }
   const state = {
-    version: 1, fingerprint, id: input.id, chatId: input.chatId, login: input.login,
+    version: 1, ...(env.SELF_HOSTED === '1' ? { node: true } : {}), fingerprint, id: input.id, chatId: input.chatId, login: input.login,
     model: input.provider.model, status: 'running', stage: 'กำลังวิเคราะห์โปรเจกต์',
     started: Date.now(), due: 0, attempts: 0, alarms: 0, slice: 0, peak: 0, github: 0,
     retries: 0, hits: 0, tools: 0, writes: 0, cursor: 0, pending: 0, turn: 0,
@@ -101,7 +101,7 @@ function retry(s, error, model = false) {
 }
 
 function consume(s, model) {
-  if (s.slice >= FETCH_BUDGET || s.status !== 'running' || s.stop) throw yieldSlice();
+  if ((!s.node && s.slice >= FETCH_BUDGET) || s.status !== 'running' || s.stop) throw yieldSlice();
   s.peak = Math.max(s.peak, ++s.slice);
   if (model) s.meter.attempted++;
   else s.github++;
@@ -357,7 +357,7 @@ export async function runSlice(db, s, services) {
       const { toolCalls } = db.get('turn:' + s.turn);
       const first = s.cursor;
       while (s.cursor < s.pending && !stopped(db, s) && s.cursor - first < 32 &&
-             s.slice <= FETCH_BUDGET - 5 && Date.now() - started < 45000) {
+             (s.node || s.slice <= FETCH_BUDGET - 5) && Date.now() - started < 45000) {
         await toolStep(db, s, client, toolCalls[s.cursor]);
       }
     }
@@ -372,7 +372,7 @@ export async function runSlice(db, s, services) {
       else attention(s, 'UNKNOWN_WRITE', unknownWrite);
     } else if (error.code === 'NEXT_ALARM') {
       s.stage = 'กำลังเปลี่ยนรอบการทำงานอัตโนมัติ';
-    } else if (cf || error.code === 'GITHUB_RATE_LIMIT' || error.status >= 500 || error.name === 'TimeoutError') {
+    } else if (cf || error.code === 'GITHUB_RATE_LIMIT' || error.status >= 500 || error.name === 'TimeoutError' || (s.node && /fetch failed|ENETUNREACH|EAI_AGAIN|ECONNRESET/i.test(error.message))) {
       retry(s, error);
     } else {
       attention(s, error.code || 'JOB_ERROR', error.code === 'UNKNOWN_WRITE' ? unknownWrite : error.status ? 'GitHub HTTP ' + error.status : 'ตรวจสอบการตั้งค่าและข้อมูลคำสั่ง');
@@ -380,4 +380,33 @@ export async function runSlice(db, s, services) {
   }
   if (!stopped(db, s) && !s.due && !s.flight) s.stage = 'กำลังเปลี่ยนรอบการทำงานอัตโนมัติ';
   db.save(s);
+}
+
+export function jobTools(db, s, cursor) {
+  if (s.expired) return Response.json({error:'ผลเครื่องมือครบกำหนดจัดเก็บแล้ว'}, {status:410});
+  const items = [];
+  let next = Number.isSafeInteger(cursor) && cursor > 0 ? Math.min(cursor,s.tools) : s.tools;
+  // Return only model-visible results. Never serialize the model's private
+  // reasoning, provider configuration, request headers or tool arguments.
+  while (next > 0 && items.length < 4) {
+    const { key, number, turn, name, path, ok, requests } = db.get('index:' + next--);
+    items.push({ number, turn, name, path, ok, requests, content: db.get(key).content });
+  }
+  return Response.json({ items, next });
+}
+
+export async function advanceJob(db, s, agentServices) {
+  if (!s.finished) {
+    const services = await agentServices.prepare(db.get('config'), s);
+    if (!services && !s.finished) {
+      if (s.flight?.kind === 'model') s.meter.unknown++;
+      Object.assign(s, { status: 'attention', stage: 'ตรวจสอบการเชื่อมต่อ GitHub หรือ Provider และประวัติแชท', code: 'SETTINGS_CHANGED', finished: Date.now() });
+      db.save(s);
+    } else if (services) await runSlice(db, s, services);
+  }
+  if (s.finished) {
+    await agentServices.publish(s.login, s.chatId, statusOf(s));
+    s.published = true;
+    db.save(s, { config: undefined });
+  }
 }

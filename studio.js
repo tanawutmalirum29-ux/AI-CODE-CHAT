@@ -1345,7 +1345,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     });
   }
 
-  return { list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, openMedia, ...vault, archive:archiveFromGallery, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
+  return { busy: () => Boolean(activeJobs.size || submitting.size || recovering.size || [...admissions.values()].some(Boolean)), list, recover: resumePending, threads, createThread, renameThread, removeThread, upload, generate, cancel, close, remove, removeAll, media, openMedia, ...vault, archive:archiveFromGallery, mediaDelivered, diagnosticItems, finalizeMangaJob, discardMangaUploads };
 }
 
 // ---------- Express routes ----------

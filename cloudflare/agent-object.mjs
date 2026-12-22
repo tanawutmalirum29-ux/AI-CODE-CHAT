@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { initializeWorkerApplication, agentServices } from '../server.js';
 import { workerRequest } from '../worker-runtime.mjs';
 import { checkpointStore } from '../agent-checkpoint.mjs';
-import { controlJob, runSlice, startJob, statusOf } from '../agent-job.mjs';
+import { controlJob, jobTools, advanceJob, startJob, statusOf } from '../agent-job.mjs';
 
 const WEEK = 7 * 86400000;
 
@@ -34,16 +34,7 @@ export class CodingJob extends DurableObject {
     const s = this.state;
     if (!s) return Response.json({ error: 'ยังไม่พบงานบนเซิร์ฟเวอร์' }, { status: 404 });
     if (command === 'tools') {
-      if (s.expired) return Response.json({error:'ผลเครื่องมือครบกำหนดจัดเก็บแล้ว'}, {status:410});
-      const items = [];
-      let next = Number.isSafeInteger(cursor) && cursor > 0 ? Math.min(cursor,s.tools) : s.tools;
-      // Return only model-visible results. Never serialize the model's private
-      // reasoning, provider configuration, request headers or tool arguments.
-      while (next > 0 && items.length < 4) {
-        const { key, number, turn, name, path, ok, requests } = this.db.get('index:' + next--);
-        items.push({ number, turn, name, path, ok, requests, content: this.db.get(key).content });
-      }
-      return Response.json({ items, next });
+      return jobTools(this.db, s, cursor);
     }
     if (['pause', 'resume', 'cancel'].includes(command)) {
       controlJob(this.db, s, command);
@@ -77,19 +68,7 @@ export class CodingJob extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now() + 10 * 60000);
       const response = await workerRequest(async () => {
         await initializeWorkerApplication(this.env);
-        if (!s.finished) {
-          const services = await agentServices.prepare(this.db.get('config'), s);
-          if (!services && !s.finished) {
-            if (s.flight?.kind === 'model') s.meter.unknown++;
-            Object.assign(s, { status: 'attention', stage: 'ตรวจสอบการเชื่อมต่อ GitHub หรือ Provider และประวัติแชท', code: 'SETTINGS_CHANGED', finished: Date.now() });
-            this.db.save(s);
-          } else if (services) await runSlice(this.db, s, services);
-        }
-        if (s.finished) {
-          await agentServices.publish(s.login, s.chatId, statusOf(s));
-          s.published = true;
-          this.db.save(s, { config: undefined });
-        }
+        await advanceJob(this.db, s, agentServices);
         return new Response(null);
       }, this.env);
       if (!response.ok) {

@@ -1,5 +1,32 @@
 # AI Code Chat
 
+## Android Self-hosted · 1.63.0
+
+**ติดตั้งครั้งแรก** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
+
+```bash
+pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.63.0/self-hosted/android/bootstrap.sh -o "$f" && echo "f51e909fdf4fe1c70d2c1fb8f74ea286ee4851352739dbe48b3d4397e793a7c3  $f" | sha256sum -c - && bash "$f"
+```
+
+1. ตั้งรหัส Admin 14–256 ตัวอักษร **ถ้าต้องการลิงก์เดิมหลังรีบูต** ใส่ชื่อใหม่ในโดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` เปิดลิงก์อนุญาตและเลือกโดเมนนั้น ตัวติดตั้งสร้าง Named Tunnel และ DNS โดยไม่สั่งทับรายการเดิม หากมี Tunnel อยู่แล้วพิมพ์ `token` แล้วทำตามหน้าจอ
+2. ถ้าไม่มีโดเมน กด Enter เพื่อทดลอง Quick Tunnel ฟรี URL อาจเปลี่ยนทุกครั้งที่ Tunnel เริ่มใหม่ ข้อมูลบนเครื่องยังอยู่ ลิงก์ `workers.dev` เดิมใช้เป็น DNS ของ Named Tunnel โดยตรงไม่ได้
+3. รอจนตรวจหน้าเว็บผ่าน HTTPS แล้วเปิดลิงก์ `/admin` ที่พิมพ์ใน Terminal ล็อกอินและเชื่อม GitHub กับ Provider หรือ RunPod ในเว็บ เลือก **เซิร์ฟเวอร์ส่วนตัว** เพื่อดูสถานะและตั้งค่า
+4. ติดตั้ง **Termux:Boot** จากแหล่งเดียวกับ Termux แล้วเปิดแอปนี้หนึ่งครั้ง อนุญาต Auto Start และ Background Activity ตั้งแบตเตอรี่เป็น Unrestricted ให้ทั้งสองแอป เปิดการแจ้งเตือนของ Termux หลังรีบูตอาจต้องปลดล็อกเครื่องก่อน อย่า Force Stop หรือล้างข้อมูลแอป
+
+| จัดการใน Termux | คำสั่ง |
+|---|---|
+| เปิดและตรวจ URL | `aicc start` |
+| หยุดบริการ | `aicc stop` |
+| เริ่มบริการใหม่ | `aicc restart` |
+| ดูสถานะและ URL | `aicc status` |
+| อัปเดตจาก GitHub Releases | `aicc update` |
+| ฟื้นบริการและตรวจ URL อีกครั้ง | `aicc repair` |
+| ปลด Wi-Fi Only เมื่ออ่าน Wi-Fi ไม่ได้ | `aicc mobile` |
+| สำรองข้อมูลรวมคีย์ | `aicc backup` |
+| ถอนบริการ เก็บข้อมูลไว้ | `aicc uninstall` |
+
+[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/android-self-hosted-th.md) · คำสั่ง RunPod ด้านล่างใช้บน GPU แยกจากโทรศัพท์
+
 ## GitHub Agent · 1.62.0
 
 บน Cloudflare Worker รุ่นเต็ม เลือก GitHub และสาขา เปิด AI Agent แล้วส่งคำสั่งครั้งเดียว เมื่อเห็น **ทำงานเบื้องหลังอยู่** ปิดหน้าเว็บได้ เปิดแชทเดิมเพื่อดูผล พัก ทำต่อ หรือยกเลิก ใช้แชทใหม่สำหรับงานอื่นพร้อมกัน หากเห็น **ต้องการการดำเนินการจากผู้ใช้** ให้ตรวจผลกับ Provider หรือ GitHub ก่อนส่งคำสั่งใหม่

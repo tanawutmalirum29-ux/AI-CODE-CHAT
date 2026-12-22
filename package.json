@@ -1,6 +1,6 @@
 {
   "name": "ai-code-chat",
-  "version": "1.62.0",
+  "version": "1.63.0",
   "type": "module",
   "scripts": {
     "start": "node server.js",
@@ -17,6 +17,7 @@
     "fast-png": "^6.4.0",
     "heic-to": "1.6.7",
     "jsqr": "1.4.0",
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "undici": "^7.30.5"
   }
 }
