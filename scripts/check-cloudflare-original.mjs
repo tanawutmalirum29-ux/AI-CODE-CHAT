@@ -38,7 +38,7 @@ try{
  let ready=false;
  for(let i=0;i<90;i++){if(worker.error)throw worker.error;if(child.exitCode!==null||child.signalCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
  assert.ok(ready,'Worker startup failed');
- for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html']]){
+ for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html'],['/admin/developer','developer.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),route+' must serve the original file byte-for-byte');
  }
  for(const file of ['studio-upload.mjs','vendor/heic-to.mjs']){
@@ -53,6 +53,11 @@ try{
  const login=await call('/api/auth/admin/login','POST',{password:pw});
  assert.equal(login.status,200,await login.clone().text());
  const cookie=login.headers.getSetCookie().find(x=>x.startsWith('sid=')).split(';')[0];
+ assert.equal((await call('/api/developer')).status,401);
+ const pair=await jsonCall('/api/developer/pair','POST',{},cookie);
+ assert.match(pair.code,/^[A-Za-z0-9_-]{43}$/);
+ assert.ok(Array.isArray((await jsonCall('/api/developer','GET',undefined,cookie)).jobs));
+ await jsonCall('/api/developer/disconnect','POST',{},cookie);
  const me=await call('/api/me','GET',undefined,cookie);assert.equal((await me.json()).loggedIn,true);
  const settings=await call('/api/settings','GET',undefined,cookie);assert.equal(settings.status,200,await settings.clone().text());assert.ok(Array.isArray((await settings.json()).providers));
  const publicMe=await call('/api/public/me');assert.equal(publicMe.status,200,await publicMe.clone().text());

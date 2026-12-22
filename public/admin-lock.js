@@ -13,7 +13,7 @@
 
   // Restore before the first paint, only on private routes. The public Studio
   // shares this script, but must never inherit an admin's display preferences.
-  const privatePage = /^\/(?:admin(?:\/|$)|(?:admin|index|manga|game)\.html$)/.test(location.pathname);
+  const privatePage = /^\/(?:admin(?:\/|$)|(?:admin|index|manga|game|developer)\.html$)/.test(location.pathname);
   const dimKey = 'studio.admin.extraDim';
   const theme = document.querySelector('meta[name="theme-color"]');
   const normalColor = theme?.content;

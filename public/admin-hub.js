@@ -6,6 +6,7 @@
     ['image', 'Studio ภาพและวิดีโอ', '/admin/studio', 'สร้างภาพ สลับหน้า FaceSwap Image Vault คลัง'],
     ['layers','Game Studio','/admin/game','เกม เนื้อเรื่อง visual novel'],
     ['book', 'Manga Studio', '/admin/manga', 'มังงะ ตัวละคร ฉาก'],
+    ['spark','นักพัฒนา AI','/admin/developer','agent worker github runpod PR'],
     ['code', 'AI Code Chat', '/admin/coding', 'แชท โค้ด github zip'],
     ['key','API และโมเดล','/admin/coding#providers','คีย์ เชื่อมต่อ'],
     ['image','Studio ในแชท','/admin/coding#studio','สร้างภาพ'],

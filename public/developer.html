@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="th" class="console">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1017">
+<title>นักพัฒนา AI · AI Code Chat</title>
+<link rel="icon" href="/admin-mark.svg">
+<link rel="stylesheet" href="/studio-system.css">
+<link rel="stylesheet" href="/admin-design.css">
+<link rel="stylesheet" href="/developer.css">
+<script src="/admin-lock.js"></script>
+<script src="/admin-hub.js" defer></script>
+<script type="module" src="/developer.mjs"></script>
+</head>
+<body>
+<div id="notice" role="status" hidden></div>
+<div id="app" hidden>
+<header>
+  <a href="/admin" class="studio-logo"><img alt="" src="/admin-mark.svg">AI Code Chat</a>
+  <span class="slash">/</span><h1>นักพัฒนา AI</h1>
+  <button id="pair"><i></i><span id="pod">เชื่อม RunPod</span></button>
+  <button data-jump aria-label="เมนู" title="สลับพื้นที่"><svg class="icon"><use href="/icons.svg#grid"/></svg></button>
+</header>
+<main>
+  <form id="taskForm">
+    <div class="row"><h2>งานใหม่</h2><a href="/admin/coding" id="github">เชื่อม GitHub</a></div>
+    <div class="group target">
+      <label>Repository<input name="repository" list="repos" autocomplete="off" required placeholder="owner/repository"></label>
+      <datalist id="repos"></datalist>
+      <label>Branch<input name="branch" list="branches" autocomplete="off" required placeholder="main"></label>
+      <datalist id="branches"></datalist>
+    </div>
+    <fieldset><legend>โหมดการทำงาน</legend>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="create"><svg class="icon"><use href="/icons.svg#plus"/></svg>สร้างระบบใหม่</label>
+        <label><input type="radio" name="mode" value="edit" checked><svg class="icon"><use href="/icons.svg#code"/></svg>แก้ไขโปรเจกต์</label>
+        <label><input type="radio" name="mode" value="fix"><svg class="icon"><use href="/icons.svg#pulse"/></svg>แก้บั๊กอัตโนมัติ</label>
+        <label><input type="radio" name="mode" value="review"><svg class="icon"><use href="/icons.svg#eye"/></svg>ตรวจสอบโปรเจกต์</label>
+      </div>
+    </fieldset>
+    <label>คำสั่งงาน<textarea required name="task" rows="4" maxlength="4000" placeholder="บอกสิ่งที่ต้องการและวิธีตรวจผล เช่น เพิ่ม API ค้นหาสินค้า พร้อมทดสอบกรณีไม่พบสินค้า"></textarea></label>
+    <label>โมเดลบน RunPod<select name="model"><option value="qwen3-coder-30b">Qwen3-Coder-30B-A3B-Instruct</option><option value="qwen25-coder-14b">Qwen2.5-Coder-14B-Instruct</option></select></label>
+    <div class="group">
+      <label>ราคา Pod ($/ชม.)<input name="rate" type="number" min="0.01" max="100" step="0.01" placeholder="กรอกราคาจริง" required></label>
+      <label>งบต่องาน ($)<input name="budget" type="number" min="0.01" max="100" step="0.01" value="1" required></label>
+    </div>
+    <details><summary>เวลาและจำนวนรอบ</summary>
+      <div class="group">
+        <label>เวลา (นาที)<input name="minutes" type="number" min="1" max="240" value="30" required></label>
+        <label>จำนวนรอบ<input name="rounds" type="number" min="2" max="150" value="40" required></label>
+      </div>
+      <small>คิดเฉพาะเวลาที่งานกำลังรัน การหยุดงานไม่ปิด Pod</small>
+    </details>
+    <small id="policy"></small>
+    <button id="start" class="primary"><svg class="icon"><use href="/icons.svg#spark"/></svg>เริ่มงาน</button>
+  </form>
+  <section id="monitor">
+    <div class="row"><h2>ติดตามงาน</h2><select id="jobs" aria-label="ประวัติงาน" hidden></select></div>
+    <div id="empty">
+      <svg width="220" height="132" viewBox="0 0 220 132" fill="none" aria-hidden="true">
+        <path d="M0 66h220M110 0v132M32 12l156 108M188 12L32 120" stroke="currentColor" opacity=".15" stroke-dasharray="3 5"/>
+        <path d="M15 73h38q9 0 9-9V40q0-9 9-9h90q9 0 9 9v48q0 9 9 9h25" stroke="currentColor" stroke-width="2"/>
+        <rect x="71" y="37" width="80" height="60" rx="11" fill="var(--tint)" stroke="currentColor"/>
+        <path d="M85 66l12-10m-12 10 12 10m14 3 6-26m9 3 12 10-12 10" stroke="currentColor" stroke-linecap="round" stroke-width="3"/>
+        <g fill="var(--positive)" stroke="var(--surface)" stroke-width="4"><circle cx="15" cy="73" r="7"/><circle cx="204" cy="97" r="7"/><circle cx="114" cy="31" r="6"/></g>
+      </svg>
+      <h3>ยังไม่มีงานในคิว</h3>
+      <p>เลือกโปรเจกต์และระบุงานที่ต้องการ<br>เมื่องานเริ่มแล้ว คุณปิดหน้านี้ได้</p>
+      <button id="setup">วิธีเชื่อมต่อ RunPod <svg class="icon"><use href="/icons.svg#arrow-right"/></svg></button>
+    </div>
+    <div id="report" hidden>
+      <div class="row"><span id="status" role="status"></span>
+        <div class="controls"><button id="pause">พักงาน</button><button id="resume">ทำงานต่อ</button><button id="stop">หยุดงาน</button></div>
+      </div>
+      <h3 id="goal"></h3><small id="ref"></small>
+      <p id="reason"></p>
+      <div class="metrics">
+        <div>เวลา<strong id="elapsed"></strong></div><div>จำนวนรอบ<strong id="turns"></strong></div>
+        <div>Token<strong id="tokens"></strong></div><div>ค่าใช้จ่าย ≈<strong id="cost"></strong></div>
+      </div>
+      <div class="progress"><div><h4>ภารกิจย่อย</h4><ol id="plan"></ol></div><div><h4>ไฟล์ที่แก้ไข</h4><ul id="files"></ul></div></div>
+      <nav aria-label="หลักฐานการทำงาน">
+        <button data-tab="terminal" aria-pressed="true">Terminal</button><button data-tab="diff">Git Diff</button>
+        <button data-tab="tests">ผลทดสอบ</button><button data-tab="astra">ส่งต่อ Astra</button>
+      </nav>
+      <div class="panel"><pre id="terminal"></pre><pre id="diff" hidden></pre><div id="tests" hidden></div><pre id="astra" hidden></pre></div>
+      <div class="row" id="remote"><a id="pr" target="_blank" rel="noopener noreferrer">เปิด Pull Request</a><button id="checks">ตรวจ GitHub Actions</button></div>
+      <div id="runs"></div><p id="summary"></p>
+      <button id="copy">คัดลอกคำสั่งส่งต่อให้ Astra</button>
+    </div>
+  </section>
+</main>
+<dialog id="connect">
+  <div class="row"><h2>เชื่อมต่อ RunPod</h2><button id="close" aria-label="ปิด"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
+  <p id="machine"></p>
+  <p>1. เปิด Terminal ของ Pod ส่วนตัวที่มี CUDA และ nvcc แล้วรันคำสั่งนี้</p>
+  <pre id="install"></pre><button id="copyInstall">คัดลอกคำสั่งติดตั้ง</button>
+  <p>2. เมื่อ Pod ตรวจโมเดลผ่านและขอรหัส ให้สร้างรหัสแล้ววางใน Terminal รหัสใช้ได้ครั้งเดียวภายใน 10 นาที</p>
+  <p>Pod ที่จับคู่จะอ่านโค้ดส่วนตัวของงานในคิวและส่งการแก้ไขเป็น PR ได้ การจับคู่ใหม่จะตัดเครื่องเดิม</p>
+  <button class="primary" id="issue">สร้างรหัสจับคู่</button><code id="code"></code>
+  <button id="disconnect" hidden>ตัดการเชื่อมต่อ</button>
+</dialog>
+</div>
+</body></html>

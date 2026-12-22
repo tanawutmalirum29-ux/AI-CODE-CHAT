@@ -1,3 +1,5 @@
+import {developerStore, developerSchema} from './developer-store.mjs';
+import {developer} from './developer.mjs';
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
 import { pairRunPod, installationStatus } from './runpod-pair.mjs';
@@ -66,7 +68,7 @@ app.set('trust proxy', 1);
 // reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
-  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/game.html' || p === '/manga.html' || p === '/index.html';
+  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/developer.html' || p === '/game.html' || p === '/manga.html' || p === '/index.html';
   const privateApi = p.startsWith('/api/') && !p.startsWith('/api/public/') && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
@@ -79,6 +81,7 @@ app.use((req, res, next) => {
 });
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
+app.use('/api/developer', express.json({limit:'2mb'}));
 app.use('/api/runpod/pair', express.json({limit:'1kb'}));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
@@ -98,6 +101,7 @@ app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
+app.get('/admin/developer', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/developer.html',import.meta.url))));
 app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
 
@@ -127,6 +131,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
+    developer: developerStore({db:d,touch,seal,unseal}),
     games: fileGames(d,dir,touch,{seal,unseal}),
     async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
     async revokeSession(key, expires) {
@@ -226,6 +231,7 @@ async function pgStore(url) {
     create table if not exists chats(login text not null, id text not null, title text not null, updated bigint not null, data text not null, primary key(login, id));
     create table if not exists project_registry(login text not null, id text not null, created bigint not null, updated bigint not null, data text not null, primary key(login,id));
     ${gameSchema}
+    ${developerSchema}
     create table if not exists project_versions(login text not null, project_id text not null, version_id text not null, created bigint not null, label text not null, reason text not null, encrypted_zip text not null, sha256 text not null, manifest text not null, data text not null, primary key(login,project_id,version_id));
     create index if not exists project_versions_created_idx on project_versions(login,project_id,created desc);
     create table if not exists project_memory(login text not null, project_id text not null, data text not null, updated bigint not null, primary key(login,project_id));
@@ -240,6 +246,7 @@ async function pgStore(url) {
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
+    developer: developerStore({pool,seal,unseal}),
     games: pgGames(pool,{seal,unseal}),
     async isRevoked(key) {
       return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
@@ -668,6 +675,9 @@ const readSession = req => {
 };
 // Secure cookies are used on HTTPS; HTTP deployments still support signed admin sessions.
 const setCookie = (req, res, n, v, age) => res.append('Set-Cookie', `${n}=${v}; Path=/; HttpOnly; SameSite=${n === 'sid' ? 'Strict' : 'Lax'}; Max-Age=${age}${req.secure ? '; Secure' : ''}`);
+const codingAgent=developer({store:store.developer,login:SHARED_LOGIN,loadSettings,env:runtimeEnv});
+// Isolated Pod protocol authenticates a single worker token, never an admin session.
+app.post('/api/developer/worker',codingAgent.worker);
 const PUBLIC_API = new Set(['/me', '/auth/admin/login', '/auth/password', '/auth/logout']);
 const visitorIdForRequest = (req, res) => {
   let id = verifyVisitorCookie(cookieOf(req, 'vid'), SECRET);
@@ -2541,6 +2551,7 @@ const LOCAL_TOOLS = [
 ];
 const WRITE = new Set(['local_write_files', 'local_run', 'project_memory_append', 'project_restore_version']);
 const localRunEnabled = E.LOCAL_RUN_ENABLED === '1'; // ปิดเป็นค่าเริ่มต้นทุก environment: AI แก้ไฟล์อย่างเดียว ไม่รันเทสต์/คำสั่ง
+codingAgent.register(app);
 registerGithubRoutes(app, {
   loadSettings, saveSettings: (login, settings) => store.putSettings(login, seal(JSON.stringify(settings))),
   env: runtimeEnv, localRunEnabled, isWorker, onSecret: token => diagnosticSecrets.add([token])

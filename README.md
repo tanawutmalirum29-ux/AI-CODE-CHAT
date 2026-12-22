@@ -2,9 +2,23 @@
 
 แชตและทำงานกับโค้ดใน GitHub พร้อม Studio สำหรับสร้างภาพ แก้ภาพ และวิดีโอ เว็บกับ GPU รันแยกเครื่องกันได้
 
+## นักพัฒนา AI · 1.61.0
+
+เปิด **ศูนย์ควบคุม → นักพัฒนา AI** ที่ `/admin/developer` ใช้ GitHub ที่เชื่อมไว้ใน AI Code Chat เลือก repository ที่มี commit แรกแล้ว เช่น README หากจะเริ่มโปรเจกต์ใหม่ ให้เลือก **สร้างระบบใหม่** ในสาขาที่ต้องการใช้เป็นฐาน
+
+บน Pod ส่วนตัว Linux x86-64 ที่มี CUDA Toolkit และ `nvcc` เช่น PyTorch แบบ development ใช้คำสั่งเดียว
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=coder bash
+```
+
+เมื่อ Terminal ขอ URL ให้กรอกต้นทาง HTTPS ของเว็บไซต์ แล้วสร้างรหัสครั้งเดียวจาก **เชื่อม RunPod** รหัสมีอายุ 10 นาที หน้าเว็บมีปุ่มคัดลอกคำสั่งพร้อม URL และรุ่นที่เลือก Worker ติดต่อเว็บจากภายใน Pod ไม่ต้องเปิดพอร์ตเพิ่มหรือใช้ Volume
+
+โปรไฟล์นี้เลือก Qwen3-Coder-30B-A3B-Instruct Q4_K_M หรือ Qwen2.5-Coder-14B-Instruct Q4_K_M ตาม VRAM ว่าง แยกจากชุดแชทและภาพด้านล่าง ระบุราคาจริงของ Pod ก่อนเริ่มงาน การหยุดงานไม่ปิดเครื่องและไม่หยุดการคิดเงินของ RunPod ดู[วิธีใช้งาน ขอบเขต Sandbox และผลทดสอบ](runpod/CODER_TH.md) ก่อนใช้กับโค้ดส่วนตัว
+
 ## ติดตั้งบน Runpod ภายในคำสั่งเดียว
 
-**รุ่น 1.60.0 สำหรับทดลองบน Runpod** ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
+**ชุดแชทและสื่อสำหรับทดลองบน Runpod** ดู [ผลทดสอบบน CPU](runpod/VALIDATION_TH.md) และ [คู่มือ](runpod/IMAGE_QUICKSTART_TH.md) ยังต้องยืนยัน GPU, HTTP Proxy และ Volume จริงบน Runpod
 
 เมื่อใช้ Pod ส่วนตัวแล้วลบทิ้งหลังจบงาน ปกติจะไม่มีงานค้างจากรอบก่อน แต่บริการที่เริ่มพร้อม Pod ใหม่อาจจองพอร์ต AI ไว้แล้ว ตัวติดตั้งทุกชุดจึงเคลียร์พอร์ตที่ต้องใช้และคืน GPU ให้งานใหม่โดยอัตโนมัติ เพื่อให้เริ่มงานได้ด้วยคำสั่งเดียวโดยไม่ต้องปิดบริการเองหรือเปลี่ยนพอร์ต
 
