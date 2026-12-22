@@ -34,7 +34,7 @@ def create_app(port, upstream, model, key):
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": model == "wut-friend", "owned_by": "ollama"}]}
+                "vision": model == "wut-friend", "owned_by": "llama.cpp" if model == "qwen4-prompt" else "ollama"}]}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
@@ -63,6 +63,20 @@ def create_app(port, upstream, model, key):
                     if part["type"] == "image_url" and not (
                             isinstance(image, dict) and str(image.get("url", "")).startswith("data:image/")):
                         raise HTTPException(400, "Inline images only")
+        if model == "qwen4-prompt":
+            if body.get("tools") or any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"]) for m in body["messages"]):
+                raise HTTPException(400, "Qwen4 Prompt supports text only")
+            instruction = ("You write image-generation prompts from the user\u0027s description. "
+                           "Preserve the requested subject, setting and details. Return only the ready-to-copy "
+                           "prompt in English unless the user requests another language. "
+                           "Do not claim to generate images or add unrelated commentary.")
+            messages = body["messages"]
+            if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+                messages[0]["content"] += "\n" + instruction
+            else:
+                messages.insert(0, {"role": "system", "content": instruction})
+            body.setdefault("temperature", 0.4)
+            body.setdefault("max_tokens", 1024)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:
             req = client.build_request("POST", f"http://127.0.0.1:{upstream}/v1/chat/completions", json=body)

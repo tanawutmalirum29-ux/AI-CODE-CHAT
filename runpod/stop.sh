@@ -32,6 +32,7 @@ matches_expected() {
   case "$name" in
     coder-worker) [[ "$cmdline" == *"$SCRIPT_DIR/coder/worker.py"* ]] ;;
     coder-model) [[ "$cmdline" == "$AICC_LOCAL_ROOT"/coder/build-*/bin/llama-server\ * ]] ;;
+    qwen4-model) [[ "$cmdline" == "$AICC_LOCAL_ROOT"/runpod/qwen4-prompt/build-*/bin/llama-server\ * ]] ;;
     comfyui) [[ "$cmdline" == *"/ComfyUI/main.py"* ]] ;;
     bridge) [[ "$cmdline" == *"/runpod/bridge/main.py"* ]] ;;
     ollama-chat) [[ "$cmdline" == *"ollama serve"* ]] ;;
@@ -108,6 +109,7 @@ fi
 if [[ "$TARGET" == all || "$TARGET" == coder ]]; then
   stop_one coder-worker
   stop_one coder-model
+  if [[ "$TARGET" == all ]]; then stop_one qwen4-model; fi
   if [[ "$TARGET" == coder ]]; then exit 0; fi
 fi
 if [[ "$TARGET" == "bridge" ]]; then

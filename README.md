@@ -26,13 +26,13 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP สำหรับ AI หนึ่งพอร์ต เช่น `8001` ใช้ได้ทุกชุด แยกจาก Jupyter
 2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนแคชโมเดลลง Volume** ส่วนรูป QR ชั่วคราวจะอยู่ใน `/workspace` หากแชร์พื้นที่นี้ ให้ตั้ง `AICC_WORKSPACE_QR=0` ก่อนติดตั้ง
-3. ใช้[คำสั่งติดตั้งเดียวกันทั้ง 7 ชุด](#เลือกชุดอัตโนมัติ) เปลี่ยนเฉพาะ `AICC_MODEL` ตัวอย่างเช่นชุดแชทและอ่านภาพ `wut-friend` ใช้คำสั่งนี้
+3. ใช้[คำสั่งติดตั้งแต่ละชุด](#เลือกชุดอัตโนมัติ) เปลี่ยนเฉพาะ `AICC_MODEL` ตัวอย่างเช่นชุดแชทและอ่านภาพ `wut-friend` ใช้คำสั่งนี้
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
 ```
 
-เลือก `14`, `32`, `vl`, `image`, `combo`, `hyperswap` หรือ `video` เมื่อ API ใน Pod และผ่าน Proxy พร้อมแล้ว ทุกชุดจะแสดง QR หนึ่งรหัสและบรรทัด **QR PNG** กดรีเฟรชแถบซ้ายของ JupyterLab ที่ `/workspace` แล้วดาวน์โหลด `RunPod-8001.png` ตามพอร์ตจริง นำไปใช้ที่ **GPU และ RunPod → สแกน QR RunPod → เลือกภาพ QR**
+เลือก `14`, `32`, `vl`, `image`, `combo`, `hyperswap`, `qwen4` หรือ `video` เมื่อ API ใน Pod และผ่าน Proxy พร้อมแล้ว ทุกชุดจะแสดง QR หนึ่งรหัสและบรรทัด **QR PNG** กดรีเฟรชแถบซ้ายของ JupyterLab ที่ `/workspace` แล้วดาวน์โหลด `RunPod-8001.png` ตามพอร์ตจริง นำไปใช้ที่ **GPU และ RunPod → สแกน QR RunPod → เลือกภาพ QR**
 
 ตัวติดตั้งตรวจไฟล์โมเดลและรายชื่อโมเดลที่ API ให้บริการ จากนั้นออก QR โดยข้ามการลองแชท วิเคราะห์ภาพ หรือเจนผลงานตัวอย่าง จึงอาจใช้เวลาโหลดโมเดลตอนส่งงานแรก ถ้าต้องการทดสอบการประมวลผลจริงก่อนออก QR ให้เติม `AICC_TEST_INFERENCE=1` ก่อน `bash` สำหรับ HyperSwap ให้ใช้[ตัวเลือกยืนยันสิทธิ์ในภาพ](runpod/IMAGE_QUICKSTART_TH.md)
 
@@ -113,6 +113,16 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
 ```
+
+**Qwen4 Prompt · AtomicChat Qwen4-35B-A3B v6 AD-IQ3_S + Repair LoRA (ข้อความเท่านั้น)**
+
+ใช้ RunPod Linux x86-64 แบบ CUDA development ที่มี `nvcc` แนะนำ GPU 48 GB ขึ้นไปและ Container Disk 64 GB เปิด HTTP 8001 ใช้คำสั่งเดียว:
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=qwen4 bash
+```
+
+ดาวน์โหลด GGUF สองส่วนและ Repair LoRA จาก [ต้นทาง](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) (ประมาณ 31.1 GB) ตรวจ SHA-256 และสร้าง llama.cpp CUDA จาก tag b13005 โดยอัตโนมัติ จับคู่ด้วย QR เดิม เลือก `qwen4-prompt` ในแชท พิมพ์คำอธิบายภาษาไทยแล้วรับ Prompt ข้อความพร้อมคัดลอก ไม่สร้างภาพเอง ไม่รองรับไฟล์ภาพแนบ ไม่โหลด ComfyUI หรือโมเดลภาพ ไม่ต้องมี Network Volume และยังไม่รองรับ Global cache หรือ `AICC_REMOVE` สำหรับชุดนี้ โฟลเดอร์โมเดลอยู่ในดิสก์ Pod (`/opt/aicc/runpod/qwen4-prompt/models`) การ Terminate จะลบไฟล์ใน Pod ตามปกติ ตัวติดตั้งตรวจ inference ข้อความก่อนออก QR แต่ยังต้องยืนยันการทำงานบน RunPod จริง
 
 **Qwen Rapid AIO v23 · แนะนำ VRAM 24 GB และ RAM 48 GB**
 
