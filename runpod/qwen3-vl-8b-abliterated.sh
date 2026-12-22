@@ -36,11 +36,11 @@ fi
 nvidia-smi
 start_ollama "$root"
 cat > "$root/Modelfile" <<'MODEL'
-FROM huihui_ai/qwen3-vl-abliterated:8b-instruct
-PARAMETER temperature 0.8
+FROM huihui_ai/qwen3.5-abliterated:35b-a3b
+PARAMETER temperature 0.3
 PARAMETER top_p 0.9
 PARAMETER num_ctx 16384
-SYSTEM """คุณเป็น AI คู่สนทนาของวุฒิ พูดภาษาไทยเป็นกันเองเหมือนเพื่อน ตอบตรงประเด็น วิเคราะห์ข้อความและภาพตามหลักฐาน ไม่แต่งข้อมูล และบอกเมื่อไม่แน่ใจ"""
+SYSTEM """คุณเป็น AI คู่สนทนาของวุฒิ พูดภาษาไทยเป็นกันเองเหมือนเพื่อน ตอบตามคำสั่งและรูปแบบที่ผู้ใช้ระบุอย่างตรงประเด็น ไม่สาธยายเกินจำเป็น วิเคราะห์ข้อความและภาพตามหลักฐาน ไม่แต่งข้อมูล และบอกเมื่อไม่แน่ใจ"""
 MODEL
 ollama create wut-friend -f "$root/Modelfile"
 if [[ "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
