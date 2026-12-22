@@ -16,7 +16,7 @@ export class CodingJob extends DurableObject {
   }
 
   async fetch(request) {
-    const { command, input } = await request.json();
+    const { command, input, cursor } = await request.json();
     const storage = this.ctx.storage;
     if (command === 'start') {
       try {
@@ -33,6 +33,18 @@ export class CodingJob extends DurableObject {
     }
     const s = this.state;
     if (!s) return Response.json({ error: 'ยังไม่พบงานบนเซิร์ฟเวอร์' }, { status: 404 });
+    if (command === 'tools') {
+      if (s.expired) return Response.json({error:'ผลเครื่องมือครบกำหนดจัดเก็บแล้ว'}, {status:410});
+      const items = [];
+      let next = Number.isSafeInteger(cursor) && cursor > 0 ? Math.min(cursor,s.tools) : s.tools;
+      // Return only model-visible results. Never serialize the model's private
+      // reasoning, provider configuration, request headers or tool arguments.
+      while (next > 0 && items.length < 4) {
+        const { key, number, turn, name, path, ok, requests } = this.db.get('index:' + next--);
+        items.push({ number, turn, name, path, ok, requests, content: this.db.get(key).content });
+      }
+      return Response.json({ items, next });
+    }
     if (['pause', 'resume', 'cancel'].includes(command)) {
       controlJob(this.db, s, command);
       if (!this.busy && !s.expired) await this.schedule();

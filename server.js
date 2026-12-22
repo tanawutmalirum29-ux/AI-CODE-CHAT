@@ -3006,7 +3006,7 @@ app.post('/api/chat', async (req, res) => {
 if (isWorker && runtimeEnv.CODING_JOBS) {
   app.post('/api/agent-jobs/:id/:command', async (req, res) => {
     const id = safeRunId(req.params.id), command = req.params.command;
-    if (!req.admin || !id || !['start','status','pause','resume','cancel'].includes(command))
+    if (!req.admin || !id || !['start','status','pause','resume','cancel','tools'].includes(command))
       return res.status(400).json({ error: 'คำสั่งงานไม่ถูกต้อง' });
     try {
       let input;
@@ -3045,7 +3045,7 @@ if (isWorker && runtimeEnv.CODING_JOBS) {
       }
       const name = crypto.createHash('sha256').update(JSON.stringify([req.login, id])).digest('hex');
       const response = await runtimeEnv.CODING_JOBS.getByName(name).fetch('https://job.internal/', {
-        method: 'POST', body: JSON.stringify({ command, input })
+        method: 'POST', body: JSON.stringify({ command, input, cursor: req.body?.cursor })
       });
       res.status(response.status).json(await response.json());
     } catch (error) {

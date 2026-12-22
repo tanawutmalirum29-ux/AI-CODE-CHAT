@@ -245,6 +245,11 @@ try{
  assert.equal(job.status,'completed',JSON.stringify(job));
  assert.equal(job.requests.attempted,2);
  assert.equal(job.github,3);
+ const report=await jsonCall(jobPath+'tools','POST',{},cookie);
+ assert.equal(report.items.length,1);
+ assert.equal(report.items[0].requests,1);
+ assert.match(report.items[0].content,/fixture/);
+ assert.equal(JSON.stringify(report).includes(fixture.key),false);
  assert.equal(job.subrequests,5);
  console.log('CodingJob closed-browser verification',job.alarms,'alarms,',job.github,'GitHub requests,',job.requests.attempted,'model requests.');
  assert.ok(job.alarms>=3);

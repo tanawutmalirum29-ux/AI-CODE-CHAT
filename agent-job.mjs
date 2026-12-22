@@ -311,7 +311,8 @@ async function toolStep(db, s, client, call) {
   s.attempts = 0;
   s.ref = null;
   s.stage = 'กำลังบันทึกความคืบหน้า';
-  db.save(s, { [key]: result, ['summary:' + s.turn]: s.summary });
+  const index = { key, number: s.tools, turn: s.turn, ...s.recent.at(-1) };
+  db.save(s, { [key]: result, ['summary:' + s.turn]: s.summary, ['index:' + s.tools]: index });
 }
 
 async function recoverWrite(db, s, client) {

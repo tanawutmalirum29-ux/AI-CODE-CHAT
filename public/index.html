@@ -2149,6 +2149,41 @@ function activeJob() {
 function jobApi(id, command, body = {}) {
   return api('agent-jobs/' + encodeURIComponent(id) + '/' + command, { method:'POST', body:JSON.stringify(body) });
 }
+function jobTools(node, id) {
+  const box = document.createElement('details'), title = document.createElement('summary');
+  title.textContent = 'ผลเครื่องมือทั้งหมด · เก็บ 7 วันหลังจบงาน';
+  const list = document.createElement('div'), more = document.createElement('button');
+  more.textContent = 'ดูผลก่อนหน้า';
+  more.type = 'button';
+  let cursor;
+  async function loadResults() {
+    if (more.disabled) return;
+    more.disabled = true;
+    try {
+      const data = await jobApi(id, 'tools', { cursor });
+      for (const item of data.items) {
+        const row = document.createElement('details'), label = document.createElement('summary'), text = document.createElement('pre');
+        label.textContent = (item.ok ? '✓ ' : '✗ ') + '#' + item.number + ' · ' + item.name + ' ' + item.path + ' · GitHub API ' + item.requests;
+        text.textContent = item.content;
+        row.append(label, text);
+        list.append(row);
+      }
+      cursor = data.next;
+      more.hidden = !cursor;
+      if (!list.children.length) list.textContent = 'ยังไม่มีผลเครื่องมือ';
+    } catch (error) { more.textContent = error.message + ' · ลองอีกครั้ง'; }
+    finally { more.disabled = false; }
+  }
+  box.ontoggle = () => {
+    if (!box.open) return;
+    cursor = undefined;
+    list.replaceChildren();
+    loadResults();
+  };
+  more.onclick = loadResults;
+  box.append(title, list, more);
+  node.append(box);
+}
 let stopWatching;
 function watchJob(initial, problem) {
   stopWatching?.();
@@ -2163,6 +2198,7 @@ function watchJob(initial, problem) {
   details.append(summary, out);
   title.setAttribute('role','status');
   node.append(title, stats, details, controls);
+  jobTools(node, run.id);
   let timer, revision = 0, failures = 0;
   const valid = () => activeJob() === run && node.isConnected;
   const refresh = () => { if (!document.hidden && valid()) request('status'); };
@@ -2210,7 +2246,8 @@ function watchJob(initial, problem) {
       title.textContent = 'ต้องการการดำเนินการจากผู้ใช้ · ' + (problem || error.message);
       controls.replaceChildren();
       button('ตรวจสอบสถานะอีกครั้ง', 'status');
-      if (error.providerStatus === 404 && ++failures >= 3) {
+      failures++;
+      if (error.providerStatus === 404 && failures >= 3) {
         const release = document.createElement('button');
         release.textContent = 'จบการติดตามงานที่ไม่พบ';
         release.onclick = () => {
@@ -2221,7 +2258,7 @@ function watchJob(initial, problem) {
           stopWatching(); paintChat(); persist();
         };
         controls.append(release);
-      } else if (failures < 6) timer = setTimeout(refresh, Math.min(30000, 2000 * 2 ** failures++));
+      } else if (failures < 6) timer = setTimeout(refresh, Math.min(30000, 2000 * 2 ** failures));
     }
   }
   if (initial) show(initial);
@@ -2729,7 +2766,8 @@ function paintChat() {
     if (v.r === 'u') renderUserMessage(v);
     else {
       const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
-      add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
+      const node = add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
+      if (v.runId && chatRuns.some(r => r.id === v.runId && r.background && r.finishedAt && r.toolCalls)) jobTools(node, v.runId);
     }
   }
   appendResumeAction();

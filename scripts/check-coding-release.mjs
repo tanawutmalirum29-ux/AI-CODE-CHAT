@@ -20,7 +20,13 @@ for (let i = 0; i < (afterMerge ? 7 : 1); i++) {
     const api = String(live.version).match(/^\d+\.\d+\.\d+$/)?.[0];
     console.log('Public coding release', { api, uiVersion, anonymousChats: chats.status, expected: version });
     if (chats.status !== 401) throw Error('unexpected chat authentication status');
-    if (api === version && uiVersion === version) { matched = true; break; }
+    if (api === version && uiVersion === version) {
+      const moduleResponse = await fetch(origin + '/job-progress.mjs', options());
+      if (!moduleResponse.ok || !(await moduleResponse.text()).includes('export function projectJob')) throw Error('missing job progress module');
+      console.log('Coding UI, API version, job progress module and anonymous chat protection confirmed.');
+      matched = true;
+      break;
+    }
   } catch (error) {
     console.warn('Unable to verify public release', error.name, String(error.message).slice(0,120));
   }
