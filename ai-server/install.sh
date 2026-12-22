@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-version=v1.64.0
+version=ai-server-v1.64.1
 export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
 mkdir -p "$AICC_AI_HOME"
 cd "$AICC_AI_HOME"
@@ -34,7 +34,7 @@ if ! node -e 'process.exit(+process.versions.node.split(".")[0]>=22?0:1)' 2>/dev
 fi
 if [[ ! -f $version/ai-server/.ready ]]; then
   mkdir -p "$version/ai-server"
-  for file in package.json package-lock.json server.mjs bootstrap.mjs; do
+  for file in package.json package-lock.json server.mjs bootstrap.mjs mali.mjs; do
     fetch_file "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$version/ai-server/$file" "$version/ai-server/$file"
   done
   npm ci --prefix "$version/ai-server" --engine-strict --ignore-scripts --omit=dev --no-audit --no-fund

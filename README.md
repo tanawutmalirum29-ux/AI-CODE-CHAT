@@ -7,7 +7,7 @@
 **เครื่องรันโมเดล** ใช้คำสั่งเดียวบน Linux x64/arm64, PC ผ่าน WSL2, Mac Apple Silicon หรือ Termux 64 บิตที่มี Bash และ curl เตรียมพื้นที่ว่างประมาณ 4 GiB ขึ้นไปสำหรับมะลิรุ่น 4B
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.64.0/ai-server/install.sh | bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/ai-server-v1.64.1/ai-server/install.sh | bash
 ```
 
 1. รอการตรวจ CPU, GPU, RAM และพื้นที่ว่าง ตัวติดตั้งเลือก Qwen3-4B-Instruct-2507 (มะลิ), 1.7B หรือ 0.6B ในรูปแบบ GGUF Q4_K_M ตรวจ SHA-256 และเปิด llama.cpp จากนั้นจะเห็น QR ใน Terminal และไฟล์ `~/.aicc-ai/AICC2.png` เก็บภาพไว้ส่วนตัว
@@ -16,7 +16,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 4. รหัสเดียวใช้กับเว็บเดียว อายุ 10 นาที สร้างใหม่จากอีก Terminal บนเครื่องโมเดลด้วย `~/.aicc-ai/aicc-ai --renew` ถ้าจะเพิ่มเว็บที่สองให้ใช้ QR ใหม่ การจับคู่ซ้ำบนเว็บเดิมจะหมุนคีย์และใช้ Provider เดิม
 5. เปิดเครื่องและโปรแกรมโมเดลค้างไว้ หลังรีบูตเปิดด้วย `~/.aicc-ai/aicc-ai` ใน HOME เดิม ไม่ต้องสแกนซ้ำหากคีย์ยังใช้ได้ เครือข่ายขาดแล้วจะลองเชื่อมใหม่เอง งานที่ขาดกลางคันอาจต้องกดส่งใหม่ เครื่อง Cloud ชั่วคราวจะ Offline เมื่อถูกพัก ปิด หรือลบ
 
-ดู[การใช้ Ollama, llama.cpp ที่เปิดอยู่, API แบบ OpenAI, Cloud GPU และการตั้งค่าเครือข่าย](docs/ai-server-th.md) QR **AICC1** ของ RunPod ใช้ช่องสแกนเดียวกันได้ตามเดิม
+ดู[วิธีเลือกรุ่นมะลิ Uncensored และการใช้ Ollama, llama.cpp ที่เปิดอยู่, API แบบ OpenAI, Cloud GPU และการตั้งค่าเครือข่าย](docs/ai-server-th.md) QR **AICC1** ของ RunPod ใช้ช่องสแกนเดียวกันได้ตามเดิม
 
 ## Android Self-hosted · 1.64.0
 

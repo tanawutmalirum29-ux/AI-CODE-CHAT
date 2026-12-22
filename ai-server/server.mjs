@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Agent, EnvHttpProxyAgent } from 'undici';
 import ipaddr from 'ipaddr.js';
 import QRCode from 'qrcode';
+import { bundledChat } from './mali.mjs';
 
 process.umask(0o077);
 const env = process.env;
@@ -138,11 +139,14 @@ async function serve(req,res) {
     chunks.push(part);
   }
   const body = JSON.parse(Buffer.concat(chunks));
-  if (!Array.isArray(body.messages) || !(await models()).data.some(row=>row.id===body.model))
+  if (!Array.isArray(body.messages) || !body.messages.length) return json(400,{error:'Invalid messages'});
+  const catalog = (await models()).data;
+  const {model,messages} = env.AICC_UPSTREAM ? body : bundledChat(body,catalog,name);
+  if (!catalog.some(row=>row.id===model))
     return json(400,{error:'Unknown chat model or invalid messages'});
   // Never proxy arbitrary extensions (web hooks, remote URLs, file loaders)
   // or request headers from a queue message to the model host.
-  const input = {messages:body.messages,model:body.model,stream:body.stream===true};
+  const input = {messages,model,stream:body.stream===true};
   for (const key of ['tools','tool_choice','max_tokens','temperature','top_p','stop','stream_options'])
     if (body[key] !== undefined) input[key] = body[key];
   for (const message of input.messages) {

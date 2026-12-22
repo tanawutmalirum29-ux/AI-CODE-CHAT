@@ -1,9 +1,10 @@
 import { availableParallelism, cpus, freemem, homedir, totalmem } from 'node:os';
-import { createReadStream, statfsSync, existsSync, mkdirSync, writeFileSync, renameSync, statSync } from 'node:fs';
+import { createReadStream, statfsSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { standardId, uncensored } from './mali.mjs';
 
 process.umask(0o077);
 const root = resolve(process.env.AICC_AI_HOME || homedir()+'/.aicc-ai');
@@ -24,7 +25,7 @@ console.log('CPU',cpus()[0]?.model || process.arch,threads,'threads · GPU',gpu 
 console.log('RAM ว่าง',format(memory),'จาก',format(totalmem()),'· พื้นที่ว่าง',format(disk()));
 
 const models = [
-  ['Qwen3-4B-Instruct-2507',2497281120,5, 'a06e946bb6b655725eafa393f4a9745d460374c9','3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597'],
+  [standardId,2497281120,5, 'a06e946bb6b655725eafa393f4a9745d460374c9','3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597'],
   ['Qwen3-1.7B',1107409472,2.5,'d7f544eead698dbd1f15126ef60b45a1e1933222','b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'],
   ['Qwen3-0.6B',396705472,1.2,'50968a4468ef4233ed78cd7c3de230dd1d61a56b','ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a']
 ];
@@ -65,14 +66,19 @@ async function binary() {
   return path;
 }
 async function launch() {
+  const profile = root+'/mali-variant';
+  const variant = process.env.AICC_MALI_VARIANT || (existsSync(profile) ? readFileSync(profile,'utf8').trim() : 'standard');
+  if (!['uncensored','standard'].includes(variant)) throw Error('AICC_MALI_VARIANT ต้องเป็น standard หรือ uncensored');
+  const candidates = variant === 'uncensored'
+    ? [[uncensored.id,uncensored.bytes,5,uncensored.revision,uncensored.hash,uncensored.repo]] : models;
   const bin = await binary();
-  const model = models.find(([id,size,min])=>{
+  const model = candidates.find(([id,size,min])=>{
     const path = root+'/'+id+'-Q4_K_M.gguf';
     return memory >= min*GiB && disk() > 350*1024**2+(existsSync(path) && statSync(path).size===size ? 0 : size);
   });
   if (!model) throw Error('RAM หรือพื้นที่ว่างไม่พอสำหรับ Qwen3');
-  const [id,,,revision,hash] = model, file=id+'-Q4_K_M.gguf';
-  await download('https://huggingface.co/unsloth/'+id+'-GGUF/resolve/'+revision+'/'+file,root+'/'+file,hash);
+  const [id,,,revision,hash,repo='unsloth/'+id+'-GGUF'] = model, file=id+'-Q4_K_M.gguf';
+  await download('https://huggingface.co/'+repo+'/resolve/'+revision+'/'+file,root+'/'+file,hash);
   const key = root+'/llama.key';
   if (!existsSync(key)) writeFileSync(key,randomBytes(32).toString('hex')+'\n',{mode:0o600,flag:'wx'});
   const args=['--host','127.0.0.1','--port','19190','--no-webui','--api-key-file',key,
@@ -89,7 +95,13 @@ async function launch() {
     await sleep(1000);
     const ok = await fetch('http://127.0.0.1:19190/health',{redirect:'error',signal:AbortSignal.timeout(1500)})
       .then(r=>r.ok).catch(()=>false);
-    if (ok) return;
+    if (ok) {
+      if (process.env.AICC_MALI_VARIANT) {
+        writeFileSync(profile+'.tmp',variant+'\n',{mode:0o600,flush:true});
+        renameSync(profile+'.tmp',profile);
+      }
+      return;
+    }
   }
   throw Error('หมดเวลารอ llama-server');
 }
