@@ -1,0 +1,346 @@
+import { createHash } from 'node:crypto';
+import { cloudflareLimit, createGithubClient, executeGithubTool, GITHUB_TOOLS, isGithubWriteTool } from './github-agent.mjs';
+import { verifyGithubTarget } from './github-settings.mjs';
+import { compactAgentHistory, messageChars } from './guards.js';
+import { redactSensitiveText } from './data-crypto.js';
+
+export const FETCH_BUDGET = 24;
+const MAX_RETRIES = 5;
+const MAX_TURNS = 300;
+const MAX_ALARMS = 1500;
+const MAX_TOOLS = 6000;
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const numberLimit = (value, fallback) => Number(value) > 0 && Number.isFinite(Number(value)) ? Number(value) : fallback;
+const unknownModel = 'ไม่ทราบผล Model API อาจถูกคิดเงินแล้ว ตรวจสอบกับ Provider ก่อนเริ่มคำสั่งใหม่';
+const unknownWrite = 'ไม่ทราบผลการเขียน GitHub ตรวจสอบสาขา Commit หรือ PR ก่อนทำงานต่อ';
+const cfLimit = 'Cloudflare Worker ถึงขีดจำกัด Subrequest';
+const asError = (code, message) => Object.assign(new Error(message), { code });
+const yieldSlice = () => asError('NEXT_ALARM', 'เปลี่ยนรอบ');
+const terminal = new Set(['completed', 'attention', 'cancelled']);
+
+export function startJob(db, input, env = {}) {
+  const old = db.get('state');
+  const fingerprint = digest(input);
+  if (old) {
+    if (old.fingerprint !== fingerprint) throw asError('CONFLICT', 'รหัสงานนี้ถูกใช้งานกับคำสั่งอื่นแล้ว');
+    return old;
+  }
+  const state = {
+    version: 1, fingerprint, id: input.id, chatId: input.chatId, login: input.login,
+    model: input.provider.model, status: 'running', stage: 'กำลังวิเคราะห์โปรเจกต์',
+    started: Date.now(), due: 0, attempts: 0, alarms: 0, slice: 0, peak: 0, github: 0,
+    retries: 0, hits: 0, tools: 0, writes: 0, cursor: 0, pending: 0, turn: 0,
+    meter: { attempted: 0, completed: 0, failed: 0, unknown: 0, cancelled: 0, retries: 0 },
+    usage: { in: null, out: null, cached: null }, rate: input.rate,
+    creditCap: numberLimit(env.AGENT_MAX_CREDITS, 300),
+    callCap: Math.min(MAX_TURNS, Math.ceil(numberLimit(env.AGENT_MAX_CALLS, MAX_TURNS))),
+    context: 300000, recent: [], output: '', flight: null, published: false
+  };
+  const { messages, ...config } = input;
+  db.save(state, { config, messages });
+  return state;
+}
+
+export function statusOf(s) {
+  const credits = s.rate == null ? null : Number((s.meter.attempted * s.rate).toFixed(6));
+  return {
+    id: s.id, status: s.status, stage: s.stage, code: s.code, due: s.due, finished: s.finished,
+    alarms: s.alarms, github: s.github, requests: s.meter, usage: s.usage, retries: s.retries,
+    subrequests: s.github + s.meter.attempted, slice: s.slice, peak: s.peak, hits: s.hits,
+    tools: s.tools, writes: s.writes, output: s.output, recent: s.recent, model: s.model,
+    credits, rate: s.rate, creditCap: s.creditCap, callCap: s.callCap, lastRequest: s.lastRequest,
+    warning: s.meter.attempted >= s.callCap * 0.8 || credits >= s.creditCap * 0.8
+  };
+}
+
+function finish(s, status, stage, code) {
+  Object.assign(s, { status, stage, code, finished: Date.now(), due: 0 });
+}
+function attention(s, code, stage) {
+  finish(s, 'attention', stage, code);
+}
+
+export function controlJob(db, s, command) {
+  if (terminal.has(s.status)) return;
+  if (command === 'cancel') {
+    if (s.flight) s.stop = 'cancel';
+    else finish(s, 'cancelled', 'ยกเลิกงานแล้ว');
+  } else if (command === 'pause') {
+    if (s.flight) s.stop ||= 'pause';
+    else s.status = 'paused';
+  } else if (command === 'resume' && s.status === 'paused') {
+    s.status = 'running';
+    s.stage = 'กำลังเปลี่ยนรอบการทำงานอัตโนมัติ';
+  }
+  if (s.stop) s.stage = 'กำลังรอผลคำขอปัจจุบันก่อน' + (s.stop === 'cancel' ? 'ยกเลิก' : 'พักงาน');
+  db.save(s);
+}
+
+function stopped(db, s) {
+  if (s.stop && !s.flight) {
+    const action = s.stop;
+    delete s.stop;
+    controlJob(db, s, action);
+  }
+  return s.status !== 'running';
+}
+
+function retry(s, error, model = false) {
+  if (++s.attempts > MAX_RETRIES || s.retries >= 60) {
+    attention(s, 'RETRY_LIMIT', 'ถึงเพดานการลองใหม่ ตรวจสอบ ' + (model ? 'Provider' : 'GitHub'));
+    return;
+  }
+  const header = error.rateLimit?.retryAfter || error.retryAfter;
+  const delay = header && !Number.isFinite(Number(header)) ? Date.parse(header) - Date.now() : Number(header) * 1000;
+  const reset = error.rateLimit?.remaining === 0 ? Number(error.rateLimit.reset) * 1000 - Date.now() : 0;
+  const backoff = 2000 * 2 ** (s.attempts - 1) + Math.floor(Math.random() * 1000);
+  s.due = Date.now() + Math.max(backoff, delay || 0, reset || 0);
+  s.retries++;
+  if (model) s.meter.retries++;
+  s.stage = 'กำลังรอ API · ' + (model ? 'Provider' : 'GitHub') + ' · ' + (cloudflareLimit(error) || error.code === 'CF_SUBREQUEST_LIMIT' ? cfLimit : error.code || 'จำกัดอัตรา');
+}
+
+function consume(s, model) {
+  if (s.slice >= FETCH_BUDGET || s.status !== 'running' || s.stop) throw yieldSlice();
+  s.peak = Math.max(s.peak, ++s.slice);
+  if (model) s.meter.attempted++;
+  else s.github++;
+}
+
+function reconciliation(method, path, body) {
+  if (method === 'PATCH' && path.includes('/git/refs/')) {
+    return { path: path.replace('/git/refs/', '/git/ref/'), sha: body?.sha };
+  }
+  if (method === 'POST' && path.endsWith('/git/refs') && /^refs\/heads\//.test(body?.ref)) {
+    return { path: path.slice(0, -1) + '/' + body.ref.slice(5).split('/').map(encodeURIComponent).join('/'), sha: body.sha };
+  }
+  if (method === 'POST' && path.endsWith('/pulls') && body?.head && body.base) {
+    const owner = path.split('/')[2];
+    return { path, query: { state: 'all', head: body.head.includes(':') ? body.head : owner + ':' + body.head, base: body.base, per_page: 100 } };
+  }
+  return null;
+}
+
+async function findWrite(client, check) {
+  if (!check) return null;
+  const result = await client.request('GET', check.path, { query: check.query });
+  if (!check.query) return check.sha && result.data?.object?.sha === check.sha ? result : null;
+  const pr = result.data.find(item => item.head?.label === check.query.head && item.base?.ref === check.query.base);
+  return pr ? { ...result, data: pr } : null;
+}
+
+// This hook runs for EVERY GitHub HTTP request, including nested tree/blob
+// operations, ref rechecks and the credential-free Actions log download.
+function githubClient(db, s, services) {
+  let client;
+  async function aroundRequest(method, path, options, run) {
+    if (stopped(db, s)) throw yieldSlice();
+    const write = method !== 'GET';
+    const immutable = /\/git\/(?:blobs|trees|commits)\/[a-f0-9]{40}$/i.test(path) ||
+      (path.includes('/contents/') && /^[a-f0-9]{40}$/i.test(options.query?.ref || ''));
+    const key = digest([method, path, options.query, options.body, options.accept]);
+    // Only immutable reads survive across tools. Writes have a per-job receipt.
+    // A fresh HEAD immediately before PATCH must never come from the cache.
+    const slot = write ? 'write:' + key : immutable ? 'sha:' + key : null;
+    const saved = slot && db.get(slot);
+    if (saved) { s.hits++; return saved; }
+    const check = write && reconciliation(method, path, options.body);
+    if (check?.query) {
+      const existing = await findWrite(client, check);
+      if (existing) { db.save(s, { [slot]: existing }); return existing; }
+    }
+    consume(s, false);
+    if (write) s.flight = { kind: 'github', slot, check };
+    db.save(s);
+    let result;
+    try { result = await run(); }
+    catch (error) {
+      if (write && !error.mutationUncertain && error.status >= 400 && error.status < 500 && error.status !== 408) s.flight = null;
+      throw error;
+    }
+    // Keep the final ref receipt with the tool, so a restart after the PATCH
+    // can finish the tool without interpreting our own head as a conflict.
+    if (write && check?.sha && result.data?.object?.sha === check.sha) s.ref = { sha: check.sha, path: check.path, slot };
+    s.flight = null;
+    if (slot) db.save(s, { [slot]: result });
+    else db.save(s);
+    return result;
+  }
+  client = createGithubClient({
+    token: services.token, aroundRequest,
+    fetchImpl: (url, init) => (services.fetchImpl || globalThis.fetch)(url, { ...init, signal: AbortSignal.timeout(30000) })
+  });
+  return client;
+}
+
+function history(db, s) {
+  const messages = db.get('messages');
+  for (let i = 1; i <= s.turn; i++) {
+    const assistant = db.get('turn:' + i);
+    messages.push(assistant);
+    if (assistant.toolCalls?.length) {
+      const results = assistant.toolCalls.map((_, j) => db.get('tool:' + i + ':' + j));
+      messages.push({ role: 'tool', results });
+    } else if (assistant.truncated) {
+      messages.push({ role: 'user', internal: true, text: 'ถึงขีดจำกัด Output Tokens โปรดดำเนินต่อจากจุดเดิมโดยไม่ทวนข้อความ' });
+    }
+  }
+  return compactAgentHistory(messages, s.context).messages;
+}
+
+async function modelTurn(db, s, services, config) {
+  if (s.meter.attempted >= s.callCap || (s.rate != null && (s.meter.attempted + 1) * s.rate > s.creditCap)) {
+    return attention(s, 'BUDGET', 'ถึงเพดานจำนวนครั้งหรือเครดิตที่กำหนด');
+  }
+  const messages = history(db, s);
+  const id = digest([s.login, s.id, s.turn + 1, s.context]);
+  s.lastRequest = id;
+  s.stage = 'กำลังรอ API · ' + s.model;
+  consume(s, true);
+  s.flight = { kind: 'model', id };
+  db.save(s);
+  let r;
+  try {
+    r = await services.model(config, s.target, messages, id, AbortSignal.timeout(480000));
+  } catch (error) {
+    if (error.phase === 'http_response' && error.status >= 400 && error.status < 500 && error.status !== 408) {
+      s.flight = null;
+      s.meter.failed++;
+      if (error.status === 429) return retry(s, error, true);
+      if ([400, 413, 422].includes(error.status) && services.overflow(error)) {
+        const length = messages.reduce((n, m) => n + messageChars(m), 0);
+        const next = Math.floor(Math.min(length, s.context) * 0.65);
+        if (next > 0 && compactAgentHistory(messages, next).chars < length) {
+          s.context = next;
+          return retry(s, error, true);
+        }
+      }
+      return attention(s, error.code, 'Provider ปฏิเสธคำขอ HTTP ' + error.status);
+    }
+    throw error;
+  }
+  s.meter.completed++;
+  s.flight = null;
+  s.attempts = 0;
+  for (const key of Object.keys(s.usage)) {
+    if (Number.isFinite(r.usage?.[key])) s.usage[key] = (s.usage[key] || 0) + r.usage[key];
+  }
+  s.turn++;
+  s.cursor = 0;
+  s.pending = r.toolCalls.length;
+  s.stage = 'กำลังบันทึกความคืบหน้า';
+  s.output = (s.output + (r.text || '') + (s.pending ? '\n' : '')).slice(-100000);
+  if (r.toolCalls.some(call => !GITHUB_TOOLS.some(tool => tool.name === call.name))) {
+    attention(s, 'INVALID_TOOL', 'Provider ขอใช้เครื่องมือที่ไม่ได้รับอนุญาต');
+  } else if (!s.pending && !r.truncated) {
+    finish(s, 'completed', 'งานเสร็จสมบูรณ์');
+  }
+  db.save(s, { ['turn:' + s.turn]: { role: 'assistant', text: r.text || '', reasoningContent: r.reasoningContent || '', toolCalls: r.toolCalls, truncated: r.truncated } });
+}
+
+function toolStage(call) {
+  if (isGithubWriteTool(call.name, call.input)) return 'กำลังแก้ไขโค้ด';
+  if (call.name === 'github_job_logs' || /actions|checks|statuses/.test(call.input?.path)) return 'กำลังทดสอบ';
+  return call.name === 'github_read_file' ? 'กำลังอ่านไฟล์' : 'กำลังวิเคราะห์โปรเจกต์';
+}
+
+async function toolStep(db, s, client, call) {
+  if (s.tools >= MAX_TOOLS) return attention(s, 'TOOL_CAP', 'ถึงเพดานการใช้เครื่องมือ');
+  s.stage = toolStage(call);
+  const input = call.input || {};
+  let content, isError = false;
+  try {
+    if (call.bad) throw asError('INVALID_INPUT', 'arguments ไม่ใช่ JSON ที่ถูกต้อง');
+    let result;
+    if (s.ref && call.name === 'github_commit_files') {
+      result = { commit: s.ref.sha, recovered: true, ref: s.ref.path };
+    } else {
+      result = await executeGithubTool(call.name, input, { client, ...s.target });
+    }
+    const { activityChanges, ...data } = result;
+    content = JSON.stringify(data);
+    if (isGithubWriteTool(call.name, input) && !data.unchanged) s.writes++;
+  } catch (error) {
+    if (error.mutationUncertain && !s.flight) throw asError('UNKNOWN_WRITE', unknownWrite);
+    if (s.flight || error.code === 'NEXT_ALARM' || error.code === 'GITHUB_RATE_LIMIT' ||
+        error.code === 'CF_SUBREQUEST_LIMIT' || error.status >= 500 || error.status === 401) throw error;
+    isError = true;
+    content = 'ERROR: ' + redactSensitiveText(error.message).slice(0, 2000);
+  }
+  const key = 'tool:' + s.turn + ':' + s.cursor;
+  const result = { id: call.id, content, isError };
+  s.recent.push({ name: call.name, path: String(input.path || '').slice(0, 160), ok: !isError, preview: content.slice(0, 500) });
+  s.recent = s.recent.slice(-10);
+  s.cursor++;
+  s.tools++;
+  s.attempts = 0;
+  s.ref = null;
+  s.stage = 'กำลังบันทึกความคืบหน้า';
+  db.save(s, { [key]: result });
+}
+
+async function recoverWrite(db, s, client) {
+  const { slot, check } = s.flight;
+  let result;
+  try { result = await findWrite(client, check); }
+  catch { /* Failure to verify is never permission to replay. */ }
+  if (!result) return attention(s, 'UNKNOWN_WRITE', unknownWrite);
+  if (check.sha) s.ref = { sha: check.sha, path: check.path, slot };
+  s.flight = null;
+  db.save(s, { [slot]: result });
+}
+
+export async function runSlice(db, s, services) {
+  if (s.status !== 'running' || s.due > Date.now()) return;
+  s.slice = 0;
+  s.due = 0;
+  s.alarms++;
+  if (s.alarms > MAX_ALARMS) attention(s, 'ALARM_CAP', 'ถึงเพดานรอบการทำงาน');
+  if (s.flight?.kind === 'model') {
+    s.meter.unknown++;
+    attention(s, 'UNKNOWN_MODEL', unknownModel);
+  }
+  if (terminal.has(s.status)) return db.save(s);
+  const config = db.get('config');
+  const client = githubClient(db, s, services);
+  const started = Date.now();
+  try {
+    if (s.flight) await recoverWrite(db, s, client);
+    if (stopped(db, s)) return;
+    if (!s.target) {
+      const { repository, branch, defaultBranch, permissions, empty } =
+        await verifyGithubTarget(client, config.github.repository, config.github.branch);
+      s.target = { repository, branch, defaultBranch, permissions, empty };
+      s.attempts = 0;
+      db.save(s);
+    }
+    if (stopped(db, s)) return;
+    if (s.cursor === s.pending) {
+      await modelTurn(db, s, services, config);
+    } else {
+      const { toolCalls } = db.get('turn:' + s.turn);
+      const first = s.cursor;
+      while (s.cursor < s.pending && !stopped(db, s) && s.cursor - first < 32 &&
+             s.slice <= FETCH_BUDGET - 5 && Date.now() - started < 45000) {
+        await toolStep(db, s, client, toolCalls[s.cursor]);
+      }
+    }
+  } catch (error) {
+    const cf = cloudflareLimit(error) || error.code === 'CF_SUBREQUEST_LIMIT';
+    if (s.flight?.kind === 'model') {
+      s.meter.unknown++;
+      attention(s, cf ? 'CF_SUBREQUEST_LIMIT' : 'UNKNOWN_MODEL', (cf ? cfLimit + ' · ' : '') + unknownModel);
+    } else if (s.flight) {
+      if (s.flight.check) s.stage = 'กำลังตรวจสอบผลการเขียน GitHub';
+      else attention(s, 'UNKNOWN_WRITE', unknownWrite);
+    } else if (error.code === 'NEXT_ALARM') {
+      s.stage = 'กำลังเปลี่ยนรอบการทำงานอัตโนมัติ';
+    } else if (cf || error.code === 'GITHUB_RATE_LIMIT' || error.status >= 500 || error.name === 'TimeoutError') {
+      retry(s, error);
+    } else {
+      attention(s, error.code || 'JOB_ERROR', error.code === 'UNKNOWN_WRITE' ? unknownWrite : error.status ? 'GitHub HTTP ' + error.status : 'ตรวจสอบการตั้งค่าและข้อมูลคำสั่ง');
+    }
+  }
+  if (!stopped(db, s) && !s.due && !s.flight) s.stage = 'กำลังเปลี่ยนรอบการทำงานอัตโนมัติ';
+  db.save(s);
+}

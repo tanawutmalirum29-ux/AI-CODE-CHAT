@@ -167,7 +167,11 @@ function jsonObjectArgument(value, name) {
 }
 
 /** All credentials stay in this closure. No token, headers, or fetch options are returned. */
-export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal, onEvent, beforeMutation } = {}) {
+export function cloudflareLimit(error) {
+  return /too many subrequests|subrequest limit/i.test(String(error?.message || error));
+}
+
+export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal, onEvent, beforeMutation, aroundRequest } = {}) {
   const credential = string(token, 'GitHub token');
   if (/\s/.test(credential) || credential.length > 5000) throw new GithubError('Invalid GitHub token format.', { code: 'INVALID_TOKEN', status: 400 });
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
@@ -185,7 +189,12 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
   };
   const emit = event => { if (typeof onEvent === 'function') { try { onEvent(clean(event)); } catch { /* UI observers must never change API outcome. */ } } };
 
-  async function request(method, path, options = {}) {
+  function request(method, path, options = {}) {
+    const run = () => perform(method, path, options);
+    return aroundRequest ? aroundRequest(method, path, options, run) : run();
+  }
+
+  async function perform(method, path, options) {
     method = String(method || 'GET').toUpperCase();
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new GithubError('Unsupported GitHub HTTP method.', { code: 'INVALID_METHOD', status: 400 });
     const url = endpointPath(path);
@@ -218,6 +227,7 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
         ...(body === undefined ? {} : { body }), redirect: 'manual', signal: requestSignal
       });
     } catch (error) {
+      if (cloudflareLimit(error)) throw new GithubError('Cloudflare Worker: ถึงขีดจำกัด Subrequest ของรอบนี้', { code: 'CF_SUBREQUEST_LIMIT', status: 503, mutationUncertain: mutation });
       const cancelled = requestSignal?.aborted || error?.name === 'AbortError';
       const message = mutation
         ? 'GitHub connection ended after sending a write. Its outcome is unknown; inspect the branch, issue, PR, or workflow before retrying.'
@@ -406,7 +416,7 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     if (creating) {
       updatedRef = await request('POST', root(repo) + '/git/refs', { body: { ref: 'refs/heads/' + branch, sha: commitSha } });
     } else {
-      const latest = (await request('GET', refPath)).data.object.sha;
+      const latest = (await request('GET', refPath, { freshHead: true })).data.object.sha;
       if (latest !== baseSha) throw new GithubError('Branch changed while preparing the commit. The branch was not updated. Inspect its new head before retrying.', { code: 'HEAD_CHANGED', status: 409, expectedSha: baseSha, actualSha: latest, preparedCommit: commitSha });
       // GitHub REST has no atomic expected-head parameter. Checking twice plus a
       // non-forced update rejects concurrent forward/divergent writes without
@@ -457,8 +467,14 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     try { url = new URL(result.logLocation); } catch { throw new GithubError('GitHub returned an invalid log download URL.', { code: 'INVALID_LOG_URL', status: 502 }); }
     if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || !/(?:^|\.)(?:blob\.core\.windows\.net|actions\.githubusercontent\.com|githubusercontent\.com)$/.test(url.hostname)) throw new GithubError('Unrecognized GitHub Actions log storage host. No credential was forwarded; inspect the job on GitHub.', { code: 'UNTRUSTED_LOG_HOST', status: 502 });
     let response;
-    try { response = await fetchImpl(url.href, { method: 'GET', headers: { Accept: 'text/plain' }, redirect: 'error', signal: options.signal || signal }); }
-    catch { throw new GithubError('Could not download Actions logs. Request them again to obtain a fresh expiring URL.', { code: 'GITHUB_LOG_DOWNLOAD', status: 502 }); }
+    const download = async () => {
+      try { return await fetchImpl(url.href, { method: 'GET', headers: { Accept: 'text/plain' }, redirect: 'error', signal: options.signal || signal }); }
+      catch (error) {
+        if (cloudflareLimit(error)) throw new GithubError('Cloudflare Worker: ถึงขีดจำกัด Subrequest ของรอบนี้', { code: 'CF_SUBREQUEST_LIMIT', status: 503 });
+        throw new GithubError('Could not download Actions logs. Request them again to obtain a fresh expiring URL.', { code: 'GITHUB_LOG_DOWNLOAD', status: 502 });
+      }
+    };
+    response = await (aroundRequest ? aroundRequest('GET', 'actions-log-download', {}, download) : download());
     if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new GithubError(`Actions logs returned HTTP ${response.status}; the signed URL may have expired.`, { code: 'GITHUB_LOG_DOWNLOAD', status: 502 }); }
     return { repository: normalizeGithubRepository(repo), job_id: jobId, ...lineResult(redact(await boundedText(response)), options) };
   }

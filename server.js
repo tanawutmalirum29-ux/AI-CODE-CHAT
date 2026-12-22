@@ -1,3 +1,4 @@
+import { projectJob } from './public/job-progress.mjs';
 import {developerStore, developerSchema} from './developer-store.mjs';
 import {developer} from './developer.mjs';
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
@@ -293,6 +294,20 @@ async function pgStore(url) {
     async listChatsFull(l) { return (await q('select id,title,updated,data from chats where login=$1 order by updated asc', [l])).map(r => ({ id:r.id, title:r.title, updated:Number(r.updated), ...JSON.parse(r.data) })); },
     async getChat(l, id) { const r = (await q('select id,title,updated,data from chats where login=$1 and id=$2', [l, id]))[0]; return r && { id: r.id, title: r.title, updated: Number(r.updated), ...JSON.parse(r.data) }; },
     async putChat(l, c) { await q('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,$7) on conflict(login,id) do update set title=excluded.title, updated=excluded.updated, data=excluded.data, project_id=excluded.project_id, project_version_id=excluded.project_version_id', [l, c.id, c.title, c.updated, JSON.stringify({ history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null }), c.projectId || null, c.projectVersionId || null]); },
+    async jobActive(login, id, runId) {
+      const rows = await q("select 1 from chats where login=$1 and id=$2 and data::jsonb->'runs'->-1->>'id'=$3 and data::jsonb->'runs'->-1->>'status'='background'", [login,id,runId]);
+      return rows.length > 0;
+    },
+    async publishJob(login, id, result) {
+      const row = (await q('select data from chats where login=$1 and id=$2', [login,id]))[0];
+      if (!row) return;
+      const chat = JSON.parse(row.data);
+      if (!projectJob(chat, result)) return;
+      // Compare-and-swap: never resurrect deleted chats or clobber a newer turn.
+      const saved = await q('update chats set data=$1, updated=$2 where login=$3 and id=$4 and data=$5 returning id',
+        [JSON.stringify(chat), Date.now(), login, id, row.data]);
+      if (!saved.length) throw new Error('Concurrent chat update');
+    },
     async delChat(l, id) { await q('delete from chats where login=$1 and id=$2', [l, id]); },
     async applyChatPurge(l, plans, settings) {
       const client = await pool.connect();
@@ -754,7 +769,7 @@ app.use('/api', (req, res, next) => {
 });
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
+  if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(isWorker && runtimeEnv.CODING_JOBS ? { backgroundGithub: true } : {}), ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
   res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
 });
 const authThrottle = (req, res) => {
@@ -1564,6 +1579,7 @@ function normalizeStoredRuns(input) {
       model: boundedText(run?.model, 160), agentMode: boundedText(run?.agentMode, 40),
       ...(run?.projectId ? { projectId: safeProjectId(String(run.projectId)) } : {}),
       ...(run?.github ? { github: githubContext(run.github) } : {}),
+      ...(run?.background === true ? { background: true } : {}),
       ...(Number.isInteger(Number(run?.userMessageIndex)) && Number(run.userMessageIndex) >= 0 ? { userMessageIndex: Math.floor(Number(run.userMessageIndex)) } : {}),
       ...(run?.userHadImages === true ? { userHadImages: true } : {}),
       ...(run?.resumedFromRunId ? { resumedFromRunId: boundedText(run.resumedFromRunId, 100) } : {}),
@@ -2217,6 +2233,7 @@ async function providerHttpError(r) {
   error.status = Number(r.status) || null; error.code = `HTTP_${Number(r.status) || 0}`;
   error.providerCode = String(providerError?.code || providerError?.type || '').slice(0, 120);
   error.requestId = String(r.headers?.get?.('x-request-id') || r.headers?.get?.('request-id') || r.headers?.get?.('cf-ray') || payload?.request_id || '').slice(0, 160);
+  error.retryAfter = r.headers?.get?.('retry-after');
   error.phase = 'http_response';
   return error;
 }
@@ -2328,7 +2345,7 @@ async function streamAnthropic(p, system, messages, tools, signal, send) {
   const body = { model: p.model, max_tokens: p.maxTokens, system, stream: true, messages: toAnthropic(messages, !!tools) };
   if (tools) body.tools = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.schema }));
   const r = await fetchProvider(p.base + '/v1/messages', {
-    method: 'POST', headers: { 'x-api-key': p.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    method: 'POST', headers: { ...p.jobHeaders, 'x-api-key': p.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify(body), signal, redirect: 'error'
   });
   if (!r.ok) throw await providerHttpError(r);
@@ -2363,7 +2380,7 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
   if (tools) body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
   const guard = prepareRunPodChat(p, body, tools);
   const r = await fetchProvider(p.base + '/chat/completions', {
-    method: 'POST', headers: { ...(p.key ? { Authorization: 'Bearer ' + p.key } : {}), 'content-type': 'application/json' },
+    method: 'POST', headers: { ...p.jobHeaders, ...(p.key ? { Authorization: 'Bearer ' + p.key } : {}), 'content-type': 'application/json' },
     body: JSON.stringify(body), signal, redirect: 'error'
   });
   if (!r.ok) throw await providerHttpError(r);
@@ -2445,7 +2462,7 @@ async function streamGemini(p, system, messages, tools, signal, send) {
   if (system) body.systemInstruction = { parts: [{ text: system }] };
   if (tools) body.tools = [{ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parameters: GSCHEMA(t.schema) })) }];
   const r = await fetchProvider(`${p.base}/models/${encodeURIComponent(p.model.replace(/^models\//, ''))}:streamGenerateContent?alt=sse`, {
-    method: 'POST', headers: { 'x-goog-api-key': p.key, 'content-type': 'application/json' }, body: JSON.stringify(body), signal, redirect: 'error'
+    method: 'POST', headers: { ...p.jobHeaders, 'x-goog-api-key': p.key, 'content-type': 'application/json' }, body: JSON.stringify(body), signal, redirect: 'error'
   });
   if (!r.ok) { const error = await providerHttpError(r); error.message += hintFor(error.message); throw error; }
   send({ accepted: true });
@@ -2984,13 +3001,93 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
-return { app, runAgent };
+// Only authenticated admin routes reach the private object namespace. Neither
+// session cookies nor GitHub credentials are included in durable job inputs.
+if (isWorker && runtimeEnv.CODING_JOBS) {
+  app.post('/api/agent-jobs/:id/:command', async (req, res) => {
+    const id = safeRunId(req.params.id), command = req.params.command;
+    if (!req.admin || !id || !['start','status','pause','resume','cancel'].includes(command))
+      return res.status(400).json({ error: 'คำสั่งงานไม่ถูกต้อง' });
+    try {
+      let input;
+      if (command === 'start') {
+        const body = req.body || {};
+        const chatId = cid(body.chatId), github = githubContext(body.github);
+        const chat = chatId && await store.getChat(req.login, chatId);
+        const run = chat?.runs?.at(-1);
+        if (!github || !run?.background || run.id !== id || chat.projectId ||
+            JSON.stringify(run.github) !== JSON.stringify(github) || run.status !== 'background')
+          return res.status(409).json({ error: 'ไม่พบจุดบันทึกแชทและปลายทางของงานนี้' });
+        const settings = await loadSettings(req.login);
+        if (!githubToken(settings, runtimeEnv)) return res.status(409).json({ error: 'เชื่อมต่อ GitHub ก่อนเริ่มงาน' });
+        const p = resolveProvider(body.provider, settings.providers);
+        if (isSwapOnlyType(p.type)) return res.status(400).json({ error: 'เลือกโมเดลแชทสำหรับงานนี้' });
+        await assertPublic(p.base, ALLOW_PRIVATE);
+        await ensureModel(p);
+        const saved = settings.providers?.find(x => x.id === body.provider.id && kindOf(x) === p.type && baseOf(x) === p.base);
+        const provider = { id: body.provider.id, type: p.type, baseUrl: p.base, model: p.model,
+          maxTokens: p.maxTokens, envKey: body.provider.envKey };
+        // An explicitly supplied one-off key is encrypted in the job only.
+        if (body.provider.apiKey && p.key !== saved?.apiKey) provider.apiKey = body.provider.apiKey;
+        const { messages } = prepHistory(body.messages);
+        await studioDiagnostics.vaultChatImages(req.login, messages, AbortSignal.timeout(60000), p, saved?.studioModelMetadata?.find(m => m.id === p.model));
+        const source = run.resumedFromRunId;
+        if (source) {
+          if (!safeRunId(source) || !chat.runs.some(x => x.id === source && !x.background))
+            return res.status(409).json({ error: 'ตรวจสอบ Run เดิมก่อนทำต่อ' });
+          const claim = await store.claimResume(req.login, source, id, RESUME_CLAIM_TTL_MS);
+          if ((!claim.ok && claim.targetRunId !== id) || (claim.ok && !await store.finalizeResumeClaim(req.login, source, id)))
+            return res.status(409).json({ error: 'งานเดิมถูกทำต่อแล้ว กรุณาเปิด Run ล่าสุด' });
+        }
+        input = { id, login: req.login, chatId, provider, github, messages, system: String(body.system || ''),
+          rate: saved?.modelRates?.[p.model] ?? null };
+      }
+      const name = crypto.createHash('sha256').update(JSON.stringify([req.login, id])).digest('hex');
+      const response = await runtimeEnv.CODING_JOBS.getByName(name).fetch('https://job.internal/', {
+        method: 'POST', body: JSON.stringify({ command, input })
+      });
+      res.status(response.status).json(await response.json());
+    } catch (error) {
+      res.status(503).json({ error: redactDiagnosticText(error.message, diagnosticSecretValues, { max: 300 }) });
+    }
+  });
+}
+
+const agentServices = {
+  async prepare(config, state) {
+    const settings = await loadSettings(config.login);
+    const token = githubToken(settings, runtimeEnv);
+    if (!token || !await store.jobActive(config.login, config.chatId, state.id)) return null;
+    const p = resolveProvider(config.provider, settings.providers);
+    if (p.base !== config.provider.baseUrl || !p.key && !p.gpuEndpoint) return null;
+    await assertPublic(p.base, ALLOW_PRIVATE);
+    return {
+      token, overflow: contextOverflow,
+      model: async (input, target, messages, id, signal) => {
+        const system = input.system + GITHUB_AGENT_NOTE + '\n[Selected GitHub repository]\n' +
+          JSON.stringify({ ...target, runtime: 'Cloudflare Worker: no local shell. Use GitHub Actions and inspect actual results.' }) +
+          autonomy() + MODEL_AUTONOMY_NOTE +
+          '\nUse immutable commit SHA refs for groups of file reads. Stay within the current task budget. Report unresolved checks explicitly.';
+        // Chat streams have no universal exactly-once contract. Only opt in
+        // to provider-specific idempotency at explicitly configured endpoints.
+        const headers = {};
+        if (p.base === 'https://api.openai.com/v1') headers['X-Client-Request-Id'] = id;
+        if (String(runtimeEnv.AGENT_IDEMPOTENT_BASES || '').split(',').map(v => v.trim()).includes(p.base))
+          headers['Idempotency-Key'] = id;
+        return streamerOf(p)({ ...p, jobHeaders: headers }, system, messages, GITHUB_TOOLS, signal, () => {});
+      }
+    };
+  },
+  publish: (login, chatId, result) => store.publishJob(login, chatId, result)
+};
+
+return { app, runAgent, agentServices };
 }
 
 // Keep the regular Node/AWS startup contract. Workers initialize only after
 // their fetch handler has validated the actual runtime bindings.
-let app, runAgent, workerInitialization;
-export { app, runAgent };
+let app, runAgent, agentServices, workerInitialization;
+export { app, runAgent, agentServices };
 export async function initializeWorkerApplication(runtimeEnv) {
   if (!isWorker) throw new Error('Worker initialization is only available in Workers');
   if (app) return;
@@ -2998,7 +3095,7 @@ export async function initializeWorkerApplication(runtimeEnv) {
     // Worker application construction does not connect to PostgreSQL or start
     // timers. Only pure initialization is shared; request I/O remains scoped.
     workerInitialization = createApplication(runtimeEnv).then(result => {
-      ({ app, runAgent } = result);
+      ({ app, runAgent, agentServices } = result);
     }).finally(() => { workerInitialization = undefined; });
   }
   await workerInitialization;
