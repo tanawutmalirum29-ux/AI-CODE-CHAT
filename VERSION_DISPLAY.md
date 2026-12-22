@@ -1,5 +1,7 @@
 # Runtime version display
 
+## 1.63.2 · จับคู่ Termux กับ Named Tunnel ผ่าน Workers VPC สำหรับเจ้าของเว็บเดิม
+
 ## 1.63.1 · แก้การตรวจ GitHub Release ผ่านลิงก์ current หลังติดตั้งใน Termux
 
 ## 1.63.0 · Android Self-hosted

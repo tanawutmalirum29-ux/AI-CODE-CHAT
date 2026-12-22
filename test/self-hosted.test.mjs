@@ -183,3 +183,37 @@ test('release check works via the installed current symlink', {skip:process.plat
   const output = execFileSync(process.execPath,['--import',fixture,join(root,'current/self-hosted/release.mjs')],{encoding:'utf8'});
   assert.equal(output.trim(),'1.63.1 '+'b'.repeat(40));
 });
+
+test('fixed Android address authenticates a new owner session and never forwards credentials to VPC', async()=>{
+  const {default:edge}=await import('../cloudflare/android-edge.mjs');
+  const {pairPhone,owner,mobile}=await import('../self-hosted/pair.mjs');
+  const token='dummy-tunnel', sid=Buffer.from(JSON.stringify({i:Date.now()})).toString('base64url')+'.fixture';
+  let logouts=0, phone=0;
+  const env={TUNNEL_TOKEN:token,AUTH:{fetch:async(url,opts)=>{
+    assert.equal(url,owner+'/api/me');
+    assert.equal(opts.headers.cookie,'sid='+sid);
+    return Response.json({loggedIn:true,role:'admin'});
+  }},PHONE:{fetch:async(url,opts)=>{
+    phone++;
+    assert.equal(url,mobile.replace('https:','http:')+'/api/me');
+    assert.equal(opts.headers.get('x-aicc-vpc').length,64);
+    assert.ok(!JSON.stringify([...opts.headers]).includes(token));
+    return Response.json({ok:true});
+  }}};
+  const client=async(url,opts)=>{
+    assert.equal(opts.redirect,'error');
+    if(url===owner+'/api/auth/admin/login')return Response.json({ok:true},{headers:{'set-cookie':'sid='+sid+'; HttpOnly'}});
+    if(url===owner+'/api/auth/logout'){logouts++;return Response.json({ok:true});}
+    assert.equal(url,mobile+'/.well-known/aicc-pair');
+    return edge.fetch(new Request(url,opts),env);
+  };
+  assert.deepEqual(await pairPhone('fixture',client),{token,port:28763});
+  assert.equal(logouts,1);
+  env.AUTH.fetch=async()=>Response.json({loggedIn:false});
+  await assert.rejects(pairPhone('fixture',client));
+  assert.equal(logouts,2);
+  assert.equal(phone,0);
+  const response=await edge.fetch(new Request(mobile+'/api/me'),env);
+  assert.equal(response.status,200);
+  assert.equal(phone,1);
+});

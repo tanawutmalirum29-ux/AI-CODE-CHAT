@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { fork, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { randomBytes } from 'node:crypto';
+import { mobile } from './pair.mjs';
+import { createHash, randomBytes } from 'node:crypto';
 import { root, read, write, preferences } from './config.mjs';
 import { forward } from './proxy.mjs';
 import { getAppVersionInfo } from '../app-version.js';
@@ -20,6 +21,8 @@ function log(event) {
   history.length = Math.min(history.length, 80);
   write('events',JSON.stringify(history));
 }
+const vpcProof = config.origin === mobile && config.tunnel === 'named'
+  ? createHash('sha256').update('aicc-vpc:'+read('tunnel.token')).digest('hex') : null;
 const local = config.tunnel === 'local';
 const loopback = 'http://127.0.0.1:' + config.port;
 function site() {
@@ -237,6 +240,12 @@ function json(res, code, data) {
 }
 const server = http.createServer(async (req,res) => {
   const origin = site();
+  if (vpcProof) {
+    if (req.headers['x-aicc-vpc'] !== vpcProof) return json(res,403,{error:'ต้องเชื่อมผ่าน Gateway'});
+    delete req.headers['x-aicc-vpc'];
+    req.headers.host = new URL(origin).host;
+    req.headers['x-forwarded-proto'] = 'https';
+  }
   if (!origin || req.headers.host !== new URL(origin).host || !/^\/(?!\/)/.test(req.url))
     return json(res,403,{error:'ชื่อเว็บไซต์ไม่ตรงกับเซิร์ฟเวอร์'});
   if (!local && req.headers['x-forwarded-proto'] !== 'https') return json(res,403,{error:'ใช้ HTTPS เท่านั้น'});

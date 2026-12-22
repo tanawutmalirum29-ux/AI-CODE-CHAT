@@ -1,0 +1,13 @@
+{
+  "name": "ai-code-chat-android",
+  "main": "android-edge.mjs",
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "services": [{ "binding": "AUTH", "service": "ai-code-chat" }],
+  "vpc_services": [{ "binding": "PHONE", "service_id": "01a29e36-33cc-7932-a8dc-6518bf4d23b2" }],
+  "vars": {
+    "INSTALL_SHA256": "70f87c0ec8dd583c9c816d2ee9f2aeb7f656e48b5ff49d1e0bac6371ae3c7b74"
+  }
+}

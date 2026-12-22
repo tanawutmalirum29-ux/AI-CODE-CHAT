@@ -1,6 +1,6 @@
 {
   "name": "ai-code-chat",
-  "version": "1.63.1",
+  "version": "1.63.2",
   "type": "module",
   "scripts": {
     "start": "node server.js",
