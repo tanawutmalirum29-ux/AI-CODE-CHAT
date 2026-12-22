@@ -24,7 +24,7 @@ from resource_manager import ResourceManager
 from imaging import load_upload
 from settings import Settings
 from video_models import VideoModelSpec
-from workflows import build_wan_video_workflow
+from workflows import build_wan_video_workflow, build_sulphur_video_workflow, SULPHUR_ID, SULPHUR_LORA
 
 log = logging.getLogger("bridge.video")
 _SIZE_RE = re.compile(r"^(\d{2,5})x(\d{2,5})$")
@@ -136,31 +136,44 @@ class VideoService:
     async def available_models(self) -> list[dict]:
         if not self.models:
             return []
-        required_nodes = (
-            "UNETLoader", "CLIPLoader", "VAELoader", "ModelSamplingSD3",
-            "CLIPTextEncode", "Wan22ImageToVideoLatent", "KSampler",
-            "VAEDecode", "CreateVideo", "SaveVideo", "LoadImage",
-        )
-        try:
-            results = await asyncio.gather(*(self.comfy.object_info(node) for node in required_nodes))
-        except BridgeError:
-            return []
-        schemas = dict(zip(required_nodes, results))
-        if not all(isinstance(schema, dict) and node in schema for node, schema in schemas.items()):
-            return []
-        available = {
-            "diffusion_model": _model_options(schemas["UNETLoader"], "UNETLoader", "unet_name"),
-            "text_encoder": _model_options(schemas["CLIPLoader"], "CLIPLoader", "clip_name"),
-            "vae": _model_options(schemas["VAELoader"], "VAELoader", "vae_name"),
-        }
         output = []
         for model in self.models.values():
-            if model.enabled and all(getattr(model, key) in names for key, names in available.items()):
-                output.append({
-                    "id": model.id, "object": "model", "created": 0, "owned_by": "local-comfyui",
-                    "kind": "video", "display_name": model.display_name, "max_seconds": model.max_seconds,
-                    "defaults": {"seconds": model.max_seconds},
-                })
+            if not model.enabled:
+                continue
+            if model.id == SULPHUR_ID:
+                graph = build_sulphur_video_workflow(model, prompt="test", negative="", seed=0,
+                                                     seconds=1, width=640, height=640, image_name="test.png")
+                required_nodes = tuple(dict.fromkeys(n["class_type"] for n in graph.values()))
+                checks = (
+                    ("CheckpointLoaderSimple", "ckpt_name", model.diffusion_model),
+                    ("LTXAVTextEncoderLoader", "text_encoder", model.text_encoder),
+                    ("LTXAVTextEncoderLoader", "ckpt_name", model.diffusion_model),
+                    ("LTXVAudioVAELoader", "ckpt_name", model.vae),
+                    ("LoraLoaderModelOnly", "lora_name", SULPHUR_LORA),
+                )
+            elif model.id == "wan-2.2-ti2v-5b":
+                required_nodes = ("UNETLoader", "CLIPLoader", "VAELoader", "ModelSamplingSD3",
+                                  "CLIPTextEncode", "Wan22ImageToVideoLatent", "KSampler",
+                                  "VAEDecode", "CreateVideo", "SaveVideo", "LoadImage")
+                checks = (("UNETLoader", "unet_name", model.diffusion_model),
+                          ("CLIPLoader", "clip_name", model.text_encoder),
+                          ("VAELoader", "vae_name", model.vae))
+            else:
+                continue
+            try:
+                results = await asyncio.gather(*(self.comfy.object_info(node) for node in required_nodes))
+            except BridgeError:
+                continue
+            schemas = dict(zip(required_nodes, results))
+            if not all(isinstance(schema, dict) and node in schema for node, schema in schemas.items()):
+                continue
+            if not all(value in _model_options(schemas[node], node, field) for node, field, value in checks):
+                continue
+            output.append({
+                "id": model.id, "object": "model", "created": 0, "owned_by": "local-comfyui",
+                "kind": "video", "display_name": model.display_name, "max_seconds": model.max_seconds,
+                "defaults": {"seconds": model.max_seconds},
+            })
         return output
 
     def _safe_file(self, name):
@@ -237,9 +250,10 @@ class VideoService:
             raise BridgeError(400, "invalid_parameter", "size ต้องอยู่ในรูปแบบ กว้างxสูง")
         width, height = map(int, match.groups())
         if width < 640 or height < 640 or width > 1280 or height > 1280 or width * height > 1_200_000:
-            raise BridgeError(400, "invalid_parameter", "ขนาดวิดีโอเกินช่วงที่ Wan 2.2 5B รองรับ")
+            raise BridgeError(400, "invalid_parameter", "ขนาดวิดีโอเกินช่วงที่รองรับ")
         # The native Wan workflow expects dimensions divisible by 16.
-        width, height = (width // 16) * 16, (height // 16) * 16
+        alignment = 32 if model.id == SULPHUR_ID else 16
+        width, height = (width // alignment) * alignment, (height // alignment) * alignment
         if reference is not None and len(reference) > MAX_VIDEO_REFERENCE_BYTES:
             raise BridgeError(413, "file_too_large", "ภาพอ้างอิงใหญ่เกิน 12 MB")
 
@@ -411,7 +425,8 @@ class VideoService:
                 buf = io.BytesIO()
                 image.save(buf, format="PNG")
                 image_name = await self.comfy.upload_image(f"bridge_video_{slot}.png", buf.getvalue())
-            workflow = build_wan_video_workflow(model, prompt=prompt, negative=negative, seed=seed,
+            builder = build_sulphur_video_workflow if model.id == SULPHUR_ID else build_wan_video_workflow
+            workflow = builder(model, prompt=prompt, negative=negative, seed=seed,
                                                seconds=seconds, width=width, height=height, image_name=image_name,
                                                filename_prefix=f"bridge/video_{job_id}")
             observed = {"last_signal": time.monotonic(), "stage_started": time.monotonic()}

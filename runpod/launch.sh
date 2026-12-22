@@ -43,7 +43,7 @@ if [[ "$profile" != wan ]]; then
   export AICC_COMFY_PORT AICC_OLLAMA_PORT
   # Invalidate a previous pairing before the new service can accept claims.
   rm -f -- "$AICC_LOCAL_ROOT/runpod/.pair-$port.json" "$AICC_LOCAL_ROOT/RunPod-$port.png"
-  if [[ "$profile" =~ ^(image|video|combo)$ ]]; then python3 prepare.py --ports; fi
+  if [[ "$profile" =~ ^(image|video|combo|sulphur)$ ]]; then python3 prepare.py --ports; fi
 fi
 python3 -u prepare.py "$port"
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY
@@ -52,7 +52,7 @@ case "$profile" in
   14|32) bash story-bootstrap.sh "${profile}B" ;;
   vl) bash vision-chat.sh ;;
   combo) bash vision-chat.sh --combo; bash image_quickstart.sh ;;
-  image|video) bash image_quickstart.sh ;;
+  image|video|sulphur) bash image_quickstart.sh ;;
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
@@ -60,7 +60,7 @@ esac
 # Issue exactly one code, including for combo, using the service's own segno venv.
 case "$profile" in
   14|32|vl) role=chat; venv=runpod/chat-gateway/venv ;;
-  image|video) role=studio; venv=venvs/bridge ;;
+  image|video|sulphur) role=studio; venv=venvs/bridge ;;
   combo) role=combo; venv=venvs/bridge ;;
   hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
   *) exit 2 ;;

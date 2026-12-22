@@ -163,6 +163,8 @@ def ready(base, key=None):
         catalog = get(base + "/v1/models", key)
         if MODEL not in {m["id"] for m in catalog.get("data", [])}:
             raise RuntimeError("Bridge ไม่พบ Qwen v23 หรือโหนดไม่พร้อม")
+        if os.environ.get("AICC_PROFILE") == "sulphur" and "sulphur-2-ltx-2.3" not in {m["id"] for m in catalog.get("data", [])}:
+            raise RuntimeError("Bridge ไม่พบ Sulphur 2 หรือโหนด LTX AV ไม่พร้อม")
 
 
 def check_proxy(base):

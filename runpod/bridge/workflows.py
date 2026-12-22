@@ -272,3 +272,48 @@ def build_wan_video_workflow(spec: VideoModelSpec, *, prompt: str, negative: str
         graph["7"]["inputs"]["start_image"] = ["12", 0]
         graph["12"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
     return graph
+
+
+SULPHUR_ID = "sulphur-2-ltx-2.3"
+SULPHUR_LORA = "ltx-2.3-22b-distilled-lora-1.1_fro90_ceil72_condsafe.safetensors"
+
+
+def build_sulphur_video_workflow(spec: VideoModelSpec, *, prompt: str, negative: str, seed: int,
+                                 seconds: int, width: int, height: int, image_name: str | None = None,
+                                 filename_prefix: str = "bridge/video") -> dict:
+    """Experimental native LTX AV graph, single-stage distilled sampling."""
+    if spec.id != SULPHUR_ID or not 1 <= seconds <= spec.max_seconds:
+        raise BridgeError(400, "invalid_parameter", "Sulphur model or duration is invalid")
+    if not (640 <= width <= 1280 and 640 <= height <= 1280):
+        raise BridgeError(400, "invalid_parameter", "Sulphur size is invalid")
+    width, height = width // 32 * 32, height // 32 * 32
+    frames = seconds * spec.fps // 8 * 8 + 1
+    graph = {}
+    def node(n, kind, **inputs):
+        graph[str(n)] = {"class_type": kind, "inputs": inputs}
+    node(1, "CheckpointLoaderSimple", ckpt_name=spec.diffusion_model)
+    node(2, "LTXAVTextEncoderLoader", text_encoder=spec.text_encoder, ckpt_name=spec.diffusion_model, device="default")
+    node(3, "LTXVAudioVAELoader", ckpt_name=spec.vae)
+    node(4, "LoraLoaderModelOnly", model=["1", 0], lora_name=SULPHUR_LORA, strength_model=1.0)
+    node(5, "CLIPTextEncode", clip=["2", 0], text=prompt)
+    node(6, "CLIPTextEncode", clip=["2", 0], text=negative)
+    node(7, "LTXVConditioning", positive=["5", 0], negative=["6", 0], frame_rate=float(spec.fps))
+    node(8, "EmptyLTXVLatentVideo", width=width, height=height, length=frames, batch_size=1)
+    video = ["8", 0]
+    if image_name:
+        node(20, "LoadImage", image=image_name)
+        node(21, "LTXVImgToVideoInplace", vae=["1", 2], image=["20", 0], latent=video, strength=1.0, bypass=False)
+        video = ["21", 0]
+    node(9, "LTXVEmptyLatentAudio", frames_number=frames, frame_rate=float(spec.fps), batch_size=1, audio_vae=["3", 0])
+    node(10, "LTXVConcatAVLatent", video_latent=video, audio_latent=["9", 0])
+    node(11, "RandomNoise", noise_seed=seed)
+    node(12, "CFGGuider", model=["4", 0], positive=["7", 0], negative=["7", 1], cfg=1.0)
+    node(13, "KSamplerSelect", sampler_name="euler")
+    node(14, "ManualSigmas", sigmas="1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0")
+    node(15, "SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0], latent_image=["10", 0])
+    node(16, "LTXVSeparateAVLatent", av_latent=["15", 0])
+    node(17, "VAEDecodeTiled", samples=["16", 0], vae=["1", 2], tile_size=512, overlap=64, temporal_size=64, temporal_overlap=8)
+    node(18, "LTXVAudioVAEDecode", samples=["16", 1], audio_vae=["3", 0])
+    node(19, "CreateVideo", images=["17", 0], audio=["18", 0], fps=float(spec.fps))
+    node(22, "SaveVideo", video=["19", 0], filename_prefix=filename_prefix, format="auto", codec="auto")
+    return graph

@@ -9,7 +9,7 @@ import httpx
 from PIL import Image
 
 
-def verify(client, video):
+def verify(client, video, video_model="wan-2.2-ti2v-5b"):
     prompt = "A yellow paper kite in a blue sky"
     reply = client.post("/images/generations",
                         json={"prompt": prompt, "model": "qwen-rapid-aio-nsfw-v23", "size": "512x512"})
@@ -20,7 +20,7 @@ def verify(client, video):
             raise RuntimeError("ขนาดภาพทดสอบไม่ตรง")
     if not video:
         return
-    fields = {"prompt": prompt, "model": "wan-2.2-ti2v-5b", "size": "640x640", "seconds": "1"}
+    fields = {"prompt": prompt, "model": video_model, "size": "640x640", "seconds": "1"}
     job = client.post("/videos", files={k: (None, v) for k, v in fields.items()}).raise_for_status().json()
     path = "/videos/" + job["id"]
     deadline = time.monotonic() + 1800
@@ -38,4 +38,4 @@ if __name__ == "__main__":
     port = int(os.environ["AICC_PUBLIC_PORT"])
     with httpx.Client(base_url=f"http://127.0.0.1:{port}/v1", trust_env=False, timeout=900,
                       headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}) as client:
-        verify(client, sys.argv[1] == "video")
+        verify(client, sys.argv[1] in ("video", "sulphur"), "sulphur-2-ltx-2.3" if sys.argv[1] == "sulphur" else "wan-2.2-ti2v-5b")

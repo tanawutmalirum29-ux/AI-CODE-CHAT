@@ -96,7 +96,7 @@ def catalog():
 
 
 def selection(profile):
-    return {"combo": ["vl", "image"], "video": ["image", "wan"]}.get(profile, [profile])
+    return {"combo": ["vl", "image"], "video": ["image", "wan"], "sulphur": ["image", "sulphur"]}.get(profile, [profile])
 
 
 def checked(root, relative):

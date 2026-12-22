@@ -57,11 +57,13 @@ def main(action):
     gpu, ram = gpu_info(), memory_info()
     if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
         raise RuntimeError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
+    if profile == "sulphur" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 48 * 1024**3):
+        raise RuntimeError("Sulphur ทดลองต้องมี GPU 48 GB และ RAM ว่าง 48 GiB ขึ้นไป")
     print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")
     writer = env.get("AICC_WRITER_POD") == env["RUNPOD_POD_ID"]
     other = int(env["AICC_OTHER_BYTES"]) if "AICC_OTHER_BYTES" in env else None
     token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
-    reserve = {"image": 10, "video": 10, "combo": 15, "hyperswap": 12, "wan": 2}.get(profile, 6)
+    reserve = {"image": 10, "video": 10, "sulphur": 15, "combo": 15, "hyperswap": 12, "wan": 2}.get(profile, 6)
     if other is not None and other < 0:
         raise ValueError("AICC_OTHER_BYTES ต้องไม่ติดลบ")
     if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:

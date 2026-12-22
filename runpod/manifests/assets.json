@@ -248,5 +248,25 @@
       "sha256": "778139fb930240ac39812a1480295bfc5dc2cec8a8e46ee6b453481d600c0fa2",
       "url": "https://huggingface.co/facefusion/models-3.3.0/resolve/6271ab1c4619ceb2e534d65e0ec973f22a9aec38/nsfw_3.onnx"
     }
+  ],
+  "sulphur": [
+    {
+      "path": "ComfyUI/models/checkpoints/sulphur_dev_fp8mixed.safetensors",
+      "size": 29161842846,
+      "sha256": "41c999575859c528ff108022246a5524960a778c18742696971c9b0aadb4f70f",
+      "url": "https://huggingface.co/SulphurAI/Sulphur-2-base/resolve/main/sulphur_dev_fp8mixed.safetensors"
+    },
+    {
+      "path": "ComfyUI/models/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+      "size": 9447702218,
+      "sha256": "aaca463d11e6d8d2a4bdb0d6299214c15ef78a3f73e0ef8113d5a9d0219b3f6d",
+      "url": "https://huggingface.co/Comfy-Org/ltx-2/resolve/main/split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors"
+    },
+    {
+      "path": "ComfyUI/models/loras/ltx-2.3-22b-distilled-lora-1.1_fro90_ceil72_condsafe.safetensors",
+      "size": 662072824,
+      "sha256": "e970f64a2ce5469491fb1714a3fa72c8b606fa82affff0531e836dbc91d31f34",
+      "url": "https://huggingface.co/SulphurAI/Sulphur-2-base/resolve/main/distill_loras/ltx-2.3-22b-distilled-lora-1.1_fro90_ceil72_condsafe.safetensors"
+    }
   ]
 }

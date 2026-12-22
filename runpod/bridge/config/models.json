@@ -10,7 +10,7 @@
       "checkpoint": "v23/Qwen-Rapid-AIO-NSFW-v23.safetensors",
       "defaults": {
         "steps": 4,
-        "cfg_scale": 1.0,
+        "cfg_scale": 1,
         "sampler": "euler_ancestral",
         "scheduler": "beta"
       },
@@ -29,6 +29,16 @@
       "diffusion_model": "wan2.2_ti2v_5B_fp16.safetensors",
       "text_encoder": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
       "vae": "wan2.2_vae.safetensors",
+      "fps": 24,
+      "max_seconds": 5,
+      "enabled": true
+    },
+    {
+      "id": "sulphur-2-ltx-2.3",
+      "display_name": "Sulphur 2 (LTX 2.3, experimental, audio)",
+      "diffusion_model": "sulphur_dev_fp8mixed.safetensors",
+      "text_encoder": "gemma_3_12B_it_fp4_mixed.safetensors",
+      "vae": "sulphur_dev_fp8mixed.safetensors",
       "fps": 24,
       "max_seconds": 5,
       "enabled": true

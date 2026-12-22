@@ -198,3 +198,15 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ## ตรวจสอบโค้ด
 
 ใช้ `npm run check`, `npm test` และ `npm run build` สำหรับเว็บ สำหรับ Bridge ติดตั้ง `runpod/bridge/requirements-dev.txt` ใน Python venv แล้วรัน `python -m pytest runpod/bridge/test runpod/test_*.py -q` ดูขั้นตอน CI ใน [workflow](.github/workflows/ci.yml) และ [วิธีทดสอบบน GPU](runpod/benchmark/README_TH.md)
+
+## RunPod — Sulphur 2 (LTX 2.3 Uncensored, ทดลอง)
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=sulphur AICC_STORAGE=ephemeral AICC_TEST_INFERENCE=1 bash
+```
+
+- โมเดลชุมชน [SulphurAI/Sulphur-2-base](https://huggingface.co/SulphurAI/Sulphur-2-base) FP8 mixed + distill LoRA ของผู้พัฒนา + Gemma text encoder (ตรวจขนาดและ SHA-256 ทั้งสามไฟล์; รวม ~39.27 GB ไม่รวมชุดเจนภาพ Qwen เดิมและ runtime)
+- แนะนำ GPU 48 GB ขึ้นไป (80 GB สำหรับเผื่อหน่วยความจำ), RAM 64 GB ขึ้นไป, Container Disk 120 GB, เปิด HTTP 8001; ไม่ต้องมี Network Volume
+- ใช้ Studio URL/Key/QR เดิม โมเดล `sulphur-2-ltx-2.3` (T2V/I2V พร้อม audio, 1–5 วินาที, 24 fps, ขนาด 640–1280 ปรับลงให้หาร 32 ลงตัว) ผ่าน native ComfyUI graph แบบ single-stage; ยังไม่ใช้ upscaler หรือ prompt enhancer
+- ชุดนี้เป็น **experimental**: ยังไม่ผ่าน GPU test จากผู้พัฒนาเว็บ; คำสั่งเปิด smoke test จริงและจะหยุดเมื่อโมเดลหรือ inference ไม่ผ่าน ไม่รับรองความเข้ากันได้หรือคุณภาพจนทดสอบสำเร็จ ตรวจเงื่อนไข license ของโมเดลก่อนใช้งาน
+- ไม่แทนที่ Wan 2.2; ใช้ `AICC_MODEL=video` สำหรับชุดเดิม
