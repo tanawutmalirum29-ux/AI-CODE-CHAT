@@ -102,7 +102,7 @@ try {
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
-  for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3 VL','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
   for (const port of [80, 65535, 8001]) {
     expectedPort = port;
     const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));

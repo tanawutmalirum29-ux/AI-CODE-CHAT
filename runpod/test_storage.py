@@ -163,7 +163,15 @@ def test_catalog_matches_ollama_and_deduplicates():
         assert {(item["digest"][7:], item["size"]) for item in [native["config"], *native["layers"]]} == {
             (item.sha256, item.size) for item in catalog[name]}
     sizes = {a.sha256:a.size for group in catalog.values() for a in group}
-    assert sum(sizes.values()) < storage.LIMIT
+    # The full catalog exceeds the shared cache budget. Each selectable
+    # profile must fit independently, without raising the Global writer cap.
+    assert storage.LIMIT == 90_000_000_000
+    for profile in [*catalog, "combo", "video"]:
+        selected = {a.sha256: a.size for k in storage.selection(profile) for a in catalog[k]}
+        assert sum(selected.values()) + 65536 < storage.LIMIT
+    assert sum(a.size for a in catalog["vl"]) == 17_420_432_772
+    for asset in catalog["vl"]:
+        assert asset.url == f"https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:{asset.sha256}"
     assert sum(sizes.values()) < sum(a.size for group in catalog.values() for a in group)
 
 

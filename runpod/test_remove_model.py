@@ -105,3 +105,23 @@ def test_streamed_remove_stops_gateway_without_starting_a_new_model(tmp_path):
         if process.poll() is None:
             process.terminate()
             process.wait()
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_retire_only_pinned_vision_after_upgrade(tmp_path, shared):
+    current = install_fixture(tmp_path, "vl")
+    store = tmp_path / "runpod/vision-friend/models"
+    old = {"config": {"digest": remove_model.OLD_VISION_CONFIG},
+           "layers": [{"digest": remove_model.OLD_VISION_WEIGHT}]}
+    registry = store / "manifests/registry.ollama.ai"
+    tag = put(registry / "huihui_ai/qwen3-vl-abliterated/8b-instruct", json.dumps(old).encode())
+    config, weight = [put(store / "blobs" / digest.replace(":", "-"))
+                      for digest in (remove_model.OLD_VISION_CONFIG, remove_model.OLD_VISION_WEIGHT)]
+    if shared:
+        current.add(put(registry / "library/custom/latest", json.dumps(old).encode()))
+    current.add(put(store / "blobs/custom"))
+    remove_model.retire_vision(tmp_path)
+    remove_model.retire_vision(tmp_path)
+    assert not tag.exists()
+    assert config.exists() == weight.exists() == shared
+    assert all(path.exists() for path in current)

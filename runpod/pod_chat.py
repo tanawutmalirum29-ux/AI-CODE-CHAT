@@ -50,6 +50,8 @@ def create_app(port, upstream, model, key):
             raise HTTPException(400, "Bad JSON")
         if not isinstance(body, dict) or body.get("model") != model or not isinstance(body.get("messages"), list):
             raise HTTPException(400, "Invalid model or messages")
+        if model == "wut-friend" and not body.get("tools"):
+            body.setdefault("reasoning_effort", "none")
         for msg in body["messages"]:
             if not isinstance(msg, dict):
                 raise HTTPException(400, "Bad message")

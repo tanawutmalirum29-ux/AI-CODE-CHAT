@@ -40,13 +40,13 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 |---|---:|---:|---:|
 | Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,755,562 | 25 GB |
 | Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,151,885 | 35 GB |
-| Qwen3-VL-8B Instruct Abliterated | 8000 | 6,140,399,363 | 20 GB |
+| Qwen3.5 27B Abliterated Q4_K_M | 8000 | 17,420,432,772 | 35 GB |
 | Qwen Rapid AIO v23 | 8001 | 28,431,840,023 | 60 GB |
-| ภาพ + VL | 8001 | 34,572,239,386 | 70 GB |
+| ภาพ + VL | 8001 | 45,852,272,795 | 85 GB |
 | HyperSwap 1a และโมเดลประกอบ | 8001 | 1,465,626,690 | 30 GB |
 | ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,576,806,728 | 85 GB |
 
-ขนาดไฟล์ทุกชุดหลังหัก SHA-256 ที่ซ้ำกันรวม 82,946,738,623 ไบต์ ไม่รวม manifest ไฟล์เก่าหรือไฟล์ที่เขียนค้าง ตัวเลขดิสก์เผื่อ runtime และงานบางส่วน ขนาดจริงขึ้นกับ template และผลงานเดิม ตัวติดตั้งตรวจพื้นที่ว่างก่อนดาวน์โหลด
+ขนาดไฟล์ทุกชุดหลังหัก SHA-256 ที่ซ้ำกันรวม 94,226,772,032 ไบต์ เกินเพดานแคช Global 90 GB จึงควรเลือกเก็บเฉพาะชุดที่ใช้บ่อย ระบบเก็บไฟล์ที่เกินงบไว้ใน Pod เท่านั้น ตัวเลขนี้ ไม่รวม manifest ไฟล์เก่าหรือไฟล์ที่เขียนค้าง ตัวเลขดิสก์เผื่อ runtime และงานบางส่วน ขนาดจริงขึ้นกับ template และผลงานเดิม ตัวติดตั้งตรวจพื้นที่ว่างก่อนดาวน์โหลด
 
 ### เปลี่ยนโมเดลบน Pod เดิม
 
@@ -108,7 +108,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=32 bash
 ```
 
-**Qwen3-VL-8B Instruct Abliterated · แนะนำ VRAM 24 GB**
+**Qwen3.5 27B Abliterated Q4_K_M · แนะนำ VRAM 24 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=vl bash
@@ -122,7 +122,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 บนการ์ด 24 GB ที่มีพื้นที่ว่างเพียงพอ โหมด Auto ใช้ VRAM ก่อนแล้วให้ ComfyUI ย้ายส่วนที่จำเป็นไป RAM ถ้าใช้ Pod เดิม ให้รอให้งานจบแล้วรันคำสั่งภาพด้านบนอีกครั้งเพื่อเริ่มด้วยค่าล่าสุด ตัวติดตั้งหยุดบริการ AI เดิมและใช้ไฟล์โมเดลที่ตรวจผ่านซ้ำได้ [ดูคำสั่งตรวจ VRAM และเวลาเจนภาพ](runpod/ADAPTIVE_GPU_TH.md#การ์ด-24-gb-กับ-qwen-rapid-aio)
 
-**เจนภาพ + Qwen3-VL-8B ใน Pod เดียว · ผลัดกันใช้ GPU แนะนำ VRAM 48 GB หากต้องการพื้นที่เผื่อ**
+**เจนภาพ + Qwen3.5 27B Abliterated ใน Pod เดียว · ผลัดกันใช้ GPU แนะนำ VRAM 48 GB หากต้องการพื้นที่เผื่อ**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=combo bash
@@ -143,6 +143,10 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 คำสั่งเดิมที่ใช้ `bootstrap.sh`, `install-image-and-vl.sh`, `qwen3-14b-abliterated.sh`, `qwen3-32b-abliterated.sh`, `qwen3-vl-8b-abliterated.sh` และ `hyperswap-1a.sh` ยังคงเรียกได้ โดยส่งต่อไปตัวติดตั้งเดียวกัน
 
 ### ส่งภาพให้ wut-friend
+
+ทั้ง `vl` และ `combo` ใช้ [Qwen3.5 27B Abliterated](https://ollama.com/huihui_ai/qwen3.5-abliterated:27b) รุ่นชุมชนที่ปรับให้ปฏิเสธคำขอน้อยลง ผลลัพธ์ขึ้นอยู่กับคำสั่งและภาพที่ส่ง หากใช้ Pod เดิมให้รอจบงานก่อนรันคำสั่งติดตั้งอีกครั้ง ระบบจะหยุดงาน GPU เดิมและออก QR ใหม่ หลัง API พร้อมจึงลบไฟล์ 8B รุ่นเดิมที่ไม่มีโมเดลอื่นใช้ใน Pod โดยเก็บแคชบน Volume ไว้
+
+หากต้องการทดสอบก่อนออก QR ให้เพิ่ม `AICC_TEST_INFERENCE=1` ก่อน `bash` ชุดแชทจะตรวจว่าตอบตามคำสั่งภาษาไทยและบอกสีของภาพสองใบได้ถูกต้อง
 
 ใช้ชุด `vl` หรือ `combo` แล้วกด **แนบไฟล์** ในแชท เว็บจะอ่านภาพและส่งสำเนา JPEG ให้โมเดลโดยเก็บต้นฉบับไว้ตามเดิม สำเนาจะปรับด้านยาวไม่เกิน 2,560 พิกเซล และแบ่งพื้นที่ประมาณ 4 ล้านพิกเซลระหว่างรูปในข้อความเดียวกัน ถ้าต้องอ่านตัวหนังสือเล็ก ๆ ให้ส่งทีละภาพหรือครอปเฉพาะส่วนที่ต้องการ
 

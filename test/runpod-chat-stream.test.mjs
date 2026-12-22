@@ -99,7 +99,7 @@ test('RunPod chat cancels looping SSE once without retry, continuation or poison
   assert.equal(requests.length, 1);
   assert.equal(cancelled, 1);
   assert.ok(requests[0].frequency_penalty > 0);
-  assert.match(requests[0].messages[0].content, /ทดสอบ.*Studio/s);
+  assert.match(requests[0].messages[0].content, /ทดสอบ.*ภาษาไทย.*เฉพาะคำสั่งหรือ JSON.*ข้อความในภาพ.*Studio/s);
   assert.equal(requests[0].messages[2].content, [a,b].join(separator));
   assert.equal(requests[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YQ==');
   assert.deepEqual(messages, originalMessages);

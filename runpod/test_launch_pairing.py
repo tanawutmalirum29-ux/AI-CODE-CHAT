@@ -19,8 +19,10 @@ def launch(tmp_path):
     root, home = tmp_path / "pod", tmp_path / "runpod"
     (home / "bridge").mkdir(parents=True)
     (root / "runpod").mkdir(parents=True)
-    for script in ("launch.sh", "qwen3-vl-8b-abliterated.sh", "story-bootstrap.sh"):
+    for script in ("launch.sh", "vision-chat.sh", "story-bootstrap.sh"):
         shutil.copy(HERE / script, home)
+    (home / "manifests").mkdir()
+    shutil.copy(HERE / "manifests/vl.json", home / "manifests/vl.json")
     # Do not run any real installers, port cleanup or process takeover during a test.
     for name in ("stop.sh", "prepare.py", "chat-takeover.py"):
         (home / name).touch()
@@ -58,6 +60,10 @@ def test_one_fresh_qr_after_service_checks(tmp_path, launch, profile, role):
     python.chmod(0o700)
     result = launch(profile)
     assert result.returncode == 0, result.stderr
+    if profile in ("vl", "combo"):
+        modelfile = (root / "runpod/vision-friend/Modelfile").read_text()
+        assert modelfile.splitlines()[0] == "FROM huihui_ai/qwen3.5-abliterated:27b"
+        assert "ภาษาไทย" in modelfile
     assert result.stdout.count("QR PNG") == 1
     assert result.stdout.index("checked 8001") < result.stdout.index("QR PNG") < result.stdout.index("API READY")
     assert json.loads((root / "runpod/.pair-8001.json").read_text())["role"] == role
@@ -82,3 +88,21 @@ def test_vl_fast_path_checks_vision_without_chat_or_generation():
         response.read.return_value = b'{}'
         with pytest.raises(RuntimeError, match="Vision"):
             verify_ollama.verify(41001, "wut-friend", metadata_only=True)
+
+
+@pytest.mark.parametrize("last", ["เขียว", "แดง"])
+def test_vision_checks_thai_format_and_distinguishes_images(last):
+    opener = MagicMock()
+    response = opener.open.return_value.__enter__.return_value
+    response.read.side_effect = [b'{"capabilities":["vision"]}', *[
+        json.dumps({"done": True, "message": {"content": word}}).encode()
+        for word in ("พร้อม", "แดง", last)]]
+    with patch.object(verify_ollama.urllib.request, "build_opener", return_value=opener):
+        if last == "แดง":
+            with pytest.raises(RuntimeError, match="เขียว"):
+                verify_ollama.verify(41001, "wut-friend")
+        else:
+            verify_ollama.verify(41001, "wut-friend")
+    a, b = [json.loads(c.args[0].data) for c in opener.open.call_args_list[-2:]]
+    assert a["think"] is b["think"] is False
+    assert a["messages"][0]["images"] != b["messages"][0]["images"]

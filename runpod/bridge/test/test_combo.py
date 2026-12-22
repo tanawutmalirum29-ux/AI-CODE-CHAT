@@ -45,6 +45,7 @@ def test_combo_waits_for_both_runtimes(monkeypatch, tmp_path):
             assert json.loads(request.content)["keep_alive"] == 0
             return httpx.Response(200, json={"done": True})
         assert path == "/v1/chat/completions"
+        assert json.loads(request.content)["reasoning_effort"] == "none"
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
     client = httpx.AsyncClient

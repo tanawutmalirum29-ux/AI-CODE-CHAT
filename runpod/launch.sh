@@ -49,8 +49,8 @@ unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY
 trap 'python3 prepare.py --failed' ERR
 case "$profile" in
   14|32) bash story-bootstrap.sh "${profile}B" ;;
-  vl) bash qwen3-vl-8b-abliterated.sh ;;
-  combo) bash qwen3-vl-8b-abliterated.sh --combo; bash image_quickstart.sh ;;
+  vl) bash vision-chat.sh ;;
+  combo) bash vision-chat.sh --combo; bash image_quickstart.sh ;;
   image|video) bash image_quickstart.sh ;;
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
