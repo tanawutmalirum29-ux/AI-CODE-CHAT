@@ -74,7 +74,15 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 .composer-actions .icon { width: 15px; height: 15px; }
 #in #send { min-width: 66px; }
 .m.user { background: var(--raised); border-color: var(--border); }
-.md blockquote { color: var(--quiet); border-color: var(--lime); background: var(--surface); }
+.md blockquote { display: flow-root; color: var(--quiet); border-color: var(--lime); background: var(--surface); }
+.md blockquote > .block-text { white-space: pre-wrap; }
+#log .block-copy {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 10px;
+  font-size: 12px; line-height: 1.4; white-space: nowrap; margin: 6px 10px 6px auto;
+}
+#log blockquote > .block-copy { float: right; margin: 0 0 4px 12px; }
+#log .block-copy svg { color: var(--lime); }
+@media (pointer: coarse) { #log .block-copy { min-height: 44px; } }
 .code, .tool-group, .tool-group.single, .tool-file-change, .tool-diff { background: #111311; border-color: var(--border); }
 .code .bar, .code-more, .tool-group > summary, .tool-file-head, .tool-call-action, .md th { background: var(--raised); color: var(--ink); }
 .code .bar em { border-color: var(--border); }

@@ -924,7 +924,7 @@ import { createGithubWorkspace } from "/github-workspace.mjs";
 import { checkVideo } from "/game-video.mjs";
 import { normalizeAgentMode, getAgentModeUi } from "/mode-utils.mjs";
 import { appendAssistantDelta, classifyToolActivity, explainProviderFailure, finishToolActivities, formatActivityDuration, getActivitySilenceSeconds, isActivityActive, isTerminalRequestFailure, recoverOpenRunStatus, toolDisplayState } from "/activity-utils.mjs";
-import { codeBlockHtml, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
+import { blockCopyButtonHtml, codeBlockHtml, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
 import { settlePendingRequests, createTransportFailure } from "/run-safety-utils.mjs";
 import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, cropMoveRect, cropFitAspect, cropDefaultRect } from "/studio-image-utils.mjs";
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
@@ -2017,7 +2017,9 @@ const toolHtml = (s, live = true) => {
   const state = display.tone === 'run' ? '<span class="tool-spin" aria-label="กำลังทำงาน"></span>' : `<span class="tool-st ${display.tone}" aria-label="${status}">${display.marker}</span>`;
   const shell = s.name === 'local_run' || Number.isInteger(s.exitCode);
   const hasOutput = typeof s.out === 'string';
-  const output = hasOutput ? `<details class="tool-output" data-k="o:${esc(uid)}"${openAttr(`o:${uid}`, shell || display.tone === 'run' || display.tone === 'err')}><summary>${shell ? 'Shell' : display.tone === 'run' ? 'ผลลัพธ์สด' : 'ผลลัพธ์จากเครื่องมือ'}${Number.isInteger(s.exitCode) ? ` · Exit ${s.exitCode}` : ''}<span class="activity-output-status ${display.tone}">${esc(status)}</span></summary>${shell && action ? `<div class="activity-shell-command"><span>$ </span>${esc(s.sum || action)}</div>` : ''}<pre>${s.out ? esc(s.out) : '<span class="activity-no-output">ไม่มีเอาต์พุต</span>'}</pre></details>` : display.tone === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
+  const result = hasOutput && s.out ? `<pre class="block-text"><span>${esc(s.out)}</span></pre>${s.out.trim() ? blockCopyButtonHtml('tool') : ''}`
+    : '<pre><span class="activity-no-output">ไม่มีเอาต์พุต</span></pre>';
+  const output = hasOutput ? `<details class="tool-output" data-k="o:${esc(uid)}"${openAttr(`o:${uid}`, shell || display.tone === 'run' || display.tone === 'err')}><summary>${shell ? 'Shell' : display.tone === 'run' ? 'ผลลัพธ์สด' : 'ผลลัพธ์จากเครื่องมือ'}${Number.isInteger(s.exitCode) ? ` · Exit ${s.exitCode}` : ''}<span class="activity-output-status ${display.tone}">${esc(status)}</span></summary>${shell && action ? `<div class="activity-shell-command"><span>$ </span>${esc(s.sum || action)}</div>` : ''}${result}</details>` : display.tone === 'run' ? '<div class="tool-output-wait">กำลังรอผลลัพธ์จากเครื่องมือ…</div>' : '';
   return `<details class="tool ${display.tone}" data-kind="${meta.kind}" data-k="${key}"${openAttr(key, changes.length > 0 || display.tone === 'err' || (display.tone === 'run' && s.name === 'local_run'))}><summary class="tool-row"><span class="tool-ic">${meta.icon}</span><span class="tool-label"><span class="tool-verb">${esc(meta.verb)}</span><span class="tool-target" title="${esc(target)}">${esc(target)}</span></span>${activityStatsHtml(changes)}<span class="tool-time"${display.tone === 'run' ? ` data-tool-start="${Number(s.t0) || Date.now()}"` : ''}>${esc(duration)}</span>${state}<span class="tool-chevron" aria-hidden="true">›</span></summary><div class="tool-body"><small class="tool-meta">${esc(s.name || 'tool')} · ${s.callNumber ? `Tool Call #${s.callNumber} · ` : ''}${esc(status)}</small>${action ? `<div class="tool-call-action">${esc(action)}</div>` : ''}${changeSummary}${output}</div></details>`;
 };
 const toolGroupHtml = (tools, live) => {
@@ -2085,7 +2087,10 @@ function addMessageCopyAction(node, text) {
   if (!value.trim()) return node;
   const actions = document.createElement('div'); actions.className = 'message-actions';
   const button = document.createElement('button'); button.type = 'button'; button.className = 'g message-copy';
-  button.dataset.a = 'copy-message'; button.textContent = 'คัดลอก'; button.setAttribute('aria-label', 'คัดลอกข้อความแชท');
+  const hasBlocks = node.querySelector('.block-copy');
+  button.dataset.a = 'copy-message';
+  button.textContent = hasBlocks ? 'คัดลอกทั้งคำตอบ' : 'คัดลอก';
+  button.setAttribute('aria-label', hasBlocks ? 'คัดลอกทั้งคำตอบ' : 'คัดลอกข้อความแชท');
   // Keep raw message text on the button; it is never serialized into HTML attributes.
   button.copyText = value;
   actions.append(button); node.append(actions); return node;
@@ -2123,11 +2128,16 @@ $('#log').onclick = async e => {
     file.querySelector('summary')?.focus({ preventScroll: true });
     return;
   }
-  if (b.dataset.a === 'copy-message') {
+  if (b.dataset.a === 'copy-message' || b.dataset.a === 'copy-block') {
+    const single = b.dataset.a === 'copy-block';
+    // Read only this rendered block. Streaming replaces the DOM on every paint.
+    const value = single ? b.parentElement.querySelector(':scope > .block-text')?.textContent : b.copyText;
     try {
-      await copyChatText(b.copyText || '');
-      const previous = b.textContent; b.textContent = 'คัดลอกแล้ว ✓'; b.disabled = true;
-      toast('คัดลอกข้อความแล้ว'); setTimeout(() => { if (b.isConnected) { b.textContent = previous; b.disabled = false; } }, 1600);
+      await copyChatText(value);
+      const label = b.querySelector('span') || b;
+      const previous = label.textContent; label.textContent = 'คัดลอกแล้ว ✓'; b.disabled = true;
+      toast(single ? 'คัดลอกเฉพาะส่วนนี้แล้ว' : 'คัดลอกข้อความแล้ว');
+      setTimeout(() => { if (b.isConnected) { label.textContent = previous; b.disabled = false; } }, 1600);
     } catch (error) { toast('คัดลอกไม่สำเร็จ: ' + (error?.message || 'ไม่ทราบสาเหตุ')); }
     return;
   }
@@ -2173,8 +2183,10 @@ function jobTools(node, id) {
       for (const item of data.items) {
         const row = document.createElement('details'), label = document.createElement('summary'), text = document.createElement('pre');
         label.textContent = (item.ok ? '✓ ' : '✗ ') + '#' + item.number + ' · ' + item.name + ' ' + item.path + ' · GitHub API ' + item.requests;
+        text.className = 'block-text';
         text.textContent = item.content;
         row.append(label, text);
+        if (text.textContent.trim()) row.insertAdjacentHTML('beforeend', blockCopyButtonHtml('tool'));
         list.append(row);
       }
       cursor = data.next;
@@ -2446,6 +2458,8 @@ async function send() {
   const log = $('#log');
   const paint = () => {
     tm = 0;
+    // Keep the pressed button in place until a tap on a streaming response completes.
+    if (wait.querySelector('.block-copy:active')) { sched(); return; }
     const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
     const scrolls = new Map();
     for (const el of wait.querySelectorAll('.tool-output pre,.tool-diff')) {

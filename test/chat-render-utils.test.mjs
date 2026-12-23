@@ -53,3 +53,11 @@ test('index.html uses the new renderer and keeps toggle state across repaints', 
   assert.match(html, /const toolGroupHtml = /);
   assert.match(html, /data-a === 'toggle-code'|dataset\.a === 'toggle-code'/);
 });
+
+test('each nonempty quoted prompt has its own copy action and preserves empty lines', () => {
+  const html = markdownToHtml('intro\n> **one**\r\n>\r\n> <img> & two\n\n> other\n\n>\n\nend');
+  assert.equal((html.match(/data-a="copy-block"/g) || []).length, 2);
+  assert.ok(html.includes('<span class="block-text"><b>one</b>\n\n&lt;img&gt; &amp; two</span>'));
+  assert.ok(html.includes('<span class="block-text">other</span>'));
+  assert.doesNotMatch(markdownToHtml('intro\n- item\n\n>  '),/copy-block/);
+});

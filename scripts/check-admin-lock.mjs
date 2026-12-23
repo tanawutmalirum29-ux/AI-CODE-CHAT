@@ -2,6 +2,7 @@
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
 import assert from 'node:assert/strict';
 import { checkAdminDesign } from './check-admin-design.mjs';
+import { checkChatCopy } from './check-chat-copy.mjs';
 import { checkVaultContext } from './check-vault-context.mjs';
 import { checkDeviceUploads } from './check-device-uploads.mjs';
 import { checkStudioConcurrency } from './check-studio-concurrency.mjs';
@@ -47,6 +48,7 @@ try {
     providers:[{id:'fixture',name:'Test',type:'openai',baseUrl:'https://api.example.test/v1',model:'gpt-4o',models:['gpt-4o']}],cur:0,amode:'off'
   }});
   assert.equal(settings.status(),200);
+  await checkChatCopy(browser,base,await context.storageState());
   // A restored job must attach to the old id instead of becoming a
   // legacy interrupted run. Exercise real chat persistence and browser controls.
   const jobId='browser-job', chatId='browser-chat';

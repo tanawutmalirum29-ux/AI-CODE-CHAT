@@ -88,6 +88,11 @@ export function codeBlockHtml({ code, lang = '', title = '', live = false, index
 }
 
 /* ---------- Markdown (chat subset) ---------- */
+export function blockCopyButtonHtml(kind = 'quote') {
+  const label = kind === 'tool' ? 'คัดลอกผลลัพธ์' : 'คัดลอกส่วนนี้';
+  return `<button type="button" class="g block-copy" data-a="copy-block"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2h1"/></svg><span>${label}</span></button>`;
+}
+
 const safeUrl = url => /^(?:https?:\/\/|mailto:)/i.test(url) ? url : null;
 
 export function inlineMarkdown(text) {
@@ -129,7 +134,9 @@ export function markdownToHtml(text) {
       flushParagraph(); flushList();
       const quote = [m[1]];
       while (i + 1 < lines.length && /^\s*>\s?/.test(lines[i + 1])) quote.push(lines[++i].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${quote.map(inlineMarkdown).join('<br>')}</blockquote>`);
+      // Literal newlines let textContent copy the visible prompt, including blank lines.
+      const button = quote.some(line => line.trim()) ? blockCopyButtonHtml() : '';
+      out.push(`<blockquote>${button}<span class="block-text">${quote.map(inlineMarkdown).join('\n')}</span></blockquote>`);
       continue;
     }
     if ((m = /^\s*(?:[-*•])\s+(.+)$/.exec(line))) { flushParagraph(); if (list?.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; } list.items.push(m[1]); continue; }

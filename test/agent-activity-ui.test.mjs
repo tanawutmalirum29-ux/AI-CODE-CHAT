@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { appendAssistantDelta, classifyToolActivity, finishToolActivities, formatActivityDuration, getActivitySilenceSeconds, isActivityActive, toolDisplayState } from '../public/activity-utils.mjs';
-import { escHtml, formatToolDuration, highlightToLines, summarizeToolGroup, toolMeta } from '../public/chat-render-utils.mjs';
+import { blockCopyButtonHtml, escHtml, formatToolDuration, highlightToLines, summarizeToolGroup, toolMeta } from '../public/chat-render-utils.mjs';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const renderSource = html.slice(html.indexOf('const toolDiffHtml ='), html.indexOf('\nfunction pendingResumeState()'));
 const displayContext = vm.createContext({
-  esc: escHtml, toolMeta, toolDisplayState, formatToolDuration, formatActivityDuration,
+  esc: escHtml, blockCopyButtonHtml, toolMeta, toolDisplayState, formatToolDuration, formatActivityDuration,
   summarizeToolGroup, isActivityActive, getActivitySilenceSeconds, highlightToLines,
   langOfPath: path => String(path || '').split('.').at(-1),
   uidOf: value => value.uid || value.id || 'fixture',
@@ -147,4 +147,15 @@ test('shell output and actual safe raster previews can be expanded without execu
   assert.match(rendered, /data:image\/png;base64,aGVsbG8=/);
   assert.doesNotMatch(rendered, /data:image\/svg\+xml/);
   assert.match(rendered, /activity-image-preview/);
+});
+
+test('only nonempty tool results expose an independent copy action, live and restored', () => {
+  for (const live of [true,false]) {
+    const html = renderSegments([
+      {k:'tool',uid:'one',name:'local_run',sum:'example',st:'ok',out:'<unsafe>\n  text'},
+      {k:'tool',uid:'two',name:'local_read',st:'ok',out:''}
+    ], live);
+    assert.equal((html.match(/data-a="copy-block"/g) || []).length,1);
+    assert.ok(html.includes('<pre class="block-text"><span>&lt;unsafe&gt;\n  text</span></pre>'));
+  }
 });
