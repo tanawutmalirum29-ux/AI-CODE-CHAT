@@ -268,18 +268,7 @@ class ImageService:
         finally:
             self._quarantined.discard(slot)
 
-    async def generate(self, req: ImageRequest, *, context=None) -> list[bytes]:
-        if context and context.record.get("submission_started"):
-            return await self._recover(req, context)
-        spec, size, init_png, mask_png, img, mask_img = self.validate_request(req)
-        if context and context.record.get("model_snapshot") and context.record["model_snapshot"] != asdict(spec):
-            raise BridgeError(409, "model_configuration_changed", "ค่าตั้งโมเดลเปลี่ยนหลังรับงาน; ไม่เปลี่ยนคุณภาพของงานเดิมโดยอัตโนมัติ โปรดส่งงานใหม่")
-        deadline = time.monotonic() + self.s.request_timeout if context is None else context.deadline
-        if context:
-            context.update(model=spec.id, quality={
-                "model": spec.id, "steps": req.steps or spec.steps, "cfg_scale": req.cfg_scale or spec.cfg_scale,
-                "sampler": spec.sampler, "scheduler": spec.scheduler, "batch_size": 1,
-                "width": size[0], "height": size[1], "weight_precision": "unchanged"})
+    async def _workflow_schemas(self, spec, req):
         names = await self.comfy.checkpoints()
         if spec.checkpoint not in names:
             raise BridgeError(503, "model_unavailable", "ไม่พบไฟล์ checkpoint ของโมเดลนี้บน ComfyUI (ตรวจ config/models.json และโฟลเดอร์ checkpoints)")
@@ -302,11 +291,27 @@ class ImageService:
         save_inputs = (save_schema.get("SaveImage", {}).get("input") or {}).get("required") or {}
         if not all(name in save_inputs for name in ("images", "filename_prefix")):
             raise BridgeError(503, "missing_node", "ComfyUI ต้องมี SaveImage พร้อม images และ filename_prefix เพื่อเก็บผลอย่างปลอดภัย")
-        output_id = context.id if context else uuid.uuid4().hex
         if req.allow_vae_tiling:
             node_schemas = dict(node_schemas or {})
             for node in ("VAEDecodeTiled", "VAEEncodeTiled"):
                 node_schemas[node] = await self.comfy.object_info(node)
+        return node_schemas
+
+    async def generate(self, req: ImageRequest, *, context=None) -> list[bytes]:
+        if context and context.record.get("submission_started"):
+            return await self._recover(req, context)
+        spec, size, init_png, mask_png, img, mask_img = self.validate_request(req)
+        if context and context.record.get("model_snapshot") and context.record["model_snapshot"] != asdict(spec):
+            raise BridgeError(409, "model_configuration_changed", "ค่าตั้งโมเดลเปลี่ยนหลังรับงาน; ไม่เปลี่ยนคุณภาพของงานเดิมโดยอัตโนมัติ โปรดส่งงานใหม่")
+        deadline = time.monotonic() + self.s.request_timeout if context is None else context.deadline
+        if context:
+            context.update(model=spec.id, quality={
+                "model": spec.id, "steps": req.steps or spec.steps, "cfg_scale": req.cfg_scale or spec.cfg_scale,
+                "sampler": spec.sampler, "scheduler": spec.scheduler, "batch_size": 1,
+                "width": size[0], "height": size[1], "weight_precision": "unchanged"})
+        output_id = context.id if context else uuid.uuid4().hex
+        if not req.mali_turn:
+            node_schemas = await self._workflow_schemas(spec, req)
 
         queue_deadline = deadline
         if context:
@@ -334,12 +339,24 @@ class ImageService:
             if req.mali:
                 if not self.mali or not context:
                     raise BridgeError(503, "duo_required", "เปิดชุดมะลิ + พู่กัน (duo) ก่อนสร้างภาพ")
-                expanded = context.record.get("expanded")
-                if not expanded:
+                if req.mali_turn:
+                    # Keep the GPU slot through the decision and handoff. Persist the call
+                    # before unloading Mali so a restart uses exactly the same prompt.
+                    if not context.record.get("expanded"):
+                        context.stage("planning")
+                        # The model supplies only the instruction. The same validated
+                        # source stays bound to this job for ComfyUI and visual review.
+                        decision = await self.mali.plan(req.prompt, req.images[0] if req.images else None)
+                        if "reply" in decision:
+                            context.update(reply=decision["reply"], quality=None,
+                                           metrics={**context.record["metrics"], "image_count": 0})
+                            return []
+                        context.update(**decision)
+                    node_schemas = await self._workflow_schemas(spec, req)
+                elif not context.record.get("expanded"):
                     context.stage("expanding")
-                    expanded = await self.mali.expand(req.prompt)
-                    context.update(expanded=expanded)
-                req = replace(req, prompt=expanded)
+                    context.update(expanded=await self.mali.expand(req.prompt))
+                req = replace(req, prompt=context.record["expanded"])
                 context.stage("releasing")
             if self.mali:
                 free = await self.mali.sleep()

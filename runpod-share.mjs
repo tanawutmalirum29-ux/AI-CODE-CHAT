@@ -13,9 +13,14 @@ function fail(status, message) {
 function checkedInput(body) {
   if (body?.allowExternal !== true) fail(400,'ต้องอนุญาตให้ส่งงานนี้ให้เครื่องภายนอก');
   const {kind, prompt, images = [], profile = ''} = body;
+  const turn=body.maliTurn===true, reference=body.useReference===true;
+  if (turn && (profile!=='duo' || kind!=='image'))
+    fail(400,'โหมดภาพของมะลิต้องใช้ชุด duo');
+  if (reference && !turn && (profile!=='image' || kind!=='image')) fail(400,'ภาพอ้างอิงต้องใช้พู่กัน');
+  if (kind==='image' && body.image!==undefined) fail(400,'ตรวจรูปแบบภาพอ้างอิง');
   if (!shareKinds.has(kind) || (profile !== '' && !shareProfiles.has(profile)) ||
       typeof prompt !== 'string' || prompt.length > 6000 || !Array.isArray(images) ||
-      images.length !== (kind === 'swap' ? 2 : kind === 'vision' ? 1 : 0))
+      images.length !== (kind === 'swap' ? 2 : kind === 'vision' || reference ? 1 : 0))
     fail(400,'ตรวจประเภทงาน ข้อความ และจำนวนภาพ');
   if (kind === 'swap' && body.faceConsent !== true) fail(400,'ต้องได้รับอนุญาตจากบุคคลในภาพ');
   if (kind !== 'swap' && !checkPublicPrompt(prompt).allowed) fail(400,'ตรวจข้อความสำหรับงานที่แบ่งปัน');
@@ -23,16 +28,22 @@ function checkedInput(body) {
     if (typeof image !== 'string' || image.length > 1400000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image))
       fail(400,'ใช้ภาพ JPEG ขนาดไม่เกิน 1 MB');
   }
-  return {kind, profile, prompt:kind === 'swap' ? '' : prompt.trim(), images, faceConsent:kind === 'swap'};
+  return {kind, profile, prompt:kind === 'swap' ? '' : prompt.trim(), images, faceConsent:kind === 'swap',
+    ...(turn ? {maliTurn:true} : {}), ...(reference ? {useReference:true} : {})};
 }
 
-const paintStages=new Set(['queued','expanding','releasing','loading_model','encoding','processing','decoding','saving','reviewing']);
-function paintResult(bytes) {
+const paintStages=new Set(['queued','planning','expanding','releasing','loading_model','encoding','processing','decoding','saving','reviewing']);
+function paintResult(bytes,turn) {
   // The header is from an untrusted peer. Never pass arbitrary fields through.
   const end=bytes.subarray(0,32769).indexOf(10);
   if(end<1) return;
   try {
-    const {expanded,report}=JSON.parse(bytes.toString('utf8',0,end));
+    const {expanded,report,reply}=JSON.parse(bytes.toString('utf8',0,end));
+    if(reply!==undefined) {
+      if(turn && end+1===bytes.length && expanded===undefined && report===undefined &&
+         typeof reply==='string' && reply.trim() && reply.length<=6000) return {meta:{reply}};
+      return;
+    }
     if(typeof expanded!=='string' || !expanded.trim() || expanded.length>8400 ||
        (report!==null && (typeof report!=='string' || !report.trim() || report.length>6000))) return;
     return {meta:{expanded,report},image:bytes.subarray(end+1)};
@@ -125,7 +136,8 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         if (++rate.count > 12) fail(429,'รอก่อนเชื่อมต่อใหม่');
         joins.set(ip,rate);
         const id=randomUUID();
-        peers.set(key,{key,id,profile:body.profile,seen:now(),order:0,job:null});
+        peers.set(key,{key,id,profile:body.profile,maliTurn:body.profile==='duo' && body.maliTurn===true,
+          imageEdit:body.profile==='image' && body.imageEdit===true,seen:now(),order:0,job:null});
         return {action:'joined',id};
       }
       const peer = peerFor(key);
@@ -164,9 +176,13 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     result(key,id,bytes) {
       const job=active(key,id);
       if (job.paint && Buffer.isBuffer(bytes)) {
-        const result=paintResult(bytes);
+        const result=paintResult(bytes,job.maliTurn);
         bytes=result?.image;
         job.meta=result?.meta;
+        if(job.meta?.reply) {
+          finish(job,'done');
+          return {action:'ok'};
+        }
       }
       const type=Buffer.isBuffer(bytes) && resultType(job.kind,bytes);
       if (!type || bytes.length > 8*MiB || buffered()+bytes.length > 20*MiB) {
@@ -180,7 +196,10 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     },
     list() {
       clean();
-      return [...peers.values()].map(({id,profile,job,seen})=>({id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000)}));
+      return [...peers.values()].map(({id,profile,job,seen,maliTurn,imageEdit})=>({
+        id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000),
+        ...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
+      }));
     },
     revoke(id) {
       clean();
@@ -196,12 +215,17 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       if (jobs.size>=64 || buffered()+input.images.reduce((n,x)=>n+x.length,0)>20*MiB)
         fail(429,'มีงานสะสมมากเกินไป ลองใหม่ภายหลัง');
       const peer=[...peers.values()].filter(p=>!p.job && (!input.profile || p.profile===input.profile)
+        && (!input.maliTurn || p.maliTurn)
+        && (!input.useReference || input.maliTurn || p.imageEdit)
         && shareProfiles.get(p.profile).slice(1).includes(input.kind)).sort((a,b)=>a.order-b.order)[0];
+      if (!peer && input.maliTurn) fail(409,'ไม่มีเครื่องว่างที่รองรับโหมดภาพของมะลิ ตรวจคิวหรืออัปเดตชุด duo บน Pod');
+      if (!peer && input.useReference) fail(409,'ยังไม่มีพู่กันที่ว่างและรับภาพแนบได้ ใช้ QR จับคู่ Pod หรือเปิดชุด image รุ่นล่าสุด');
       if (!peer) fail(409,'ไม่มีเครื่องว่างที่รองรับงานนี้');
       const id=randomUUID();
       peer.order=++sequence;
       peer.job=id;
-      jobs.set(id,{id,owner:peer.key,paint:peer.profile==='duo' && input.kind==='image',kind:input.kind,input,status:'pending',expires:now()+45000});
+      jobs.set(id,{id,owner:peer.key,paint:peer.profile==='duo' && input.kind==='image',maliTurn:input.maliTurn,
+        kind:input.kind,input,status:'pending',expires:now()+45000});
       if (peer.wake) peer.wake(take(peer));
       return {id,peer:peer.id,profile:peer.profile};
     },
@@ -210,7 +234,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       const job=jobs.get(id);
       if (!job) fail(404,'งานหมดอายุหรือการเชื่อมต่อถูกรีเซ็ต');
       return {status:job.status,bytes:job.bytes,type:job.type,
-        ...(job.paint ? {stage:job.stage,...(job.bytes && job.meta)} : {})};
+        ...(job.paint ? {stage:job.stage,...(job.status==='done' && job.meta)} : {})};
     }
   };
 }

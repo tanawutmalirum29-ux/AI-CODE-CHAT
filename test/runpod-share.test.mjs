@@ -50,6 +50,70 @@ test('only explicitly shared input is routed to matching profiles, with no provi
   assert.deepEqual(Object.keys(p.list()[0]).sort(),['ago','busy','id','profile']);
 });
 
+test('Phukan accepts text on existing image workers and routes photos only to edit-capable workers',async()=>{
+  const {p,join,act}=pool();
+  const direct={...prompt,kind:'image',profile:'image'};
+  const edit={...direct,images:[jpeg],useReference:true};
+  join('old','image');
+  denied(()=>p.submit(edit),409);
+  denied(()=>p.submit({...edit,images:[]}),400);
+  denied(()=>p.submit({...edit,profile:'duo'}),400);
+  denied(()=>p.submit({...edit,maliTurn:true}),400);
+  const {id}=p.submit(direct);
+  assert.equal((await act('old','poll')).id,id);
+  const image=Buffer.from('ffd8ffd9','hex');
+  p.result('old',id,image);
+  assert.deepEqual(p.read(id).bytes,image);
+  act('new','join',{profile:'image',consent:true,imageEdit:true});
+  assert.equal(p.list().filter(w=>w.imageEdit).length,1);
+  const second=p.submit(edit), task=await act('new','poll');
+  assert.equal(second.id,task.id);
+  assert.deepEqual(task.images,[jpeg]);
+  assert.equal(task.maliTurn,undefined);
+  p.result('new',second.id,image);
+  assert.deepEqual(p.read(second.id).bytes,image);
+});
+
+test('Mali image chat only goes to capable duo workers and text replies never become images',async()=>{
+  const {p,join,act}=pool();
+  const turn={...prompt,kind:'image',profile:'duo',maliTurn:true};
+  join('legacy','duo');
+  denied(()=>p.submit(turn),409);
+  denied(()=>p.submit({...turn,kind:'chat'}),400);
+  denied(()=>p.submit({...turn,profile:''}),400);
+  act('new','join',{profile:'duo',consent:true,maliTurn:true});
+  const edit={...turn,useReference:true,images:[jpeg]};
+  for(const invalid of [{images:[]},{images:[jpeg,jpeg]},{images:['https://example.org/ref']},
+    {profile:'image'},{allowExternal:false},{useReference:false},{maliTurn:false}])
+    denied(()=>p.submit({...edit,...invalid}),400);
+  const {id}=p.submit({...edit,name:'private.jpg',messages:['secret'],tools:['run']});
+  const task=await act('new','poll');
+  assert.equal(task.maliTurn,true);
+  assert.equal(task.useReference,true);
+  assert.deepEqual(task.images,[jpeg]);
+  assert.equal(task.name,undefined);
+  assert.equal(task.tools,undefined);
+  assert.equal(task.messages,undefined);
+  act('new','beat',{id,stage:'planning'});
+  assert.equal(p.read(id).stage,'planning');
+  const answer=reply=>Buffer.from(JSON.stringify({reply,apiKey:'discard'})+'\n');
+  p.result('new',id,answer('สวัสดี'));
+  const row=p.read(id);
+  assert.equal(row.reply,'สวัสดี');
+  assert.equal(row.status,'done');
+  assert.equal(row.bytes,undefined);
+  assert.equal(row.apiKey,undefined);
+  denied(()=>p.result('new',id,answer('again')),409);
+  for(const bad of [answer(' '),answer('a'.repeat(6001)),Buffer.concat([answer('text'),Buffer.from('ffd8ff','hex')])]){
+    const job=p.submit(turn);
+    await act('new','poll');
+    denied(()=>p.result('new',job.id,bad),422);
+  }
+  const image=p.submit({...turn,maliTurn:false});
+  await act('legacy','poll');
+  denied(()=>p.result('legacy',image.id,answer('only text')),422);
+});
+
 test('concurrent polls get one job per worker, take turns and wake on revoke',async()=>{
   const {p,join,act}=pool();
   const a=join('a','duo'),b=join('b','duo');

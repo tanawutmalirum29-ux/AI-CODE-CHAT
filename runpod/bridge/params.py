@@ -23,11 +23,12 @@ class ImageRequest:
     cfg_scale: float | None = None
     seed: int | None = None
     strength: float | None = None
-    images: list[bytes] = field(default_factory=list)   # ภาพอ้างอิง (เฉพาะ /edits)
+    images: list[bytes] = field(default_factory=list)   # ภาพอ้างอิงจาก multipart
     mask: bytes | None = None
     memory_mode: str = "auto"
     allow_vae_tiling: bool = False
     mali: bool = False
+    mali_turn: bool = False
 
     @property
     def kind(self) -> str:

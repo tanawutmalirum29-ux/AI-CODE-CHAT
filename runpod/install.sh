@@ -44,6 +44,9 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
+  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+    echo 'ทุกโหมดจะคืนพอร์ตที่ต้องใช้โดยอัตโนมัติ งานเดิมบนพอร์ตนั้นอาจถูกหยุดทันที รวมถึงพอร์ต QR'
+  fi
   if [[ "$AICC_SHARE" == 1 ]]; then
     case "$profile" in
       volume|migrate|scan|remove|clean-retired) echo 'คำสั่งจัดการไฟล์ไม่รองรับ --share' >&2; exit 2 ;;
@@ -110,7 +113,40 @@ PY
   export TMPDIR="$AICC_LOCAL_ROOT/tmp" PIP_CACHE_DIR="$AICC_LOCAL_ROOT/.cache/pip"
   cd "$AICC_LOCAL_ROOT"
   exec 9>"$root/bootstrap.lock"
-  flock -n 9 || { echo 'กำลังติดตั้งใน Pod นี้' >&2; exit 1; }
+  if ! flock -n 9; then
+    # An older install.sh keeps fd 9 while its foreground share worker is
+    # running. Replace only that worker, never a still-installing process.
+    if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+      python3 - "$root" <<'PY'
+import os, select, signal, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+worker = bytes(root / "source/runpod/share_worker.py")
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        if args[1:3] != [b"-u", worker]:
+            continue
+        fd = os.pidfd_open(int(proc.name))
+        try:
+            parent = (proc / "stat").read_text().rsplit(")", 1)[1].split()[1]
+            if not Path(f"/proc/{parent}/fd/9").samefile(root / "bootstrap.lock"):
+                continue
+            if args != (proc / "cmdline").read_bytes().split(b"\0"):
+                continue
+            print("หยุดตัวแชร์เดิมเพื่อเปิดชุดใหม่จาก Terminal นี้", flush=True)
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            if not select.select([fd], [], [], 8)[0]:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            break
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        continue
+PY
+    fi
+    flock -w 2 9 || { echo 'กำลังติดตั้งใน Pod นี้' >&2; exit 1; }
+  fi
   src="$root/source"
   git check-ref-format --branch "$ref" >/dev/null
   if [[ ! -e "$src" && ! -L "$src" ]]; then

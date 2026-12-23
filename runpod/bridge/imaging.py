@@ -85,7 +85,7 @@ def _has_alpha(img: Image.Image) -> bool:
     return img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info)
 
 
-def _flatten_rgb(img: Image.Image) -> Image.Image:
+def flatten_rgb(img: Image.Image) -> Image.Image:
     """แปลงภาพเป็น RGB โดยวางพื้นหลังสีขาวใต้ส่วนโปร่งใส"""
     if _has_alpha(img):
         rgba = img.convert("RGBA")
@@ -110,7 +110,7 @@ def _contain_on_canvas(img: Image.Image, size: tuple[int, int], *, fill) -> Imag
 
 def prepare_init_image(img: Image.Image, size: tuple[int, int]) -> bytes:
     """แปลงเป็น RGB แล้ว contain ลง canvas ที่กำหนด; ไม่ตัดส่วนภาพโดยอัตโนมัติ"""
-    rgb = _flatten_rgb(img)
+    rgb = flatten_rgb(img)
     return _to_png(_contain_on_canvas(rgb, size, fill=(255, 255, 255)))
 
 
@@ -153,7 +153,7 @@ def composite_inpaint(output: bytes, original: Image.Image, mask_image: Image.Im
     """คอมโพสิตผลที่สร้างเฉพาะใน mask; นอก mask คงพิกเซลต้นฉบับทุกพิกเซล"""
     try:
         generated = Image.open(io.BytesIO(output)).convert("RGB")
-        original_rgb = _flatten_rgb(original)
+        original_rgb = flatten_rgb(original)
         mask = normalize_mask(mask_image, original_rgb.size, blur)
     except BridgeError:
         raise

@@ -116,14 +116,16 @@ def test_workspace_fallback_and_opt_out(tmp_path, monkeypatch, capsys):
 def test_chat_proxy_rejects_unauthorized_or_unrelated_requests(monkeypatch):
     monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
     key = secrets.token_urlsafe(32)
-    with TestClient(pod_chat.create_app(8000, 11435, "allowed", key)) as client:
+    with pytest.raises(ValueError):
+        pod_chat.create_app(8000, 11435, "not-allowed", key)
+    with TestClient(pod_chat.create_app(8000, 11435, "qwen4-prompt", key)) as client:
         assert client.get("/v1/models").status_code == 401
         assert client.post("/v1/chat/completions").status_code == 401
         client.headers["Authorization"] = "Bearer " + key
         assert client.post("/api/pull").status_code == 404
         assert client.post("/v1/chat/completions", json={"model": "not-allowed", "messages": []}).status_code == 400
         remote = {"type": "image_url", "image_url": {"url": "http://localhost/foo"}}
-        assert client.post("/v1/chat/completions", json={"model": "allowed",
+        assert client.post("/v1/chat/completions", json={"model": "qwen4-prompt",
             "messages": [{"role": "user", "content": [remote]}]}).status_code == 400
 
 

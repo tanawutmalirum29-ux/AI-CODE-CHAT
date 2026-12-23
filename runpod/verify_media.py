@@ -36,7 +36,10 @@ def verify(client, video, video_model="wan-2.2-ti2v-5b"):
 
 def verify_duo(client):
     import uuid
-    reply = client.post("/images/jobs/mali", json={"prompt": "ว่าวกระดาษสีเหลืองบนท้องฟ้า", "size": "512x512"},
+    source = io.BytesIO()
+    Image.new("RGB", (512, 512), "skyblue").save(source, "PNG")
+    reply = client.post("/images/jobs/mali/turn", files={"image": ("sky.png", source.getvalue(), "image/png")},
+                        data={"prompt": "วาดว่าวกระดาษสีเหลืองเพิ่มบนพื้นหลังในภาพนี้", "size": "512x512"},
                         headers={"Idempotency-Key": str(uuid.uuid4())}).raise_for_status().json()
     path = "/images/jobs/" + reply["id"]
     deadline = time.monotonic() + 1800
@@ -45,15 +48,17 @@ def verify_duo(client):
             raise RuntimeError("ทดสอบมะลิ + พู่กันไม่สำเร็จ")
         time.sleep(2)
         reply = client.get(path).raise_for_status().json()
+    if reply.get("image_count") != 1 or not reply.get("expanded"):
+        raise RuntimeError("มะลิไม่ได้เรียกพู่กันเพื่อสร้างภาพทดสอบ")
     raw = client.get(path + "/content/0").raise_for_status().content
     with Image.open(io.BytesIO(raw)) as image:
         image.load()
-        if image.size != (512, 512) or not reply.get("report") or not reply.get("expanded"):
-            raise RuntimeError("ภาพหรือรายงานมะลิไม่ครบ")
+        if image.size != (512, 512) or not reply.get("report"):
+            raise RuntimeError("ภาพหรือคำตอบของมะลิไม่ครบ")
     free = reply["metrics"].get("vram_free_after_mali_mib")
     if not free:
         raise RuntimeError("ไม่พบผลวัด VRAM")
-    print(f"ตรวจการสลับ GPU ภาพ และรายงานแล้ว · VRAM ว่างหลังพักมะลิ {free} MiB")
+    print(f"ตรวจการสั่งพู่กัน สลับ GPU และรับภาพกลับมาตอบแล้ว · VRAM ว่างหลังพักมะลิ {free} MiB")
 
 
 if __name__ == "__main__":

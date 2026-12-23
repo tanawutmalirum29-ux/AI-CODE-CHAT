@@ -28,13 +28,16 @@ for (let attempt=0; attempt<48; attempt++) {
     await sleep(10000);
   }
 }
-const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs'];
+const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs','mali-paint.mjs'];
 const routes = [['/','home.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],
     ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','share-profiles.mjs',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
 const verified = await readDeployedAssets(routes,expected.assets,deployed,get,sleep);
 console.log('Production Worker',deployed,'commit',sha);
 for (const [route,file,content] of verified) {
-  if (file==='index.html') for (const name of chatFiles) assert.ok(content.includes('/'+name+'?v='+sha));
+  if (file==='index.html') {
+    for (const name of chatFiles) assert.ok(content.includes('/'+name+'?v='+sha));
+    for (const mode of ['paint:image','paint:duo']) assert.ok(content.includes(mode));
+  }
   if (file.endsWith('.html')) assert.ok(content.includes('/vault-picker.js?v='+sha));
   if (file==='vault-picker.js') assert.ok(content.includes('/studio-utils.mjs?v='+sha));
   console.log(route,digest(content));

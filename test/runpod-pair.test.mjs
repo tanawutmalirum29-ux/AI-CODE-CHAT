@@ -50,9 +50,9 @@ test('reject foreign URLs, invalid ports, redirects, replay and empty catalogs b
 
 test('only expose recognized installation fields, never private Pod files or keys', async()=>{
   const {installationStatus}=await import('../runpod-pair.mjs');
-  const info=installationStatus({status:'ok',installation:{phase:'ready',mode:'global',verified:['vl','image',key],
+  const info=installationStatus({status:'ok',installation:{phase:'ready',mode:'global',verified:['vl','qwen4','duo','image',key],
     key, token, path:'/private', percent:111, budget:-1, gpuRate:1.23, gpu:'invalid\nname', cacheBytes:120}});
-  assert.deepEqual(info,{status:'online',phase:'ready',mode:'global',verified:['vl','image'],percent:100,gpuRate:1.23,cacheBytes:120});
+  assert.deepEqual(info,{status:'online',phase:'ready',mode:'global',verified:['image','qwen4','duo'],percent:100,gpuRate:1.23,cacheBytes:120});
 });
 
 test('HyperSwap pairing uses the two-image provider and requires consent on inference',async()=>{

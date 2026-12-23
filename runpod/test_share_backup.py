@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 from unittest.mock import Mock
@@ -176,7 +177,40 @@ def test_media_forwarding_preserves_owner_but_never_upgrades_ticket_privileges(t
             assert calls[1][1].get("Authorization") is None and calls[1][2] == b"ticket"
 
 
-def test_wrong_proxy_or_busy_port_never_announces_a_backup(tmp_path, configured, monkeypatch, capsys):
+@pytest.mark.parametrize("profile", share.MODELS)
+def test_shared_qr_reclaims_busy_port_then_pairs_on_same_port(profile, tmp_path, configured, capsys):
+    stubborn = profile == "image"
+    code = """
+import signal, socket, sys, time
+if sys.argv[2] == 'True':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+listener = socket.create_server(('127.0.0.1', int(sys.argv[1])))
+print('ready', flush=True)
+time.sleep(45)
+"""
+    child = subprocess.Popen([sys.executable, "-c", code, str(configured), str(stubborn)], stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline() == b"ready\n"
+        with model_service(profile) as (api, _):
+            with backup.backup(api, tmp_path) as active:
+                assert active
+                assert child.wait(timeout=3) == (-9 if stubborn else -15)
+                output = capsys.readouterr()
+                assert "SIGTERM" in output.err and ("SIGKILL" in output.err) == stubborn
+                assert "QR PNG" in output.out and f"-{configured}.proxy.runpod.net/v1" in output.out
+                assert request(configured, "/v1/models")[0] == 401
+                status, data = request(configured, "/v1/pair", "Pair " + TOKEN, "POST")
+                assert status == 200 and json.loads(data)["port"] == configured
+                assert api.check()
+        with socket.create_server(("0.0.0.0", configured)):
+            pass
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait()
+
+
+def test_wrong_proxy_or_protected_port_never_announces_a_backup(tmp_path, configured, monkeypatch, capsys):
     api = share.LocalAPI("qwen4", 1234, LOCAL)
     with socket.socket() as busy:
         busy.bind(("127.0.0.1",0))
@@ -250,3 +284,52 @@ def test_failed_route_does_not_block_share(tmp_path,configured,monkeypatch,capsy
     output=capsys.readouterr()
     assert "QR PNG" not in output.out and "API Key" not in output.out
     assert "HTTP services" in output.err
+
+
+def test_reopen_from_second_terminal_without_restarting_bridge(configured, tmp_path, monkeypatch):
+    import shutil
+    import time
+
+    home = tmp_path / "runpod/source/runpod"
+    home.mkdir(parents=True)
+    (home / "bridge").mkdir()
+    for name in ("share_worker.py", "share_backup.py", "pod_ports.py", "port_cleanup.py", "bridge/pod_pair.py"):
+        shutil.copy(HERE / name, home / name)
+    python = tmp_path / "venvs/bridge/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o700)
+    monkeypatch.setenv("AICC_PORT", str(configured))
+    with (home / "pod_ports.py").open("a") as file:
+        file.write('''
+def request(host, path, key=None):
+    conn = http.client.HTTPConnection("127.0.0.1", int(os.environ["AICC_PORT"]), timeout=5)
+    conn.request("GET", path, headers={"Authorization":"Bearer " + key} if key else {})
+    with conn.getresponse() as response:
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        return response.read()
+''')
+    with model_service("image") as (api, calls), (tmp_path / "terminal").open("w") as output:
+        (home / ".env").write_text(f"IMAGE_PORT={api.port}\nIMAGE_API_KEY={LOCAL}\n")
+        old = subprocess.Popen([sys.executable, "-u", "-c",
+            f"import socket,time; s=socket.create_server(('127.0.0.1',{configured})); print(1); time.sleep(30)"],
+            stdout=subprocess.PIPE)
+        assert old.stdout.readline() == b"1\n"
+        terminal = subprocess.Popen(["bash", HERE / "reopen-image.sh"], stdout=output, stderr=output)
+        try:
+            for _ in range(200):
+                text = (tmp_path / "terminal").read_text()
+                if "เปิด Terminal นี้ค้างไว้" in text or terminal.poll() is not None:
+                    break
+                time.sleep(.05)
+            assert old.poll() == -15 and terminal.poll() is None, text
+            assert "QR PNG" in text and LOCAL not in text and "แชร์ image" not in text
+            key = text.split("\nAPI Key ")[1].splitlines()[0]
+            assert request(configured, "/v1/models", "Bearer " + key)[0] == 200
+            assert api.check() and not calls
+        finally:
+            for child in (terminal, old):
+                child.terminate()
+                child.wait(timeout=5)
+        assert api.check() and not (tmp_path / f"RunPod-{configured}.png").exists()

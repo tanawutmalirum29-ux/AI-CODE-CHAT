@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import shlex
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -200,20 +198,10 @@ def ensure_idle():
     pod_runtime.check_idle(STATE, BRIDGE_PORT, COMFY_PORT, get)
 
 
-def check_ports(force=False):
+def check_ports():
     for name, port in (("bridge", BRIDGE_PORT), ("comfyui", COMFY_PORT)):
-        if running(name):
-            continue
-        with socket.socket() as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                sock.bind(("0.0.0.0", port))
-            except OSError as exc:
-                if exc.errno != errno.EADDRINUSE:
-                    raise
-                if not force:
-                    raise RuntimeError(f"พอร์ต {port} ถูกใช้งานและปิดการคืนพอร์ตอัตโนมัติไว้") from None
-                port_cleanup.ensure_free(port)
+        if not running(name):
+            port_cleanup.ensure_free(port)
 
 
 def preflight():
@@ -247,10 +235,6 @@ def fingerprint(runtime):
     return digest.hexdigest()
 
 
-def select_bridge_port(fresh, force):
-    check_ports(force=force)
-
-
 def main():
     os.umask(0o077)
     pod = os.environ.get("RUNPOD_POD_ID", "")
@@ -265,7 +249,7 @@ def main():
     active = running("comfyui") or running("bridge")
     fresh = pod_runtime.replacing(STATE, pod, active)
     # A cached bootstrap.sh still fetches the new installer before invoking it.
-    select_bridge_port(fresh, force=True)
+    check_ports()
     if fresh:
         print("  พบ Pod ใหม่ ตรวจ Volume และเตรียมสร้างชุดรันภาพใหม่")
         ensure_idle()

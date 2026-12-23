@@ -8,7 +8,7 @@ export function shareCommand(id,storage) {
     choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+(coder?'coder':id);
 }
 
-async function publicImage(file) {
+export async function publicImage(file) {
   if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size>8*1024*1024)
     throw Error('เลือกภาพ JPG, PNG หรือ WebP ไม่เกิน 8 MB ต่อภาพ');
   // Only send new pixels, not filenames or original EXIF / GPS metadata.
@@ -39,15 +39,19 @@ export function mountSharedGPU(api) {
   for (const [value,name] of shareKinds) el('Kind').add(new Option(name,value));
   el('Install').value='image';
   function updateCommand() {
+    el('Reopen').hidden=el('Install').value!=='image';
     el('Command').value=shareCommand(el('Install').value,el('Storage').value);
     el('Copy').textContent='คัดลอกคำสั่ง';
   }
   el('Install').onchange=el('Storage').onchange=updateCommand;
   updateCommand();
-  el('Copy').onclick=async()=>{
-    try { await navigator.clipboard.writeText(el('Command').value); el('Copy').textContent='คัดลอกแล้ว'; }
-    catch { el('Command').select(); el('Copy').textContent='เลือกข้อความแล้ว กดคัดลอก'; }
-  };
+  for(const prefix of ['','Reopen']) {
+    const button=el(prefix+'Copy'), command=el(prefix+'Command');
+    button.onclick=async()=>{
+      try { await navigator.clipboard.writeText(command.value); button.textContent='คัดลอกแล้ว'; }
+      catch { command.select(); button.textContent='เลือกข้อความแล้ว กดคัดลอก'; }
+    };
+  }
   function fields() {
     const kind=el('Kind').value;
     el('Profile').replaceChildren(new Option('อัตโนมัติ · เครื่องว่าง',''));

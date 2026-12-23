@@ -543,7 +543,7 @@
       more.hidden=confirm.disabled=true;
       import('/studio-utils.mjs').then(({vaultInputs})=>{
         if (!d.open) return;
-        policyFor=target=>vaultInputs({slot,used:target.used});
+        policyFor=target=>vaultInputs({slot,used:target.used,paint:target.kind==='paint'});
         policy=policyFor(options); count(); changeTab(tab,true);
       }).catch(e=>errorMessage(e,()=>{d.close();open(slot);}));
       void refresh().then(()=>{ $('.iv-head small').textContent=label[slot]+' · '+space.textContent; });

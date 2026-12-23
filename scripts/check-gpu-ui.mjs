@@ -101,14 +101,14 @@ try {
     if (expectedPort !== 8001) return route.fulfill({json:{
       status:'installing',phase:expectedPort===80?'verify':'publish',percent:54,
       mode:expectedPort===80?'ephemeral':'network',connected:expectedPort!==80,
-      localFree:84000000000,seconds:48,reused:['vl'],model:'image'
+      localFree:84000000000,seconds:48,reused:['qwen4'],model:'image'
     }});
-    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'gsb_team-Blue7',mountPath:'/demo/mount',inventory:{vl:{bytes:6000000000,complete:true}},reused:['vl'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
+    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'gsb_team-Blue7',mountPath:'/demo/mount',inventory:{qwen4:{bytes:6000000000,complete:true}},reused:['qwen4'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['qwen4'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
-  for (const text of ['Global Volume','gsb_team-Blue7','/demo/mount','ใช้โมเดลเดิม','SHA-256 ผ่าน','6.00 GB','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  for (const text of ['Global Volume','gsb_team-Blue7','/demo/mount','ใช้โมเดลเดิม','SHA-256 ผ่าน','6.00 GB','อ่านอย่างเดียว','มะลิ · Qwen4 Prompt + LoRA + Vision','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
   for (const port of [80, 65535, 8001]) {
     expectedPort = port;
     const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));
@@ -158,11 +158,14 @@ try {
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
   assert.equal(await page.locator('#shareInstall option').count(),8);
+  assert.ok(await page.isVisible('#shareReopenCopy'));
+  assert.match(await page.inputValue('#shareReopenCommand'),/main\/runpod\/reopen-image\.sh \| bash$/);
   for (const id of ['shareInstall','shareProfile']) {
     assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
     assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);
   }
   await page.selectOption('#shareInstall','qwen4');
+  assert.ok(await page.isHidden('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
   await page.selectOption('#shareInstall','coder30');
   await page.selectOption('#shareStorage','local');
@@ -199,7 +202,7 @@ try {
   await page.locator('#sharedGpu').evaluate(el=>el.open=false);
   console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
   const artist=shareWorkerFixture(base);
-  await artist('join',{profile:'duo',consent:true});
+  await artist('join',{profile:'duo',consent:true,maliTurn:true});
   const chat=await context.newPage();
   chat.on('pageerror',error=>errors.push(error.message));
   await chat.goto(base+'/admin/coding');
@@ -208,7 +211,7 @@ try {
     await chat.setViewportSize({width,height:840});
     await chat.click('#paintToggle');
     await chat.locator('#paintPanel').waitFor({timeout:3000});
-    for(const id of ['paintToggle','paintSource','send']) {
+    for(const id of ['paintToggle','paintSource','attach','send']) {
       const bounds=await chat.locator('#'+id).boundingBox();
       assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=width+1,id+' at '+width);
     }
@@ -225,7 +228,7 @@ try {
   await chat.click('#dlgOk');
   const receipt=await submit;
   assert.equal(receipt.status(),202,await receipt.text());
-  assert.deepEqual(receipt.request().postDataJSON(),{prompt,profile:'duo',kind:'image',allowExternal:true});
+  assert.deepEqual(receipt.request().postDataJSON(),{prompt,profile:'duo',kind:'image',allowExternal:true,maliTurn:true});
   const task=await artist('poll');
   assert.equal(task.prompt,prompt);
   await artist('beat',{id:task.id,stage:'reviewing'});
@@ -249,9 +252,117 @@ try {
   await image.waitFor({timeout:10000});
   assert.ok(await image.evaluate(async img=>{await img.decode(); return img.naturalWidth>0;}));
   assert.ok((await chat.locator('.paint-card').innerText()).includes(report));
+  const turns=[];
+  chat.on('request',request=>{
+    if(request.method()==='POST' && request.url().endsWith('/api/runpod/share/jobs')) turns.push(request.postDataJSON());
+  });
+  await chat.click('#paintToggle');
+  async function sendTurn(text,reference=false) {
+    await chat.fill('#msg',text);
+    await chat.click('#send');
+    if(reference) {
+      await chat.locator('#dlgMsg').filter({hasText:'ภาพอ้างอิง 1 ภาพ'}).waitFor({timeout:3000});
+      await chat.click('#dlgNo');
+      assert.equal(await chat.locator('#chips img').count(),1);
+      await chat.click('#send');
+    }
+    await chat.click('#dlgOk');
+    const turn=await artist('poll');
+    assert.equal(turn.prompt,text);
+    assert.equal(turn.maliTurn,true);
+    if(reference) {
+      assert.equal(turn.useReference,true);
+      assert.equal(turn.images.length,1);
+      assert.match(turn.images[0],/^data:image\/jpeg;base64,\/9j\//);
+      assert.ok(!JSON.stringify(turn).includes('private.png'));
+      await chat.locator('#chips img').waitFor({state:'detached',timeout:3000});
+      assert.ok(await chat.locator('.chat-photos img').count());
+    } else assert.deepEqual(turn.images,[]);
+    return turn.id;
+  }
+  const question='ขอไอเดียสี ยังไม่ต้องวาด', reply='ลองใช้สีฟ้า <b>ตัดกับส้ม</b>';
+  const vaultId=crypto.randomUUID(), original=Buffer.from(png,'base64');
+  let reads=0;
+  await chat.route('**/api/studio/vault/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/storage')) return route.fulfill({json:{remainingBytes:5000,limitBytes:10000}});
+    if(url.pathname.endsWith('/items')) return route.fulfill({json:{items:[
+      {id:vaultId,mime:'image/png',sizeBytes:original.length,name:'private.png',createdAt:Date.now()}
+    ]}});
+    if(url.pathname.endsWith('/'+vaultId+'/file')) reads++;
+    return route.fulfill({body:original,contentType:'image/png'});
+  });
+  await chat.click('#attach');
+  await chat.getByText('จาก Image Vault',{exact:true}).click();
+  await chat.click('.iv-pick');
+  await chat.click('.iv-foot .iv-main');
+  await chat.locator('#chips img').waitFor({timeout:3000});
+  assert.equal(reads,0);
+  const questionId=await sendTurn(question,true);
+  assert.equal(reads,1);
+  assert.ok(!JSON.stringify(turns).includes(vaultId));
+  await artist('result',{id:questionId,output:JSON.stringify({reply})+'\n'});
+  const answer=chat.locator('.paint-card').filter({hasText:reply});
+  await answer.waitFor({timeout:6000});
+  assert.equal(await answer.locator('img,button,a,b,details,[role=status]').count(),0);
+  const next='เปลี่ยนท้องฟ้าในภาพนี้เป็นสีคราม';
+  await chat.setInputFiles('#file',{name:'bad.png',mimeType:'image/png',buffer:Buffer.from('bad')});
+  await chat.locator('#chips').filter({hasText:'อ่านภาพไม่สำเร็จ'}).waitFor({timeout:3000});
+  await chat.fill('#msg',next);
+  await chat.click('#send');
+  assert.equal(await chat.isVisible('#dlgOk'),false);
+  await chat.setInputFiles('#file',{name:'private.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await chat.locator('#chips img').waitFor({timeout:3000});
+  const auto=await sendTurn(next,true);
+  assert.equal(reads,1);
+  await artist('beat',{id:auto,stage:'processing'});
+  await chat.locator('.paint-card').filter({hasText:'พู่กันกำลังวาด'}).waitFor({timeout:6000});
+  // A reload and a transient read failure must not require a new message or a second POST.
+  await chat.route('**/api/runpod/share/jobs/'+auto+'?info=1', r=>r.fulfill({status:503,json:{error:'temporary'}}),{times:1});
+  await chat.reload();
+  await chat.locator('.paint-card').filter({hasText:'การเชื่อมต่อสะดุด'}).waitFor({timeout:8000});
+  await artist('beat',{id:auto,stage:'reviewing'});
+  await chat.locator('.paint-card').filter({hasText:'ปลุกมะลิ'}).waitFor({timeout:6000});
+  await artist('result',{id:auto,output:data});
+  await image.nth(1).waitFor({timeout:10000});
+  assert.equal(await image.count(),2);
+  assert.equal(await answer.count(),1);
+  assert.deepEqual(turns.map(t=>t.prompt),[question,next]);
+  assert.ok(turns.every(t=>t.maliTurn && !t.messages && !t.tools));
+  assert.deepEqual(errors,[]);
   await artist('leave');
+  const phukan=shareWorkerFixture(base);
+  await phukan('join',{profile:'image',consent:true});
+  await chat.setViewportSize({width:375,height:840});
+  await chat.selectOption('#qModel','paint:duo');
+  await chat.locator('#paintAvailability').filter({hasText:'พบพู่กันเดี่ยว'}).waitFor({timeout:5000});
+  await chat.selectOption('#qModel','paint:image');
+  assert.equal(await chat.innerText('#send'),'ส่งให้พู่กัน');
+  assert.equal(await chat.inputValue('#paintSource'),'image:test-gpu');
+  await chat.selectOption('#paintSource','image:');
+  await chat.locator('#paintAvailability').filter({hasText:'พู่กันพร้อมรับข้อความ'}).waitFor({timeout:5000});
+  assert.equal(await chat.inputValue('#qModel'),'paint:image');
+  const direct='ดอกไม้สีแดงบนโต๊ะไม้';
+  await chat.fill('#msg',direct);
+  await chat.click('#send');
+  const drawing=chat.waitForResponse('**/api/runpod/share/jobs');
+  await chat.click('#dlgOk');
+  const response=await drawing;
+  assert.equal(response.status(),202);
+  assert.deepEqual(response.request().postDataJSON(),{prompt:direct,kind:'image',profile:'image',allowExternal:true});
+  const received=await phukan('poll');
+  assert.equal(received.prompt,direct);
+  await phukan('result',{id:received.id,output:original});
+  await image.nth(2).waitFor({timeout:10000});
+  assert.equal(await chat.locator('.paint-card').last().locator('strong').innerText(),'พู่กัน');
+  assert.doesNotMatch(await chat.locator('.paint-card').last().innerText(),/มะลิ/);
+  await chat.click('#paintToggle');
+  assert.equal(await chat.inputValue('#qModel'),'none');
+  await phukan('leave');
+  assert.deepEqual(errors,[]);
+  console.log('Phukan from the chat selector without a chat model, private QR and shared image-only routing passed');
   await chat.close();
-  console.log('Mali + Phukan consent, prompt isolation, pause, image persistence and report passed');
+  console.log('Mali + Phukan consent, text, reference, automatic image delivery, pause, reload and reconnection passed');
   // Six ten-second ticks with one saved, ready Pod. Count real browser
   // requests against local fixtures, independently of Cloudflare CPU time.
   const requests={bootstrap:0,diagnostics:0};

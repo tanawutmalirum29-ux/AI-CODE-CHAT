@@ -645,7 +645,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   </nav>
 </aside>
 <main class="empty">
-  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-controls="codingNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></button><a href="#providers" id="manageModels" aria-label="จัดการ API" title="จัดการ API และโมเดล"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg> API</a><select id="qModel" title="เลือกโมเดล/คีย์ — จำไว้ให้"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
+  <header id="top"><button class="g" id="menu" aria-label="เปิดรายการโปรเจกต์และไฟล์" aria-controls="codingNav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#menu"></use></svg></button><div id="ttl">แชทใหม่</div><nav id="mobileWorkspaceTabs" aria-label="มุมมองพื้นที่ทำงาน"><button class="g active" id="mobileChatView" type="button" aria-current="page">แชต</button><button class="g" id="mobileFilesView" type="button">ไฟล์</button><button class="g" id="mobileChangesView" type="button">เปลี่ยนแปลง</button></nav><button class="g" id="stOpen" type="button" aria-label="เปิด Studio เจนภาพและวิดีโอ" title="Studio · เจนภาพ/วิดีโอ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span class="lbl"> Studio</span></button><a href="#providers" id="manageModels" aria-label="จัดการ API" title="จัดการ API และโมเดล"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg> API</a><select id="qModel" title="เลือก AI หรือโหมดภาพ" aria-label="เลือก AI หรือโหมดภาพ"></select><button class="g" id="nc" aria-label="แชทใหม่" title="แชทใหม่">＋ ใหม่</button></header>
   <section id="empty" aria-labelledby="codeWelcome">
     <div class="code-intro">
       <img class="desk-art" src="/art/stack.svg" alt=""><span class="desk-label">AI CODE CHAT</span>
@@ -665,9 +665,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="in">
     <div id="workspaceTarget"></div>
     <div id="paintPanel" hidden>
-      <div><strong>มะลิ + พู่กัน</strong><small>ขยายคำสั่ง → สร้างภาพ → ตรวจภาพและรายงาน</small></div>
+      <div><strong id="paintTitle">มะลิ + พู่กัน</strong> · <a href="#gpu">จัดการ GPU</a><small id="paintAvailability" role="status"></small></div>
       <select id="paintSource" aria-label="เลือก Pod สำหรับสร้างภาพ"></select>
-      <small>ใช้เฉพาะข้อความนี้ · ภาพสี่เหลี่ยม 1024 × 1024 · บันทึกใน Studio</small>
+      <small id="paintHint" role="status">แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ</small>
     </div>
     <a id="gameQueueLink" hidden style="font-size:12px;color:var(--lime);overflow-wrap:anywhere"></a>
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
@@ -913,10 +913,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
             <label>ชุดที่ติดตั้ง<select id="shareInstall"></select></label>
             <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ที่แนบกับ Pod</option><option value="network">Network Volume</option></select></label>
           </div>
-          <p>หากเปิด HTTP เช่น 8001 ไว้ เมื่อทดสอบพอร์ตผ่าน Terminal จะแสดง QR ใช้ครั้งเดียว 10 นาที พร้อม URL และ API Key สำรอง เก็บไว้ส่วนตัว หากไม่มีพอร์ต HTTP ยังรับงานอัตโนมัติได้</p>
+          <p>ทุกชุดคืนพอร์ตที่ต้องใช้ให้อัตโนมัติ โปรแกรมเดิมที่ฟังพอร์ตนั้นจะถูกหยุด เมื่อเปิด HTTP เช่น 8001 ไว้และทดสอบผ่าน Terminal จะแสดง QR ใช้ครั้งเดียว 10 นาที พร้อม URL และ API Key สำรอง เก็บไว้ส่วนตัว หากไม่มีพอร์ต HTTP ยังรับงานอัตโนมัติได้</p>
           <textarea id="shareCommand" aria-label="คำสั่งเปิดแชร์" readonly rows="3"></textarea>
           <small>อัตโนมัติจะตรวจ Volume ของ Pod ที่รันคำสั่ง เปลี่ยนบัญชีได้ ถ้าไม่มีสิทธิ์ตรวจ ให้เลือกดิสก์ใน Pod ซึ่งไฟล์อาจหายเมื่อเปลี่ยนเครื่อง</small>
           <button id="shareCopy" type="button">คัดลอกคำสั่ง</button>
+          <div id="shareReopen">
+            <p>พู่กันแชร์อยู่แล้วแต่ยังไม่มี QR หรือ URL เปิด Terminal ใหม่ใน Pod เดิมแล้วรันคำสั่งนี้เพื่อคืนพอร์ต 8001 และใช้โมเดลเดิมต่อได้ทันที</p>
+            <textarea id="shareReopenCommand" aria-label="คำสั่งเปิดพอร์ตพู่กันอีกครั้ง" readonly rows="3">curl -qfsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/reopen-image.sh | bash</textarea>
+            <button id="shareReopenCopy" type="button">คัดลอกคำสั่งเปิดพอร์ตพู่กัน</button>
+          </div>
         </details>
         <form id="shareTask">
           <b>ส่งงานที่เปิดเผยได้</b>
@@ -990,8 +995,8 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
-import { modelLabel, retiredModel } from '/share-profiles.mjs';
-import { setPaintMode, submitPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
+import { modelLabel, retiredModel, isPhukanProvider } from '/share-profiles.mjs';
+import { setPaintMode, showPaintTarget, paintTarget, submitPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
@@ -1912,8 +1917,12 @@ $('#saveSys').onclick = async () => {
   finally { $('#saveSys').disabled = false; }
 };
 // ---- แนบไฟล์ ----
-$('#attach').onclick = () => stVault.source('chat',$('#file'));
+$('#attach').onclick = () => {
+  if(painting() && images.length) return toast('นำภาพเดิมออกก่อนเลือกภาพใหม่');
+  stVault.source('chat',$('#file'));
+};
 let readingAttachments = false;
+let paintFileError = false;
 $('#file').onchange = async e => {
   const chosen = [...e.target.files];
   e.target.value = '';
@@ -1923,6 +1932,8 @@ $('#file').onchange = async e => {
   try {
     for (const f of chosen) {
       try {
+        if (painting() && (images.length || chosen.length!==1 || !isImageFile(f) || isVideoFile(f)))
+          throw Error('กรุณาเลือกภาพอ้างอิงหนึ่งภาพ');
         if (isImageFile(f) || isVideoFile(f)) {
           if (images.length>=STUDIO_LIMITS.maxRefs) throw new Error("แนบไฟล์สื่อครบแล้ว");
           const blob = await prepareMedia(f, STUDIO_LIMITS.maxUploadBytes, text => { $('#fileProgress').textContent=text; });
@@ -1947,16 +1958,38 @@ $('#file').onchange = async e => {
           files.push({name:f.name,text});
         }
         chips();
-      } catch (error) { toast(f.name+' · '+error.message); }
+      } catch (error) {
+        if (painting() && chatId===current && !images.length) { paintFileError=true; chips(); }
+        toast(f.name+' · '+error.message);
+      }
     }
   } finally { readingAttachments=false; $('#fileProgress').textContent=''; }
 };
 function chips() {
   const host=$('#chips');
   host.replaceChildren();
+  if(images.length) paintFileError=false;
+  if(painting()) {
+    $('#paintHint').textContent=paintTarget().direct ?
+      (images.length ? 'พู่กันจะใช้ภาพนี้เป็นต้นฉบับ' : 'วาดจากข้อความหรือแนบภาพต้นฉบับ 1 ภาพ') :
+      images.length ? 'มะลิจะดูภาพที่แนบ และพู่กันจะใช้ภาพนี้เป็นต้นฉบับ' :
+      'แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ';
+    if(paintFileError) {
+      const discard=document.createElement('button');
+      discard.type='button'; discard.className='g'; discard.textContent='ยกเลิกภาพแนบ';
+      discard.onclick=()=>{paintFileError=false;chips();};
+      host.append('อ่านภาพไม่สำเร็จ กรุณาแนบใหม่ ',discard);
+    }
+  }
   for (const list of [files,images]) for (const file of list) {
     const chip=document.createElement('b'), remove=document.createElement('button');
     chip.textContent=(list===files?'ไฟล์ · ':file.mime?.startsWith('video/')?'วิดีโอ · ':'รูป · ')+file.name;
+    if(painting() && list===images) {
+      const preview=new Image();
+      preview.alt='ภาพอ้างอิง';
+      preview.src=file.vaultId ? '/api/studio/vault/'+file.vaultId+'/thumbnail' : 'data:'+file.mime+';base64,'+file.data;
+      chip.prepend(preview);
+    }
     remove.type='button'; remove.className='chip-remove';
     remove.setAttribute('aria-label','นำ '+file.name+' ออก');
     remove.onclick=()=>{const index=list.indexOf(file); if(index>=0) list.splice(index,1); chips();};
@@ -2394,25 +2427,43 @@ async function enqueueGithub(run, provider, wait) {
 }
 
 let ctl = null;
-const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','aMode','modeToggle'];
+const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','qModel','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 $('#paintToggle').hidden=!stArchiveAdmin;
-$('#paintToggle').onclick=()=>{
-  if(ctl) return;
-  if($('#paintPanel').hidden && (readingAttachments || files.length || images.length))
-    return toast('เอาไฟล์แนบออกก่อนเปิดโหมดสร้างภาพ');
-  setPaintMode($('#paintPanel').hidden,providers,providers[cur]);
-  $('#msg').focus();
-};
+function invalidPaintFiles() {
+  return files.length || images.length>1 || (images.length && !/^image\/(jpeg|png|webp)$/.test(images[0].mime));
+}
 const painting=()=>!$('#paintPanel').hidden;
+function reflectPaint() {
+  if(painting()) void showPaintTarget(api);
+  chips();
+  badge();
+}
+function switchPaint(profile) {
+  if(ctl || !stArchiveAdmin) return false;
+  if(readingAttachments) { toast('รอให้เตรียมภาพเสร็จก่อน'); return false; }
+  if(profile && invalidPaintFiles()) { toast('โหมดภาพรองรับภาพอ้างอิงครั้งละ 1 ภาพ'); return false; }
+  setPaintMode(!!profile,providers,providers[cur],profile);
+  reflectPaint();
+  $('#msg').focus();
+  return true;
+}
+$('#paintToggle').onclick=()=>switchPaint(painting()?'':'duo');
+$('#paintSource').onchange=reflectPaint;
+window.addEventListener('focus',()=>{ if(painting() && !ctl) void showPaintTarget(api); });
 
 async function paintTurn(existing,node) {
   if(ctl || activeJob()) return toast('รอให้งานปัจจุบันเสร็จก่อน');
-  const prompt=$('#msg').value.trim(), source=$('#paintSource').value;
+  const prompt=$('#msg').value.trim(), {source,direct}=paintTarget();
+  const target=direct?'พู่กัน':'มะลิ';
+  const reference=images[0], current=chatId;
   if(!existing) {
-    if(!prompt || prompt.length>6000) return toast('พิมพ์คำบรรยายภาพไม่เกิน 6,000 ตัวอักษร');
-    if(files.length || images.length || readingAttachments) return toast('โหมดนี้ใช้ข้อความเท่านั้น กรุณาเอาไฟล์แนบออก');
-    if(!source && !await askConfirm('ส่งเฉพาะคำบรรยายนี้ให้ Pod ที่แชร์จากภายนอกเพื่อสร้างภาพและรายงาน เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้มะลิ'})) return;
+    if(!prompt || prompt.length>6000) return toast('พิมพ์ข้อความถึง'+target+'ไม่เกิน 6,000 ตัวอักษร');
+    if(readingAttachments) return toast('รอให้เตรียมภาพเสร็จก่อน');
+    if(paintFileError || invalidPaintFiles()) return toast('ตรวจภาพแนบอีกครั้ง โหมดนี้รองรับภาพอ้างอิง 1 ภาพ');
+    const sharedInput=reference?'ข้อความนี้และภาพอ้างอิง 1 ภาพ (สำเนา JPEG ย่อด้านยาวไม่เกิน 1,280 พิกเซล)':'เฉพาะข้อความนี้';
+    if(!source && !await askConfirm('ส่ง'+sharedInput+' ให้'+(direct?'พู่กัน':'มะลิและพู่กัน')+'บน Pod ที่แชร์จากภายนอก เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้'+target})) return;
+    if(chatId!==current || images[0]!==reference || invalidPaintFiles() || readingAttachments || paintFileError) return;
   }
   if(ctl || activeJob()) return;
   const controller=new AbortController();
@@ -2424,14 +2475,21 @@ async function paintTurn(existing,node) {
   let paint=existing;
   try {
     if(!paint) {
-      paint=await submitPaint(api,source,prompt);
-      const user={r:'u',text:prompt,at:Date.now(),chips:'สร้างภาพ · มะลิ + พู่กัน'};
+      paint=await submitPaint(api,source,prompt,reference,direct);
+      const user={r:'u',text:prompt,at:Date.now(),chips:direct?'โหมดภาพ · พู่กัน':'โหมดภาพ · มะลิ + พู่กัน'};
+      if(reference) {
+        user.chips+=' · ใช้ภาพอ้างอิง 1 ภาพ';
+        const {vaultId,mediaId,mime}=reference;
+        user.attachments=[vaultId ? {vaultId,mime} : mediaId ? {mediaId,mime} : {paintInput:paint.id,mime}];
+        if(images[0]===reference) { images.shift(); chips(); }
+      }
       renderUserMessage(user);
       view.push(user,{r:'a',paint});
       // Keep volunteered output out of subsequent agent messages.
-      history.push({role:'user',text:'[สร้างภาพ] '+prompt},{role:'assistant',text:'[งานภาพแยกจากงานโค้ด ดูผลในแชท]'});
+      history.push({role:'user',text:'[โหมดภาพ] '+prompt},{role:'assistant',text:direct?'[ดูภาพจากพู่กันในแชทโหมดภาพ]':'[ดูคำตอบของมะลิในแชทโหมดภาพ]'});
       if($('#msg').value.trim()===prompt) { $('#msg').value=''; $('#msg').style.height=''; }
       node=add('assistant','');
+      renderPaint(node,paint,null,true);
       await persist(false);
     }
     button.disabled=false;
@@ -2447,10 +2505,14 @@ async function paintTurn(existing,node) {
     ctl=null;
     setProjectControlsBusy(false);
     button.disabled=false;
-    button.textContent=painting()?'สร้างภาพ':'ส่ง';
+    button.textContent=painting()?'ส่งให้'+(paintTarget().direct?'พู่กัน':'มะลิ'):'ส่ง';
     button.classList.remove('stop');
     if(paint) {
       renderPaint(node,paint,p=>paintTurn(p,node));
+      const result=node.querySelector('.paint-card img');
+      if(result && !result.complete) result.onload=()=>{
+        if(node.isConnected && !node.nextElementSibling) $('#log').scrollTop=1e9;
+      };
       $('#log').scrollTop=1e9;
       await persist();
     }
@@ -2917,6 +2979,8 @@ function renderUserMessage(v) {
   const text = v.text ?? '';
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   const links = (Array.isArray(v.attachments) ? v.attachments : []).slice(0,32).map((row,index)=>{
+    const local=row?.paintInput && uuid.test(row.paintInput) && localPreview('duo-input-'+row.paintInput);
+    if(local) return '<img src="'+esc(local)+'" width="80" height="80" style="object-fit:contain;border-radius:8px" alt="ภาพอ้างอิง">';
     const isVault = typeof row?.vaultId === 'string' && uuid.test(row.vaultId);
     const id = isVault ? row.vaultId : row?.mediaId;
     if (typeof id !== 'string' || !uuid.test(id)) return '';
@@ -3156,7 +3220,8 @@ $('#nc').onclick = newChat;
 $('#sideNew').onclick = () => { closeNav(); newChat(); };
 function badge() {
   const sel = $('#qModel'); if (!sel) return;
-  const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p) })).filter(({ p, models }) => {
+  const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p)
+    .filter(m=>!(stArchiveAdmin && m==='qwen-rapid-aio-nsfw-v23' && isPhukanProvider(p))) })).filter(({ p, models }) => {
     if (isSwapOnlyType(p.type) || !models.length) return false;
     if (p.pairedAI) return p.hasKey;
     if (p.hasKey || p.hasEnvKey) return true;
@@ -3172,9 +3237,25 @@ function badge() {
         + (fast.length ? `<optgroup label="${esc(label + ' · เร็ว/ประหยัด')}">${renderOptions(fast)}</optgroup>` : '');
     }
     return `<optgroup label="${esc(label)}">${renderOptions(ms)}</optgroup>`;
-  }).join('') + (eligible.length ? '' : '<option value="none" disabled>ยังไม่มี AI แชทที่เชื่อมต่อ</option>') + '<option value="add">＋ เพิ่ม/จัดการคีย์…</option>';
+  }).join('');
+  if(!eligible.length) {
+    const empty=new Option(stArchiveAdmin?'เลือก AI หรือสร้างภาพ':'ยังไม่มี AI แชทที่เชื่อมต่อ','none');
+    empty.disabled=true;
+    sel.add(empty);
+  }
+  if(stArchiveAdmin) {
+    const modes=document.createElement('optgroup');
+    modes.label='โหมดภาพ';
+    modes.append(new Option('พู่กัน · สร้างภาพ','paint:image'),new Option('มะลิ + พู่กัน · โหมดภาพ','paint:duo'));
+    sel.append(modes);
+  }
+  sel.add(new Option('＋ เพิ่ม/จัดการคีย์…','add'));
+  if(stArchiveAdmin && painting()) {
+    sel.value='paint:'+paintTarget().profile;
+    return;
+  }
   const selected = eligible.find(({ i,p }) => i === cur && !(p.retiredModel && !p.model));
-  if (selected) sel.value = `${cur}|${selected.p.model || selected.models[0] || ''}`;
+  if (selected && (!selected.p.model || selected.models.includes(selected.p.model))) sel.value = `${cur}|${selected.p.model || selected.models[0] || ''}`;
   else if (!eligible.length) sel.value = 'none';
   else if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) {
     const placeholder = new Option('เลือก AI ใหม่', 'none', true, true);
@@ -3186,10 +3267,15 @@ function badge() {
 $('#qModel').onchange = e => {
   const v = e.target.value;
   if (v === 'none') return;
+  if (v === 'paint:image' || v === 'paint:duo') {
+    if(!switchPaint(v.slice(6))) badge();
+    return;
+  }
   if (v === 'add') { badge(); openCfg(); return; }
   const k = v.indexOf('|'), i = +v.slice(0, k), m = v.slice(k + 1);
   if (!providers[i]) return;
-  cur = i; providers[i].model = m; saveSettings(true); toast('ใช้ ' + (m === 'qwen4-prompt' ? modelLabel(m) : providers[i].name + ' · ' + m) + ' (จำไว้แล้ว)');
+  if(painting() && !switchPaint('')) { badge(); return; }
+  cur = i; providers[i].model = m; badge(); saveSettings(true); toast('ใช้ ' + (m === 'qwen4-prompt' ? modelLabel(m) : providers[i].name + ' · ' + m) + ' (จำไว้แล้ว)');
 };
 const syncEmpty = () => $('main').classList.toggle('empty', !$('#log').children.length);
 new MutationObserver(syncEmpty).observe($('#log'), { childList: true }); syncEmpty();
@@ -4425,6 +4511,13 @@ $('#gpuPair').onclick=async()=>{
       delete st.models[result.id];
     }
     gpuDraw(); drawProviders(); badge(); stDrawProviders();
+    if(painting() && !ctl && result.id) {
+      const {profile,direct}=paintTarget(), paired=providers.find(p=>p.id===result.id);
+      if(isPhukanProvider(paired) && (direct || paired.models.includes('qwen4-prompt'))) {
+        setPaintMode(true,providers,paired,profile);
+        reflectPaint();
+      }
+    }
     $('#gpuMsg').textContent='เชื่อมต่อแล้ว · '+modelLabel(result.model);
   });
 };
@@ -4525,7 +4618,7 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   if (!slot) return {slot:st.kind==='swap'?'swap':'reference'};
   if (slot==='chat') {
     const provider=providers[cur] || {}, model=provider.model;
-    return {kind:'chat',threadId:chatId,provider,model,used:images.length,onUse(rows){
+    return {kind:painting()?'paint':'chat',threadId:chatId,provider,model,used:images.length,onUse(rows){
       for (const {name,mime,vaultId,sizeBytes} of rows) {
         if (!images.some(img=>img.vaultId===vaultId)) images.push({name,mime,vaultId,sizeBytes});
       }
