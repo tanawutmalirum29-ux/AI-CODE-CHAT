@@ -44,6 +44,7 @@ from video_models import load_video_models
 from video_service import VideoService
 from image_jobs import ImageJobs
 from job_store import principal
+from chat_runtime import budget_ollama, ollama_runtime, validate_media
 from direct_images import register_direct_images
 
 log = logging.getLogger("bridge")
@@ -219,7 +220,9 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                     reply = await client.get(f"http://127.0.0.1:{s.ollama_port}/v1/models")
                     reply.raise_for_status()
                     if any(m.get("id") in {"wut-friend", "wut-friend:latest"} for m in reply.json().get("data", [])):
-                        data.append({"id": "wut-friend", "object": "model", "owned_by": "ollama", "type": "chat", "capabilities": ["chat", "vision"]})
+                        row = {"id": "wut-friend", "object": "model", "owned_by": "ollama", "type": "chat", "capabilities": ["chat", "vision"]}
+                        data.append(row)
+                        row.update(await ollama_runtime(client, f"http://127.0.0.1:{s.ollama_port}", "wut-friend"))
             except (httpx.HTTPError, ValueError):
                 pass
         return {"object": "list", "data": data}
@@ -234,17 +237,12 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             raise BridgeError(400, "bad_request", "JSON ไม่ถูกต้อง")
         if not isinstance(body, dict) or body.get("model") not in {"wut-friend", "wut-friend:latest"}:
             raise BridgeError(400, "invalid_model", "ใช้โมเดล wut-friend")
-        body["model"] = "wut-friend"
         if not body.get("tools"):
             body.setdefault("reasoning_effort", "none")
-        # Only inline images are accepted; do not fetch arbitrary remote URLs.
-        for msg in body.get("messages", []) if isinstance(body.get("messages"), list) else []:
-            if isinstance(msg, dict) and isinstance(msg.get("content"), list):
-                for part in msg["content"]:
-                    if isinstance(part, dict) and part.get("type") == "image_url":
-                        img = part.get("image_url")
-                        if not isinstance(img, dict) or not str(img.get("url", "")).startswith("data:image/"):
-                            raise BridgeError(400, "invalid_image", "ใช้ภาพแบบ data URL")
+        try:
+            validate_media(body.get("messages"))
+        except ValueError as exc:
+            raise BridgeError(400, "invalid_image", str(exc)) from exc
         slot = await svc.acquire_gpu_slot(time.monotonic() + 120)
         async def release(client):
             try:
@@ -263,6 +261,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                     svc.release_gpu_slot(slot)
                     raise
                 try:
+                    await budget_ollama(client, f"http://127.0.0.1:{s.ollama_port}", body)
                     return await client.post(f"http://127.0.0.1:{s.ollama_port}/v1/chat/completions", json=body)
                 finally:
                     await release(client)
@@ -567,8 +566,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             if len(files) > s.max_images:
                 raise BridgeError(400, "too_many_images", f"แนบภาพอ้างอิงได้ไม่เกิน {s.max_images} ภาพ")
             req = parse_request(fields, s)
-            # Bridge ใช้ภาพแรกเป็นภาพตั้งต้น (SDXL img2img/inpaint รับภาพเดียว)
-            req.images = [await read_file(files[0], "image")]
+            req.images = [await read_file(file, "image") for file in files]
             m = form.get("mask")
             if m is not None and hasattr(m, "read"):
                 req.mask = await read_file(m, "mask")

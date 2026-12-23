@@ -41,10 +41,15 @@ def test_combo_waits_for_both_runtimes(monkeypatch, tmp_path):
         events.append(path)
         if path == "/api/ps":
             return httpx.Response(200, json={"models": []})
+        if path == "/api/show":
+            assert json.loads(request.content)["model"] == "wut-friend"
+            return httpx.Response(200, json={"model_info": {
+                "general.architecture": "example", "example.context_length": 65536}})
         if path == "/api/generate":
             assert json.loads(request.content)["keep_alive"] == 0
             return httpx.Response(200, json={"done": True})
         assert path == "/v1/chat/completions"
+        assert 64000 < json.loads(request.content)["max_tokens"] < 65536
         assert json.loads(request.content)["reasoning_effort"] == "none"
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
@@ -55,7 +60,7 @@ def test_combo_waits_for_both_runtimes(monkeypatch, tmp_path):
         res = web.post("/v1/chat/completions", json={"model": "wut-friend", "messages": []},
                        headers={"Authorization": "Bearer " + settings.api_key})
         assert res.status_code == 200, res.text
-        assert events == ["/api/ps", "comfy", "comfy", "/v1/chat/completions", "/api/generate"]
+        assert events == ["/api/ps", "comfy", "comfy", "/api/show", "/api/ps", "/v1/chat/completions", "/api/generate"]
         assert app.state.service.free_slots == 1
 
 

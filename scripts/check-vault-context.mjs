@@ -1,5 +1,6 @@
 // Run inside the admin UI smoke test with its local session, never a real provider.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
 export async function checkVaultContext(browser, base, storageState, png) {
@@ -8,6 +9,9 @@ export async function checkVaultContext(browser, base, storageState, png) {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   const item={id:randomUUID(),name:'test.png',mime:'image/png',sizeBytes:png.length};
+  const mp4=await readFile(new URL('../test/fixtures/blue.mp4',import.meta.url));
+  const video={id:randomUUID(),name:'clip.mp4',mime:'video/mp4',sizeBytes:mp4.length};
+  let items=[item];
   const imported=randomUUID();
   const gpu={id:'gpu',name:'Fake RunPod',type:'openai',gpuEndpoint:true,baseUrl:'https://testpod123-8001.proxy.runpod.net/v1',models:[],model:'',hasKey:true};
   const chat={id:'chat',name:'Mock GPT',type:'openai',model:'gpt-4o',chatOnly:true};
@@ -26,12 +30,13 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await page.route('**/api/studio/vault/**',async r=>{
     const path=new URL(r.request().url()).pathname;
     if(path.endsWith('/storage'))return r.fulfill({json:{remainingBytes:5000,limitBytes:10000}});
-    if(path.endsWith('/items'))return r.fulfill({json:{items:[item]}});
+    if(path.endsWith('/items'))return r.fulfill({json:{items}});
     if(path.endsWith('/import')){
       imports++;
       if(hold)await hold.promise;
       return r.fulfill({json:{id:imported,mime:'image/png',size:png.length}});
     }
+    if (path.includes(video.id)) return r.fulfill({body:mp4,contentType:video.mime});
     return r.fulfill({body:png,contentType:'image/png'});
   });
   await page.route('**/api/studio/media/**',r=>r.fulfill({body:png,contentType:'image/png'}));
@@ -140,11 +145,16 @@ export async function checkVaultContext(browser, base, storageState, png) {
   settings.providers=[{...chat,model:'text-only',studioModelMetadata:[{id:'text-only',vision:false,supports_image_input:false}]}];
   await page.locator('#saveSys').evaluate(el=>el.onclick());
   await page.locator('#aMode').evaluate(el=>{el.value='off';});
+  items=[video];
+  await chooseChat();
+  assert.equal(await page.locator('.iv-foot span').textContent(),'เลือก 1 / 7');
+  await confirm();
+  await page.locator('#chips b').nth(1).waitFor();
   const sent=page.waitForRequest(r=>r.url().endsWith('/api/chat'));
   await page.locator('#send').click();
   const payload=(await sent).postDataJSON();
   assert.equal(payload.provider.model,'text-only');
-  assert.equal(payload.messages.at(-1).images[0].vaultId,item.id);
+  assert.deepEqual(payload.messages.at(-1).images.map(a=>a.vaultId),[item.id,video.id]);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Vault contexts passed: settings refresh, delayed thread and GPU catalog, text-only model, destination changes and drafts before connection.');

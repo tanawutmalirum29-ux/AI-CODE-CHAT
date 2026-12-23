@@ -87,13 +87,15 @@ def health() -> dict:
 @app.get("/v1/info", dependencies=[Depends(api_key_guard)])
 def info() -> dict:
     gpu = False
-    gpu_name = None
+    gpu_name = total = free = None
     try:
-        result = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=5, check=False)
+        result = subprocess.run(["nvidia-smi", "-i", "0", "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5, check=False)
         if result.returncode == 0 and result.stdout.strip():
+            label, capacity, available = result.stdout.strip().splitlines()[0].rsplit(",", 2)
+            total, free = int(capacity), int(available)
+            gpu_name = label[:120]
             gpu = True
-            gpu_name = result.stdout.strip().splitlines()[0][:120]
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     return {
         "ok": True,
@@ -101,7 +103,7 @@ def info() -> dict:
         "facefusion_version": os.getenv("FACEFUSION_VERSION", "3.9.2"),
         "execution_provider": EXECUTION_PROVIDER,
         "gpu_available": gpu,
-        "gpu_name": gpu_name,
+        "gpu_name": gpu_name, "total_vram_mib": total, "free_vram_mib": free,
         "models": sorted(ALLOWED_MODELS),
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
         "video_targets": ["video/mp4", "video/webm"],
@@ -162,6 +164,13 @@ async def swap(
         # FaceFusion model loading/inference is serialized to protect a single GPU from OOM.
         await GPU_LOCK.acquire()
         acquired = True
+        free = (await asyncio.to_thread(info))["free_vram_mib"]
+        video = target_mime.startswith("video/")
+        if shutil.disk_usage(work_dir).free < len(target_data) * (2 if video else 1):
+            raise HTTPException(507, "พื้นที่ไม่พอสำหรับผลลัพธ์และไฟล์ชั่วคราว")
+        if EXECUTION_PROVIDER in {"cuda", "tensorrt"}:
+            strategy = "strict" if free is None or free < (6144 if video else 4096) else "moderate"
+            command.extend(["--video-memory-strategy", strategy])
         process = await asyncio.create_subprocess_exec(
             *command,
             cwd=str(FACEFUSION_ROOT),

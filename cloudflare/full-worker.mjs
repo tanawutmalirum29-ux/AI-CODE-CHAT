@@ -45,6 +45,7 @@ export default {
       const response=await env.ASSETS.fetch(page?new Request(new URL(page,url),request):request);
       if(url.pathname.startsWith('/admin')||url.pathname==='/manga.html'||url.pathname==='/game.html'||url.pathname==='/developer.html'){
         const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','no-referrer');
+        if (env.WORKER_VERSION?.id) headers.set('X-Worker-Version',env.WORKER_VERSION.id);
         return new Response(response.body,{status:response.status,headers});
       }
       if (page || /\.(?:html|m?js|css)$/.test(url.pathname) || url.pathname==='/build.json') {
@@ -71,6 +72,15 @@ export default {
       // Neither the IP nor a session credential is used as an object name.
       const key=createHmac('sha256',env.SESSION_SECRET).update(headers.get('x-forwarded-for') || 'local').digest('hex');
       return env.STUDIO_SESSIONS.getByName(coding ? 'chat-'+key : key).fetch(incoming);
+    }
+    if (url.pathname==='/api/meta/version' && request.method==='GET' && env.WORKER_VERSION?.id) {
+      const response=await serveApi(incoming,env,ctx);
+      if (!response.ok) return response;
+      const version=await response.json();
+      const asset=await env.ASSETS.fetch(new URL('/build.json',url).href);
+      if (asset.ok) version.buildId=(await asset.json()).sha.slice(0,12);
+      version.workerVersion=env.WORKER_VERSION.id;
+      return Response.json(version,{headers:{'Cache-Control':'no-store','X-Worker-Version':version.workerVersion}});
     }
     return serveApi(incoming,env,ctx);
   }

@@ -200,8 +200,11 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
           throw new StudioError('ไฟล์แนบในข้อความไม่ถูกต้องหรือเกินจำนวนที่กำหนด',400);
         if (!image.vaultId) {
           if (!MEDIA_MIMES.has(image.mime) || typeof image.data!=='string' || !image.data ||
-              /[^A-Za-z0-9+/=]/.test(image.data) || image.data.length%4 || /=.+[^=]|={3}/.test(image.data))
+              !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data) || image.data.length%4)
             throw new StudioError('ไฟล์แนบไม่ครบหรือชนิดไฟล์ไม่ถูกต้อง กรุณาแนบไฟล์อีกครั้ง',415);
+          const decodedSize=image.data.length/4*3-(image.data.endsWith('==')?2:image.data.endsWith('=')?1:0);
+          remaining-=decodedSize;
+          if (remaining<0) throw new StudioError('ขนาดไฟล์แนบรวมเกินกำหนด',413);
           const prefix=Buffer.from(image.data.slice(0,44),'base64');
           if (sniffMedia(prefix)!==image.mime) throw new StudioError('ข้อมูลจริงไม่ตรงกับชนิดไฟล์',415);
           continue;

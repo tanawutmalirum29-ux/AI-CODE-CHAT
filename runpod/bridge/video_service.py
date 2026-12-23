@@ -20,7 +20,7 @@ from comfy_client import ComfyClient, MAX_VIDEO_BYTES, _collect_videos
 from errors import BridgeError, execution_error
 from job_store import atomic_bytes, principal, TERMINAL, JOB_ID
 from output_cleanup import cleanup_output
-from resource_manager import ResourceManager
+from resource_manager import ResourceManager, media_plan
 from imaging import load_upload
 from settings import Settings
 from video_models import VideoModelSpec
@@ -416,6 +416,11 @@ class VideoService:
             job["started_at"] = time.time()
             deadline = time.monotonic() + self.s.job_max_seconds
             self._stage(job, "loading_model")
+            resource = ResourceManager(storage_path=os.environ.get("STORAGE_PATH") or self.s.job_dir)
+            plan = await asyncio.to_thread(resource.plan, model)
+            workload = media_plan(plan, width, height, frames=seconds * model.fps + 1)
+            if workload["release_cache"] and self.s.concurrency == 1:
+                await self.comfy.free_memory(wait=True)
             await self.comfy.activate_model(model.id)
             image_name = None
             reference_path = self._safe_file(job.get("reference"))

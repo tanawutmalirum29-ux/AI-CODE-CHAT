@@ -1,4 +1,6 @@
 """Expose only authenticated OpenAI model listing and streaming chat for local Ollama."""
+import asyncio
+import os
 import hmac
 import json
 import secrets
@@ -8,6 +10,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from chat_runtime import validate_media, ollama_runtime, budget_ollama, estimate_prompt, gpu_memory
 from pod_pair import register_pairing, installation
 
 
@@ -27,7 +30,7 @@ async def qwen_context(client, base):
     response = await client.get(base + "/props")
     response.raise_for_status()
     context = response.json()["default_generation_settings"]["n_ctx"]
-    if type(context) is not int or context < 4096:
+    if type(context) is not int or context < 1:
         raise ValueError("Invalid runtime context")
     return context
 
@@ -35,7 +38,7 @@ async def qwen_context(client, base):
 async def qwen_output_budget(client, base, body):
     context = await qwen_context(client, base)
     formatted = await client.post(base + "/apply-template", json={
-        k: body[k] for k in ("messages", "chat_template_kwargs") if k in body
+        k: body[k] for k in ("messages", "tools", "tool_choice", "chat_template_kwargs") if k in body
     })
     formatted.raise_for_status()
     tokens = await client.post(base + "/tokenize", json={
@@ -49,6 +52,9 @@ async def qwen_output_budget(client, base, body):
 def create_app(port, upstream, model, key):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_pairing(app, port, "chat", key)
+    base = f"http://127.0.0.1:{upstream}"
+    configured = int(os.environ.get("OLLAMA_CONTEXT_LENGTH") or 0)
+    llama = os.environ.get("AICC_CHAT_RUNTIME", "llama.cpp" if model == "qwen4-prompt" else "ollama") == "llama.cpp"
 
     def auth(request):
         if not hmac.compare_digest(request.headers.get("authorization", "").encode(),
@@ -65,13 +71,22 @@ def create_app(port, upstream, model, key):
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             result = await client.get(f"http://127.0.0.1:{upstream}/v1/models")
             result.raise_for_status()
-            available = {m.get("id") for m in result.json()["data"]}
-            context = await qwen_context(client, f"http://127.0.0.1:{upstream}") if model == "qwen4-prompt" else None
+            available = {m.get("id"): m for m in result.json()["data"]}
+            row = available.get(model) or available.get(model + ":latest") or {}
+            native = (row.get("meta") or {}).get("n_ctx_train") or row.get("context_length")
+            limits = {"context_length": native} if type(native) is int and native > 0 else {}
+            try:
+                if llama:
+                    limits["runtime_context_length"] = await qwen_context(client, base)
+                else:
+                    limits.update(await ollama_runtime(client, base, model, configured))
+            except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+                pass
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": model == "wut-friend", "owned_by": "llama.cpp" if model == "qwen4-prompt" else "ollama",
-                **({"context_length": context} if context is not None else {})}]}
+                "vision": model == "wut-friend", "owned_by": "llama.cpp" if llama else "ollama",
+                "gpu": await asyncio.to_thread(gpu_memory), **limits}]}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
@@ -89,17 +104,10 @@ def create_app(port, upstream, model, key):
             raise HTTPException(400, "Invalid model or messages")
         if model == "wut-friend" and not body.get("tools"):
             body.setdefault("reasoning_effort", "none")
-        for msg in body["messages"]:
-            if not isinstance(msg, dict):
-                raise HTTPException(400, "Bad message")
-            if isinstance(msg.get("content"), list):
-                for part in msg["content"]:
-                    if not isinstance(part, dict) or part.get("type") not in ("text", "image_url"):
-                        raise HTTPException(400, "Invalid content")
-                    image = part.get("image_url")
-                    if part["type"] == "image_url" and not (
-                            isinstance(image, dict) and str(image.get("url", "")).startswith("data:image/")):
-                        raise HTTPException(400, "Inline images only")
+        try:
+            validate_media(body["messages"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         if model == "qwen4-prompt":
             instruction = ("You write image-generation prompts from the user\u0027s description. "
                            "Preserve the requested subject, setting and details. Return only the ready-to-copy "
@@ -113,12 +121,22 @@ def create_app(port, upstream, model, key):
             body.setdefault("temperature", 0.4)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:
-            if model == "qwen4-prompt" and not any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"]) for m in body["messages"]) and not body.get("tools"):
+            if llama:
                 try:
-                    body["max_tokens"] = await qwen_output_budget(client, f"http://127.0.0.1:{upstream}", body)
-                    body.pop("max_completion_tokens", None)
-                except (httpx.HTTPError, KeyError, ValueError, TypeError):
-                    raise HTTPException(503, "Cannot determine Qwen4 runtime context or tokenize prompt")
+                    if any(isinstance(m.get("content"), list) for m in body["messages"]):
+                        # Template endpoints can reject media before inference.
+                        # Never let an estimate prevent the actual API request.
+                        remaining = await qwen_context(client, base) - estimate_prompt(body) - 16
+                        if remaining > 0:
+                            body["max_tokens"] = min(remaining, body.get("max_tokens") or body.get("max_completion_tokens") or remaining)
+                            body.pop("max_completion_tokens", None)
+                    else:
+                        body["max_tokens"] = await qwen_output_budget(client, base, body)
+                        body.pop("max_completion_tokens", None)
+                except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                    pass
+            else:
+                await budget_ollama(client, base, body, configured)
             req = client.build_request("POST", f"http://127.0.0.1:{upstream}/v1/chat/completions", json=body)
             reply = await client.send(req, stream=True)
         except BaseException:

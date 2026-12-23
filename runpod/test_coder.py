@@ -206,13 +206,21 @@ def test_native_openai_tool_chunks(monkeypatch):
             assert url=="/v1/chat/completions"
             data=json.loads(body)
             assert data["stream"] and data["tools"]==[TOOLS["read"]]
+            assert data["max_tokens"]==16384-96-7000
         def getresponse(self):
             return Reply()
         def close(self):
             pass
     monkeypatch.setattr("http.client.HTTPConnection",Connection)
     model=LocalModel("qwen3-coder-30b",18175,16384)
+    calls=[]
+    def measure(path,body):
+        calls.append(path)
+        return {"/apply-template":{"prompt":"template"}, "/tokenize":{"tokens":range(7000)}}[path]
+    monkeypatch.setattr(model,"request",measure)
+    assert model.fits([], [TOOLS["read"]])
     assert model.complete([], [TOOLS["read"]],lambda:None)==("read",{"path":"a.js"},83)
+    assert calls==["/apply-template","/tokenize"]
     events.pop(2)
     assert model.complete([], [TOOLS["read"]],lambda:None)==("",None,83)
 

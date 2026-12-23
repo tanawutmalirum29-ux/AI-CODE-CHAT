@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-version=ai-server-v1.64.1
+version=299ab64cffa0a4d0f4f7ddc5e3ac7ba4255b8dec
 export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
 mkdir -p "$AICC_AI_HOME"
 cd "$AICC_AI_HOME"

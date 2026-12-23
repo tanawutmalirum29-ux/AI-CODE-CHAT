@@ -2476,7 +2476,12 @@ async function send() {
   }, 1000);
   liveSegs = segs; livePaint = paint;
   const small = (s, c) => `\n<small style="color:${c || 'var(--mute)'}">${s}</small>`;
-  const info = o => { const q = o.requests || requestMeter; const req = q.attempted > 0 ? `Model API ${q.attempted} ครั้ง (สำเร็จ ${q.completed} · ล้มเหลว ${q.failed} · ยกเลิก ${q.cancelled || 0} · ไม่ทราบผล ${q.unknown || 0} · Retry ${q.retries})` : (o.steps >= 1 ? `โมเดล ${o.steps} รอบ` : ''); const estimate = o.estimatedCredits != null ? Number(o.estimatedCredits) : (runCreditRate != null && Number.isFinite(runCreditRate) ? q.attempted * runCreditRate : null); const credit = estimate != null ? `ประมาณ ${estimate.toLocaleString('th-TH', { maximumFractionDigits: 4 })} เครดิต (นับทุก Request)` : ''; const u=o.usage, tokenText=u&&[u.in,u.out].some(v=>v!=null)?`โทเคน เข้า ${u.in??'ไม่รายงาน'}${u.cached!=null&&u.cached>0?' (แคช '+u.cached+')':''} / ออก ${u.out??'ไม่รายงาน'}`:''; return [o.model && 'โมเดล ' + esc(o.model), req, credit, tokenText].filter(Boolean).join(' · '); };
+  const budgetInfo = b => !b ? '' : [
+    b.context && 'Context '+Number(b.context).toLocaleString(),
+    'อินพุตประมาณ '+Number(b.inputEstimate).toLocaleString(),
+    b.maxTokens && 'เอาต์พุตสูงสุด '+Number(b.maxTokens).toLocaleString()
+  ].filter(Boolean).join(' · ');
+  const info = o => { const q = o.requests || requestMeter; const req = q.attempted > 0 ? `Model API ${q.attempted} ครั้ง (สำเร็จ ${q.completed} · ล้มเหลว ${q.failed} · ยกเลิก ${q.cancelled || 0} · ไม่ทราบผล ${q.unknown || 0} · Retry ${q.retries})` : (o.steps >= 1 ? `โมเดล ${o.steps} รอบ` : ''); const estimate = o.estimatedCredits != null ? Number(o.estimatedCredits) : (runCreditRate != null && Number.isFinite(runCreditRate) ? q.attempted * runCreditRate : null); const credit = estimate != null ? `ประมาณ ${estimate.toLocaleString('th-TH', { maximumFractionDigits: 4 })} เครดิต (นับทุก Request)` : ''; const u=o.usage, tokenText=u&&[u.in,u.out].some(v=>v!=null)?`โทเคน เข้า ${u.in??'ไม่รายงาน'}${u.cached!=null&&u.cached>0?' (แคช '+u.cached+')':''} / ออก ${u.out??'ไม่รายงาน'}`:''; return [o.model && 'โมเดล ' + esc(o.model), req, credit, tokenText, budgetInfo(run.tokenBudget)].filter(Boolean).join(' · '); };
   const hist = stop => {
     clearReasoningStatus();
     const tl = segs.filter(s => s.k === 'tool').map(s => `- ${s.name} ${s.sum} → ${s.st === 'ok' ? 'สำเร็จ' : 'ล้มเหลว/ไม่เสร็จ'}`).join('\n');
@@ -2550,6 +2555,7 @@ async function send() {
           continue;
         }
         if (o.error) { if (o.failure) last.requestFailure = o.failure; throw new Error(o.error); }
+        if (o.tokenBudget) run.tokenBudget = o.tokenBudget;
         if (o.activity === 'preparing_context') setActivity('preparing', 'กำลังเตรียมบริบทของโปรเจกต์', o.detail || 'กำลังรวบรวมข้อมูลที่จำเป็นก่อนเรียกโมเดล');
         if (o.activity === 'context_ready') setActivity('waiting', 'เตรียมบริบทเสร็จแล้ว', o.detail || 'กำลังส่งคำขอไปยังโมเดล');
         if (o.activity === 'waiting_model') setActivity('waiting', 'กำลังรอโมเดลตอบกลับ', o.detail || 'ระบบกำลังรอข้อมูลจาก Provider');

@@ -4,12 +4,12 @@
 
 ## ชื่อผู้ช่วยและรุ่นของมะลิ
 
-AI Server รุ่น `ai-server-v1.64.1` ส่งชื่อมะลิพร้อมคำสั่งระบบของเว็บทุกครั้งที่ใช้ llama.cpp ที่ตัวติดตั้งเปิดให้ เปลี่ยนชื่อได้ด้วย `AICC_AI_NAME` ประวัติที่บันทึกไว้ยังอยู่ครบ การเชื่อม API ภายนอกจะคงคำสั่งระบบเดิม
+AI Server ที่ติดตั้งจาก `main` ส่งชื่อมะลิพร้อมคำสั่งระบบของเว็บทุกครั้งที่ใช้ llama.cpp ที่ตัวติดตั้งเปิดให้ เปลี่ยนชื่อได้ด้วย `AICC_AI_NAME` ประวัติที่บันทึกไว้ยังอยู่ครบ การเชื่อม API ภายนอกจะคงคำสั่งระบบเดิม
 
 ค่าเริ่มต้นใช้ Qwen3 รุ่นมาตรฐานตามทรัพยากร หากต้องการ [Qwen3-4B-Instruct-2507-Uncensored ของ hletrd](https://huggingface.co/hletrd/Qwen3-4B-Instruct-2507-Uncensored-GGUF) ให้หยุด AI Server เดิมเมื่อไม่มีงานค้าง แล้วรันบนเครื่องโมเดลในบัญชีเดิม
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/ai-server-v1.64.1/ai-server/install.sh | AICC_MALI_VARIANT=uncensored bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/ai-server/install.sh | AICC_MALI_VARIANT=uncensored bash
 ```
 
 ต้องมี RAM ว่าง 5 GiB และพื้นที่เพิ่มประมาณ 2.9 GB รุ่นนี้เป็นโมเดลดัดแปลงโดยชุมชน อาจตอบเนื้อหาที่ละเอียดอ่อนหรือผิดพลาดได้ เมื่อโหลดสำเร็จตัวติดตั้งจะจำรุ่นใน `AICC_AI_HOME/mali-variant` เพื่อใช้ครั้งต่อไป หากต้องการกลับรุ่นมาตรฐานให้หยุดโปรแกรมแล้วรัน `AICC_MALI_VARIANT=standard ~/.aicc-ai/aicc-ai`
@@ -21,7 +21,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ถ้าเปิด Ollama และมีโมเดลแชตที่ดึงไว้แล้ว ให้รันบนเครื่องเดียวกัน
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/ai-server-v1.64.1/ai-server/install.sh | AICC_UPSTREAM=http://127.0.0.1:11434/v1 AICC_AI_NAME=Ollama bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/ai-server/install.sh | AICC_UPSTREAM=http://127.0.0.1:11434/v1 AICC_AI_NAME=Ollama bash
 ```
 
 ครั้งถัดไปใช้ `AICC_UPSTREAM=http://127.0.0.1:11434/v1 AICC_AI_NAME=Ollama ~/.aicc-ai/aicc-ai` ระบุค่าตัวแปรเดิมทุกครั้งที่เปิดโปรแกรม สำหรับ llama.cpp ที่เปิดอยู่หรือ API แบบ OpenAI เปลี่ยน `AICC_UPSTREAM` เป็น API base ที่ลงท้ายด้วย `/v1` ต้องรองรับ `GET /models` และ `POST /chat/completions` แบบ SSE ใช้เฉพาะปลายทางที่เชื่อถือได้ หากมีคีย์ให้ตั้ง `AICC_UPSTREAM_KEY` ผ่าน secret manager ของเครื่องรันโมเดล หลีกเลี่ยงการพิมพ์คีย์ในคำสั่งและการเก็บในประวัติ shell คีย์ต้นทางจะอยู่ที่เครื่องโมเดล การใช้ API ภายนอกอาจมีค่าใช้จ่าย
