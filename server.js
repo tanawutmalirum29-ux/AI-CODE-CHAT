@@ -2883,6 +2883,12 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     truncated = r.truncated;
     step++;
 
+    // Qwen4 gateway already reserves the actual remaining context for output.
+    // Re-sending its entire generated reply would consume that context again.
+    if (r.truncated && !r.toolCalls.length && isRunPodBase(p.base) && p.model === 'qwen4-prompt') {
+      ended = true;
+      break;
+    }
     if (r.truncated && !r.toolCalls.length) {
       conv.push({ role: 'assistant', text: r.text || '', reasoningContent: r.reasoningContent || '' }, { role: 'user', text: 'คำตอบก่อนหน้าถึงขีดจำกัด Output Tokens ของ Provider แล้ว โปรดดำเนินต่อจากอักขระสุดท้ายทันที ห้ามทวนส่วนที่ตอบไปแล้ว และทำงาน/เรียกเครื่องมือต่อจนกว่าจะเสร็จจริง', internal: true });
       send({ t: '\n\n↻ Provider ตัดคำตอบเพราะถึง Output Tokens ที่ตั้งไว้ — กำลังให้โมเดลต่อจากจุดเดิมโดยไม่ทวนข้อความเดิม\n' });

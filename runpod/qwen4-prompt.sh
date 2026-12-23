@@ -20,7 +20,7 @@ root="$AICC_LOCAL_ROOT/runpod/qwen4-prompt"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
 mkdir -p "$root/models" "$pids"
 [[ "$(realpath "$root")" == "$root" && "$(realpath "$root/models")" == "$root/models" ]] || exit 1
-# Require a single suitably sized GPU; the context is intentionally short.
+# Require a single suitably sized GPU; let llama.cpp fit the context to available VRAM.
 read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
 (( vram >= 45000 )) || { echo 'แนะนำ GPU 48 GB ขึ้นไป' >&2; exit 1; }
@@ -77,30 +77,64 @@ export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt
 local_port="$AICC_OLLAMA_PORT"
 trap 'bash "$AICC_HOME/stop.sh" all || true' ERR
-nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-  --model "$root/models/$first" --lora "$root/models/$lora" --alias "$model" --ctx-size 4096 --n-gpu-layers 999 \
-  >"$root/llama.log" 2>&1 </dev/null &
-pid=$!
-echo "$pid" > "$pids/qwen4-model.pid"
-ready=0
-for ((i=0; i<300; i++)); do
-  kill -0 "$pid"
-  if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
-  sleep 2
-done
-(( ready == 1 )) || { echo "ตรวจ $root/llama.log" >&2; exit 1; }
-# Check real inference before exposing the API; no image generation takes place.
+# Leave --ctx-size unset in auto mode: passing 0 explicitly disables context
+# reduction in b13005. Keep all layers on GPU and reserve room for LoRA/runtime.
+unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
+stop_attempt() {
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((j=0; j<20; j++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+probe_context() {
 python3 - "$local_port" "$model" <<'PY'
 import json, sys, urllib.request
 port, model = sys.argv[1:]
+with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as response:
+    context = json.load(response)["default_generation_settings"]["n_ctx"]
+if not isinstance(context, int) or context < 4096:
+    raise SystemExit("Invalid runtime context")
 body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
 req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
 with urllib.request.urlopen(req, timeout=180) as response:
     content = json.load(response)["choices"][0]["message"].get("content")
 if not isinstance(content, str) or not content.strip():
     raise SystemExit("Qwen4 inference returned no text")
-print("Qwen4 text inference OK")
+print(f"Qwen4 text inference OK; context={context} tokens")
 PY
+}
+selected=0
+for context in auto 32768 16384 8192 4096; do
+  args=(--fit on --fit-target 2048 --fit-ctx 4096)
+  if [[ "$context" != auto ]]; then args=(--fit off --ctx-size "$context"); fi
+  echo "Qwen4: testing context $context (VRAM fitting)"
+  nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
+    --model "$root/models/$first" --lora "$root/models/$lora" --alias "$model" --n-gpu-layers all "${args[@]}" \
+    >"$root/llama-$context.log" 2>&1 </dev/null &
+  pid=$!
+  echo "$pid" > "$pids/qwen4-model.pid"
+  ln -sfn "llama-$context.log" "$root/llama.log"
+  ready=0
+  for ((i=0; i<300; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
+    sleep 2
+  done
+  if (( ready == 1 )) && probe_context; then
+    free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
+    if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
+      selected=1
+      echo "Qwen4 context verified; free VRAM: $free_mib MiB"
+      break
+    fi
+  fi
+  echo "Context $context did not pass startup/inference/VRAM check; trying fallback" >&2
+  stop_attempt
+done
+(( selected == 1 )) || { echo "No safe context found; inspect $root/llama.log" >&2; exit 1; }
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 "$AICC_LOCAL_ROOT/runpod/chat-gateway/venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" chat
 trap - ERR

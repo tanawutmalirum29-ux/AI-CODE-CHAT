@@ -11,6 +11,41 @@ from fastapi.responses import StreamingResponse
 from pod_pair import register_pairing, installation
 
 
+def output_budget(context, prompt_tokens, requested=None):
+    """Keep a small guard for template/special-token accounting."""
+    available = context - prompt_tokens - 16
+    if available < 1:
+        raise HTTPException(400, f"request ({prompt_tokens} tokens) exceeds the available context size ({context} tokens), including output reserve")
+    if requested is None:
+        return available
+    if type(requested) is not int or requested < 1:
+        raise HTTPException(400, "max_tokens must be a positive integer")
+    return min(requested, available)
+
+
+async def qwen_context(client, base):
+    response = await client.get(base + "/props")
+    response.raise_for_status()
+    context = response.json()["default_generation_settings"]["n_ctx"]
+    if type(context) is not int or context < 4096:
+        raise ValueError("Invalid runtime context")
+    return context
+
+
+async def qwen_output_budget(client, base, body):
+    context = await qwen_context(client, base)
+    formatted = await client.post(base + "/apply-template", json={
+        k: body[k] for k in ("messages", "chat_template_kwargs") if k in body
+    })
+    formatted.raise_for_status()
+    tokens = await client.post(base + "/tokenize", json={
+        "content": formatted.json()["prompt"], "add_special": True, "parse_special": True
+    })
+    tokens.raise_for_status()
+    return output_budget(context, len(tokens.json()["tokens"]),
+                         body.get("max_tokens", body.get("max_completion_tokens")))
+
+
 def create_app(port, upstream, model, key):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_pairing(app, port, "chat", key)
@@ -31,10 +66,12 @@ def create_app(port, upstream, model, key):
             result = await client.get(f"http://127.0.0.1:{upstream}/v1/models")
             result.raise_for_status()
             available = {m.get("id") for m in result.json()["data"]}
+            context = await qwen_context(client, f"http://127.0.0.1:{upstream}") if model == "qwen4-prompt" else None
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": model == "wut-friend", "owned_by": "llama.cpp" if model == "qwen4-prompt" else "ollama"}]}
+                "vision": model == "wut-friend", "owned_by": "llama.cpp" if model == "qwen4-prompt" else "ollama",
+                **({"context_length": context} if context is not None else {})}]}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
@@ -76,9 +113,14 @@ def create_app(port, upstream, model, key):
             else:
                 messages.insert(0, {"role": "system", "content": instruction})
             body.setdefault("temperature", 0.4)
-            body.setdefault("max_tokens", 1024)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:
+            if model == "qwen4-prompt":
+                try:
+                    body["max_tokens"] = await qwen_output_budget(client, f"http://127.0.0.1:{upstream}", body)
+                    body.pop("max_completion_tokens", None)
+                except (httpx.HTTPError, KeyError, ValueError, TypeError):
+                    raise HTTPException(503, "Cannot determine Qwen4 runtime context or tokenize prompt")
             req = client.build_request("POST", f"http://127.0.0.1:{upstream}/v1/chat/completions", json=body)
             reply = await client.send(req, stream=True)
         except BaseException:
