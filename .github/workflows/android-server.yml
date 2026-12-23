@@ -1,0 +1,132 @@
+name: Android Server APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &app
+      - 'android-server/**'
+      - '.github/workflows/android-server.yml'
+      - 'self-hosted/**'
+      - 'public/**'
+      - '*.js'
+      - '*.mjs'
+      - 'package*.json'
+  pull_request:
+    branches: [main]
+    paths: *app
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [gateway, android, lifecycle]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.suite != 'lifecycle'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - if: matrix.suite != 'lifecycle'
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - if: matrix.suite == 'gateway'
+        run: node --test test/self-hosted.test.mjs test/android-bootstrap.test.mjs
+      - if: matrix.suite == 'android'
+        run: node --test android-server/tests/*.test.mjs
+      - if: matrix.suite == 'lifecycle'
+        run: |
+          javac -encoding UTF-8 -d "$RUNNER_TEMP" android-server/{src/Health,tests/HealthTest}.java
+          java -ea -cp "$RUNNER_TEMP" dev.aicc.server.HealthTest
+          bash -n android-server/sign.sh
+          bash -n android-server/tests/device.sh
+
+  build:
+    name: Build / ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            flavor: release
+          - abi: x86_64
+            flavor: preview
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        with:
+          path: android-server/cache
+          key: bionic-${{ matrix.abi }}-${{ hashFiles('android-server/native.lock.json') }}
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: android-server/build.sh ${{ matrix.abi }} ${{ matrix.flavor }}
+      - if: matrix.flavor == 'preview'
+        name: Sign isolated emulator package with temporary test certificate
+        run: android-server/sign.sh preview android-server/out/x86_64-preview/unsigned.apk emulator.apk
+      - if: matrix.flavor == 'preview'
+        name: Android 13 / start, screen off, restart and stop
+        run: |
+          sudo chmod 666 /dev/kvm
+          sdkmanager 'emulator' 'system-images;android-33;default;x86_64'
+          echo no | avdmanager create avd --force -n aicc -k 'system-images;android-33;default;x86_64'
+          "$ANDROID_HOME/emulator/emulator" @aicc -no-window -no-audio -no-snapshot -no-boot-anim \
+            -gpu swiftshader_indirect -no-metrics -skin 720x1440 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell wm dismiss-keyguard
+          android-server/tests/device.sh emulator.apk
+      - if: matrix.flavor == 'release'
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-arm64
+          path: android-server/out/arm64-v8a-release/unsigned.apk
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    name: Sign and verify pinned release
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: android-server
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-arm64
+          path: input
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Sign with the existing server identity
+        env:
+          ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
+        run: android-server/sign.sh release input/unsigned.apk AI-Code-Chat-Server-1.0.0-arm64.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AI-Code-Chat-Server-1.0.0-arm64
+          path: AI-Code-Chat-Server-*.apk*
+          compression-level: 0
+          if-no-files-found: error
