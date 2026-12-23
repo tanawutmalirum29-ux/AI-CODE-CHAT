@@ -164,7 +164,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
   async function readOriginal(login,id,{slot,signal,progress,remaining},write) {
     const response = await vaultGet(filePath(login,id)+'/file',{stream:true,signal,timeoutMs:isWorker?60_000:undefined});
     const mime = response.headers.get('content-type')?.split(';')[0];
-    const allowed = slot==='target' ? SWAP_TARGET_MIMES : REF_MIMES;
+    const allowed = new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]);
     const total = Number(response.headers.get('content-length') || 0);
     const limit = Math.min(remaining ?? Infinity, isWorker ? 24*MiB : Infinity,
       mime?.startsWith('video/') ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes);
@@ -213,7 +213,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     if (!['reference','mask','face','target'].includes(slot)) throw new StudioError('ช่องแนบไฟล์ไม่ถูกต้อง',400);
     uuid(id);
     const verify=async previous=>{
-      if(!(slot==='target'?SWAP_TARGET_MIMES:REF_MIMES).has(previous.mime))return false;
+      if(!new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]).has(previous.mime))return false;
       const info=await vaultJson(await vaultGet(filePath(login,id)+'/info',{signal}));
       return info.id===id && info.etag===previous.vaultRevision && info.mime===previous.mime && info.sizeBytes===previous.size;
     };
