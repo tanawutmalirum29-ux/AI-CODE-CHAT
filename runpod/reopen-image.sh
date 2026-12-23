@@ -26,9 +26,11 @@ pod = os.environ.get("RUNPOD_POD_ID", "")
 if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod):
     raise SystemExit("เปิด Terminal ใน RunPod ที่กำลังแชร์พู่กัน")
 port = pod_ports.port_number(os.environ.get("AICC_PORT") or "8001")
-match = re.search(r"^IMAGE_PORT=(\d+)$", Path(".env").read_text(), re.M)
-if not match or port in (22, 8888):
-    raise SystemExit("ตรวจพอร์ตของพู่กันและ AICC_PORT")
+config = Path(".env").read_text()
+match = re.search(r"^IMAGE_PORT=(\d+)$", config, re.M)
+comfy = re.search(r"^COMFYUI_PORT=(\d+)$", config, re.M)
+if not match or port in (22, 8888) or (comfy and port == int(comfy[1])):
+    raise SystemExit("ตรวจพอร์ตของพู่กันและ AICC_PORT เลือก HTTP ที่แยกจากบริการภายใน")
 api = LocalAPI("image", int(match[1]), local_key(root, "image"))
 try:
     api.check()

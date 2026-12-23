@@ -1,6 +1,6 @@
 // Short authenticated requests keep a private duo job on one saved RunPod.
 import {createHmac} from 'node:crypto';
-import {isDuoProvider} from './public/share-profiles.mjs';
+import {isDuoProvider,isPhukanProvider} from './public/share-profiles.mjs';
 import {STUDIO_LIMITS} from './public/studio-utils.mjs';
 
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
@@ -38,16 +38,19 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
     const {provider,id}=req.params;
     const submit=req.method==='POST', image=req.path.endsWith('/content');
     if(!submit && !uuid.test(id)) return res.sendStatus(400);
-    const {prompt,key,maliTurn,useReference,images}=req.body || {};
+    const {prompt,key,maliTurn,phukanOnly,useReference,images}=req.body || {};
+    const direct=submit && phukanOnly===true;
+    if(direct && maliTurn===true) return res.sendStatus(400);
     if(submit && (!uuid.test(key) || typeof prompt!=='string' || !prompt.trim() || prompt.length>6000))
       return res.status(400).json({error:'พิมพ์คำบรรยายภาพไม่เกิน 6,000 ตัวอักษร'});
-    const reference=submit && maliTurn===true && useReference===true && referenceFile(images);
+    const reference=submit && (direct || maliTurn===true) && useReference===true && referenceFile(images);
     if(submit && (req.body.image!==undefined || ((useReference===true || images!==undefined) && !reference)))
       return res.status(400).json({error:'กรุณาแนบภาพ JPG, PNG หรือ WebP หนึ่งภาพ ไม่เกิน 12 MB'});
     try {
       const {providers=[]}=await loadSettings(req.login);
-      const saved=providers.find(p=>p.id===provider && isDuoProvider(p));
-      if(!saved) return res.status(404).json({error:'ไม่พบชุดมะลิ + พู่กันที่จับคู่ไว้'});
+      const supports=submit && !direct ? isDuoProvider : isPhukanProvider;
+      const saved=providers.find(p=>p.id===provider && supports(p));
+      if(!saved) return res.status(404).json({error:'ไม่พบ Pod ที่จับคู่ไว้สำหรับโหมดภาพนี้'});
       const target=resolveProvider(saved,providers);
       if(!target.key || target.base!==saved.baseUrl.replace(/\/+$/,'')) return res.sendStatus(403);
       await assertPublic(target.base,false);
@@ -69,13 +72,14 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
           options.body=JSON.stringify({model,size:'1024x1024',prompt});
         }
       }
-      const path=submit?(maliTurn===true?'mali/turn':'mali'):id+(image?'/content/0':'');
-      const reply=await fetchPod(target.base+'/images/jobs/'+path,options);
+      const action=direct ? (reference?'/edits':'') : (maliTurn===true?'/mali/turn':'/mali');
+      const path=submit ? action : '/'+id+(image?'/content/0':'');
+      const reply=await fetchPod(target.base+'/images/jobs'+path,options);
       if(!reply.ok) {
         await reply.body?.cancel();
         const message=reference && [400,413,415,422].includes(reply.status) ? 'Pod ไม่รับภาพอ้างอิง ตรวจชนิดและขนาดภาพก่อนส่งใหม่' :
-          reply.status===429 ? 'คิวมะลิ + พู่กันเต็ม' : reply.status===404 && !submit ?
-          'ไม่พบงานบน Pod นี้หรืองานหมดอายุ' : 'ตรวจการเชื่อมต่อ Pod และติดตั้งชุด duo รุ่นล่าสุด';
+          reply.status===429 ? 'คิวสร้างภาพเต็ม' : reply.status===404 && !submit ?
+          'ไม่พบงานบน Pod นี้หรืองานหมดอายุ' : 'ตรวจการเชื่อมต่อและอัปเดตชุดสร้างภาพบน Pod';
         return res.status([404,409,429].includes(reply.status)?reply.status:502).json({error:message});
       }
       if(image) {
@@ -98,7 +102,7 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
       if(row.status==='failed' && typeof row.error?.message==='string') info.message=row.error.message.slice(0,240);
       return res.status(submit?202:200).json(info);
     } catch {
-      return res.status(502).json({error:'ติดต่อชุดมะลิ + พู่กันบน Pod ไม่สำเร็จ'});
+      return res.status(502).json({error:'ติดต่อบริการสร้างภาพบน Pod ไม่สำเร็จ'});
     }
   }
   app.post(route,handle);

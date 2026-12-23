@@ -90,6 +90,17 @@ test('paired Mali and Phukan receive only the current prompt and optional source
     assert.equal(response.status,400);
   }
   assert.equal(calls.length,6);
+  saved.models=[result.image];
+  assert.equal((await fetch(path,{headers,body,method:'POST'})).status,404);
+  const conflict=JSON.stringify({...request,phukanOnly:true,images:[uri]});
+  assert.equal((await fetch(path,{headers,body:conflict,method:'POST'})).status,400);
+  const direct=await submitPaint(api,result.id,prompt,null,true);
+  assert.equal(direct.direct,true);
+  assert.equal(calls.at(-1).url,saved.baseUrl+'/images/jobs');
+  await submitPaint(api,result.id,prompt,ref,true);
+  assert.equal(calls.at(-1).url,saved.baseUrl+'/images/jobs/edits');
+  assert.deepEqual(Buffer.from(await calls.at(-1).body.get('image').arrayBuffer()),image);
+  assert.equal((await fetch(path+'/'+job+'/content',{headers})).status,200);
   for(const request of calls){
     assert.equal(request.redirect,'error');
     assert.equal(request.headers.Authorization,'Bearer '+key);

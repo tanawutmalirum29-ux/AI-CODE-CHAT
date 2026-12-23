@@ -106,13 +106,25 @@ def verify_route(pod, port):
             thread.join()
 
 
+def backup_ports(env):
+    return {port_number(raw) for raw in env.get("AICC_BACKUP_PORTS", "").split(",") if raw}
+
+
+def local_port(reserved):
+    # A port already assigned to an API may not be reused by its backend.
+    for _ in range(32):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port not in reserved:
+            return port
+    raise RuntimeError("เลือกพอร์ตภายในแยกจากพอร์ต HTTP ไม่ได้")
+
+
 def choose(env):
     if env.get("AICC_SHARE") == "1":
-        # No inbound service is required for a volunteer. Avoid touching existing listeners.
-        with socket.socket() as local:
-            local.bind(("127.0.0.1", 0))
-            port = local.getsockname()[1]
-        note(f"โหมดแชร์ ใช้พอร์ตภายใน Pod {port} โดยไม่เปิด Runpod HTTP Proxy")
+        port = local_port(backup_ports(env))
+        note(f"โหมดแชร์ ใช้พอร์ตภายใน Pod {port} สำหรับบริการในเครื่อง")
         return port
     ports = candidates(env)
     for attempt in range(2):
@@ -140,18 +152,11 @@ def choose(env):
 
 
 def private_ports(public):
-    # Bind both sockets together so backend ports never collide, including a
-    # public 8188 or 8000. Never reclaim an unrelated listener.
-    with socket.socket() as comfy, socket.socket() as ollama:
-        try:
-            comfy.bind(("127.0.0.1", 8188 if public != 8188 else 0))
-        except OSError:
-            comfy.bind(("127.0.0.1", 0))
-        ollama.bind(("127.0.0.1", 0))
-        ports = (comfy.getsockname()[1], ollama.getsockname()[1])
-    if public in ports:
-        return private_ports(public)
-    return ports
+    # check_ports() reclaims 8188 before starting ComfyUI. Move it only
+    # when we need that very port for the Bridge or the public QR endpoint.
+    reserved = backup_ports(os.environ) | {public}
+    comfy = local_port(reserved) if 8188 in reserved else 8188
+    return comfy, local_port(reserved | {comfy})
 
 
 if __name__ == "__main__":

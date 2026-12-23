@@ -90,7 +90,8 @@ class Mali:
         if not os.access(binary, os.X_OK) or any((self.root / a.path).stat().st_size != a.size for a in assets):
             raise RuntimeError("Run the duo installer to restore the verified Qwen4 files")
         first, _, lora, projector = [str(self.root / a.path) for a in assets]
-        self.base = f"http://127.0.0.1:{settings.ollama_port}"
+        self.port = settings.ollama_port
+        self.base = f"http://127.0.0.1:{self.port}"
         self.command = [str(binary), "--host", "127.0.0.1", "--port", str(settings.ollama_port),
                         "--no-ui", "--jinja", "--parallel", "1", "--model", first, "--lora", lora,
                         "--mmproj", projector, "--alias", MODEL, "--n-gpu-layers", "all",
@@ -147,6 +148,8 @@ class Mali:
         free = await self.memory()
         if free < 34 * 1024:
             raise BridgeError(503, "gpu_busy", "VRAM ว่างไม่พอสำหรับมะลิ ตรวจ nvidia-smi และคิว ComfyUI")
+        from port_cleanup import ensure_free
+        await asyncio.to_thread(ensure_free, self.port)
         log.info("Starting Mali after ComfyUI unload, %d MiB VRAM free", free)
         self.baseline = free
         env = {k: os.environ[k] for k in ("HOME", "PATH", "LD_LIBRARY_PATH", "CUDA_HOME", "LANG") if k in os.environ}

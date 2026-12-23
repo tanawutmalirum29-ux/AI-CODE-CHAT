@@ -158,11 +158,14 @@ try {
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
   assert.equal(await page.locator('#shareInstall option').count(),8);
+  assert.ok(await page.isVisible('#shareReopenCopy'));
+  assert.match(await page.inputValue('#shareReopenCommand'),/main\/runpod\/reopen-image\.sh \| bash$/);
   for (const id of ['shareInstall','shareProfile']) {
     assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
     assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);
   }
   await page.selectOption('#shareInstall','qwen4');
+  assert.ok(await page.isHidden('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
   await page.selectOption('#shareInstall','coder30');
   await page.selectOption('#shareStorage','local');
@@ -328,6 +331,36 @@ try {
   assert.ok(turns.every(t=>t.maliTurn && !t.messages && !t.tools));
   assert.deepEqual(errors,[]);
   await artist('leave');
+  const phukan=shareWorkerFixture(base);
+  await phukan('join',{profile:'image',consent:true});
+  await chat.setViewportSize({width:375,height:840});
+  await chat.selectOption('#qModel','paint:duo');
+  await chat.locator('#paintAvailability').filter({hasText:'พบพู่กันเดี่ยว'}).waitFor({timeout:5000});
+  await chat.selectOption('#qModel','paint:image');
+  assert.equal(await chat.innerText('#send'),'ส่งให้พู่กัน');
+  assert.equal(await chat.inputValue('#paintSource'),'image:test-gpu');
+  await chat.selectOption('#paintSource','image:');
+  await chat.locator('#paintAvailability').filter({hasText:'พู่กันพร้อมรับข้อความ'}).waitFor({timeout:5000});
+  assert.equal(await chat.inputValue('#qModel'),'paint:image');
+  const direct='ดอกไม้สีแดงบนโต๊ะไม้';
+  await chat.fill('#msg',direct);
+  await chat.click('#send');
+  const drawing=chat.waitForResponse('**/api/runpod/share/jobs');
+  await chat.click('#dlgOk');
+  const response=await drawing;
+  assert.equal(response.status(),202);
+  assert.deepEqual(response.request().postDataJSON(),{prompt:direct,kind:'image',profile:'image',allowExternal:true});
+  const received=await phukan('poll');
+  assert.equal(received.prompt,direct);
+  await phukan('result',{id:received.id,output:original});
+  await image.nth(2).waitFor({timeout:10000});
+  assert.equal(await chat.locator('.paint-card').last().locator('strong').innerText(),'พู่กัน');
+  assert.doesNotMatch(await chat.locator('.paint-card').last().innerText(),/มะลิ/);
+  await chat.click('#paintToggle');
+  assert.equal(await chat.inputValue('#qModel'),'none');
+  await phukan('leave');
+  assert.deepEqual(errors,[]);
+  console.log('Phukan from the chat selector without a chat model, private QR and shared image-only routing passed');
   await chat.close();
   console.log('Mali + Phukan consent, text, reference, automatic image delivery, pause, reload and reconnection passed');
   // Six ten-second ticks with one saved, ready Pod. Count real browser

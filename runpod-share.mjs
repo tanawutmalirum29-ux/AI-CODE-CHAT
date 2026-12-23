@@ -14,9 +14,10 @@ function checkedInput(body) {
   if (body?.allowExternal !== true) fail(400,'ต้องอนุญาตให้ส่งงานนี้ให้เครื่องภายนอก');
   const {kind, prompt, images = [], profile = ''} = body;
   const turn=body.maliTurn===true, reference=body.useReference===true;
-  if ((turn && (profile!=='duo' || kind!=='image')) || (reference && !turn))
+  if (turn && (profile!=='duo' || kind!=='image'))
     fail(400,'โหมดภาพของมะลิต้องใช้ชุด duo');
-  if (turn && body.image!==undefined) fail(400,'ตรวจรูปแบบภาพอ้างอิง');
+  if (reference && !turn && (profile!=='image' || kind!=='image')) fail(400,'ภาพอ้างอิงต้องใช้พู่กัน');
+  if (kind==='image' && body.image!==undefined) fail(400,'ตรวจรูปแบบภาพอ้างอิง');
   if (!shareKinds.has(kind) || (profile !== '' && !shareProfiles.has(profile)) ||
       typeof prompt !== 'string' || prompt.length > 6000 || !Array.isArray(images) ||
       images.length !== (kind === 'swap' ? 2 : kind === 'vision' || reference ? 1 : 0))
@@ -136,7 +137,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         joins.set(ip,rate);
         const id=randomUUID();
         peers.set(key,{key,id,profile:body.profile,maliTurn:body.profile==='duo' && body.maliTurn===true,
-          seen:now(),order:0,job:null});
+          imageEdit:body.profile==='image' && body.imageEdit===true,seen:now(),order:0,job:null});
         return {action:'joined',id};
       }
       const peer = peerFor(key);
@@ -195,7 +196,10 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     },
     list() {
       clean();
-      return [...peers.values()].map(({id,profile,job,seen})=>({id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000)}));
+      return [...peers.values()].map(({id,profile,job,seen,maliTurn,imageEdit})=>({
+        id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000),
+        ...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
+      }));
     },
     revoke(id) {
       clean();
@@ -212,8 +216,10 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         fail(429,'มีงานสะสมมากเกินไป ลองใหม่ภายหลัง');
       const peer=[...peers.values()].filter(p=>!p.job && (!input.profile || p.profile===input.profile)
         && (!input.maliTurn || p.maliTurn)
+        && (!input.useReference || input.maliTurn || p.imageEdit)
         && shareProfiles.get(p.profile).slice(1).includes(input.kind)).sort((a,b)=>a.order-b.order)[0];
       if (!peer && input.maliTurn) fail(409,'ไม่มีเครื่องว่างที่รองรับโหมดภาพของมะลิ ตรวจคิวหรืออัปเดตชุด duo บน Pod');
+      if (!peer && input.useReference) fail(409,'ยังไม่มีพู่กันที่ว่างและรับภาพแนบได้ ใช้ QR จับคู่ Pod หรือเปิดชุด image รุ่นล่าสุด');
       if (!peer) fail(409,'ไม่มีเครื่องว่างที่รองรับงานนี้');
       const id=randomUUID();
       peer.order=++sequence;

@@ -114,6 +114,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   if [[ "$context" == auto ]]; then target=2048; fi
   args=(--fit on --fit-target "$target" --fit-ctx 4096)
   echo "Qwen4: testing context $context (VRAM fitting)"
+  python3 "$AICC_HOME/port_cleanup.py" "$local_port"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
     --model "$AICC_LOCAL_ROOT/$first" --lora "$AICC_LOCAL_ROOT/$lora" --mmproj "$AICC_LOCAL_ROOT/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
     >"$root/llama-$context.log" 2>&1 </dev/null &

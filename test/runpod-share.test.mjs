@@ -50,6 +50,30 @@ test('only explicitly shared input is routed to matching profiles, with no provi
   assert.deepEqual(Object.keys(p.list()[0]).sort(),['ago','busy','id','profile']);
 });
 
+test('Phukan accepts text on existing image workers and routes photos only to edit-capable workers',async()=>{
+  const {p,join,act}=pool();
+  const direct={...prompt,kind:'image',profile:'image'};
+  const edit={...direct,images:[jpeg],useReference:true};
+  join('old','image');
+  denied(()=>p.submit(edit),409);
+  denied(()=>p.submit({...edit,images:[]}),400);
+  denied(()=>p.submit({...edit,profile:'duo'}),400);
+  denied(()=>p.submit({...edit,maliTurn:true}),400);
+  const {id}=p.submit(direct);
+  assert.equal((await act('old','poll')).id,id);
+  const image=Buffer.from('ffd8ffd9','hex');
+  p.result('old',id,image);
+  assert.deepEqual(p.read(id).bytes,image);
+  act('new','join',{profile:'image',consent:true,imageEdit:true});
+  assert.equal(p.list().filter(w=>w.imageEdit).length,1);
+  const second=p.submit(edit), task=await act('new','poll');
+  assert.equal(second.id,task.id);
+  assert.deepEqual(task.images,[jpeg]);
+  assert.equal(task.maliTurn,undefined);
+  p.result('new',second.id,image);
+  assert.deepEqual(p.read(second.id).bytes,image);
+});
+
 test('Mali image chat only goes to capable duo workers and text replies never become images',async()=>{
   const {p,join,act}=pool();
   const turn={...prompt,kind:'image',profile:'duo',maliTurn:true};

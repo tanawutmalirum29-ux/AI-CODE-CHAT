@@ -23,11 +23,15 @@ export function modelLabel(id) {
   return id === 'qwen4-prompt' ? shareProfiles.get('qwen4')[0] : id;
 }
 
-// Only offer a saved RunPod advertising both models for private generation.
-export function isDuoProvider(p) {
+// Only offer a saved RunPod advertising the requested image model.
+export function isPhukanProvider(p) {
   return p?.type==='openai' && typeof p.id==='string' && /^[\w-]{1,100}$/.test(p.id) &&
     /^https:\/\/[a-z0-9][a-z0-9-]{4,55}-[1-9]\d{0,4}\.proxy\.runpod\.net\/v1\/*$/.test(p.baseUrl) &&
-    Array.isArray(p.models) && p.models.includes('qwen4-prompt') && p.models.includes('qwen-rapid-aio-nsfw-v23');
+    Array.isArray(p.models) && p.models.includes('qwen-rapid-aio-nsfw-v23');
+}
+
+export function isDuoProvider(p) {
+  return isPhukanProvider(p) && p.models.includes('qwen4-prompt');
 }
 
 // Match retired project IDs, including the original registry paths and Ollama tags.

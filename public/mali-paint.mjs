@@ -1,4 +1,4 @@
-import {isDuoProvider} from './share-profiles.mjs';
+import {isDuoProvider,isPhukanProvider} from './share-profiles.mjs';
 import {publicImage} from './runpod-share-ui.mjs';
 import {STUDIO_LIMITS} from './studio-utils.mjs';
 import {localFile, localPreview, rememberPreview, uploadMedia} from './studio-upload.mjs';
@@ -23,14 +23,55 @@ function endpoint(source) {
   return 'studio/duo/'+source;
 }
 
-export function setPaintMode(enabled,providers,current) {
+export function paintTarget() {
+  const [profile,source]=el('paintSource').value.split(':');
+  return {profile,source,direct:profile==='image'};
+}
+
+export async function showPaintTarget(api) {
+  const {profile,source,direct}=paintTarget();
+  const title=direct?'พู่กัน':'มะลิ + พู่กัน';
+  el('paintTitle').textContent=title;
+  el('msg').placeholder=direct?'บอกพู่กันว่าอยากให้วาดหรือแก้ตรงไหน…':'บอกมะลิว่าอยากให้วาดหรือแก้ตรงไหน…';
+  el('send').textContent=direct?'ส่งให้พู่กัน':'ส่งให้มะลิ';
+  const status=el('paintAvailability');
+  if(source) {
+    status.textContent='ใช้ Pod ที่จับคู่ไว้ส่วนตัว';
+    return;
+  }
+  status.textContent='กำลังตรวจ GPU ที่แชร์…';
+  const selected=el('paintSource').value;
+  try {
+    const {workers}=await api('runpod/share',{cache:'no-store'});
+    if(selected!==el('paintSource').value) return;
+    const matching=workers.filter(w=>w.profile===profile && (direct || w.maliTurn));
+    const ready=matching.filter(w=>!w.busy);
+    if(ready.length) status.textContent=direct && !ready.some(w=>w.imageEdit) ?
+      'พู่กันพร้อมรับข้อความ หากต้องการแนบภาพให้จับคู่ด้วย QR' : 'GPU ที่แชร์พร้อมใช้งาน '+ready.length+' เครื่อง';
+    else if(matching.length) status.textContent='GPU ที่แชร์กำลังทำงานอยู่';
+    else if(!direct && workers.some(w=>w.profile==='image'))
+      status.textContent='พบพู่กันเดี่ยว เลือกพู่กันเพื่อวาดทันที หรือเปิดชุด duo เพื่อให้มะลิช่วย';
+    else status.textContent='ยังไม่พบ GPU ที่แชร์สำหรับโหมดนี้ เปิดชุด '+profile+' รุ่นล่าสุด หรือจับคู่ด้วย QR';
+  } catch {
+    if(selected===el('paintSource').value) status.textContent='ตรวจสถานะ GPU ที่แชร์ไม่ได้';
+  }
+}
+
+export function setPaintMode(enabled,providers,current,profile='duo') {
   const panel=el('paintPanel'), button=el('paintToggle'), text=el('msg');
   if(enabled) {
-    const saved=providers.filter(isDuoProvider), source=el('paintSource');
-    source.replaceChildren(...saved.map(p=>new Option('Pod ของฉัน · '+p.name,p.id)),new Option('GPU ที่แชร์ · อัตโนมัติ',''));
-    if(saved.includes(current)) source.value=current.id;
+    const source=el('paintSource');
+    source.replaceChildren();
+    for(const [kind,title,supports] of [['duo','มะลิ + พู่กัน',isDuoProvider],['image','พู่กัน',isPhukanProvider]]) {
+      const group=document.createElement('optgroup');
+      group.label=title;
+      const saved=providers.filter(supports);
+      for(const p of saved) group.append(new Option(title+' · '+p.name,kind+':'+p.id));
+      group.append(new Option(title+' · GPU ที่แชร์',kind+':'));
+      source.append(group);
+      if(kind===profile) source.value=kind+':'+((saved.includes(current)?current:saved[0])?.id || '');
+    }
     if(panel.hidden) text.dataset.chatPlaceholder=text.placeholder;
-    text.placeholder='บอกมะลิว่าอยากให้วาดหรือแก้ตรงไหน…';
   } else if(!panel.hidden) text.placeholder=text.dataset.chatPlaceholder;
   el('attach').querySelector('span').textContent=enabled?'แนบภาพ':'แนบไฟล์';
   el('attach').setAttribute('aria-label',enabled?'แนบภาพอ้างอิง':'แนบไฟล์บริบท');
@@ -39,7 +80,7 @@ export function setPaintMode(enabled,providers,current) {
   button.setAttribute('aria-pressed',String(enabled));
   el('in').classList.toggle('painting',enabled);
   panel.hidden=!enabled;
-  el('send').textContent=enabled?'ส่งให้มะลิ':'ส่ง';
+  if(!enabled) el('send').textContent='ส่ง';
 }
 
 async function referenceBlob(image) {
@@ -73,9 +114,11 @@ function dataUrl(blob) {
   });
 }
 
-export async function submitPaint(api,source,prompt,image) {
-  const body=source ? {prompt,key:crypto.randomUUID(),maliTurn:true} :
-    {prompt,kind:'image',profile:'duo',allowExternal:true,maliTurn:true};
+export async function submitPaint(api,source,prompt,image,direct=false) {
+  const body=source ? {prompt,key:crypto.randomUUID()} :
+    {prompt,kind:'image',profile:direct?'image':'duo',allowExternal:true};
+  if(!direct) body.maliTurn=true;
+  else if(source) body.phukanOnly=true;
   const blob=image && await referenceBlob(image);
   if(blob) {
     body.useReference=true;
@@ -85,7 +128,7 @@ export async function submitPaint(api,source,prompt,image) {
   const job=await api(endpoint(source),{method:'POST',body:JSON.stringify(body)});
   if(!uuid.test(job.id)) throw Error('ยืนยันหมายเลขงานไม่ได้ ตรวจ Pod ก่อนส่งซ้ำ');
   if(blob && !image.mediaId && !image.vaultId) rememberPreview('duo-input-'+job.id,blob);
-  return {source,id:job.id,stage:'pending'};
+  return {source,id:job.id,stage:'pending',...(direct && {direct:true})};
 }
 
 export function canResumePaint(p) {
@@ -104,7 +147,7 @@ export function renderPaint(node,p,onResume,active=false) {
   const preview=media || (uuid.test(p.id) && localPreview('duo-'+p.id));
   const card=element('section','');
   card.className='paint-card';
-  card.append(element('strong','มะลิ'));
+  card.append(element('strong',p.direct?'พู่กัน':'มะลิ'));
   if(p.reply) {
     card.append(element('p',p.reply));
     node.replaceChildren(card);
@@ -121,14 +164,15 @@ export function renderPaint(node,p,onResume,active=false) {
     card.append(image,download);
   }
   if(p.report) card.append(element('p',p.report));
-  else if(preview) card.append(element('p','พู่กันวาดภาพเสร็จแล้ว แต่มะลิตรวจภาพไม่สำเร็จ'));
+  else if(preview && !p.direct) card.append(element('p','พู่กันวาดภาพเสร็จแล้ว แต่มะลิตรวจภาพไม่สำเร็จ'));
   if(p.expanded) {
     const details=element('details','');
     details.append(element('summary','พรอมป์ที่มะลิส่งให้พู่กัน'),element('p',p.expanded));
     card.append(details);
   }
   if(active || p.error || !preview) {
-    const status=element('span',p.error || (active ? stages.get(p.stage) || 'กำลังตรวจสถานะงาน' : 'พักการรอผลไว้'));
+    const stage=p.direct && ['loading_model','processing'].includes(p.stage) ? 'พู่กันกำลังวาดภาพ' : stages.get(p.stage);
+    const status=element('span',p.error || (active ? stage || 'กำลังตรวจสถานะงาน' : 'พักการรอผลไว้'));
     status.setAttribute('role','status');
     if(active) status.className='paint-busy';
     card.append(status);

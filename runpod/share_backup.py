@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 import pod_ports
+import port_cleanup
 from bridge.pod_pair import Pairing, installation, register_redemption
 
 # Studio's browser endpoints validate their own single-use tickets and origins.
@@ -130,11 +131,9 @@ def gateway(api, pair, key, challenge, proof):
 
 @contextlib.contextmanager
 def listener(api, root, pod, port):
-    # Bind before constructing any pairing state. Never take over a busy port.
-    with socket.socket() as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("0.0.0.0", port))
-        sock.listen()
+    # Keep the successfully bound socket through verification and QR issuance.
+    # Only a local bind collision can trigger takeover, never a failed proxy probe.
+    with port_cleanup.acquire(port, lambda: socket.create_server(("0.0.0.0", port))) as sock:
         pair = Pairing(pod, port, role_for(api.profile), root=root)
         key = secrets.token_urlsafe(36)
         challenge, proof = "/aicc-check/" + secrets.token_hex(16), secrets.token_hex(24)
@@ -198,10 +197,19 @@ def backup(api, root):
                 # Include only validated port numbers and a bounded reason.
                 label = raw if re.fullmatch(r"[0-9]{1,5}", raw) else "?"
                 reason = "พอร์ตไม่ว่าง" if getattr(exc, "errno", None) == errno.EADDRINUSE else type(exc).__name__
+                if isinstance(exc, port_cleanup.ProtectedListener):
+                    reason = "สงวนไว้ให้ระบบจัดการ Pod"
+                elif isinstance(exc, PermissionError):
+                    reason = "ไม่มีสิทธิ์เปิดหรือคืนพอร์ต"
+                elif isinstance(exc, RuntimeError) and str(exc).startswith(f"พอร์ต {label} "):
+                    reason = str(exc)
                 if isinstance(exc, RuntimeError) and re.fullmatch(r"HTTP [0-9]{3}", str(exc)):
                     reason = str(exc)
                 print(f"ตรวจพอร์ตสำรอง HTTP {label} ไม่ผ่าน ({reason})", file=sys.stderr, flush=True)
         if not active:
             print("QR และ URL สำรองยังไม่พร้อม ตรวจ Connect → HTTP services เช่น 8001 หรือ AICC_PORT"
                   " จะลองเชื่อมเว็บอัตโนมัติต่อ", file=sys.stderr, flush=True)
+            if api.profile == "image":
+                print(f"ถ้าพู่กันแชร์อยู่แล้ว เปิด Terminal ใหม่แล้วรัน AICC_LOCAL_ROOT={root} bash {root}/runpod/source/runpod/reopen-image.sh"
+                      " เพื่อคืนพอร์ตและออก QR โดยใช้โมเดลเดิม", file=sys.stderr, flush=True)
         yield active

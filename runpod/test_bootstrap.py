@@ -152,7 +152,7 @@ if p.stat().st_size > 1: time.sleep(30)
 
 
 @pytest.mark.parametrize("ignore_term", [False, True])
-def test_force_releases_only_conflicting_listener(monkeypatch, tmp_path, ignore_term):
+def test_install_releases_only_conflicting_listener(monkeypatch, tmp_path, ignore_term):
     code = """
 import signal, socket, sys, time
 if sys.argv[1] == "True":
@@ -172,10 +172,7 @@ time.sleep(30)
             port = int(child.stdout.readline())
             monkeypatch.setattr(install, "BRIDGE_PORT", port)
             monkeypatch.setattr(install, "COMFY_PORT", 0)
-            with pytest.raises(RuntimeError, match=str(port)):
-                install.check_ports()
-            assert child.poll() is None
-            install.check_ports(force=True)
+            install.check_ports()
             assert child.wait(timeout=3) == (-9 if ignore_term else -15)
             with socket.create_connection(other.getsockname(), timeout=1):
                 pass

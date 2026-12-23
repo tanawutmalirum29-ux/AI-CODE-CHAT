@@ -894,3 +894,32 @@ def test_mali_global_only_refuses_network_or_local(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="ไม่ได้แนบ Global Volume"):
         cache_mali_global.cache(tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_second_terminal_releases_installer_lock_only_for_running_share(tmp_path):
+    root = tmp_path / "runpod"
+    home = root / "source/runpod"
+    home.mkdir(parents=True)
+    script = (HERE / "install.sh").read_text()
+    lock = script[script.index('  exec 9>"$root/bootstrap.lock"'):script.index('  src="$root/source"')]
+    worker = home / "share_worker.py"
+    worker.write_text('import time\nprint("started",flush=True)\ntime.sleep(15)\n')
+    first = subprocess.Popen(["bash", "-c", '''
+        exec 9>"$1/bootstrap.lock"
+        flock -n 9 || exit 2
+        python3 -u "$1/source/runpod/share_worker.py" image 41415 9>&-
+        echo finished
+    ''', "_", root], stdout=subprocess.PIPE)
+    try:
+        assert first.stdout.readline() == b"started\n"
+        for plan in ("1", "0"):
+            second = subprocess.run(["bash", "-ec", lock], capture_output=True, text=True, timeout=12,
+                                    env=dict(os.environ, root=str(root), profile="image", AICC_PLAN=plan))
+            if plan == "1":
+                assert second.returncode != 0 and first.poll() is None
+            else:
+                assert second.returncode == 0 and "หยุดตัวแชร์เดิม" in second.stdout
+                assert first.wait(timeout=2) == 0
+    finally:
+        first.terminate()
+        first.wait()

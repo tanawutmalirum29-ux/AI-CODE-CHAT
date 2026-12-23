@@ -37,7 +37,7 @@ def main(action):
         if action == "--remove" or profile == "remove":
             return
     if action == "--ports":
-        image_install.check_ports(force=True)
+        image_install.check_ports()
         return
     assets = storage.catalog()
     if action == "--plan":

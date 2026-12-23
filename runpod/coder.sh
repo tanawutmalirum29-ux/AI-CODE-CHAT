@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Outbound queue, loopback-only inference. Never take over a chat or media port.
+# Outbound queue, loopback-only inference on the dedicated coder port.
 set -Eeuo pipefail
 umask 077
 cd "$AICC_HOME"
@@ -51,7 +51,8 @@ if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version
   cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
 fi
 port=18175
-if ss -ltnH "sport = :$port" | grep -q .; then echo "พอร์ตภายใน $port ไม่ว่าง"; exit 1; fi
+if [[ ",${AICC_BACKUP_PORTS:-}," == *,18175,* ]]; then port="$(python3 "$AICC_HOME/pod_ports.py")"; fi
+python3 "$AICC_HOME/port_cleanup.py" "$port"
 export CUDA_VISIBLE_DEVICES=0
 export AICC_CODER_KEY_FILE="$root/local.key"
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_FILE"

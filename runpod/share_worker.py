@@ -127,7 +127,10 @@ class LocalAPI:
         if not UUID.fullmatch(job):
             raise ValueError("invalid job identifier")
         self.stage = "queued"
-        route = "/images/jobs/mali/turn" if turn else "/images/jobs/mali"
+        if self.profile == "image":
+            route = "/images/jobs/edits"
+        else:
+            route = "/images/jobs/mali/turn" if turn else "/images/jobs/mali"
         fields = {"model": IMAGE, "prompt": prompt, "size": "1024x1024"}
         if reference is not None:
             fields["size"] = "auto"
@@ -145,6 +148,8 @@ class LocalAPI:
             self.stage = response.get("stage")
             time.sleep(2)
             response = self.request(path)
+        if self.profile == "image":
+            return self.request(path + "/content/0", raw=True, timeout=60)
         # An answer without a tool call has only a header, never an image download.
         text_only = turn and response.get("image_count") == 0
         meta = {"reply": response["reply"]} if text_only else {k: response.get(k) for k in ("expanded", "report")}
@@ -159,7 +164,8 @@ class LocalAPI:
         images = task.get("images", [])
         prompt = task["prompt"]
         turn, reference = task.get("maliTurn") is True, task.get("useReference") is True
-        if (turn and (kind != "image" or self.profile != "duo")) or (reference and not turn):
+        direct = kind == "image" and self.profile == "image"
+        if (turn and (kind != "image" or self.profile != "duo")) or (reference and not (turn or direct)):
             raise ValueError("invalid image turn")
         count = 1 if reference else {"vision": 1, "swap": 2}.get(kind, 0)
         if (not isinstance(prompt, str) or len(prompt) > 6000 or not isinstance(images, list) or len(images) != count
@@ -176,7 +182,7 @@ class LocalAPI:
         if kind == "video":
             return self.video(prompt, model)
         if kind == "image":
-            if self.profile == "duo":
+            if self.profile == "duo" or reference:
                 return self.paint(prompt, task["id"], turn, images[0] if reference else None)
             reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
         elif kind == "swap" and task.get("faceConsent") is True:
@@ -265,7 +271,7 @@ class Session:
                 try:
                     models = self.api.check()
                     if not joined:
-                        features = {}
+                        features = {"imageEdit": True} if self.api.profile == "image" else {}
                         if self.api.profile == "duo" and any("mali_turn" in m.get("capabilities", []) for m in models):
                             features["maliTurn"] = True
                         reply = self.send("join", profile=self.api.profile, consent=True, **features)
