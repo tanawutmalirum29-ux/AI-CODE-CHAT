@@ -667,6 +667,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div id="paintPanel" hidden>
       <div><strong id="paintTitle">มะลิ + พู่กัน</strong> · <a href="#gpu">จัดการ GPU</a><small id="paintAvailability" role="status"></small></div>
       <select id="paintSource" aria-label="เลือก Pod สำหรับสร้างภาพ"></select>
+      <button class="g" id="paintAttach" type="button" aria-label="แนบภาพต้นฉบับจากเครื่องหรือ Studio"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg> แนบภาพต้นฉบับ</button>
       <small id="paintHint" role="status">แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ</small>
     </div>
     <a id="gameQueueLink" hidden style="font-size:12px;color:var(--lime);overflow-wrap:anywhere"></a>
@@ -1921,6 +1922,7 @@ $('#attach').onclick = () => {
   if(painting() && images.length) return toast('นำภาพเดิมออกก่อนเลือกภาพใหม่');
   stVault.source('chat',$('#file'));
 };
+$('#paintAttach').onclick = () => $('#attach').click();
 let readingAttachments = false;
 let paintFileError = false;
 $('#file').onchange = async e => {
@@ -1963,13 +1965,14 @@ $('#file').onchange = async e => {
         toast(f.name+' · '+error.message);
       }
     }
-  } finally { readingAttachments=false; $('#fileProgress').textContent=''; }
+  } finally { readingAttachments=false; $('#fileProgress').textContent=''; if(painting()) chips(); }
 };
 function chips() {
   const host=$('#chips');
   host.replaceChildren();
   if(images.length) paintFileError=false;
   if(painting()) {
+    $('#paintAttach').disabled=!!images.length || readingAttachments;
     $('#paintHint').textContent=paintTarget().direct ?
       (images.length ? 'พู่กันจะใช้ภาพนี้เป็นต้นฉบับ' : 'วาดจากข้อความหรือแนบภาพต้นฉบับ 1 ภาพ') :
       images.length ? 'มะลิจะดูภาพที่แนบ และพู่กันจะใช้ภาพนี้เป็นต้นฉบับ' :
