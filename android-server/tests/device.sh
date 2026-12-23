@@ -55,7 +55,9 @@ adb shell input keyevent KEYCODE_SLEEP
 sleep 15
 adb shell dumpsys power > power.txt
 grep -E 'mWakefulness=(Asleep|Dozing)' power.txt
-grep 'aicc:server' power.txt
+# dumpsys also keeps a historical ACQ/REL log after release.
+active_lock="^[[:space:]]*PARTIAL_WAKE_LOCK[[:space:]]+'aicc:server'"
+grep -E "$active_lock" power.txt
 test "$(adb shell pidof "$pkg")" = "$host_pid"
 check
 adb shell input keyevent KEYCODE_WAKEUP
@@ -67,7 +69,7 @@ ready
 tap 'หยุดเซิร์ฟเวอร์'
 for attempt in {1..20}; do
   adb shell dumpsys power > power.txt
-  if ! check && ! grep -q 'aicc:server' power.txt; then echo 'Android lifecycle OK'; exit 0; fi
+  if ! check && ! grep -Eq "$active_lock" power.txt; then echo 'Android lifecycle OK'; exit 0; fi
   sleep 1
 done
 diagnose
