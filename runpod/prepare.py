@@ -117,7 +117,19 @@ def main(action):
         report.update(phase="failed")
         raise
     if action == "--check":
-        storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
+        if global_volume.requested(env) != "ephemeral" and storage.direct_enabled(volume):
+            # Only existing exact-size GGUF objects are credited. A checksum
+            # failure later still takes the normal verified download path.
+            candidates = {a.sha256 for group in models if group in storage.DIRECT_GROUPS for a in assets[group]}
+            present = set()
+            for path in volume.directory.iterdir():
+                match = storage.NAME.fullmatch(path.name)
+                if match and match[1] in candidates and not path.is_symlink() and path.is_file():
+                    if path.stat().st_size == int(match[2]):
+                        present.add(match[1])
+            storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim, direct_digests=present)
+        else:
+            storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
         return
     report.state.update(gpu=gpu["name"], vram=gpu["memoryTotalMiB"],
                         vramFree=gpu["memoryFreeMiB"], ramFree=ram["availableBytes"])

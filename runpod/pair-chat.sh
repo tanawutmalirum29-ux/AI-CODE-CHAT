@@ -12,7 +12,9 @@ cp "$AICC_HOME/bridge/chat_runtime.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HO
 echo "เตรียม Chat Gateway และตรวจแพ็กเกจสำหรับ HTTP $port"
 py="$root/venv/bin/python"
 source "$AICC_HOME/create-venv.sh"
+source "$AICC_HOME/runtime-cache.sh"
 stamp="$(python3 -V)-$(sha256sum "$AICC_HOME/pair-chat.sh" | cut -d' ' -f1)"
+if [[ ! -e "$root/venv" ]]; then runtime_restore chat-env "$root/venv" "$stamp" || true; fi
 if [[ ! -x "$py" || ! -f "$root/venv/.installed" || "$(<"$root/venv/.installed")" != "$stamp" ]] ||
    ! "$py" -m pip check; then
   create_local_venv python3 "$root/venv"
@@ -20,6 +22,7 @@ if [[ ! -x "$py" || ! -f "$root/venv/.installed" || "$(<"$root/venv/.installed")
   "$py" -m pip check
   printf '%s\n' "$stamp" > "$root/venv/.installed"
 fi
+runtime_save chat-env "$root/venv" "$stamp"
 python3 "$AICC_HOME/port_cleanup.py" "$port"
 nohup "$py" "$root/pod_chat.py" "$port" "$local_port" "$model" > "$root/server.log" 2>&1 </dev/null &
 pid=$!

@@ -17,6 +17,7 @@ unset GITHUB_TOKEN
 python3 -u coder/preflight.py
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
 source "$AICC_HOME/model-env.sh"
+source "$AICC_HOME/runtime-cache.sh"
 read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/config.json" "$1"; }
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 gpu="$(read_setting gpu)"
@@ -26,6 +27,7 @@ file="$(read_setting file)"
 if [[ "${AICC_SHARE:-0}" != 1 ]]; then
   # The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
   node_home="$root/node-v24.22.3"
+  if [[ ! -e "$node_home" ]]; then runtime_restore coder-node "$node_home" v24.22.3-linux-x64-sha4f2b175a || true; fi
   if [[ ! -x "$node_home/bin/node" ]]; then
     curl --retry 3 -fLsS https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz -o "$root/node.tar.xz"
     echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $root/node.tar.xz" | sha256sum -c -
@@ -34,22 +36,26 @@ if [[ "${AICC_SHARE:-0}" != 1 ]]; then
   fi
   export PATH="$node_home/bin:$PATH"
   [[ "$(node -v)" == v24.22.3 && "$(npm -v)" == 11.19.1 ]] || exit 1
+  runtime_save coder-node "$node_home" v24.22.3-linux-x64-sha4f2b175a
   python3 coder/sandbox.py setup
   python3 coder/sandbox.py self-test
 fi
 # Build only the selected Compute Capability. Pin native Qwen3-Coder parser.
 src="$root/llama-b11000"
-if [[ ! -d "$src/.git" ]]; then
-  git clone --depth=1 --branch b11000 https://github.com/ggml-org/llama.cpp.git "$src"
-fi
-[[ "$(git -C "$src" rev-parse HEAD)" == 60199339bcff9092dd7273d371b52308c85a92de ]] || exit 1
 build="$root/build-b11000-$arch"
-# The build directory is scoped to the verified llama.cpp revision and CUDA architecture.
+recipe="b11000-60199339bcff9092dd7273d371b52308c85a92de-cuda-arch=$arch-native=off-no-ui-no-tests-no-examples-no-openssl-v1"
+if [[ ! -e "$build/bin" ]]; then runtime_restore llama-coder "$build/bin" "$recipe" || true; fi
 if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
-  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+  if [[ ! -d "$src/.git" ]]; then
+    git clone --depth=1 --branch b11000 https://github.com/ggml-org/llama.cpp.git "$src"
+  fi
+  [[ "$(git -C "$src" rev-parse HEAD)" == 60199339bcff9092dd7273d371b52308c85a92de ]] || exit 1
+  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
   cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+  printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi
+"$build/bin/llama-server" --version >/dev/null
 port=18175
 if [[ ",${AICC_BACKUP_PORTS:-}," == *,18175,* ]]; then port="$(python3 "$AICC_HOME/pod_ports.py")"; fi
 python3 "$AICC_HOME/port_cleanup.py" "$port"
@@ -69,6 +75,9 @@ for ((i=0; i<300; i++)); do
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
 [[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
+if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
+  runtime_save llama-coder "$build/bin" "$recipe"
+fi
 # Volunteers only expose text inference. Never start the GitHub agent, tools or command runner.
 if [[ "${AICC_SHARE:-0}" == 1 ]]; then
   case "$model" in

@@ -37,26 +37,31 @@ if [[ "${1:-}" != --duo ]]; then
   unset RUNPOD_API_KEY AICC_RUNPOD_READ_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
   source "$AICC_HOME/model-env.sh"
 fi
-mapfile -t files < <(python3 -c 'import storage; print(*(a.path for a in storage.catalog()["qwen4"]), sep="\n")')
+mapfile -t files < <(python3 -c 'import storage; from pathlib import Path; import os; print(*(storage.model_path(Path(os.environ["AICC_LOCAL_ROOT"]), a) for a in storage.catalog()["qwen4"]), sep="\n")')
 [[ "${#files[@]}" == 4 ]] || exit 1
 first="${files[0]}" lora="${files[2]}" mmproj="${files[3]}"
+source "$AICC_HOME/runtime-cache.sh"
 src="$root/llama-b13005"
 build="$root/build-b13005-$arch"
-if [[ ! -d "$src/.git" ]]; then
-  git clone --depth=1 --branch b13005 https://github.com/ggml-org/llama.cpp.git "$src"
+recipe="b13005-0a06981-cuda-arch=$arch-native=off-no-ui-no-tests-no-examples-no-openssl-v1"
+if [[ ! -e "$build/bin" ]]; then
+  runtime_restore llama-qwen4 "$build/bin" "$recipe" || true
 fi
-[[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
-# The build directory is scoped to the verified llama.cpp revision and CUDA architecture.
 if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
-  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+  if [[ ! -d "$src/.git" ]]; then
+    git clone --depth=1 --branch b13005 https://github.com/ggml-org/llama.cpp.git "$src"
+  fi
+  [[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
+  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
   jobs="${AICC_BUILD_JOBS:-3}"
   if [[ "${1:-}" == --duo && -z "${AICC_BUILD_JOBS:-}" ]]; then
-    # Limit simultaneous nvcc processes on a Pod with little free host RAM.
     jobs="$(python3 -c 'from bridge.resource_manager import memory_info, GIB; print(max(1, min(3, (memory_info()["availableBytes"] or 0) // (8 * GIB))))')"
   fi
   cmake --build "$build" --target llama-server -j "$jobs"
+  printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi
+"$build/bin/llama-server" --version >/dev/null
 export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt
 local_port="$AICC_OLLAMA_PORT"
@@ -121,7 +126,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   echo "Qwen4: testing context $context (VRAM fitting)"
   python3 "$AICC_HOME/port_cleanup.py" "$local_port"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-    --model "$AICC_LOCAL_ROOT/$first" --lora "$AICC_LOCAL_ROOT/$lora" --mmproj "$AICC_LOCAL_ROOT/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
+    --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
     >"$root/llama-$context.log" 2>&1 </dev/null &
   pid=$!
   echo "$pid" > "$pids/qwen4-model.pid"
@@ -144,6 +149,9 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   stop_attempt
 done
 (( selected == 1 )) || { echo "No safe context found; inspect $root/llama.log" >&2; exit 1; }
+if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
+  runtime_save llama-qwen4 "$build/bin" "$recipe"
+fi
 if [[ "${1:-}" == --duo ]]; then
   stop_attempt
   rm -f "$pids/qwen4-model.pid"

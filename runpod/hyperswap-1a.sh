@@ -28,7 +28,10 @@ main() (
   source "$AICC_HOME/monitor.sh"
   port="$AICC_PUBLIC_PORT"
   monitor_install "$port"
+  source "$AICC_HOME/runtime-cache.sh"
+  base_python="$(command -v python3.12)"
   echo "[2/5] Install pinned FaceFusion release"
+  if [[ ! -d "$root/facefusion/.git" ]]; then runtime_restore facefusion-code "$root/facefusion" 816ece1dace81bb70ba670e35f5cc997dfb490a0 checkout "$base_python" || true; fi
   if [[ ! -e "$root/facefusion/.git" ]]; then
     git clone --depth 1 --branch "$tag" "$repo" "$temp/code"
     cp -an "$temp/code/." "$root/facefusion/"
@@ -37,9 +40,11 @@ main() (
   [[ "$(git -C "$root/facefusion" describe --tags --exact-match HEAD)" == "$tag" ]] || exit 1
   [[ "$(git -C "$root/facefusion" rev-parse HEAD)" == 816ece1dace81bb70ba670e35f5cc997dfb490a0 ]] || exit 1
   git -C "$root/facefusion" diff --quiet HEAD || { echo "FaceFusion checkout has local edits" >&2; exit 1; }
-  base_python="$(command -v python3.12)"
+  runtime_save facefusion-code "$root/facefusion" 816ece1dace81bb70ba670e35f5cc997dfb490a0 checkout "$base_python"
   export PATH="$root/venv/bin:$PATH"
   stamp="$(python3.12 -V)-$tag-$(sha256sum "$AICC_HOME/hyperswap-1a.sh" | cut -d' ' -f1)"
+  if [[ ! -e "$root/venv" ]]; then runtime_restore facefusion-env "$root/venv" "$stamp" tree "$base_python" || true; fi
+  hash -r
   if [[ -x "$root/venv/bin/python" && -f "$root/venv/.installed" && "$(<"$root/venv/.installed")" == "$stamp" ]] &&
      python -m pip check; then
     echo 'ใช้ FaceFusion และ dependencies ที่ตรวจแล้ว'
@@ -56,6 +61,7 @@ main() (
     python -m pip check
     printf '%s\n' "$stamp" > "$root/venv/.installed"
   fi
+  runtime_save facefusion-env "$root/venv" "$stamp" tree "$base_python"
   # Make CUDA libraries installed by pip visible to the inference subprocess.
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

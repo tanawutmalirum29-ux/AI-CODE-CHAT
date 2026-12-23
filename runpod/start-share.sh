@@ -22,10 +22,15 @@ if [[ "${AICC_SHARE:-0}" == 1 && "${AICC_BACKUP:-0}" == 1 ]]; then
     python=python3
   else
     source "$home/create-venv.sh"
+    source "$home/runtime-cache.sh"
     env_dir="$root/venvs/qr"
-    if (create_local_venv python3 "$env_dir" && "$env_dir/bin/python" -m pip install --quiet --retries 1 \
+    if [[ ! -e "$env_dir" ]]; then runtime_restore qr-env "$env_dir" qr-fastapi-uvicorn-httpx-segno-1.6.6-v1 || true; fi
+    if [[ -x "$env_dir/bin/python" ]] && "$env_dir/bin/python" -c 'import segno, httpx, uvicorn, fastapi' && "$env_dir/bin/python" -m pip check; then
+      python="$env_dir/bin/python"
+    elif (create_local_venv python3 "$env_dir" && "$env_dir/bin/python" -m pip install --quiet --retries 1 \
         'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'httpx>=0.27,<1' 'segno==1.6.6'); then
       python="$env_dir/bin/python"
+      runtime_save qr-env "$env_dir" qr-fastapi-uvicorn-httpx-segno-1.6.6-v1
     else
       echo 'เตรียมระบบ QR ไม่สำเร็จ จะลองเชื่อมเว็บอัตโนมัติต่อ' >&2
       export AICC_BACKUP=0

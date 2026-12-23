@@ -283,3 +283,17 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 ใช้ `npm run check`, `npm test` และ `npm run build` สำหรับเว็บ สำหรับ Bridge ติดตั้ง `runpod/bridge/requirements-dev.txt` ใน Python venv แล้วรัน `python -m pytest runpod/bridge/test runpod/test_*.py -q` ดูขั้นตอน CI ใน [workflow](.github/workflows/ci.yml) และ [วิธีทดสอบบน GPU](runpod/benchmark/README_TH.md)
 
 Cloudflare Workers Builds เผยแพร่จาก `main` ตรวจรุ่นและเนื้อหาบน Production ด้วย `node scripts/prepare-cloudflare.mjs && node scripts/verify-production.mjs` จาก commit ที่เผยแพร่แล้ว
+
+### Global Volume: Runtime cache (experimental)
+
+ใช้ Pod template CUDA development/PyTorch ที่ตรงกับชุด AI และแนบ Global Volume เดิมที่ `/workspace` (ระบบตรวจ mount จริงจาก Runpod) เปิด HTTP 8001 ตามเดิม แล้วใช้คำสั่งเดียว:
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash -s -- --global duo
+```
+
+เปลี่ยน `duo` เป็น `qwen4`, `coder`, `image`, `video`, `sulphur`, `hyperswap` ตามชุดเดิม; เพิ่ม `--share --qr` ตามต้องการ. `aicc-models-v1` ไม่ถูกลบหรือย้าย. Runtime archive อยู่ใน `aicc-runtime-v1` แยกจากโมเดล; แตกลงดิสก์ Pod เพื่อรักษา executable และ symlink. ตรวจ checksum ของ archive ก่อนใช้; cache key รวม compute capability, driver/toolkit, OS, Python, packages, recipe และ local root. เปลี่ยน GPU รุ่นที่มี compute capability/ABI เดียวกันใช้ cache เดิมได้; การเปลี่ยน driver หรือ template อาจสร้าง cache ใหม่โดยเจตนา. ระบุ `AICC_RUNTIME_TEMPLATE_ID` เมื่อใช้ custom image ที่เปลี่ยนไลบรารีโดยไม่เปลี่ยน package version.
+
+`AICC_RUNTIME_CACHE=off` ปิด cache; `AICC_RUNTIME_CACHE=refresh` บังคับข้ามการ restore และสร้าง generation ใหม่เมื่อ runtime พร้อม. ไม่ลบ generation เก่า. กำหนด `AICC_RUNTIME_WRITER_POD` (หรือ `AICC_WRITER_POD`) เป็น Pod ที่ได้รับอนุญาตให้ publish หากใช้หลาย Pod. Global ไม่รองรับ distributed lock หรือ atomic rename; concurrent cold misses อาจ build ซ้ำ แต่ใช้ชื่อ object คนละชื่อและมี receipt หลังเขียนเสร็จ จึงไม่เขียนทับกัน. แนบเฉพาะ Volume ที่เชื่อถือผู้เขียนทั้งหมด; SHA-256 ไม่ได้ป้องกันผู้เขียนที่เป็นอันตราย.
+
+ดูบรรทัด `[runtime] HIT/MISS/SAVED` สำหรับ bytes และเวลา. ตรวจ SHA-256 โมเดลแบบเต็มด้วยคำสั่ง `volume` เดิม. Runtime cache ปกติยังใช้ model replicas ที่ตรวจ SHA-256 ระหว่าง transfer ไปยัง Pod. โหมดทดลอง `AICC_DIRECT_MODELS=1` (ใส่ก่อน `bash`) ใช้ไฟล์ GGUF ของ Qwen4/duo และ Coder จาก Global โดยสร้าง symlink ฝั่ง Pod เพื่อรักษาชื่อ shard เดิม; ถ้าไม่มี Object ที่ตรวจผ่าน จะใช้ขั้นตอน import/download เดิม. Image/video/FaceFusion ยังใช้ replicas. Receipt ของ SHA-256 อยู่ใน `aicc-model-receipts-v1` แยกจากโมเดล; หากขนาด/ชื่อ/mtime ที่ละเอียดไม่เปลี่ยน จึงข้าม SHA ได้ใน direct mode. Runpod ไม่มี Object Version ID ผ่าน mount; metadata ไม่ใช่การรับประกันกรณีเปลี่ยนข้อมูลโดยรักษา timestamp. ใช้ `AICC_VERIFY_FULL=1` หรือตัวเลือก `volume` เพื่อตรวจเต็ม. Runtime ยังต้องผ่านการทดลองจริงก่อนใช้โหมด direct เป็นค่าเริ่มต้น. Global Storage ฟรี 100 GB แรกต่อบัญชีเฉพาะพื้นที่; read/write requests มีค่าใช้จ่ายแยก ตรวจ [Runpod billing](https://docs.runpod.io/storage/globalvolume/overview#storage-costs). ทดสอบจริงบน Pod ใหม่, GPU ต่างรุ่น, inference และค่า I/O ก่อนยืนยันเป้าหมาย 30–120 วินาที.
