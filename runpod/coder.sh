@@ -12,7 +12,9 @@ root="$AICC_LOCAL_ROOT/coder"
 mkdir -p "$root" "$AICC_LOCAL_ROOT/runpod/pids"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
 python3 prepare.py --probe
-bash stop.sh coder
+begin_gpu_handoff
+bash stop.sh all
+end_gpu_handoff
 unset GITHUB_TOKEN
 python3 -u coder/preflight.py
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
@@ -22,6 +24,7 @@ read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 gpu="$(read_setting gpu)"
 model="$(read_setting model)"
+context="$(read_setting context)"
 arch="$(read_setting compute)"
 file="$(read_setting file)"
 if [[ "${AICC_SHARE:-0}" != 1 ]]; then
@@ -44,6 +47,9 @@ fi
 src="$root/llama-b11000"
 build="$root/build-b11000-$arch"
 recipe="b11000-60199339bcff9092dd7273d371b52308c85a92de-cuda-arch=$arch-native=off-no-ui-no-tests-no-examples-no-openssl-v1"
+if [[ "${AICC_RUNTIME_CACHE:-}" == refresh && -d "$build" ]]; then
+  mv "$build" "$build.previous.$(date +%s%N)"
+fi
 if [[ ! -e "$build/bin" ]]; then runtime_restore llama-coder "$build/bin" "$recipe" || true; fi
 if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
   if [[ ! -d "$src/.git" ]]; then
@@ -64,7 +70,7 @@ export AICC_CODER_KEY_FILE="$root/local.key"
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_FILE"
 trap 'bash stop.sh coder' ERR
 nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja --parallel 1 --api-key-file "$AICC_CODER_KEY_FILE" --cors-origins localhost \
-  --model "$file" --alias "$model" --fit on --fit-target 1024 --fit-ctx 4096 \
+  --model "$file" --alias "$model" --ctx-size "$context" --fit on --fit-target 1024 --fit-ctx 4096 \
   >"$root/llama.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" >"$pids/coder-model.pid"

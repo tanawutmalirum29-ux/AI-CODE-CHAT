@@ -39,7 +39,7 @@ def monitor(name, command, interval=15):
 
 
 if __name__ == "__main__":
-    name, python, requirements = sys.argv[1:]
+    name, python, *requirements = sys.argv[1:]
     wheels = []
     if name == "bridge":
         import storage
@@ -49,4 +49,4 @@ if __name__ == "__main__":
             sys.exit("ตรวจแพ็กเกจโมเดล OpenNSFW ไม่ผ่าน เรียก install.sh ใหม่")
         wheels.append(str(wheel))
     sys.exit(monitor(name, [python, "-m", "pip", "install", "--retries", "5",
-                            "--no-compile", *wheels, "-r", requirements]))
+                            "--no-compile", *wheels, *(part for req in requirements for part in ("-r", req))]))

@@ -293,7 +293,7 @@ def test_reopen_from_second_terminal_without_restarting_bridge(configured, tmp_p
     home = tmp_path / "runpod/source/runpod"
     home.mkdir(parents=True)
     (home / "bridge").mkdir()
-    for name in ("share_worker.py", "share_backup.py", "pod_ports.py", "port_cleanup.py", "bridge/pod_pair.py"):
+    for name in ("share_worker.py", "share_backup.py", "pod_ports.py", "port_cleanup.py", "bridge/pod_pair.py", "bridge/gpu_control.py", "bridge/resource_manager.py"):
         shutil.copy(HERE / name, home / name)
     python = tmp_path / "venvs/bridge/bin/python"
     python.parent.mkdir(parents=True)

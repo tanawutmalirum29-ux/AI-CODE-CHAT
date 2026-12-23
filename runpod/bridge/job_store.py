@@ -42,6 +42,10 @@ def key_hash(key: str) -> str:
 
 def request_data(req: ImageRequest) -> dict:
     value = asdict(req)
+    if req.mali_mode == "auto":
+        value.pop("mali_mode")
+    if req.review:
+        value.pop("review")
     if not req.mali:
         value.pop("mali")  # preserve fingerprints for existing clients
     if not req.mali_turn:

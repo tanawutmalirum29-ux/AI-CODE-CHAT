@@ -191,6 +191,35 @@ export function formatGpuDiagnostics(payload) {
     `ขั้นตอน ${active.stage || jobs.active_stage || 'ว่าง/ยังไม่มีข้อมูล'} · ผ่านไป ${seconds(active.elapsed_seconds ?? jobs.elapsed_seconds)}`,
     `เฉลี่ยต่อภาพ ${seconds(stats.average_seconds_per_image ?? jobs.metrics?.average_seconds ?? jobs.average_seconds)} · Peak VRAM ${gib(activeMetrics.peak_vram_bytes ?? stats.sampled_peak_vram_bytes ?? jobs.metrics?.peak_vram_bytes ?? jobs.peak_vram_bytes)} · Peak RAM ${gib(activeMetrics.peak_ram_bytes ?? stats.sampled_peak_ram_bytes ?? jobs.metrics?.peak_ram_bytes ?? jobs.peak_ram_bytes)}`
   ];
+  const manager = d.gpuManager;
+  if (manager) {
+    const state = {IDLE:'ว่าง', LOADING:'กำลังโหลด', READY:'พร้อม', PROCESSING:'กำลังทำงาน',
+      UNLOADING:'กำลังคืน VRAM', WAITING_FOR_VRAM:'รอ VRAM', ERROR:'เกิดข้อผิดพลาด'};
+    const speed = n => finite(n) ? n.toFixed(2) + ' โทเคน/วินาที' : 'ยังไม่มีข้อมูล';
+    const duration = n => finite(n) ? n.toFixed(2) + ' วิ' : 'ยังไม่มีข้อมูล';
+    const detail = ['GPU ' + (state[manager.state] || 'ยังไม่มีข้อมูล') + (manager.parallel ? ' · เปิดรับแชทระหว่างวาด' : '')];
+    for (const row of manager.models || []) {
+      detail.push([row.model, state[row.state] || 'ไม่ทราบ', 'VRAM ของโปรเซส ' + mib(row.vramMiB)].join(' · '));
+    }
+    if (finite(manager.context)) {
+      detail.push('Context ' + manager.context.toLocaleString('en-US') + ' โทเคน · อ่านพรอมป์ ' +
+        speed(manager.promptTps) + ' · ตอบ ' + speed(manager.generationTps));
+      if (finite(manager.gpuLayers)) detail.push('เลเยอร์บน GPU ' + manager.gpuLayers + '/' + manager.totalLayers +
+        ' · KV ' + mib(manager.kvMiB) + ' · Flash Attention ' + (manager.flashAttention || 'ไม่ทราบ') +
+        ' · Batch ' + (manager.batch ?? '?') + '/' + (manager.microBatch ?? '?'));
+      if (manager.unusedUnknown) detail.push('มี tensor ที่ต้องตรวจเพิ่มเติม ' + manager.unusedUnknown + ' รายการ');
+    }
+    detail.push('ค่าล่าสุด · รอคิว ' + duration(manager.queueSeconds) + ' · สลับโมเดล ' + duration(manager.switchSeconds));
+    if (finite(manager.context)) detail.push('โหลดมะลิ ' + duration(manager.loadSeconds));
+    if (finite(manager.imageSeconds) || finite(manager.mediaLoadSeconds))
+      detail.push('โหลดผ่านโหนด ' + duration(manager.mediaLoadSeconds) + ' · สร้างภาพ ' + duration(manager.imageSeconds));
+    const torch = r.runtime?.torch;
+    if (torch?.version) detail.push('PyTorch ' + torch.version + ' · CUDA ' + (torch.cudaVersion || 'ไม่ทราบ') +
+      (torch.sdpaReady ? ' · SDPA ผ่านการทดสอบ' : ''));
+    if (manager.cache) detail.push('แคช Runtime · ' + manager.cache);
+    if (manager.lastError) detail.push('ปัญหา GPU ล่าสุด · ' + manager.lastError);
+    lines.splice(1,0,...detail);
+  }
   if (stats.jobs !== undefined) lines.push(`สำเร็จ ${stats.successful_images ?? 0} ภาพ · ล้มเหลว ${stats.failed_jobs ?? 0} งาน · อัตราล้มเหลว ${finite(stats.failure_rate) ? (stats.failure_rate * 100).toFixed(1) + '%' : 'ยังไม่มีข้อมูล'}`, `โหลดโมเดลครั้งแรก ${seconds(stats.first_model_load_seconds)} · Cold ${seconds(stats.cold_model_job_seconds)} · Warm ${seconds(stats.warm_model_job_seconds)}`, `Offload ${finite(stats.offload_count) ? stats.offload_count + ' ครั้ง' : 'ComfyUI ยังไม่รายงานจำนวนจริง'} · OOM Retry ${stats.oom_retries ?? 0} ครั้ง`, `ต้นทุนช่วงทำงาน/ภาพ ${cost(costs.per_successful_image)} · 100 ภาพ ${cost(costs.per_100_images)} · 1,000 ภาพ ${cost(costs.per_1000_images)}`);
   if (adaptive.restart_required || activeMetrics.memory_restart_required) lines.push('โหมดที่เลือกต้องเริ่ม GPU Worker ใหม่จึงเปลี่ยนการโหลดโมเดลได้');
   if (jobs.last_error?.message) lines.push('ข้อผิดพลาดล่าสุด: ' + jobs.last_error.message);

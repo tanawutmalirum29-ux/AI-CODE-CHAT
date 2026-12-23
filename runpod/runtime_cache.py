@@ -48,14 +48,20 @@ def command(*args):
         return None
 
 
+def cpu_features():
+    cpu = Path("/proc/cpuinfo").read_text()
+    return next((line.split(":", 1)[1].split() for line in cpu.splitlines()
+                 if line.startswith("flags") and ":" in line), [])
+
+
 def fingerprint(local, component, relative, recipe):
     # Same compute capability can reuse a build on a different GPU model.
     # Exact driver/toolkit/system ABI matching is deliberately conservative.
-    gpu = command("nvidia-smi", "-i", "0", "--query-gpu=compute_cap,driver_version",
+    gpu = command("nvidia-smi", "-i", os.environ.get("GPU_INDEX", "0"), "--query-gpu=compute_cap,driver_version",
                   "--format=csv,noheader,nounits")
-    cpu = Path("/proc/cpuinfo").read_text()
-    flags = next((line.split(":", 1)[1].split() for line in cpu.splitlines()
-                  if line.startswith("flags") and ":" in line), [])
+    if not gpu or not re.fullmatch(r"\d+\.\d+,\s*\d+(?:\.\d+)+", gpu):
+        raise ValueError("could not verify GPU or driver")
+    flags = cpu_features()
     packages = sorted((d.metadata.get("Name", "").lower(), d.version)
                       for d in importlib.metadata.distributions())
     system = command("dpkg-query", "-W", "-f=${Package}=${Version}\n")
@@ -64,7 +70,8 @@ def fingerprint(local, component, relative, recipe):
         "root": str(local), "recipe": recipe, "gpu": gpu,
         "nvcc": command("nvcc", "--version"), "compiler": command("g++", "--version"),
         "os": Path("/etc/os-release").read_text(), "machine": platform.machine(),
-        "libc": platform.libc_ver(), "cpu_flags": sorted(flags),
+        "libc": platform.libc_ver(), "cpu_flags": sorted(f for f in flags if f.startswith(
+            ("sse", "ssse", "avx", "amx", "fma", "f16c", "bmi", "popcnt", "aes", "pclmulqdq"))),
         "python": [sys.version, sys.executable, str(Path(sys.executable).resolve()),
                    sys.prefix, sysconfig.get_config_var("SOABI")],
         "packages": digest(canonical(packages)), "system": digest((system or "").encode()),
@@ -72,6 +79,17 @@ def fingerprint(local, component, relative, recipe):
         "ld_library_path": os.environ.get("LD_LIBRARY_PATH"),
         "template": os.environ.get("AICC_RUNTIME_TEMPLATE_ID", ""),
     }
+
+
+def compatible_records(fd, profile):
+    key = digest(canonical(profile))
+    yield from receipts(fd, key)
+    # v1 used all CPU flags, including unrelated power-management flags.
+    # Retain access to every exact v1 hit after updating the installer.
+    if isinstance(profile, dict) and "cpu_flags" in profile:
+        old = digest(canonical({**profile, "cpu_flags": sorted(cpu_features())}))
+        if old != key:
+            yield from receipts(fd, old)
 
 
 def bound_volume(local):
@@ -122,7 +140,8 @@ def open_write(fd, name):
 
 def receipts(fd, key):
     pattern = re.compile(rf"{key}-([0-9a-f]{{32}})\.json")
-    for name in sorted(os.listdir(fd), reverse=True):
+    valid = []
+    for name in os.listdir(fd):
         match = pattern.fullmatch(name)
         if not match:
             continue
@@ -136,9 +155,10 @@ def receipts(fd, key):
                 continue
             info = os.stat(archive, dir_fd=fd, follow_symlinks=False)
             if stat.S_ISREG(info.st_mode) and info.st_size == record["size"]:
-                yield record
+                valid.append(record)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
+    yield from sorted(valid, key=lambda r: r.get("created_ns") if type(r.get("created_ns")) is int else 0, reverse=True)
 
 
 def copy_hash(src, dst, volume):
@@ -237,12 +257,13 @@ def restore(local, volume, component, relative, recipe, checkout=False):
         return False
     if os.environ.get("AICC_RUNTIME_CACHE") == "refresh":
         return False
-    key = digest(canonical(fingerprint(local, component, relative, recipe)))
+    profile = fingerprint(local, component, relative, recipe)
+    key = digest(canonical(profile))
     start = time.monotonic()
     rejected = local / "tmp" / ("runtime-reject-" + key)
     try:
         with cache_directory(volume) as fd:
-            for record in receipts(fd, key):
+            for record in compatible_records(fd, profile):
                 try:
                     with tempfile.TemporaryDirectory(prefix="runtime-", dir=local / "tmp") as tmp:
                         archive = Path(tmp) / "runtime.tar.gz"
@@ -251,6 +272,7 @@ def restore(local, volume, component, relative, recipe, checkout=False):
                         if (size, sha) != (record["size"], record["sha256"]):
                             raise ValueError("runtime archive checksum mismatch")
                         install_archive(archive, target, checkout)
+                    rejected.unlink(missing_ok=True)
                     print(f"[runtime] HIT {component} read={size} bytes seconds={time.monotonic()-start:.2f} key={key}", flush=True)
                     return True
                 except (OSError, ValueError, tarfile.TarError) as exc:
@@ -267,12 +289,13 @@ def save(local, volume, component, relative, recipe, checkout=False):
     if writer and writer != os.environ.get("RUNPOD_POD_ID"):
         print("[runtime] read-only Pod; not publishing cache")
         return
-    key = digest(canonical(fingerprint(local, component, relative, recipe)))
+    profile = fingerprint(local, component, relative, recipe)
+    key = digest(canonical(profile))
     target = target_path(local, relative)
     start = time.monotonic()
     rejected = local / "tmp" / ("runtime-reject-" + key)
     with cache_directory(volume, create=True) as fd:
-        if os.environ.get("AICC_RUNTIME_CACHE") != "refresh" and not rejected.exists() and next(receipts(fd, key), None):
+        if os.environ.get("AICC_RUNTIME_CACHE") != "refresh" and not rejected.exists() and next(compatible_records(fd, profile), None):
             return
         # A random generation never overwrites another Pod's object. The
         # receipt is a commit marker, not a distributed lock.
@@ -287,9 +310,29 @@ def save(local, volume, component, relative, recipe, checkout=False):
                 raise OSError("incomplete archive")
             volume.check_live()
             with open_write(fd, stem + ".json") as fp:
-                fp.write(canonical(dict(key=key, archive=name, size=size, sha256=sha)))
+                fp.write(canonical(dict(key=key, archive=name, size=size, sha256=sha,
+                    component=component, created_ns=time.time_ns(), recipe_sha256=digest(recipe.encode()),
+                    gpu=profile.get("gpu") if isinstance(profile, dict) else None,
+                    python=platform.python_version(), os=platform.system(), machine=platform.machine())))
         rejected.unlink(missing_ok=True)
         print(f"[runtime] SAVED {component} write={size} bytes seconds={time.monotonic()-start:.2f} key={key}", flush=True)
+
+
+def status(local, component, state):
+    # One installer holds the Pod bootstrap lock. Status stays on the Pod.
+    path = local / "runpod/runtime-status.json"
+    try:
+        rows = json.loads(path.read_text()) if path.is_file() else {}
+        if not isinstance(rows, dict):
+            rows = {}
+        if component in rows and state == "LOCAL":
+            return
+        rows[component] = state
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            handle.write(canonical(rows))
+        os.replace(handle.name, path)
+    except (OSError, ValueError):
+        pass
 
 
 def main():
@@ -299,11 +342,16 @@ def main():
         raise ValueError("invalid runtime component")
     volume = bound_volume(local)
     if volume is None:
+        status(local, component, "OFF")
         return 1 if action == "restore" else 0
     if action == "restore":
-        return 0 if restore(local, volume, component, relative, recipe, kind == "checkout") else 1
+        hit = restore(local, volume, component, relative, recipe, kind == "checkout")
+        status(local, component, "HIT" if hit else
+               "REBUILD" if os.environ.get("AICC_RUNTIME_CACHE") == "refresh" else "MISS")
+        return 0 if hit else 1
     if action == "save":
         save(local, volume, component, relative, recipe, kind == "checkout")
+        status(local, component, "REBUILD" if os.environ.get("AICC_RUNTIME_CACHE") == "refresh" else "LOCAL")
         return 0
     raise ValueError("invalid runtime action")
 
@@ -312,6 +360,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, RuntimeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
+        if len(sys.argv) == 6:
+            status(Path(os.environ["AICC_LOCAL_ROOT"]), sys.argv[2], "ERROR")
         # A cache failure must not make a previously supported cold install fail.
         print(f"[runtime] unavailable: {type(exc).__name__}", file=sys.stderr)
         sys.exit(1)

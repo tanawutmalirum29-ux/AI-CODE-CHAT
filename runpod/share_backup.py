@@ -18,6 +18,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+sys.path.append(str(Path(__file__).resolve().parent / "bridge"))
+from gpu_control import pod_job
 import pod_ports
 import port_cleanup
 from bridge.pod_pair import Pairing, installation, register_redemption
@@ -27,7 +29,7 @@ from bridge.pod_pair import Pairing, installation, register_redemption
 TICKET = re.compile(r"images/(?:progress|direct(?:/progress|/content/[0-3])?)")
 MEDIA = re.compile(r"(?:capabilities|diagnostics|moderation|images/(?:generations|edits|direct/(?:grant|claim)"
                    r"|jobs(?:/[a-zA-Z0-9_-]+){0,3})|videos(?:/[a-zA-Z0-9_-]+){0,2})")
-REQUEST_HEADERS = ("content-type", "idempotency-key", "x-bridge-owner", "x-studio-progress-origin", "origin", "range")
+REQUEST_HEADERS = ("x-mali-mode", "x-mali-review", "content-type", "idempotency-key", "x-bridge-owner", "x-studio-progress-origin", "origin", "range")
 RESPONSE_HEADERS = ("content-type", "access-control-allow-origin", "vary", "content-range", "retry-after",
                     "content-disposition", "accept-ranges", "location")
 
@@ -74,7 +76,15 @@ def gateway(api, pair, key, challenge, proof):
 
     @app.get("/health")
     async def health():
-        return {**installation(), "status": "ok"}
+        result = {**installation(), "status": "ok", "service": "studio" if media else "chat"}
+        if media:
+            try:
+                async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+                    local = await client.get(f"http://127.0.0.1:{api.port}/health")
+                    result["comfyui"] = local.is_success and local.json().get("comfyui") is True
+            except (httpx.HTTPError, ValueError, AttributeError):
+                result["comfyui"] = False
+        return result
 
     register_redemption(app, pair, key)
 
@@ -92,6 +102,11 @@ def gateway(api, pair, key, challenge, proof):
                 rows = [{"id": api.model, "object": "model", "type": "chat", "owned_by": "llama.cpp"}]
             return JSONResponse({"object": "list", "data": rows}, headers={"Cache-Control": "no-store"})
         chat = request.method == "POST" and path == "chat/completions" and pair.role in ("chat","combo")
+        if not raw and pair.role in ("chat", "combo"):
+            chat = chat or (request.method == "POST" and path == "chat/jobs") or (
+                request.method in ("GET", "DELETE") and re.fullmatch(r"chat/jobs/[0-9a-f-]{36}(?:/events/[0-9]{1,6})?", path))
+        if not raw and request.method == "GET" and path == "diagnostics":
+            chat = True
         swap = request.method == "POST" and path == "images/face-swap" and pair.role == "hyperswap"
         if not (chat or swap or ticket or media and MEDIA.fullmatch(path)):
             raise HTTPException(404)
@@ -106,11 +121,16 @@ def gateway(api, pair, key, challenge, proof):
             else:
                 # The authenticated local API enforces each endpoint's upload limit.
                 body = request.stream()
+        lease = contextlib.ExitStack()
+        if raw:
+            lease.enter_context(pod_job())
         client = httpx.AsyncClient(timeout=httpx.Timeout(1800, connect=5), trust_env=False, follow_redirects=False)
         try:
-            req = client.build_request(request.method, base + path, headers=headers, content=body)
+            live = "?live=1" if path == "diagnostics" and request.query_params.get("live") == "1" else ""
+            req = client.build_request(request.method, base + path + live, headers=headers, content=body)
             reply = await client.send(req, stream=True)
         except BaseException as exc:
+            lease.close()
             await client.aclose()
             if isinstance(exc, httpx.HTTPError):
                 raise HTTPException(502, "Local API unavailable") from None
@@ -120,8 +140,11 @@ def gateway(api, pair, key, challenge, proof):
                 async for chunk in reply.aiter_bytes():
                     yield chunk
             finally:
-                await reply.aclose()
-                await client.aclose()
+                try:
+                    await reply.aclose()
+                    await client.aclose()
+                finally:
+                    lease.close()
         response_headers = {h: reply.headers[h] for h in RESPONSE_HEADERS if h in reply.headers}
         response_headers["cache-control"] = "no-store"
         return StreamingResponse(chunks(), status_code=reply.status_code, headers=response_headers)

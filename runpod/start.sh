@@ -275,7 +275,13 @@ PY
   else
     log "ComfyUI ทำงานอยู่แล้ว; คงโปรไฟล์ที่ใช้งานจริงไว้ (เปลี่ยน CLI Memory Mode ต้องหยุด/เริ่ม worker ในช่วงไม่มีงาน)"
   fi
-  if [[ "${IMAGE_BOOTSTRAP:-}" == 1 ]]; then COMFY_MEMORY_ARGS+=(--disable-all-custom-nodes); fi
+  if [[ "${IMAGE_BOOTSTRAP:-}" == 1 ]]; then
+    COMFY_MEMORY_ARGS+=(--disable-all-custom-nodes)
+    if [[ -s "$STORAGE_PATH/runpod/comfy-nodes.txt" ]]; then
+      mapfile -t approved < "$STORAGE_PATH/runpod/comfy-nodes.txt"
+      COMFY_MEMORY_ARGS+=(--whitelist-custom-nodes "${approved[@]}")
+    fi
+  fi
   start_service comfyui "$LOG_DIR/comfyui.log" env CUDA_VISIBLE_DEVICES="$GPU_INDEX" \
     "$COMFY_VENV/bin/python" "$COMFYUI_PATH/main.py" --listen 127.0.0.1 --port "$COMFYUI_PORT" \
     --output-directory "$COMFYUI_OUTPUT_DIR" "${COMFY_MEMORY_ARGS[@]}"

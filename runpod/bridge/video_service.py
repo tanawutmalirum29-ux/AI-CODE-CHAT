@@ -20,6 +20,7 @@ from comfy_client import ComfyClient, MAX_VIDEO_BYTES, _collect_videos
 from errors import BridgeError, execution_error
 from job_store import atomic_bytes, principal, TERMINAL, JOB_ID
 from output_cleanup import cleanup_output
+from gpu_control import managed_job
 from resource_manager import ResourceManager, media_plan
 from imaging import load_upload
 from settings import Settings
@@ -405,6 +406,7 @@ class VideoService:
                     raise BridgeError(502, "no_video_produced", "ComfyUI ทำงานจบแต่ไม่มีไฟล์วิดีโอ")
             await asyncio.sleep(self.s.poll_interval)
 
+    @managed_job
     async def _run(self, job_id: str, model: VideoModelSpec, prompt: str, negative: str,
                    seed: int, seconds: int, width: int, height: int) -> None:
         job = self.jobs[job_id]
@@ -418,10 +420,9 @@ class VideoService:
             self._stage(job, "loading_model")
             resource = ResourceManager(storage_path=os.environ.get("STORAGE_PATH") or self.s.job_dir)
             plan = await asyncio.to_thread(resource.plan, model)
-            workload = media_plan(plan, width, height, frames=seconds * model.fps + 1)
-            if workload["release_cache"] and self.s.concurrency == 1:
-                await self.comfy.free_memory(wait=True)
-            await self.comfy.activate_model(model.id)
+            media_plan(plan, width, height, frames=seconds * model.fps + 1)
+            await self.image_service.gpu.prepare_media(self.image_service, model, plan, (width, height))
+            self.image_service.gpu.metrics["queueSeconds"] = job["started_at"] - job["created_at"]
             image_name = None
             reference_path = self._safe_file(job.get("reference"))
             if reference_path:
@@ -444,6 +445,7 @@ class VideoService:
                     node = str((workflow.get(str(data["node"])) or {}).get("class_type", ""))
                     stage = "loading_model" if "Loader" in node else "decoding" if "Decode" in node else "encoding" if "Encode" in node or node == "LoadImage" else "saving" if node == "SaveVideo" else "processing"
                     observed.update(last_signal=time.monotonic(), stage_started=time.monotonic())
+                    self.image_service.gpu.state(model.id, "LOADING" if stage == "loading_model" else "PROCESSING")
                     self._stage(job, stage)
                 elif event.get("type") == "progress":
                     value, maximum = data.get("value"), data.get("max")
@@ -479,14 +481,19 @@ class VideoService:
             self._persist(job)
             refs = await self._wait_video(job, deadline, observed)
             self.comfy.note_model_completed(model.id)
+            self.image_service.gpu.state(model.id, "READY")
             await self._save_result(job, refs)
         except asyncio.CancelledError:
+            if slot is not None:
+                self.image_service.gpu.state(model.id, "IDLE")
             status = "cancelled" if job.get("cancel_requested") else "failed"
             code = "cancelled" if job.get("cancel_requested") else "executor_interrupted"
             quarantined = await self._cleanup_failed(job, slot, status, code,
                                                      "ยกเลิกงานแล้ว" if status == "cancelled" else "Bridge หยุดระหว่างงานวิดีโอ; ไม่มีการเริ่ม sampling ใหม่อัตโนมัติ")
         except Exception as exc:
             code = getattr(exc, "code", "internal_error")
+            if slot is not None:
+                self.image_service.gpu.error(model.id, exc)
             log.warning("video job failed (%s; code=%s)", type(exc).__name__, code)
             quarantined = await self._cleanup_failed(job, slot, "failed", code, f"เจนวิดีโอไม่สำเร็จ [{code}] (ตรวจ Diagnostics)")
         finally:

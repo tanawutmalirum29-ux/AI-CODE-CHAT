@@ -31,7 +31,7 @@ def service(port,role):
     async def models(request:Request):
         if request.headers.get('authorization')!='Bearer '+key:
             raise HTTPException(401)
-        return {'data':[{'id':'qwen4-prompt','type':'chat','vision':True}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
+        return {'data':[{'id':'qwen4-prompt','type':'chat','vision':True,'capabilities':['chat_jobs_v1','mali_context_v1'] if port==8000 else []}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
     main.mount('/'+str(port),app)
 service(8001,'studio')
 service(8000,'chat')
@@ -50,8 +50,14 @@ try {
     SESSION_SECRET:randomUUID(),NODE_ENV:'test',ALLOW_PRIVATE_URLS:'1',RUNPOD_IMAGE_BASE_URL:'',RUNPOD_IMAGE_API_KEY:''});
   const modelBodies=[];
   globalThis.fetch=(url,opts)=>{
-    if (['8000','9213'].some(port=>String(url)==='https://testpod42-'+port+'.proxy.runpod.net/v1/chat/completions')) {
+    const jobs='https://testpod42-8000.proxy.runpod.net/v1/chat/jobs';
+    const id='11111111-2222-3333-4444-111111111111';
+    if(String(url)===jobs) {
       modelBodies.push(JSON.parse(opts.body));
+      return Response.json({id});
+    }
+    if(String(url)===jobs+'/'+id+'/events/0' || String(url)==='https://testpod42-9213.proxy.runpod.net/v1/chat/completions') {
+      if (opts.body) modelBodies.push(JSON.parse(opts.body));
       const delta = {choices:[{delta:{content:'fixture-image-ok-'+modelBodies.length},finish_reason:'stop'}]};
       return new Response('data: '+JSON.stringify(delta)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
     }
@@ -168,11 +174,17 @@ try {
     name:'photo.'+['webp','png','jpg'][i],mimeType:'image/'+['webp','png','jpeg'][i],buffer:Buffer.from(photo,'base64')
   })));
   await page.waitForFunction(()=>document.getElementById('chips').textContent.includes('photo.jpg'));
+  await page.selectOption('#maliContext','custom');
+  await page.fill('#maliTokens','2048');
   await page.fill('#msg','Describe the test colours');
+  await page.click('#send');
+  assert.equal(modelBodies.length,0);
+  await page.selectOption('#maliContext','auto');
   await page.click('#send');
   await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok-1'));
   assert.equal(modelBodies.length,1);
   assert.equal(modelBodies[0].model,'qwen4-prompt');
+  assert.equal(modelBodies[0].aicc_context,'auto');
   const originals=modelBodies[0].messages.at(-1).content.slice(1);
   assert.deepEqual(originals.map(part=>part.image_url.url.split(';')[0]), ['data:image/webp','data:image/png','data:image/jpeg']);
   console.log('Mali selected, API used qwen4-prompt and received all three original formats');
@@ -187,6 +199,8 @@ try {
   await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok-2'));
   assert.equal(modelBodies.length,2);
   assert.equal(modelBodies[1].model,'qwen4-prompt');
+  assert.equal(modelBodies[1].aicc_context,undefined);
+  assert.ok(await page.isHidden('#maliContext'));
   assert.deepEqual(modelBodies[1].messages.at(-1).content.slice(1),originals);
   console.log('Vision passed WebP, PNG and JPEG in one RunPod request');
   assert.deepEqual(errors,[]);

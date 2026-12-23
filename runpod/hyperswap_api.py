@@ -1,5 +1,6 @@
 """Private HyperSwap image API. The official FaceFusion CLI handles inference and content checks."""
 import asyncio
+from gpu_control import GPUManager, managed_job
 from pod_pair import register_pairing, installation
 import base64
 from resource_manager import collect_resources, MIB
@@ -24,6 +25,7 @@ Image.MAX_IMAGE_PIXELS = 16_000_000
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 register_pairing(app, int(os.environ.get("AICC_PUBLIC_PORT", "8001")), "hyperswap", KEY)
 slot = asyncio.Lock()
+gpu = GPUManager()
 
 
 def auth(request):
@@ -80,9 +82,20 @@ def save_image(value, path):
         raise HTTPException(400, "Invalid or oversized image")
 
 
+@app.get("/v1/diagnostics")
+async def diagnostics(request: Request):
+    auth(request)
+    return await gpu.diagnostics()
+
+
 @app.post("/v1/images/face-swap")
 async def swap(request: Request):
     auth(request)
+    return await run_swap(request)
+
+
+@managed_job
+async def run_swap(request):
     if slot.locked():
         raise HTTPException(429, "GPU busy", headers={"Retry-After": "5"})
     async with slot:
@@ -115,6 +128,7 @@ async def swap(request: Request):
                        env={**os.environ, "CURL_HOME": str(ROOT / "offline")},
                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                        start_new_session=True)
+            gpu.state(MODEL, "PROCESSING", process.pid)
             try:
                 await asyncio.wait_for(process.wait(), timeout=240)
             except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -124,6 +138,8 @@ async def swap(request: Request):
                     pass
                 await process.wait()
                 raise HTTPException(504, "FaceFusion timed out or was interrupted")
+            finally:
+                gpu.state(MODEL, "IDLE")
             if process.returncode or not output.is_file():
                 raise HTTPException(422, "FaceFusion could not process the input or rejected it")
             # Label the modified image visibly and remove source metadata.

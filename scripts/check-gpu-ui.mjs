@@ -167,7 +167,15 @@ try {
   await page.selectOption('#shareInstall','qwen4');
   assert.ok(await page.isHidden('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
+  await page.selectOption('#shareContext','16384');
+  assert.match(await page.inputValue('#shareCommand'),/--context=16384 qwen4$/);
+  await page.selectOption('#shareContext','custom');
+  await page.fill('#shareTokens','100');
+  assert.ok(await page.isDisabled('#shareCopy'));
+  await page.fill('#shareTokens','12288');
+  assert.match(await page.inputValue('#shareCommand'),/--context=12288 qwen4$/);
   await page.selectOption('#shareInstall','coder30');
+  assert.ok(await page.isHidden('#shareTokens'));
   await page.selectOption('#shareStorage','local');
   assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --qr --local coder$/);
   await page.selectOption('#shareKind','swap');
@@ -202,7 +210,7 @@ try {
   await page.locator('#sharedGpu').evaluate(el=>el.open=false);
   console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
   const artist=shareWorkerFixture(base);
-  await artist('join',{profile:'duo',consent:true,maliTurn:true});
+  await artist('join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true});
   const chat=await context.newPage();
   chat.on('pageerror',error=>errors.push(error.message));
   await chat.goto(base+'/admin/coding');
@@ -218,6 +226,7 @@ try {
     if(width===375) await chat.click('#paintToggle');
   }
   assert.equal(await chat.locator('#modeToggle').isVisible(),false);
+  await chat.check('#paintReview');
   const prompt='แมวส้มดูท้องฟ้า';
   await chat.fill('#msg',prompt);
   await chat.click('#send');
@@ -363,6 +372,93 @@ try {
   console.log('Phukan from the chat selector without a chat model, private QR and shared image-only routing passed');
   await chat.close();
   console.log('Mali + Phukan consent, text, reference, automatic image delivery, pause, reload and reconnection passed');
+  // A pending backend request must not hold the UI or reopen an older conversation.
+  const historyPage = await context.newPage();
+  historyPage.on('pageerror',error=>errors.push(error.message));
+  const chats = ['slow','long','other'].map((id,i)=>({id,title:'chat-'+id,updated:100-i}));
+  await historyPage.route('**/api/chats',route=>route.fulfill({json:chats}));
+  let finishSlow, finishDelete, quickCalls=0;
+  const blocked = new Promise(resolve=>{finishSlow=resolve;});
+  const deletion = new Promise(resolve=>{finishDelete=resolve;});
+  await historyPage.route('**/api/chats/*',async route=>{
+    const id=route.request().url().split('/').pop();
+    if (route.request().method()==='DELETE') {
+      await deletion;
+      return route.fulfill({json:{ok:true}});
+    }
+    if (id==='slow') await blocked;
+    const view=Array.from({length:id==='long'?1000:1},(_,i)=>({r:'u',text:id+'-'+i}));
+    return route.fulfill({json:{id,title:'chat-'+id,history:[{role:'user',text:id}],view}});
+  });
+  await historyPage.route('**/api/quick-key',async route=>{
+    quickCalls++;
+    assert.deepEqual(route.request().postDataJSON(),{key:'fixture-secret',testReply:false});
+    return route.fulfill({json:{test:{ok:true,skipped:true},settings:{providers:[fixture],cur:0},
+      name:'Fixture',host:'example.invalid',models:1,model:'test'}});
+  });
+  await historyPage.goto(base+'/admin/coding');
+  const selectChat=async id=>historyPage.locator('#chatRows [data-chat="'+id+'"]').evaluate(row=>row.click());
+  const slow=historyPage.waitForRequest('**/api/chats/slow');
+  await selectChat('slow');
+  await slow;
+  await selectChat('long');
+  await historyPage.locator('#log .m').filter({hasText:'long-999'}).first().waitFor({state:'attached',timeout:4000});
+  finishSlow();
+  assert.equal(await historyPage.locator('#log .m').count(),40);
+  await historyPage.locator('#log .older-messages').evaluate(b=>b.click());
+  assert.equal(await historyPage.locator('#log .m').count(),80);
+  const deleting=historyPage.waitForRequest(r=>r.method()==='DELETE' && r.url().endsWith('/api/chats/long'));
+  await historyPage.locator('#cDel').evaluate(b=>b.click());
+  await historyPage.click('#dlgOk');
+  await deleting;
+  assert.equal(await historyPage.locator('[data-chat="long"]').count(),0);
+  await selectChat('other');
+  await historyPage.locator('#ttl').filter({hasText:'chat-other'}).waitFor({state:'attached',timeout:4000});
+  finishDelete();
+  await historyPage.evaluate(()=>{ location.hash='add-key'; });
+  await historyPage.fill('#qKey','fixture-secret');
+  await historyPage.press('#qKey','Enter');
+  await historyPage.locator('#qOut').filter({hasText:'โหลดรายการโมเดลสำเร็จ'}).waitFor({timeout:5000});
+  assert.equal(quickCalls,1);
+  assert.equal(await historyPage.inputValue('#qKey'),'');
+  assert.equal(await historyPage.locator('#ttl').textContent(),'chat-other');
+  await historyPage.close();
+  assert.deepEqual(errors,[]);
+  console.log('Rapid chat switching, 1,000 messages, delayed delete and single key check passed');
+  const roomPage=await context.newPage();
+  roomPage.on('pageerror',error=>errors.push(error.message));
+  const history=Array.from({length:100},(_,i)=>({role:i%2?'assistant':'user',text:i?'memory-'+i:'ห้ามลบไฟล์สำคัญ'}));
+  const room=base+'/api/chats/room-test';
+  assert.ok((await context.request.put(room,{data:{history,view:history.map(m=>({r:m.role==='user'?'u':'a',text:m.text})),title:'memory test',updated:Date.now()}})).ok());
+  await roomPage.setViewportSize({width:390,height:844});
+  await roomPage.goto(base+'/admin/coding');
+  await roomPage.locator('#chatRows [data-chat="room-test"]').evaluate(row=>row.click());
+  await roomPage.locator('#log').filter({hasText:'memory-99'}).waitFor({state:'attached'});
+  await roomPage.click('#contextToggle');
+  await roomPage.click('#contextCompact');
+  await roomPage.locator('#memoryStatus').filter({hasText:'ย่อแล้ว 98'}).waitFor({timeout:6000});
+  const first=roomPage.locator('#memoryRows textarea').first();
+  assert.equal(await first.inputValue(),'ห้ามลบไฟล์สำคัญ');
+  await first.fill('บันทึกที่แก้ไข');
+  await roomPage.locator('#memoryRows button').first().click();
+  await roomPage.locator('#memoryStatus').filter({hasText:'บันทึกแล้ว'}).waitFor({timeout:6000});
+  const recalled=await (await context.request.get(room)).json();
+  assert.equal(recalled.contextState.rows[0].note,'บันทึกที่แก้ไข');
+  assert.deepEqual(recalled.history,history);
+  assert.ok(await roomPage.locator('#contextDialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await roomPage.click('#contextClose');
+  await roomPage.reload();
+  await roomPage.locator('#log').filter({hasText:'memory-99'}).waitFor({state:'attached'});
+  await roomPage.click('#contextToggle');
+  assert.equal(await first.inputValue(),'บันทึกที่แก้ไข');
+  await roomPage.locator('#memoryRows .memory-row').first().getByText('ลบความจำ').click();
+  await roomPage.locator('#memoryStatus').filter({hasText:'บันทึกแล้ว'}).waitFor();
+  const edited=await (await context.request.get(room)).json();
+  assert.ok(!edited.contextState.rows.some(r=>r.note==='บันทึกที่แก้ไข'));
+  assert.equal(edited.history.length,100);
+  await roomPage.close();
+  assert.deepEqual(errors,[]);
+  console.log('Compaction, memory editing, deletion and reload preserved all original messages');
   // Six ten-second ticks with one saved, ready Pod. Count real browser
   // requests against local fixtures, independently of Cloudflare CPU time.
   const requests={bootstrap:0,diagnostics:0};

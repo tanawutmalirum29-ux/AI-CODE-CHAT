@@ -1,0 +1,255 @@
+"""Shared llama.cpp lifecycle for duo and the standalone private gateway."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import time
+
+import httpx
+
+from errors import BridgeError
+from mali_config import context_size, check_context, log_summary
+from resource_manager import MALI_FREE_MIB, gpu_info
+
+MODEL = "qwen4-prompt"
+log = logging.getLogger("bridge.mali")
+# On Linux, a supervisor restart must not leave an orphan consuming the GPU.
+# Set the death signal before exec, in a new interpreter (no preexec_fn in threads).
+EXEC_CHILD = """
+import ctypes, os, signal, sys
+if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != int(sys.argv[1]):
+    sys.exit(1)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+
+class MaliServer:
+    native = None
+
+    @property
+    def logfile(self):
+        return self.home / ("duo.log" if self.comfy else "llama.log")
+
+    @property
+    def alive(self):
+        return self.child is not None and self.child.poll() is None
+
+    async def memory(self):
+        free = (await asyncio.to_thread(gpu_info, "0")).get("memoryFreeMiB")
+        if not isinstance(free, (int, float)):
+            raise BridgeError(503, "gpu_unknown", "ตรวจ VRAM ไม่ได้ ตรวจ nvidia-smi ใน Pod")
+        return free
+
+    async def stop(self):
+        child = self.child
+        if child is None:
+            return
+        if child.poll() is None:
+            child.terminate()
+            try:
+                await asyncio.to_thread(child.wait, timeout=12)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                await asyncio.to_thread(child.wait, timeout=5)
+        self.pid_file.unlink(missing_ok=True)
+        self.child = None
+
+    async def sleep(self):
+        # An interrupted release must be verified again on the next job.
+        if self.baseline:
+            self.gpu.state(MODEL, "UNLOADING")
+        await self.stop()
+        if self.shared:
+            await self.release_comfy()
+            self.shared = False
+        if self.baseline:
+            self.gpu.state(MODEL, "WAITING_FOR_VRAM")
+            deadline = time.monotonic() + 20
+            while (free := await self.memory()) < self.baseline - 1024:
+                if time.monotonic() >= deadline:
+                    raise BridgeError(503, "gpu_busy", "VRAM ยังไม่คืนหลังพักมะลิ ตรวจโปรเซสอื่นบน GPU")
+                await asyncio.sleep(.5)
+            log.info("Mali stopped, %d MiB VRAM free", free)
+            self.baseline = 0
+            self.gpu.state(MODEL, "IDLE")
+            return free
+
+    async def release_comfy(self):
+        previous = getattr(self.comfy, "_active_model_id", None)
+        if previous:
+            self.gpu.state(previous, "UNLOADING")
+        await self.comfy.free_memory(wait=True)
+        if previous:
+            self.gpu.state(previous, "IDLE")
+
+    async def wake(self, client):
+        if self.child and self.child.poll() is None:
+            try:
+                if (await client.get(self.base + "/health", timeout=5)).is_success:
+                    self.gpu.state(MODEL, "READY", self.child.pid)
+                    return
+            except httpx.HTTPError:
+                pass
+        switch = time.monotonic()
+        await self.sleep()
+        if self.comfy:
+            queue = await self.comfy.queue_state()
+            if queue.get("queue_running") != [] or queue.get("queue_pending") != []:
+                raise BridgeError(503, "gpu_busy", "คิว ComfyUI ยังไม่ว่าง จึงยังไม่ปลุกมะลิ")
+            await self.release_comfy()
+        self.gpu.state(MODEL, "WAITING_FOR_VRAM")
+        deadline = time.monotonic() + 20
+        while (free := await self.memory()) < MALI_FREE_MIB:
+            if time.monotonic() >= deadline:
+                raise BridgeError(503, "gpu_busy", "VRAM ว่างไม่พอสำหรับมะลิ ตรวจ nvidia-smi และคิว ComfyUI")
+            await asyncio.sleep(.3)
+        started = time.monotonic()
+        self.gpu.state(MODEL, "LOADING")
+        if self.comfy:
+            from port_cleanup import ensure_free
+            await asyncio.to_thread(ensure_free, self.port)
+        log.info("Starting Mali, %d MiB VRAM free", free)
+        self.baseline = free
+        env = {k: os.environ[k] for k in ("HOME", "PATH", "LD_LIBRARY_PATH", "CUDA_HOME", "LANG") if k in os.environ}
+        env["CUDA_VISIBLE_DEVICES"] = "0"
+        try:
+            with (self.logfile).open("wb") as logfile:
+                self.child = subprocess.Popen([sys.executable, "-c", EXEC_CHILD, str(os.getpid()), *self.command],
+                                              env=env, stdin=subprocess.DEVNULL, stdout=logfile, stderr=subprocess.STDOUT)
+            self.pid_file.write_text(str(self.child.pid) + "\n")
+            deadline = time.monotonic() + 450
+            while self.child.poll() is None and time.monotonic() < deadline:
+                try:
+                    if (await client.get(self.base + "/health", timeout=3)).is_success:
+                        models = (await client.get(self.base + "/v1/models", timeout=5)).raise_for_status().json()
+                        row = next((r for r in models["data"] if r["id"] == MODEL), None)
+                        if row and self.child.poll() is None:
+                            props = (await client.get(self.base + "/props", timeout=5)).raise_for_status().json()
+                            check_context(self.context, props["default_generation_settings"]["n_ctx"], row.get("meta") or {})
+                            self.native = (row.get("meta") or {}).get("n_ctx_train")
+                            summary = log_summary(self.logfile)
+                            if summary.get("gpuLayers", 0) < summary.get("totalLayers", 0):
+                                raise BridgeError(503, "incomplete_offload", "โหลด Layer ลง GPU ไม่ครบ")
+                            self.gpu.metrics.update(summary, context=self.context, loadSeconds=round(time.monotonic()-started, 3),
+                                                    switchSeconds=round(time.monotonic()-switch, 3))
+                            self.gpu.state(MODEL, "READY", self.child.pid)
+                            return
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(1)
+            raise BridgeError(503, "mali_start", "เปิดมะลิไม่สำเร็จ ตรวจ log ของมะลิใน Pod")
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def resize(self, client, target):
+        """Called only while holding the exclusive model slot. Never re-run a prompt."""
+        target = context_size(target)
+        previous = self.context
+        if target == previous:
+            return
+        if self.native and target > int(self.native):
+            raise BridgeError(400, "context_limit", f"โมเดลรองรับ Context สูงสุด {self.native} โทเคน")
+        # Use observed KV allocation as a conservative guard. The actual
+        # load, /props, layer offload and free VRAM checks remain authoritative.
+        kv = self.gpu.metrics.get("kvMiB")
+        if target > previous and kv and not self.shared and self.alive:
+            if await self.memory() < kv * (target / previous - 1) + 1024:
+                raise BridgeError(409, "context_memory", f"VRAM อาจไม่พอสำหรับ {target} โทเคน ยังใช้ {previous}")
+        arg = self.command.index("--ctx-size") + 1
+        try:
+            await self.sleep()
+            self.context = target
+            self.command[arg] = str(target)
+            await self.wake(client)
+            if await self.memory() < 1024:
+                raise BridgeError(503, "context_memory", "VRAM สำรองหลังเปลี่ยน Context ไม่พอ")
+        except BaseException as exc:
+            self.context = previous
+            self.command[arg] = str(previous)
+            self.gpu.metrics["context"] = previous
+            # Cancelled requests leave the previous recipe ready for the next
+            # wake, without running another lengthy load for an abandoned job.
+            await self.stop()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            try:
+                async with asyncio.timeout(480):
+                    await self.wake(client)
+            except Exception as rollback:
+                raise BridgeError(503, "context_restore", "โหลด Context เดิมกลับไม่สำเร็จ ตรวจ VRAM และ log มะลิ") from rollback
+            raise BridgeError(409, "context_resize", f"โหลด Context {target} ไม่สำเร็จ กลับมาใช้ {previous} แล้ว") from exc
+
+
+class InitialServer:
+    """Track the already tested installer process by pidfd, never by PID alone."""
+    def __init__(self, pid, command):
+        self.pid = pid
+        self.fd = os.pidfd_open(pid)
+        try:
+            if (Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1] != list(map(os.fsencode, command))
+                    or Path(f"/proc/{pid}/exe").resolve() != Path(command[0]).resolve()):
+                raise ValueError("Unexpected Mali executable")
+            self.monitor = select.poll()
+            self.monitor.register(self.fd, select.POLLIN)
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def poll(self):
+        if self.fd is None:
+            return 0
+        if self.monitor.poll(0):
+            os.close(self.fd)
+            self.fd = None
+            return 0
+        return None
+
+    def wait(self, timeout):
+        if self.fd is not None and not self.monitor.poll(int(timeout * 1000)):
+            raise subprocess.TimeoutExpired("llama-server", timeout)
+        return self.poll()
+
+    def terminate(self):
+        try:
+            signal.pidfd_send_signal(self.fd, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    def kill(self):
+        try:
+            signal.pidfd_send_signal(self.fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def standalone(gpu, base):
+    if not os.getenv("AICC_MALI_LAUNCH"):
+        return None
+    # This configuration is passed by the local installer, never by HTTP.
+    try:
+        config = json.loads(os.environ["AICC_MALI_LAUNCH"])
+        server = MaliServer()
+        server.home = Path(os.environ["AICC_LOCAL_ROOT"]) / "runpod/qwen4-prompt"
+        server.pid_file = server.home.parent / "pids/qwen4-model.pid"
+        server.port = int(base.rsplit(":", 1)[1])
+        server.base, server.gpu = base, gpu
+        server.comfy, server.shared = None, False
+        server.command = config["command"]
+        server.context = context_size(server.command[server.command.index("--ctx-size") + 1])
+        server.baseline = int(config["baseline"])
+        if not hasattr(signal, "pidfd_send_signal"):
+            return None
+        server.child = InitialServer(int(config["pid"]), server.command)
+        gpu.metrics.update(log_summary(server.logfile), context=server.context)
+        return server
+    except (KeyError, AttributeError, ValueError, OSError, IndexError) as exc:
+        log.warning("Live context control unavailable (%s)", type(exc).__name__)
+        return None

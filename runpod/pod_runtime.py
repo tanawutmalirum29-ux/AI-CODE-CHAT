@@ -68,6 +68,7 @@ def archive(state, here):
     """Move only replaceable runtime files, on their original filesystems."""
     paths = [state / name for name in ("image-runtime.sha256", "resource-profile.json", "comfyui-commit.txt")]
     paths.append(here / ".env")
+    paths.extend(state.parent / "venvs" / name for name in ("comfyui-cu130", ".comfy-selected"))
     for name in ("bridge", "comfyui"):
         paths += [state / "pids" / (name + suffix) for suffix in (".pid", ".child.pid")]
         paths.append(state.parent / "venvs" / name)

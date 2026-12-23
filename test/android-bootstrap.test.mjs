@@ -10,7 +10,9 @@ import { mobile } from '../self-hosted/pair.mjs';
 
 const script = readFileSync('self-hosted/android/bootstrap.sh','utf8');
 test('both published installer commands pin the version and digest of the tested bootstrap',async()=>{
-  const {version}=JSON.parse(readFileSync('package.json','utf8'));
+  // Android uses the last published immutable GitHub release, independently of main.
+  const {androidBootstrapVersion:version}=JSON.parse(readFileSync('package.json','utf8'));
+  assert.match(version,/^\d+\.\d+\.\d+$/);
   const digest=createHash('sha256').update(script).digest('hex');
   const config=JSON.parse(readFileSync('cloudflare/wrangler.android.jsonc','utf8'));
   const wrapper=await (await edge.fetch(new Request(mobile+'/install'),config.vars)).text();

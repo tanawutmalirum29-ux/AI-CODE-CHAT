@@ -169,6 +169,14 @@ test('deadlines, disconnects and lost deliveries never silently reassign work',a
   assert.equal(p.list()[0].busy,false);
 });
 
+test('custom context only accepts bounded numeric values for Mali commands',()=>{
+  assert.match(shareCommand('duo','global',12288),/--global --context=12288 duo$/);
+  assert.match(shareCommand('qwen4','',32768),/--context=32768 qwen4$/);
+  assert.throws(()=>shareCommand('duo','','9000 && false'));
+  assert.throws(()=>shareCommand('qwen4','',0));
+  assert.doesNotMatch(shareCommand('video','',12288),/--context/);
+});
+
 test('README has exactly one combined command per profile matching the GPU page',()=>{
   const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
   const listed=readme.split('\n').filter(line=>line.startsWith('curl ') && line.includes('--share'));
@@ -252,4 +260,25 @@ test('upload limits check ownership and separate text from media before reading 
     uploads.push(upload);
   }
   for(const upload of uploads)upload.release();
+});
+
+
+test('duo options require an updated peer and cancellation waits for worker acknowledgement',async()=>{
+  const {p,act}=pool();
+  act('a','join',{profile:'duo',consent:true,maliTurn:true});
+  const task={...prompt,profile:'duo',kind:'image',maliTurn:true,mode:'direct',review:false};
+  denied(()=>p.submit(task),409);
+  act('b','join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true});
+  denied(()=>p.submit({...task,mode:'arbitrary'}),400);
+  const {id}=p.submit(task);
+  const received=await act('b','poll');
+  assert.equal(received.mode,'direct');
+  assert.equal(received.review,false);
+  assert.equal(p.cancel(id).status,'running');
+  assert.equal(p.read(id).stage,'cleanup_pending');
+  assert.equal(act('b','beat',{id}).action,'cancel');
+  denied(()=>p.submit(task),409);
+  act('b','fail',{id,cancelled:true});
+  assert.equal(p.read(id).status,'cancelled');
+  assert.ok(p.submit(task).id);
 });

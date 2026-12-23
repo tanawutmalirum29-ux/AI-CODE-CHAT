@@ -94,44 +94,64 @@ printf '%s\n' "$COMFYUI_SHA" > "$STORAGE_PATH/runpod/comfyui-commit.txt"
 mkdir -p "$COMFYUI_OUTPUT_DIR" "$COMFYUI_PATH/models/checkpoints"
 
 source "$SCRIPT_DIR/create-venv.sh"
+# Keep candidate and fallback in separate environments. Publish only after
+# pip, imports, parser, CUDA and an actual SDPA kernel have passed.
+nodes="$STORAGE_PATH/runpod/comfy-nodes.txt"
+"$PYTHON_BIN" "$SCRIPT_DIR/comfy_nodes.py" "$COMFYUI_PATH" "$nodes"
 install_env() {
-  local name="$1" req="$2" venv="$VENV_DIR/$1" stamp lib
-  local args=()
-  stamp="$( { printf '%s' "$base"; cat "$req"; } | sha256sum )"
-  local recipe="$stamp-$(sha256sum "$SCRIPT_DIR/install_packages.py" "$SCRIPT_DIR/create-venv.sh" | sha256sum)"
+  local name="$1" req="$2" venv="$VENV_DIR/$1" stamp lib flags=() recipe
+  local extra=() pin="" node
+  if [[ "$name" == comfyui* ]]; then
+    pin="$COMFYUI_SHA-${AICC_COMFY_NODES:-}"
+    while read -r node; do
+      if [[ -f "$COMFYUI_PATH/custom_nodes/$node/requirements.txt" ]]; then
+        extra+=("$COMFYUI_PATH/custom_nodes/$node/requirements.txt")
+      fi
+    done < "$nodes"
+  fi
+  if [[ "$name" == comfyui-cu130 ]]; then pin="$pin-cu130-2.9.1-0.24.1"; fi
+  stamp="$( { printf '%s' "$base$pin"; cat "$req" "${extra[@]}"; } | sha256sum )" || return 1
+  recipe="$stamp-$(cat "$SCRIPT_DIR/install_packages.py" "$SCRIPT_DIR/create-venv.sh" | sha256sum)"
   if [[ ! -e "$venv" ]]; then runtime_restore "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN" || true; fi
-  if [[ -x "$venv/bin/python" && -f "$venv/.installed" && "$(<"$venv/.installed")" == "$stamp" ]] &&
+  if [[ -x "$venv/bin/python" && -f "$venv/.installed" && "$(<"$venv/.installed")" == "$stamp" &&
+        "${AICC_RUNTIME_CACHE:-}" != refresh ]] &&
      "$venv/bin/python" -m pip check > "$STORAGE_PATH/logs/$name-pip-check.log" 2>&1; then
     log "$name ใช้ dependencies เดิม"
-    runtime_save "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN"
-    return
+  else
+    log "ติดตั้ง dependencies ของ $name"
+    if [[ -e "$venv" ]]; then mv "$venv" "$venv.previous.$(date +%s%N)" || return 1; fi
+    if [[ "$name" == comfyui ]]; then flags+=(--system-site-packages); fi
+    create_local_venv "$PYTHON_BIN" "$venv" "${flags[@]}" || return 1
+    if [[ "$name" == comfyui ]]; then
+      lib="$("$venv/bin/python" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')" || return 1
+      "$PYTHON_BIN" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$lib/runpod-base.pth" || return 1
+    elif [[ "$name" == comfyui-cu130 ]]; then
+      "$venv/bin/python" -m pip install --no-compile --retries 2 --index-url https://download.pytorch.org/whl/cu130 \
+        torch==2.9.1+cu130 torchvision==0.24.1+cu130 torchaudio==2.9.1+cu130 || return 1
+    fi
+    "$PYTHON_BIN" "$SCRIPT_DIR/install_packages.py" "$name" "$venv/bin/python" "$req" "${extra[@]}" || return 1
+    "$venv/bin/python" -m pip check || return 1
   fi
-  log "ติดตั้ง dependencies ของ $name"
-  if [[ "$name" == comfyui ]]; then args+=(--system-site-packages); fi
-  create_local_venv "$PYTHON_BIN" "$venv" "${args[@]}"
-  if [[ "$name" == comfyui ]]; then
-    # A RunPod template may itself put torch in a virtualenv.
-    lib="$("$venv/bin/python" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')"
-    "$PYTHON_BIN" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$lib/runpod-base.pth"
-    "$venv/bin/python" -c 'import torch, torchvision' || die "PyTorch/torchvision ของ template ไม่เข้ากัน"
+  if [[ "$name" == comfyui* ]]; then
+    "$venv/bin/python" -c 'import torch, torchvision, comfy_kitchen' || return 1
+    "$PYTHON_BIN" "$SCRIPT_DIR/torch_runtime.py" "$name" "$venv/bin/python" "$COMFYUI_PATH" "$GPU_INDEX" || return 1
   fi
-  "$PYTHON_BIN" "$SCRIPT_DIR/install_packages.py" "$name" "$venv/bin/python" "$req"
-  "$venv/bin/python" -m pip check
-  printf '%s\n' "$stamp" > "$venv/.installed"
+  printf '%s\n' "$stamp" > "$venv/.installed" || return 1
   runtime_save "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN"
 }
-install_env comfyui "$COMFYUI_PATH/requirements.txt"
-install_env bridge "$SCRIPT_DIR/bridge/requirements.txt"
-# Probe the CLI of the installed revision now. start.sh chooses flags from this
-# revision again at every actual launch, so updating ComfyUI cannot leave stale flags.
-GPU_INDEX="$GPU_INDEX" PYTHONPATH="$SCRIPT_DIR/bridge" "$BRIDGE_VENV/bin/python" - "$COMFY_VENV/bin/python" "$COMFYUI_PATH" <<'PY'
-import sys
-from pathlib import Path
-from resource_manager import probe_comfy_flags, probe_torch
-flags = probe_comfy_flags(sys.argv[1], Path(sys.argv[2]))
-import os
-probe = probe_torch(sys.argv[1], os.environ.get("GPU_INDEX", "0"))
-if not probe.get("cudaKernelReady") or not probe.get("fp8StorageAvailable"):
-    raise SystemExit("ComfyUI PyTorch ไม่รองรับ CUDA kernel หรือ FP8 ของ GPU นี้")
-print(f"ComfyUI launch parser ready ({len(flags)} supported flags); memory mode defaults to Auto")
-PY
+
+selected=comfyui
+if [[ "$("$PYTHON_BIN" "$SCRIPT_DIR/torch_runtime.py" choose "$GPU_INDEX")" == cu130 ]]; then
+  if install_env comfyui-cu130 "$COMFYUI_PATH/requirements.txt"; then
+    selected=comfyui-cu130
+  else
+    log "CUDA 13.0 ไม่ผ่านการติดตั้งหรือทดสอบ จะตรวจ PyTorch ของ template ต่อ" >&2
+  fi
+fi
+if [[ "$selected" == comfyui ]]; then
+  install_env comfyui "$COMFYUI_PATH/requirements.txt" || die "PyTorch template ไม่ผ่าน CUDA/SDPA/ComfyUI"
+fi
+install_env bridge "$SCRIPT_DIR/bridge/requirements.txt" || die "ติดตั้ง Bridge ไม่สำเร็จ"
+printf '%s\n' "$selected" > "$VENV_DIR/.comfy-selected.tmp"
+mv -T "$VENV_DIR/.comfy-selected.tmp" "$VENV_DIR/.comfy-selected"
+log "ComfyUI พร้อมใช้งานด้วย $selected"

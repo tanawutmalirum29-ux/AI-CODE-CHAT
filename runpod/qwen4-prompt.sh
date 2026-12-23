@@ -20,15 +20,20 @@ root="$AICC_LOCAL_ROOT/runpod/qwen4-prompt"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
 mkdir -p "$root/models" "$pids"
 [[ "$(realpath "$root")" == "$root" && "$(realpath "$root/models")" == "$root/models" ]] || exit 1
-# Require a single suitably sized GPU; let llama.cpp fit the context to available VRAM.
+# Validate before stopping services or fetching any weights.
+options="$(python3 bridge/mali_config.py)"
+mapfile -t args <<< "$options"
+context="${args[1]}"
 read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
 (( vram >= 45000 )) || { echo "มะลิพบ VRAM $vram MiB ต้องมีอย่างน้อย 45000 MiB" >&2; exit 1; }
 if [[ "${1:-}" != --duo ]]; then
   python3 prepare.py --probe
   # Keep the same one-service-per-Pod behavior and reuse the existing authenticated gateway.
-  python3 "$AICC_HOME/chat-takeover.py"
+  begin_gpu_handoff
   bash "$AICC_HOME/stop.sh" all
+  python3 "$AICC_HOME/chat-takeover.py"
+  end_gpu_handoff
   port="$(python3 "$AICC_HOME/pod_ports.py")"
   export AICC_PUBLIC_PORT="$port"
   read -r AICC_COMFY_PORT AICC_OLLAMA_PORT < <(python3 "$AICC_HOME/pod_ports.py" --private)
@@ -44,6 +49,9 @@ source "$AICC_HOME/runtime-cache.sh"
 src="$root/llama-b13005"
 build="$root/build-b13005-$arch"
 recipe="b13005-0a06981-cuda-arch=$arch-native=off-no-ui-no-tests-no-examples-no-openssl-v1"
+if [[ "${AICC_RUNTIME_CACHE:-}" == refresh && -d "$build" ]]; then
+  mv "$build" "$build.previous.$(date +%s%N)"
+fi
 if [[ ! -e "$build/bin" ]]; then
   runtime_restore llama-qwen4 "$build/bin" "$recipe" || true
 fi
@@ -66,8 +74,8 @@ export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt
 local_port="$AICC_OLLAMA_PORT"
 trap 'bash "$AICC_HOME/stop.sh" all || true' ERR
-# Leave --ctx-size unset in auto mode: passing 0 explicitly disables context
-# reduction in b13005. Keep all layers on GPU and reserve room for LoRA/runtime.
+# Use the exact same offload and context settings on every wake.
+unset LLAMA_ARG_CPU_MOE LLAMA_ARG_N_CPU_MOE LLAMA_ARG_OVERRIDE_TENSOR LLAMA_ARG_MOE_CACHE_MIB LLAMA_ARG_DEVICE
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 stop_attempt() {
   kill -TERM "$pid" 2>/dev/null || true
@@ -79,17 +87,27 @@ stop_attempt() {
   wait "$pid" 2>/dev/null || true
 }
 probe_context() {
-python3 - "$local_port" "$model" <<'PY'
+python3 - "$local_port" "$model" "$context" "$root/llama.log" <<'PY'
 import base64, json, re, struct, sys, urllib.request, zlib
-port, model = sys.argv[1:]
+from bridge.mali_config import check_context, log_summary
+port, model, requested, path = sys.argv[1:]
 with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as response:
     context = json.load(response)["default_generation_settings"]["n_ctx"]
-if not isinstance(context, int) or context < 4096:
-    raise SystemExit("Invalid runtime context")
+with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=10) as response:
+    meta = next(row["meta"] for row in json.load(response)["data"] if row["id"] == model)
+check_context(int(requested), context, meta)
+summary = log_summary(path)
+print("Qwen4 runtime", json.dumps(summary))
+if summary.get("gpuLayers", 0) < summary.get("totalLayers", 0):
+    raise SystemExit("Incomplete GPU layer offload, inspect llama.log")
+if summary.get("unusedUnknown"):
+    print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
 body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
 req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
 with urllib.request.urlopen(req, timeout=180) as response:
-    content = json.load(response)["choices"][0]["message"].get("content")
+    result = json.load(response)
+    content = result["choices"][0]["message"].get("content")
+    print("Qwen4 probe timings", result.get("timings"))
 if not isinstance(content, str) or not content.strip():
     raise SystemExit("Qwen4 inference returned no text")
 print(f"Qwen4 text inference OK; context={context} tokens")
@@ -118,50 +136,75 @@ for expected, rgb in (("red", (255, 0, 0)), ("blue", (0, 0, 255))):
 print("Qwen4 VISION OK (red/blue image tests)")
 PY
 }
+# Cache successful text and vision checks separately. Still validate the actual server at wake.
+proof="$( { sha256sum "$build/bin/llama-server" bridge/mali_config.py qwen4-prompt.sh
+            python3 -c 'import storage; print(*(a.sha256 for a in storage.catalog()["qwen4"]))'
+            printf '%s\n' "$recipe" "$context" "$vram"; } | sha256sum | cut -d' ' -f1 )"
+tested="$root/verified-$proof"
+if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" != 1 && "${AICC_VERIFY_FULL:-}" != 1 && "${AICC_TEST_INFERENCE:-}" != 1 &&
+      -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" &&
+      ! -e "$tested" ]] && runtime_restore mali-verified "$tested" "$proof" &&
+      [[ -f "$tested/passed" && "$(<"$tested/passed")" == "$proof" ]]; then
+  printf '%s ctx=%s\n' "$arch" "$context" > "$root/duo-fit"
+  trap - ERR
+  echo "มะลิใช้ผลตรวจข้อความและภาพที่ตรงกับ Pod นี้ ตรวจความพร้อมอีกครั้งตอนปลุก"
+  exit 0
+fi
+if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" == 1 ]]; then
+  # Trace the isolated smoke test only. Never dump user prompts on later wakes.
+  export GGML_SCHED_DEBUG=2
+  args+=(--verbosity 5)
+fi
 selected=0
-for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
-  target="${context#reserve}"
-  if [[ "$context" == auto ]]; then target=2048; fi
-  args=(--fit on --fit-target "$target" --fit-ctx 4096)
-  echo "Qwen4: testing context $context (VRAM fitting)"
-  python3 "$AICC_HOME/port_cleanup.py" "$local_port"
-  nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-    --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
-    >"$root/llama-$context.log" 2>&1 </dev/null &
-  pid=$!
-  echo "$pid" > "$pids/qwen4-model.pid"
-  ln -sfn "llama-$context.log" "$root/llama.log"
-  ready=0
-  for ((i=0; i<300; i++)); do
-    kill -0 "$pid" 2>/dev/null || break
-    if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
-    sleep 2
-  done
-  if (( ready == 1 )) && probe_context; then
-    free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
-    if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
-      selected=1
-      echo "Qwen4 context verified; free VRAM: $free_mib MiB"
-      break
-    fi
-  fi
-  echo "Context $context did not pass startup/inference/VRAM check; trying fallback" >&2
-  stop_attempt
+echo "Qwen4: testing context $context, GPU layers all"
+python3 "$AICC_HOME/port_cleanup.py" "$local_port"
+server=("$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1
+  --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" "${args[@]}")
+baseline="$(python3 "$AICC_HOME/bridge/gpu_control.py" 34816)"
+nohup "${server[@]}" >"$root/llama-$context.log" 2>&1 </dev/null &
+pid=$!
+echo "$pid" > "$pids/qwen4-model.pid"
+ln -sfn "llama-$context.log" "$root/llama.log"
+ready=0
+for ((i=0; i<300; i++)); do
+  kill -0 "$pid" 2>/dev/null || break
+  if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
+  sleep 2
 done
-(( selected == 1 )) || { echo "No safe context found; inspect $root/llama.log" >&2; exit 1; }
+if (( ready == 1 )) && probe_context; then
+  free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
+  if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
+    selected=1
+    echo "Qwen4 context verified; free VRAM: $free_mib MiB"
+  fi
+fi
+if (( selected != 1 )); then
+  stop_attempt
+  echo "Context $context failed startup/inference/VRAM check. Inspect $root/llama.log" >&2
+  exit 1
+fi
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-qwen4 "$build/bin" "$recipe"
+  mkdir -p "$tested"
+  printf '%s\n' "$proof" > "$tested/passed"
+  runtime_save mali-verified "$tested" "$proof"
 fi
 if [[ "${1:-}" == --duo ]]; then
   stop_attempt
   rm -f "$pids/qwen4-model.pid"
+  python3 "$AICC_HOME/bridge/gpu_control.py" 34816
+  if [[ "${AICC_TRACE_GPU:-}" == 1 ]]; then
+    python3 -c 'from bridge.mali_config import trace_summary; import sys; print(trace_summary(sys.argv[1]))' "$root/llama.log"
+  fi
   # The combined bridge owns every subsequent start and stop of this model.
-  printf '%s %s\n' "$arch" "$target" > "$root/duo-fit"
+  printf '%s ctx=%s\n' "$arch" "$context" > "$root/duo-fit"
   trap - ERR
   echo 'ทดสอบมะลิผ่านแล้ว คืน VRAM ก่อนเริ่มพู่กัน'
   exit 0
 fi
 export AICC_QWEN4_VISION=1
+AICC_MALI_LAUNCH="$(python3 -c 'import json, sys; print(json.dumps(dict(pid=sys.argv[1], baseline=sys.argv[2], command=sys.argv[3:])))' "$pid" "$baseline" "${server[@]}")"
+export AICC_MALI_LAUNCH
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 trap - ERR
 python3 prepare.py --ready

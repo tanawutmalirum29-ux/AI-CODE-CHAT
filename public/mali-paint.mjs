@@ -25,15 +25,20 @@ function endpoint(source) {
 
 export function paintTarget() {
   const [profile,source]=el('paintSource').value.split(':');
-  return {profile,source,direct:profile==='image'};
+  const mode=el('paintMode').value;
+  return {profile,source,direct:profile==='image',mode,review:el('paintReview').checked && !['chat','prompt'].includes(mode)};
 }
 
 export async function showPaintTarget(api) {
-  const {profile,source,direct}=paintTarget();
-  const title=direct?'พู่กัน':'มะลิ + พู่กัน';
+  const {profile,source,direct,mode}=paintTarget();
+  el('paintOptions').hidden=direct;
+  el('paintReview').parentElement.hidden=['chat','prompt'].includes(mode);
+  const title=direct || mode==='direct'?'พู่กัน':['chat','prompt'].includes(mode)?'มะลิ':'มะลิ + พู่กัน';
   el('paintTitle').textContent=title;
   el('msg').placeholder=direct?'บอกพู่กันว่าอยากให้วาดหรือแก้ตรงไหน…':'บอกมะลิว่าอยากให้วาดหรือแก้ตรงไหน…';
-  el('send').textContent=direct?'ส่งให้พู่กัน':'ส่งให้มะลิ';
+  el('send').textContent=direct || mode==='direct'?'ส่งให้พู่กัน':'ส่งให้มะลิ';
+  if(!direct && mode==='prompt') el('msg').placeholder='บอกมะลิว่าอยากได้พรอมป์แบบไหน…';
+  if(!direct && mode==='chat') el('msg').placeholder='พิมพ์ข้อความถึงมะลิ…';
   const status=el('paintAvailability');
   if(source) {
     status.textContent='ใช้ Pod ที่จับคู่ไว้ส่วนตัว';
@@ -114,10 +119,13 @@ function dataUrl(blob) {
   });
 }
 
-export async function submitPaint(api,source,prompt,image,direct=false) {
+export async function submitPaint(api,source,prompt,image,direct=false,options) {
   const body=source ? {prompt,key:crypto.randomUUID()} :
     {prompt,kind:'image',profile:direct?'image':'duo',allowExternal:true};
-  if(!direct) body.maliTurn=true;
+  if(!direct) {
+    body.maliTurn=true;
+    if(options && (options.mode!=='auto' || !options.review)) Object.assign(body,options);
+  }
   else if(source) body.phukanOnly=true;
   const blob=image && await referenceBlob(image);
   if(blob) {
@@ -125,10 +133,16 @@ export async function submitPaint(api,source,prompt,image,direct=false) {
     body.images=[!source ? await publicImage(blob) :
       image.vaultId ? await dataUrl(blob) : 'data:'+blob.type+';base64,'+image.data];
   }
-  const job=await api(endpoint(source),{method:'POST',body:JSON.stringify(body)});
+  const send=()=>api(endpoint(source),{method:'POST',body:JSON.stringify(body)});
+  let job;
+  try { job=await send(); }
+  catch(error) {
+    if(!source || !(error instanceof TypeError || error.providerStatus>=500)) throw error;
+    job=await send(); // the same private Pod, owner, key and input bytes
+  }
   if(!uuid.test(job.id)) throw Error('ยืนยันหมายเลขงานไม่ได้ ตรวจ Pod ก่อนส่งซ้ำ');
   if(blob && !image.mediaId && !image.vaultId) rememberPreview('duo-input-'+job.id,blob);
-  return {source,id:job.id,stage:'pending',...(direct && {direct:true})};
+  return {source,id:job.id,stage:'pending',...(direct && {direct:true}),...(body.mode && {mode:body.mode,review:body.review})};
 }
 
 export function canResumePaint(p) {
@@ -147,7 +161,7 @@ export function renderPaint(node,p,onResume,active=false) {
   const preview=media || (uuid.test(p.id) && localPreview('duo-'+p.id));
   const card=element('section','');
   card.className='paint-card';
-  card.append(element('strong',p.direct?'พู่กัน':'มะลิ'));
+  card.append(element('strong',(p.direct || p.mode==='direct')?'พู่กัน':'มะลิ'));
   if(p.reply) {
     card.append(element('p',p.reply));
     node.replaceChildren(card);
@@ -164,14 +178,14 @@ export function renderPaint(node,p,onResume,active=false) {
     card.append(image,download);
   }
   if(p.report) card.append(element('p',p.report));
-  else if(preview && !p.direct) card.append(element('p','พู่กันวาดภาพเสร็จแล้ว แต่มะลิตรวจภาพไม่สำเร็จ'));
+  else if(preview && !p.direct && p.review!==false) card.append(element('p','พู่กันวาดภาพเสร็จแล้ว แต่มะลิตรวจภาพไม่สำเร็จ'));
   if(p.expanded) {
     const details=element('details','');
     details.append(element('summary','พรอมป์ที่มะลิส่งให้พู่กัน'),element('p',p.expanded));
     card.append(details);
   }
   if(active || p.error || !preview) {
-    const stage=p.direct && ['loading_model','processing'].includes(p.stage) ? 'พู่กันกำลังวาดภาพ' : stages.get(p.stage);
+    const stage=(p.direct || p.mode==='direct') && ['loading_model','processing'].includes(p.stage) ? 'พู่กันกำลังวาดภาพ' : stages.get(p.stage);
     const status=element('span',p.error || (active ? stage || 'กำลังตรวจสถานะงาน' : 'พักการรอผลไว้'));
     status.setAttribute('role','status');
     if(active) status.className='paint-busy';
@@ -184,7 +198,24 @@ export function renderPaint(node,p,onResume,active=false) {
     resume.onclick=()=>onResume(p);
     card.append(resume);
   }
+  if(!active && canResumePaint(p) && (p.source || p.mode)) {
+    const cancel=element('button','ยกเลิกงานบน Pod');
+    cancel.type='button';
+    cancel.className='danger';
+    cancel.onclick=()=>onResume(p,true);
+    card.append(cancel);
+  }
   node.replaceChildren(card);
+}
+
+export async function cancelPaint(api,p) {
+  if(!canResumePaint(p)) return;
+  const info=await api(endpoint(p.source)+'/'+p.id,{method:'DELETE'});
+  if(info.status==='done') return;
+  if(['cancelled','failed'].includes(info.status)) {
+    p.failed=true;
+    p.error=info.message || (info.status==='cancelled'?'ยกเลิกงานบน Pod แล้ว':'งานไม่สำเร็จ ตรวจสถานะ Pod');
+  } else p.stage='cleanup_pending';
 }
 
 function wait(ms,signal) {
@@ -220,6 +251,7 @@ export async function followPaint(api,p,signal,refresh) {
   }
   for(let attempts=0;!blob;attempts++) {
     const info=await read(()=>api(path+'?info=1',{signal,cache:'no-store'}));
+    if(info.status==='cancelled') { p.failed=true; throw Error('ยกเลิกงานแล้ว'); }
     if(info.status==='failed') {
       p.failed=true;
       throw Error(info.message || 'งานสร้างภาพไม่สำเร็จ ตรวจคิวและบันทึกของ Pod');

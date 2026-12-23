@@ -24,8 +24,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-import httpx
+from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -44,7 +43,7 @@ from video_models import load_video_models
 from video_service import VideoService
 from image_jobs import ImageJobs
 from job_store import principal
-from chat_runtime import validate_media
+from chat_jobs import Chats
 from direct_images import register_direct_images
 
 log = logging.getLogger("bridge")
@@ -141,7 +140,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     duo = os.environ.get("AICC_PROFILE") == "duo"
     if duo:
         from mali_runtime import Mali, MODEL, PAINTER
-        svc.mali = Mali(comfy, s)
+        svc.mali = Mali(comfy, s, svc.gpu)
+        chats = Chats(svc.mali.base, svc)
     video_models = {} if duo else load_video_models(s.models_config)
     video_svc = VideoService(s, comfy, svc, video_models)
 
@@ -162,6 +162,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             yield
         finally:
             try:
+                if duo:
+                    await chats.close()
                 await image_jobs.close(release_lock=False)
                 await video_svc.close()
                 for task in list(svc._cleanup_tasks):
@@ -201,6 +203,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, e: StarletteHTTPException):
+        if _.url.path.startswith("/v1/chat/"):
+            return _err(BridgeError(e.status_code, "chat_error", str(e.detail)))
         return _err(BridgeError(e.status_code, "http_error", "ไม่พบ endpoint หรือไม่รองรับเมธอดนี้"))
 
     @app.exception_handler(Exception)
@@ -222,59 +226,23 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         data = [*(await svc.list_models()), *(await video_svc.available_models())]
         if duo:
             data.append({"id": MODEL, "type": "chat", "object": "model", "owned_by": "llama.cpp",
-                         "vision": True, "capabilities": ["chat", "vision", "mali_paint", "mali_turn"]})
+                         "vision": True, "runtime_context_length": svc.mali.context,
+                         "capabilities": ["chat", "vision", "mali_paint", "mali_turn", "paint_options", "chat_jobs_v1", "mali_context_v1"]})
         return {"object": "list", "data": data}
 
-    async def chat_completions(request: Request):
-        authed(request)
-        try:
-            body = json.loads(await read_capped(request, 24 * 1024 * 1024))
-        except (ValueError, UnicodeError):
-            raise BridgeError(400, "bad_request", "JSON ไม่ถูกต้อง")
-        if not isinstance(body, dict) or body.get("model") != MODEL:
-            raise BridgeError(400, "invalid_model", "ใช้โมเดลมะลิ")
-        try:
-            validate_media(body.get("messages"))
-        except ValueError as exc:
-            raise BridgeError(400, "invalid_image", str(exc)) from exc
-        from pod_chat import apply_mali_prompt
-        if not body["messages"]:
-            raise BridgeError(400, "bad_request", "ต้องระบุข้อความ")
-        apply_mali_prompt(body["messages"])
-        body.setdefault("temperature", .4)
-        slot = await svc.acquire_gpu_slot(time.monotonic() + s.job_queue_timeout)
-
-        async def run():
-            try:
-                return await svc.mali.chat(body)
-            finally:
-                svc.release_gpu_slot(slot)
-
-        # Keep GPU ownership until the upstream finishes, even if the HTTP client disconnects.
-        task = asyncio.create_task(run())
-        svc._cleanup_tasks.add(task)
-        task.add_done_callback(svc._cleanup_tasks.discard)
-        try:
-            result = await asyncio.shield(task)
-        except httpx.HTTPError:
-            raise BridgeError(503, "chat_unavailable", "มะลิไม่พร้อม")
-        if body.get("stream") and result.is_success:
-            async def chunks():
-                yield result.content
-            return StreamingResponse(chunks(), media_type="text/event-stream")
-        try:
-            return JSONResponse(result.json(), status_code=result.status_code)
-        except ValueError:
-            raise BridgeError(502, "chat_bad_response", "AI ตอบกลับไม่ถูกต้อง")
-
     if duo:
-        app.post("/v1/chat/completions")(chat_completions)
+        chats.register(app, authed)
 
     @app.get("/v1/diagnostics")
     async def diagnostics(request: Request):
         authed(request)
         try:
-            result = await collect_bridge_diagnostics(s, comfy, svc, app.state.diagnostics)
+            if request.query_params.get("live") == "1":
+                result = await svc.gpu.diagnostics()
+                result["queue"] = {"waiting": svc.waiting, "freeSlots": svc.free_slots}
+                result["adaptive"] = {"loadedModel": getattr(comfy, "_loaded_model_id", None)}
+            else:
+                result = await collect_bridge_diagnostics(s, comfy, svc, app.state.diagnostics)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         except Exception as exc:  # diagnostics is best-effort and must never crash the Bridge
             app.state.diagnostics.error("diagnostics_partial", "diagnostics", type(exc).__name__, secret=s.api_key)
@@ -359,10 +327,12 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     @app.post("/v1/images/jobs")
     @app.post("/v1/images/jobs/mali")
     @app.post("/v1/images/jobs/mali/turn")
+    @app.post("/v1/images/jobs/mali/choose")
     @app.post("/v1/images/jobs/edits")
     async def image_submit(request: Request):
         owner = job_owner(request)
-        turn = request.url.path.endswith("/mali/turn")
+        options = request.url.path.endswith("/mali/choose")
+        turn = options or request.url.path.endswith("/mali/turn")
         if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
             req = await parse_edit(request)
         else:
@@ -378,7 +348,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             if turn and {"image", "images", "image[]", "mask", "useReference"} & body.keys():
                 raise BridgeError(415, "unsupported_media_type", "ส่งภาพอ้างอิงเป็นไฟล์ image ผ่าน multipart/form-data")
             req = parse_request(body, s)
-        if request.url.path.endswith(("/mali", "/mali/turn")):
+        if turn or request.url.path.endswith("/mali"):
             if not duo:
                 raise BridgeError(409, "duo_required", "กรุณาติดตั้งชุดมะลิ + พู่กัน (duo)")
             if (req.n != 1 or req.model not in (None, PAINTER) or req.mask is not None
@@ -387,6 +357,12 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             req.model, req.mali = PAINTER, True
             # A chat turn may end with text. Existing image-only callers still get an image.
             req.mali_turn = turn
+            if options:
+                req.mali_mode = request.headers.get("x-mali-mode", "auto")
+                review = request.headers.get("x-mali-review", "0")
+                if req.mali_mode not in ("auto", "chat", "prompt", "expand", "direct") or review not in ("0", "1"):
+                    raise BridgeError(400, "invalid_mode", "เลือกโหมดมะลิและการตรวจภาพอีกครั้ง")
+                req.review = review == "1" and req.mali_mode not in ("chat", "prompt")
         result = await image_jobs.submit(req, owner, request.headers.get("idempotency-key", ""))
         return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store", "Location": "/v1/images/jobs/" + result["id"], "Retry-After": "2"})
 

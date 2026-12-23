@@ -216,6 +216,7 @@ async def collect_bridge_diagnostics(settings, comfy, service, state: Diagnostic
             job_summary = {"status": "partial"}
     return {
         "status": "ok",
+        "gpuManager": await asyncio.to_thread(service.gpu.snapshot) if hasattr(service, "gpu") else {},
         "versions": {"python": platform.python_version(), "fastapi": _package_version("fastapi"),
                      "pillow": _package_version("Pillow"), "comfyuiCommit": commit or None},
         "gpu": gpu,

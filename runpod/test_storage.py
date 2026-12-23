@@ -602,7 +602,7 @@ def test_explicit_local_runs_without_key_and_detects_corruption(tmp_path, models
     for k in ["RUNPOD_API_KEY", "AICC_RUNPOD_READ_KEY"]:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(gv.pod_ports, "request", lambda *_: pytest.fail("unexpected API call"))
-    monkeypatch.setattr(storage, "check_capacity", lambda *_: None)
+    monkeypatch.setattr(storage, "check_capacity", lambda *_, **kwargs: None)
     prepare.main("--probe")
     prepare.main("--stage")
     prepare.main("--runtime")
@@ -819,7 +819,7 @@ def test_attachment_change_during_install_stops_before_transfer(tmp_path, models
     for k, v in dict(AICC_LOCAL_ROOT=str(root), AICC_PROFILE="one", AICC_STATUS=str(status),
                      AICC_PIN_STORAGE="1").items():
         monkeypatch.setenv(k, v)
-    monkeypatch.setattr(storage, "check_capacity", lambda *_: None)
+    monkeypatch.setattr(storage, "check_capacity", lambda *_, **kwargs: None)
     prepare.main("--probe")
     updated = {"global": [{"volumeId": GLOBAL_B, "path": str(volume.path)}]}
     monkeypatch.setattr(gv.pod_ports, "request", lambda *_: json.dumps({"id": "testpod", "mounts": updated}))

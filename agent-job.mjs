@@ -44,7 +44,7 @@ export function startJob(db, input, env = {}) {
 export function statusOf(s) {
   const credits = s.rate == null ? null : Number((s.meter.attempted * s.rate).toFixed(6));
   return {
-    id: s.id, status: s.status, stage: s.stage, code: s.code, due: s.due, finished: s.finished,
+    id: s.id, status: s.status, stage: s.stage, tokenBudget:s.tokenBudget, code: s.code, due: s.due, finished: s.finished,
     alarms: s.alarms, github: s.github, requests: s.meter, usage: s.usage, retries: s.retries,
     subrequests: s.github + s.meter.attempted, slice: s.slice, peak: s.peak, hits: s.hits,
     tools: s.tools, writes: s.writes, output: s.output + (s.partial || ''), recent: s.recent, model: s.model,
@@ -218,6 +218,7 @@ async function modelTurn(db, s, services, config) {
     let checkpointed = 0;
     s.partial = '';
     r = await services.model(config, s.target, messages, id, AbortSignal.timeout(480000), event => {
+      if (event.tokenBudget) s.tokenBudget=event.tokenBudget;
       if (!event.t) return;
       s.partial += event.t;
       if (s.partial.length - checkpointed >= 8192) {

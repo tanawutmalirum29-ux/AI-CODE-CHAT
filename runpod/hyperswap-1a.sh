@@ -24,7 +24,7 @@ main() (
   mkdir -p "$root/tmp"
   temp="$(mktemp -d)"
   trap 'rm -rf -- "$temp"' EXIT
-  cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/bridge/resource_manager.py" "$temp/"
+  cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/bridge/resource_manager.py" "$AICC_HOME/bridge/gpu_control.py" "$temp/"
   source "$AICC_HOME/monitor.sh"
   port="$AICC_PUBLIC_PORT"
   monitor_install "$port"
@@ -61,9 +61,9 @@ main() (
     python -m pip check
     printf '%s\n' "$stamp" > "$root/venv/.installed"
   fi
-  runtime_save facefusion-env "$root/venv" "$stamp" tree "$base_python"
   # Make CUDA libraries installed by pip visible to the inference subprocess.
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
+  original_ld="${LD_LIBRARY_PATH:-}"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   python -c 'import onnxruntime as ort; assert "CUDAExecutionProvider" in ort.get_available_providers(), "CUDA provider unavailable"'
   echo "[3/5] Check pinned FaceFusion CLI"
@@ -72,8 +72,10 @@ main() (
     python facefusion.py headless-run --help > "$temp/help"
     grep -q hyperswap_1a_256 "$temp/help"
   )
+  ( if [[ -n "$original_ld" ]]; then export LD_LIBRARY_PATH="$original_ld"; else unset LD_LIBRARY_PATH; fi
+    runtime_save facefusion-env "$root/venv" "$stamp" tree "$base_python" )
   echo "[4/5] Start private API with local random key"
-  install -m 600 "$temp/hyperswap_api.py" "$temp/pod_pair.py" "$temp/resource_manager.py" "$root/"
+  install -m 600 "$temp/hyperswap_api.py" "$temp/pod_pair.py" "$temp/resource_manager.py" "$temp/gpu_control.py" "$root/"
   python - "$root" <<'PY'
 import secrets, sys
 from pathlib import Path

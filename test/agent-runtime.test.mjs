@@ -51,17 +51,15 @@ test('meter: ไม่ retry เมื่อเครดิตหมดหรื
   }
 });
 
-test('meter: ไม่หยุดที่เพดาน Request/Retry แบบเดิม และ retry ต่อจน Provider กลับมาทำงาน', async () => {
+test('meter bounds explicit transient retries independently of successful agent turns', async () => {
   const meter = createRequestMeter();
   let count = 0;
-  const result = await withMeteredRetry(async () => {
+  await assert.rejects(withMeteredRetry(async () => {
     count++;
-    if (count <= 9) throw httpFailure(429, 'HTTP 429 rate limit');
-    return { ok: true };
-  }, { meter, maxRequests: 2, maxRetries: 1, retryDelaysMs: [0], shouldRetry: transient });
-  assert.deepEqual(result, { ok: true });
-  assert.equal(count, 10, 'ไม่มีเพดาน request/retry ภายใน Agent');
-  assert.deepEqual(meter, { attempted: 10, completed: 1, failed: 9, cancelled: 0, unknown: 0, retries: 9 });
+    throw httpFailure(429, 'HTTP 429 rate limit');
+  }, { meter, maxRetries: 1, retryDelaysMs: [0], shouldRetry: transient }), /429/);
+  assert.equal(count, 2);
+  assert.deepEqual(meter, { attempted: 2, completed: 0, failed: 2, cancelled: 0, unknown: 0, retries: 1 });
 });
 
 test('meter: Tool-call stream ที่เริ่มแล้วจะไม่ retry แม้ยังไม่มีข้อความ', async () => {
