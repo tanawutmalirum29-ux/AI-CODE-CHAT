@@ -5,12 +5,13 @@ main() (
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
   # Sharing requires an explicit flag on this invocation. Keep the old ref/profile syntax.
-  local args=() share=() qr=() arg storage=""
+  local args=() share=() qr=() arg storage="" options=()
   for arg in "$@"; do
     case "$arg" in
+      --verify-full|--rebuild|--no-runtime-cache|--direct-models|--replica-models) options+=("$arg") ;;
       --share) share=(--share) ;;
       --qr) qr=(--qr) ;;
-      --local|--global|--network)
+      --local|--global|--network|--auto)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage="${arg#--}" ;;
       *) args+=("$arg") ;;
@@ -26,6 +27,8 @@ main() (
   case "${1:-}" in
     --volume|--scan|--migrate|--clean-retired) export AICC_MODEL="${1#--}" AICC_REF=main ;;
     14|14B|32|32B|vl|mali4|mali4u|mali17|mali06) echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 หรือ duo' >&2; exit 2 ;;
+    image|video|wan|duo|combo|qwen4|coder|hyperswap|sulphur|4|5|6|7|8|9|10|11|volume|scan|migrate|clean-retired)
+      if (( $# == 1 )); then export AICC_MODEL="$1" AICC_REF="${AICC_REF:-main}"; else export AICC_REF="$1" AICC_MODEL="$2"; fi ;;
     --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
     *)
       if [[ ( -n "$storage" || ${#share[@]} == 1 ) && $# -lt 2 ]]; then
@@ -36,6 +39,6 @@ main() (
   esac
   export AICC_STORAGE="${AICC_STORAGE:-auto}"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp" "${share[@]}" "${qr[@]}"
+  bash "$tmp" "${share[@]}" "${qr[@]}" "${options[@]}"
 )
 main "$@"
