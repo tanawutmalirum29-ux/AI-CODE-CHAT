@@ -901,7 +901,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       settings.providers?.some(row => row.id && row.id === providerInput.id && row.baseUrl?.replace(/\/+$/, '') === p.base);
     const refs = kind === 'swap'
       ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' && !isPodHyperSwap(p) ? SWAP_TARGET_MIMES : REF_MIMES)]
-      : await loadRefs(entry, refIds, REF_MIMES, {metadataOnly:!!direct});
+      : await loadRefs(entry, refIds, new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]), {metadataOnly:!!direct});
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);
     const params = kind !== 'swap' ? normalizeGenParams(b, { maxPixels: p.maxPixels, stepsMax: p.stepsMax, cfgMax: p.cfgMax, secondsMax: Math.min(Number(b.maxSeconds) || p.secondsMax || 180, p.secondsMax || 600) }) : {};
