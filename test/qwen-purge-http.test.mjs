@@ -108,33 +108,19 @@ test('HTTP deletion refuses ambiguous legacy history without mutating settings o
   assert.deepEqual(persisted.chats.shared['mixed-chat'], f.chat);
 });
 
-test('startup reconciliation removes empty providers and retires Qwen while preserving image credentials', { timeout: 20000 }, async t => {
-  const f = await fixture(t, { withEmptyProviders: true });
-  const result = await f.request('/api/providers/reconcile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-  assert.equal(result.status, 200);
-  const body = await result.json();
-  assert.deepEqual(body.providers.map(provider => provider.id), ['image-provider']);
-  assert.equal(body.cleanup.removedEmptyProviders, 2);
-  assert.equal(body.cleanup.removedQwenProviders, 1);
-  assert.equal(body.cleanup.qwenHistory.deletedTurns, 1);
-  const persisted = await f.disk();
-  assert.equal(persisted.settings.qwenChatRetired, true);
-  assert.equal(persisted.settings.providers[0].apiKey, f.settings.providers[0].apiKey);
-  assert.deepEqual(persisted.chats.shared['mixed-chat'].history.map(message => message.text), ['keep question', 'keep answer']);
-});
-
-test('reconciliation keeps ambiguous Qwen history but still removes empty placeholders', { timeout: 20000 }, async t => {
-  const f = await fixture(t, { malformed: true, withEmptyProviders: true });
-  const result = await f.request('/api/providers/reconcile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-  assert.equal(result.status, 200);
-  const body = await result.json();
-  assert.deepEqual(body.providers.map(provider => provider.id), ['image-provider', 'qwen-provider']);
-  assert.equal(body.cleanup.removedEmptyProviders, 2);
-  assert.equal(body.cleanup.removedQwenProviders, 0);
-  assert.match(body.cleanupWarning, /แยกรอบได้ไม่ปลอดภัย/);
-  const persisted = await f.disk();
-  assert.equal(persisted.settings.qwenChatRetired, undefined);
-  assert.deepEqual(persisted.chats.shared['mixed-chat'], f.chat);
+for(const malformed of [false,true]) test('startup keeps old connections and chat turns with malformed='+malformed, async t=>{
+  const f=await fixture(t,{malformed,withEmptyProviders:true});
+  const result=await f.request('/api/providers/reconcile',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+  assert.equal(result.status,200);
+  const body=await result.json();
+  assert.deepEqual(body.providers.map(p=>p.id),['image-provider','qwen-provider']);
+  assert.equal(body.providers[1].model,'');
+  assert.equal(body.providers[1].retiredModel,true);
+  assert.equal(body.cleanup.removedEmptyProviders,2);
+  assert.equal(body.cleanup.removedQwenProviders,0);
+  const persisted=await f.disk();
+  assert.deepEqual(persisted.settings.providers,f.settings.providers.slice(0,2));
+  assert.deepEqual(persisted.chats.shared['mixed-chat'],f.chat);
 });
 
 test('model refresh queries the saved RunPod endpoint with the server-stored key', { timeout: 20000 }, async t => {
