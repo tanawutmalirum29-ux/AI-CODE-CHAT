@@ -1,3 +1,4 @@
+import { createSharePool } from '../runpod-share.mjs';
 import { createAIQueue } from '../ai-queue.mjs';
 import { phoneOrigin } from './phone-origin.mjs';
 export { CodingJob } from './agent-object.mjs';
@@ -11,11 +12,11 @@ import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
 // The HTTP adapter can be loaded without initializing secret-dependent routes.
 const server=createServer((req,res)=>app(req,res));
 const node=httpServerHandler(server);
-function serveApi(request,env,ctx){
+function serveApi(request,env,ctx,sharePool){
   return workerRequest(async()=>{
     await initializeWorkerApplication(env);
     return node.fetch(request,env,ctx);
-  },env);
+  },env,sharePool);
 }
 
 // Studio needs more than the Free fetch handler's 10 ms of CPU for a
@@ -30,6 +31,10 @@ export class StudioSession extends DurableObject {
     if (url.origin === 'https://queue.internal' && url.pathname.startsWith('/_ai/')) {
       this.aiQueue ||= createAIQueue();
       return this.aiQueue(url.pathname.slice(5), request.headers.get('authorization'), await request.json(), request.signal);
+    }
+    if (url.pathname.startsWith('/api/runpod/share')) {
+      this.sharePool ||= createSharePool();
+      return serveApi(request,this.env,this.ctx,this.sharePool);
     }
     return serveApi(request,this.env,this.ctx);
   }
@@ -64,6 +69,10 @@ export default {
     headers.set('x-forwarded-host',url.host);headers.set('x-forwarded-proto',url.protocol.slice(0,-1));
     if(request.headers.get('cf-connecting-ip'))headers.set('x-forwarded-for',request.headers.get('cf-connecting-ip'));
     const incoming=new Request(request,{headers});
+    if (url.pathname.startsWith('/api/runpod/share')) {
+      // Every volunteer and administrator uses one pool, independent of IP and PoP.
+      return env.STUDIO_SESSIONS.getByName('runpod-share-v1').fetch(incoming);
+    }
     // The Free fetch CPU allowance is too short for large JSON histories,
     // PostgreSQL saves and streaming /api/chat, even without GitHub tools.
     const coding = /^\/api\/(?:chats?|agent-jobs)(?:\/|$)/i.test(url.pathname);

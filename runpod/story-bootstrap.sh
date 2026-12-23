@@ -4,9 +4,15 @@ legacy() (
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  export AICC_MODEL="${1:?Specify 14B or 32B}" AICC_REF="main"
+  export AICC_REF="main"
+  local arg
+  export AICC_MODEL=""
+  for arg in "$@"; do
+    case "$arg" in 14|14B|32|32B) AICC_MODEL="$arg" ;; esac
+  done
+  [[ -n "$AICC_MODEL" ]] || { echo 'Specify 14B or 32B' >&2; exit 2; }
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp"
+  bash "$tmp" "$@"
 )
 if [[ -z "${AICC_HOME:-}" ]]; then legacy "$@"; exit $?; fi
 main() (

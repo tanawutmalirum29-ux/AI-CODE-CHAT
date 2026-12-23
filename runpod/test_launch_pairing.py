@@ -40,9 +40,10 @@ def launch(tmp_path):
         f'sys.path.insert(0, {str(HERE / "bridge")!r})\nimport pod_pair\n'
         f'pod_pair.WORKSPACE = Path({str(tmp_path / "workspace")!r})\n'
         'pod_pair.Pairing("testpod", int(sys.argv[1]), sys.argv[2]).issue()\n')
-    def run(profile, status=0):
+    (home / "share_worker.py").write_text('import sys\nprint("SHARE", *sys.argv[1:])')
+    def run(profile, status=0, share=False):
         env = dict(PATH=str(home) + os.pathsep + os.environ["PATH"], RUNPOD_POD_ID="testpod",
-                   AICC_HOME=str(home), AICC_LOCAL_ROOT=str(root), AICC_PROFILE=profile, CHECK_STATUS=str(status))
+                   AICC_HOME=str(home), AICC_SHARE="1" if share else "0", AICC_LOCAL_ROOT=str(root), AICC_PROFILE=profile, CHECK_STATUS=str(status))
         return subprocess.run(["bash", home / "launch.sh"], env=env, capture_output=True, text=True, timeout=10)
     return run
 
@@ -106,3 +107,13 @@ def test_vision_checks_thai_format_and_distinguishes_images(last):
     a, b = [json.loads(c.args[0].data) for c in opener.open.call_args_list[-2:]]
     assert a["think"] is b["think"] is False
     assert a["messages"][0]["images"] != b["messages"][0]["images"]
+
+@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "image", "video", "sulphur", "hyperswap"])
+def test_share_only_after_api_and_without_pairing(profile, launch, tmp_path):
+    result = launch(profile, share=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.index("checked 8001") < result.stdout.index("SHARE " + profile + " 8001")
+    assert "QR PNG" not in result.stdout and not (tmp_path / "workspace").exists()
+    failed = launch(profile, status=42, share=True)
+    assert failed.returncode == 42
+    assert "SHARE " not in failed.stdout

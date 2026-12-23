@@ -4,7 +4,19 @@ install_aicc() (
   set -Eeuo pipefail
   umask 077
   export GIT_TERMINAL_PROMPT=0 AICC_STARTED="$(date +%s)"
-  local profile="${AICC_MODEL:-${1:-}}" ref="${AICC_REF:-main}"
+  local profile="${AICC_MODEL:-}" ref="${AICC_REF:-main}" arg chosen="" storage=""
+  export AICC_SHARE=0
+  for arg in "$@"; do
+    case "$arg" in
+      --share) export AICC_SHARE=1 ;;
+      --local|--global|--network)
+        [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
+        storage="${arg#--}"; export AICC_STORAGE="$storage" ;;
+      --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
+      *) [[ -z "$chosen" ]] || exit 2; chosen="$arg" ;;
+    esac
+  done
+  profile="${profile:-$chosen}"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
@@ -20,6 +32,26 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
+  if [[ "$AICC_SHARE" == 1 ]]; then
+    case "$profile" in
+      volume|migrate|scan|remove) echo 'คำสั่งจัดการไฟล์ไม่รองรับ --share' >&2; exit 2 ;;
+      wan) echo 'โหมดแชร์ Wan จะติดตั้งชุด video และเปิด API'; profile=video ;;
+    esac
+    echo "--share • $profile • อนุญาตให้ ai-code-chat.tanawutmalirum29.workers.dev ส่งงาน AI มายัง GPU นี้"
+    echo 'เจ้าของ Pod รับค่าเช่าและค่าบริการ กด Ctrl+C เพื่อหยุดแชร์ การหยุดแชร์ไม่ได้ปิด Pod'
+    [[ -z "${AICC_REMOVE:-}" ]] || { echo 'แยกคำสั่งลบโมเดลออกจาก --share' >&2; exit 2; }
+    if [[ "${AICC_PLAN:-0}" != 1 ]]; then
+      [[ -n "${RUNPOD_POD_ID:-}" ]] || { echo 'ใช้ --share ภายใน Runpod เท่านั้น' >&2; exit 2; }
+      if [[ "$profile" == mali* ]]; then
+        local launcher
+        launcher="$(mktemp /tmp/aicc-mali.XXXXXXXX)"
+        trap 'rm -f "$launcher"' EXIT
+        curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/ai-server/install.sh" -o "$launcher"
+        AICC_MALI_PROFILE="$profile" bash "$launcher" --share
+        exit $?
+      fi
+    fi
+  fi
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
     command -v git >/dev/null || packages+=(git)
@@ -35,8 +67,10 @@ install_aicc() (
           if [[ "$cmd" == xz ]]; then packages+=(xz-utils); else packages+=("$cmd"); fi
         fi
       done
-      command -v bwrap >/dev/null || packages+=(bubblewrap)
-      dpkg-query -W libseccomp2 >/dev/null 2>&1 || packages+=(libseccomp2)
+      if [[ "$AICC_SHARE" == 0 ]]; then
+        command -v bwrap >/dev/null || packages+=(bubblewrap)
+        dpkg-query -W libseccomp2 >/dev/null 2>&1 || packages+=(libseccomp2)
+      fi
     elif [[ "$profile" == hyperswap ]]; then
       command -v ffmpeg >/dev/null || packages+=(ffmpeg)
     elif [[ "$profile" =~ ^(vl|combo|14|32)$ ]]; then

@@ -125,7 +125,8 @@ class Progress:
                 request.settimeout(2)
                 return request, address
 
-        with port_cleanup.acquire(BRIDGE_PORT, lambda: Server(("0.0.0.0", BRIDGE_PORT), Handler)) as server:
+        host = "127.0.0.1" if os.environ.get("AICC_SHARE") == "1" else "0.0.0.0"
+        with port_cleanup.acquire(BRIDGE_PORT, lambda: Server((host, BRIDGE_PORT), Handler)) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 yield
@@ -297,12 +298,17 @@ def main():
     subprocess.run(["bash", HERE / "start.sh", "image"], check=True)
     ready(f"http://127.0.0.1:{BRIDGE_PORT}", key)
     atomic_write(stamp, revision)
-    print("[6/6] ตรวจ RunPod HTTP Proxy")
-    proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
-    check_proxy(proxy)
-    ready(proxy, key)
+    bases = [f"http://127.0.0.1:{BRIDGE_PORT}"]
+    if os.environ.get("AICC_SHARE") == "1":
+        print("[6/6] ตรวจ API สำหรับแชร์ภายใน Pod แล้ว")
+    else:
+        print("[6/6] ตรวจ RunPod HTTP Proxy")
+        proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
+        check_proxy(proxy)
+        ready(proxy, key)
+        bases.append(proxy)
     if os.environ.get("RUNPOD_COMBO") == "1":
-        for base in (f"http://127.0.0.1:{BRIDGE_PORT}", proxy):
+        for base in bases:
             catalog = get(base + "/v1/models", key)
             if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
                 raise RuntimeError("Combined Bridge does not list wut-friend")
@@ -311,7 +317,8 @@ def main():
         python = ROOT / "venvs/bridge/bin/python"
         subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],
                        env={**os.environ, "IMAGE_API_KEY": key}, check=True)
-    print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
+    if os.environ.get("AICC_SHARE") != "1":
+        print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 
 if __name__ == "__main__":

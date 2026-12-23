@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --share) args=(--share) ;;
+    --local|--global|--network) export AICC_STORAGE="${arg#--}" ;;
+    *) echo 'ตัวเลือกไม่ถูกต้อง' >&2; exit 2 ;;
+  esac
+done
+if ((${#args[@]})); then
+  [[ -n "${RUNPOD_POD_ID:-}" && -z "${AICC_UPSTREAM:-}" ]] || { echo 'ใช้ --share กับมะลิใน Runpod เท่านั้น' >&2; exit 2; }
+  echo 'แชร์มะลิให้ ai-code-chat.tanawutmalirum29.workers.dev เจ้าของ Pod รับค่าเช่า กด Ctrl+C เพื่อหยุดแชร์'
+  if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo 'มะลิ --share (plan only)'; exit 0; fi
+fi
 version=1455e56428c176b9762d84970deb328221c7dc33
 export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
 mkdir -p "$AICC_AI_HOME"
@@ -43,4 +56,4 @@ fi
 printf '#!/usr/bin/env bash\nexport PATH=%q AICC_AI_HOME=%q\ncd %q\nexec node ai-server/bootstrap.mjs "$@"\n' \
   "$PATH" "$AICC_AI_HOME" "$PWD/$version" > aicc-ai
 chmod 700 aicc-ai
-exec ./aicc-ai
+exec ./aicc-ai "${args[@]}"

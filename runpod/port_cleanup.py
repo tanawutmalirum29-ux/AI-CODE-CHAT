@@ -145,6 +145,9 @@ def release(port, grace=2):
 
 def acquire(port, bind):
     """Retry the actual bind. Network/proxy errors must never trigger a takeover."""
+    if os.environ.get("AICC_SHARE") == "1":
+        # Never evict another program if it won a race for a private port.
+        return bind()
     for attempt in range(5):
         try:
             return bind()

@@ -182,6 +182,25 @@ button{border-radius:10px}button.g{background:#151f30;border-color:#2b3a50}butto
 #studio .st-bar select{flex:0 1 190px;min-width:0}
 #studio .st-bar input{flex:1 1 200px;min-width:0}
 #stNote{display:block;color:var(--mute);padding:5px 16px 0;font-size:12.5px;min-height:18px}
+#sharedGpu{border:1px solid var(--line);border-radius:var(--r);font-size:14px;margin:10px 0;min-width:0}
+#sharedGpu summary{padding:12px;cursor:pointer;font-weight:600}
+#shareCount{color:var(--mute);font-size:12px}
+#sharedGpu .share-body{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr);padding:0 12px 12px}
+#sharedGpu .share-head,#sharedGpu .share-peer{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+#sharedGpu .share-peer{border-top:1px solid var(--line);padding:8px 0}
+#sharedGpu .share-peer span{overflow-wrap:anywhere;flex:1 1 170px}
+#sharedGpu .share-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin:10px 0}
+#sharedGpu label{display:grid;gap:5px;min-width:0}
+#sharedGpu .share-agree{display:flex;align-items:flex-start;gap:8px;margin:10px 0}
+#sharedGpu input[type=checkbox]{width:auto;flex:none;accent-color:#16a589}
+#sharedGpu [hidden]{display:none!important}
+#sharedGpu select,#sharedGpu textarea,#sharedGpu input[type=file]{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#sharedGpu textarea{padding:9px;resize:vertical}
+#sharedGpu p,#shareWorkers,#sharedGpu small{font-size:13px;line-height:1.6;color:var(--mute)}
+#shareCommands{overflow-wrap:anywhere;border-block:1px solid var(--line);padding-bottom:5px}
+#sharedGpu #shareCommands summary{padding-left:0}
+#shareResult{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
+#shareResult :is(img,video){display:block;max-width:100%;max-height:44vh;margin:10px auto;border-radius:10px}
 #gpuBox{margin:7px 16px 0;border:1px solid #30415c;border-radius:var(--r);padding:2px 10px;background:#101a2b;font-size:13px}
 #gpuBox summary{cursor:pointer;padding:7px 0;color:#a9bad1}#gpuBox[open] summary{color:var(--text)}
 #gpuBox .gpu-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
@@ -876,6 +895,40 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div class="gpu-row"><button type="button" id="gpuPair">สแกน QR เชื่อมต่อ AI</button><small>เชื่อมอัตโนมัติด้วยกล้องหรือไฟล์ภาพ</small></div>
     <div id="aiPaired"></div>
     <div id="gpuPaired"></div>
+    <details id="sharedGpu">
+      <summary>GPU ที่เปิดให้เว็บใช้ร่วมกัน <span id="shareCount"></span></summary>
+      <div class="share-body">
+        <div class="share-head"><b>เครื่องที่สมัครใจแชร์</b><button id="shareRefresh" type="button">รีเฟรช</button></div>
+        <div id="shareWorkers" role="status"></div>
+        <details id="shareCommands">
+          <summary>คัดลอกคำสั่งเปิดแชร์บน Runpod</summary>
+          <p>รันเฉพาะบนเครื่องที่คุณมีสิทธิ์ใช้ เจ้าของ Pod จ่ายค่าเช่าและค่าบริการ คำสั่งนี้เปิดรับงานจาก <b>ai-code-chat.tanawutmalirum29.workers.dev</b> ขณะเปิด Terminal ไว้ กด Ctrl+C เพื่อหยุดแชร์ แล้วปิด Pod ใน Runpod เมื่อเลิกใช้</p>
+          <div class="share-fields">
+            <label>ชุดที่ติดตั้ง<select id="shareInstall"></select></label>
+            <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ของโครงการ</option><option value="network">Network Volume</option></select></label>
+          </div>
+          <textarea id="shareCommand" aria-label="คำสั่งเปิดแชร์" readonly rows="3"></textarea>
+          <small>ถ้าไม่มีสิทธิ์อ่านข้อมูล Volume ให้เลือกดิสก์ใน Pod ไฟล์อาจหายเมื่อเปลี่ยนเครื่อง</small>
+          <button id="shareCopy" type="button">คัดลอกคำสั่ง</button>
+        </details>
+        <form id="shareTask">
+          <b>ส่งงานที่เปิดเผยได้</b>
+          <div class="share-fields">
+            <label>ประเภทงาน<select id="shareKind"></select></label>
+            <label>โมเดล<select id="shareProfile"></select></label>
+          </div>
+          <textarea id="sharePrompt" aria-label="ข้อความสำหรับเครื่องภายนอก" maxlength="6000" rows="3" placeholder="ส่งเฉพาะข้อความนี้ ไม่มีประวัติแชทหรือข้อมูลโปรเจกต์"></textarea>
+          <label id="shareFirst" hidden><span>ภาพ</span><input id="shareImage" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label id="shareSecond" hidden>ภาพเป้าหมาย<input id="shareTarget" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label id="shareFaces" class="share-agree" hidden><input id="shareFaceConsent" type="checkbox">ได้รับอนุญาตจากบุคคลในภาพทั้งสองให้ส่งภาพและสลับใบหน้าแล้ว</label>
+          <p>เครื่องภายนอกอาจเก็บข้อมูลและส่งผลลัพธ์ที่ไม่น่าเชื่อถือ อย่าส่งข้อมูลส่วนตัว คีย์ หรือโค้ดลับ ตรวจผลก่อนใช้งาน</p>
+          <label class="share-agree"><input id="shareConsent" type="checkbox" required>อนุญาตให้ส่งงานนี้ให้เครื่องภายนอก</label>
+          <div class="share-head"><button id="shareSend" type="submit" class="g">ส่งงาน</button><small id="shareProgress" role="status"></small></div>
+          <div id="shareResult"></div>
+        </form>
+      </div>
+    </details>
+
     <div class="gpu-row"><button id="gpuReview" type="button">ตรวจผลงานก่อน Terminate</button><small id="gpuReviewResult" role="status">รอให้เว็บได้รับผลงานและดาวน์โหลดไฟล์สำคัญก่อนปิด Pod</small></div>
     <div id="gpuFiles" class="gpu-row" hidden>
       <label>ผลงานบนเว็บ <select id="gpuFile" style="max-width:min(70vw,360px)"></select></label>
@@ -4062,6 +4115,8 @@ function gpuEndpointUrl(raw, port) {
   if (!/\/v1$/i.test(u.pathname)) u.pathname = `${u.pathname.replace(/\/+$/, '')}/v1`;
   u.hash = ''; return u.toString().replace(/\/$/, '');
 }
+import { mountSharedGPU } from '/runpod-share-ui.mjs';
+mountSharedGPU(api);
 function gpuRows() { return [...$('#gpuEndpoints').querySelectorAll('.gpu-endpoint')]; }
 function gpuCaptureEdits() {
   for (const row of gpuRows()) {

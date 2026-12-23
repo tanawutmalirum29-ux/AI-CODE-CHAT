@@ -6,7 +6,7 @@ legacy() (
   trap 'rm -f "$tmp"' EXIT
   export AICC_MODEL="hyperswap" AICC_REF="main"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp"
+  bash "$tmp" "$@"
 )
 if [[ -z "${AICC_HOME:-}" ]]; then legacy "$@"; exit $?; fi
 # Dedicated GPU Pod: installs the official FaceFusion release without modifying its safety checks.
@@ -89,7 +89,9 @@ PY
   cd "$root"
   handoff_api
   python3 "$AICC_HOME/port_cleanup.py" "$port"
-  nohup python -m uvicorn hyperswap_api:app --host 0.0.0.0 --port "$port" --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
+  host=0.0.0.0
+  if [[ "${AICC_SHARE:-0}" == 1 ]]; then host=127.0.0.1; fi
+  nohup python -m uvicorn hyperswap_api:app --host "$host" --port "$port" --no-access-log > "$root/server.log" 2>&1 </dev/null 9>&- &
   pid=$!
   printf '%s\n' "$pid" > "$root/server.pid"
   for i in {1..40}; do
@@ -97,7 +99,7 @@ PY
     kill -0 "$pid" 2>/dev/null || { echo "API failed; see $root/server.log" >&2; exit 1; }
     sleep 1
   done
-  echo "[5/5] Verify local and public API authentication"
+  echo "[5/5] Verify API authentication"
   python - "$root" <<'PY'
 import json, os, sys, time, urllib.request, urllib.error
 from pathlib import Path
@@ -108,7 +110,7 @@ public = f"https://{os.environ['RUNPOD_POD_ID']}-{port}.proxy.runpod.net"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
-for base in (local_url, public):
+for base in ([local_url] if os.environ.get("AICC_SHARE") == "1" else [local_url, public]):
     opener = urllib.request.build_opener(NoRedirect(), *([urllib.request.ProxyHandler({})] if base.startswith("http:") else []))
     for attempt in range(12):
         try:
@@ -149,8 +151,9 @@ if os.environ.get("AICC_SWAP_CONSENT") == "1":
         im.verify()
 else:
     print("API READY (inference still needs a consented image pair test)")
-print("URL     " + public + "/v1")
-print("API Key " + key)
+if os.environ.get("AICC_SHARE") != "1":
+    print("URL     " + public + "/v1")
+    print("API Key " + key)
 print("Model   hyperswap_1a_256")
 PY
 )

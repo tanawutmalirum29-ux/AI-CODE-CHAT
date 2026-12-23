@@ -1,0 +1,285 @@
+"""Foreground, opt-in Runpod inference. All traffic is initiated by the volunteer."""
+import base64
+import contextlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import sys
+import threading
+import time
+
+SITE = "ai-code-chat.tanawutmalirum29.workers.dev"
+ROUTE = "/api/runpod/share/worker"
+MAX_RESULT = 8 * 1024 * 1024
+IMAGE = "qwen-rapid-aio-nsfw-v23"
+SWAP = "hyperswap_1a_256"
+# Model names, paths and inference options are selected locally. No remote URLs, tools or file access.
+MODELS = {
+    "14": {"chat": "hf.co/mradermacher/Qwen3-14B-abliterated-GGUF:Q4_K_M"},
+    "32": {"chat": "hf.co/mradermacher/Qwen3-32B-abliterated-GGUF:Q4_K_M"},
+    "vl": {"chat": "wut-friend", "vision": "wut-friend"},
+    "qwen4": {"chat": "qwen4-prompt", "vision": "qwen4-prompt"},
+    "image": {"image": IMAGE},
+    "combo": {"chat": "wut-friend", "vision": "wut-friend", "image": IMAGE},
+    "video": {"image": IMAGE, "video": "wan-2.2-ti2v-5b"},
+    "sulphur": {"image": IMAGE, "video": "sulphur-2-ltx-2.3"},
+    "hyperswap": {"swap": SWAP},
+    "coder14": {"code": "qwen25-coder-14b"},
+    "coder30": {"code": "qwen3-coder-30b"},
+    "mali4": {"chat": "Qwen3-4B-Instruct-2507"},
+    "mali4u": {"chat": "Qwen3-4B-Instruct-2507-Uncensored"},
+    "mali17": {"chat": "Qwen3-1.7B"},
+    "mali06": {"chat": "Qwen3-0.6B"},
+}
+UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+
+class Unavailable(Exception):
+    def __init__(self, status):
+        self.status = status
+
+
+def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1024):
+    if isinstance(data, dict):
+        data = json.dumps(data, ensure_ascii=False).encode()
+    headers = {"Content-Type": mime, "Authorization": "Bearer " + key, "Cache-Control": "no-store",
+               "User-Agent": "AI-Code-Chat-Runpod/1.0"}
+    with contextlib.closing(conn):
+        conn.request("GET" if data is None else "POST", path, data, headers)
+        with conn.getresponse() as response:
+            if not 200 <= response.status < 300:
+                raise Unavailable(response.status)
+            raw = response.read(limit+1)
+            if len(raw) > limit:
+                raise ValueError("response too large")
+            return raw
+
+
+def local_key(root, profile):
+    if profile.startswith("coder"):
+        path = root / "coder/local.key"
+    elif profile.startswith("mali"):
+        path = Path(os.environ["AICC_AI_HOME"]) / "llama.key"
+    elif profile == "hyperswap":
+        path = root / "runpod/hyperswap/api.key"
+    elif "image" in MODELS[profile]:
+        path = Path(__file__).resolve().parent / ".env"
+    else:
+        path = root / "runpod/chat-gateway/api.key"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("missing local credential")
+    value = path.read_text().strip()
+    if path.name == ".env":
+        entries = re.findall(r"(?m)^IMAGE_API_KEY=(.*)$", value)
+        if len(entries) != 1:
+            raise ValueError("invalid local configuration")
+        value = entries[0].strip().strip("\"'")
+    if not re.fullmatch(r"[A-Za-z0-9_.+/=-]{32,512}", value):
+        raise ValueError("invalid local credential")
+    return value
+
+
+class LocalAPI:
+    def __init__(self, profile, port, key):
+        if profile not in MODELS or not 1 <= port <= 65535:
+            raise ValueError("unsupported profile")
+        self.profile, self.port, self.key = profile, port, key
+
+    def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        reply = exchange(conn, "/v1" + path, self.key, data, mime, MAX_RESULT if raw else 12*1024*1024)
+        return reply if raw else json.loads(reply)
+
+    def check(self):
+        rows = self.request("/models")["data"]
+        if not set(MODELS[self.profile].values()).issubset({m["id"] for m in rows}):
+            raise ValueError("model unavailable")
+
+    def video(self, prompt, model):
+        boundary = secrets.token_hex(24)
+        fields = {"model": model, "prompt": prompt, "seconds": "2", "size": "640x640"}
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k,v in fields.items()]
+        data = ("".join(parts) + f"--{boundary}--\r\n").encode()
+        response = self.request("/videos", data, mime="multipart/form-data; boundary=" + boundary, timeout=90)
+        if not UUID.fullmatch(response["id"]):
+            raise ValueError("invalid video id")
+        path = "/videos/" + response["id"]
+        deadline = time.monotonic() + 1650
+        while response["status"] != "completed":
+            if response["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+                raise ValueError("video failed")
+            time.sleep(4)
+            response = self.request(path)
+        return self.request(path + "/content", raw=True, timeout=60)
+
+    def infer(self, task):
+        kind = task["kind"]
+        model = MODELS[self.profile][kind]
+        images = task.get("images", [])
+        prompt = task["prompt"]
+        count = {"vision": 1, "swap": 2}.get(kind, 0)
+        if (not isinstance(prompt, str) or len(prompt) > 6000 or not isinstance(images, list) or len(images) != count
+                or not all(isinstance(x, str) and len(x) <= 1400000 and
+                           re.fullmatch(r"data:image/jpeg;base64,/9j/[a-zA-Z0-9+/]*={0,2}", x) for x in images)):
+            raise ValueError("invalid input")
+        if kind in ("chat", "code", "vision"):
+            content = prompt
+            if kind == "vision":
+                content = [{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":images[0]}}]
+            body = {"model":model, "messages":[{"role":"user","content":content}], "stream":False, "max_tokens":2048}
+            reply = self.request("/chat/completions", body, timeout=900)
+            return reply["choices"][0]["message"]["content"].encode()
+        if kind == "video":
+            return self.video(prompt, model)
+        if kind == "image":
+            reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
+        elif kind == "swap" and task.get("faceConsent") is True:
+            reply = self.request("/images/face-swap", {"model":model,"consent":True,"source_image":images[0],
+                                                       "target_image":images[1]}, timeout=400)
+        else:
+            raise ValueError("not allowed")
+        return base64.b64decode(reply["data"][0]["b64_json"], validate=True)
+
+
+class Session:
+    def __init__(self, api):
+        self.api = api
+        self.token = secrets.token_urlsafe(32)
+        self.stopped = False
+
+    def send(self, action, **data):
+        path = ROUTE
+        body = {"action":action, **data}
+        mime = "application/json"
+        if action == "result":
+            path += "/result/" + data["id"]
+            body, mime = data["result"], "application/octet-stream"
+        conn = http.client.HTTPSConnection(SITE, timeout=5 if action == "leave" else 45)
+        return json.loads(exchange(conn, path, self.token, body, mime))
+
+    def work(self, task):
+        job = task["id"]
+        if not UUID.fullmatch(job):
+            raise ValueError("invalid job identifier")
+        done = threading.Event()
+        output = []
+
+        def infer():
+            try:
+                result = self.api.infer(task)
+                if 0 < len(result) <= MAX_RESULT:
+                    output.append(result)
+            except Exception:
+                # Never expose upstream responses, prompts or credentials in logs or failures.
+                pass
+            finally:
+                done.set()
+
+        print("รับงาน", job[:8], flush=True)
+        threading.Thread(target=infer, daemon=True).start()
+        while not done.wait(15):
+            try:
+                self.send("beat", id=job)
+            except Unavailable as exc:
+                if exc.status == 403:
+                    raise
+                if exc.status in (409,410):
+                    # Do not take another job while the local server may still be busy.
+                    done.wait()
+                    return
+            except (OSError, http.client.HTTPException):
+                continue
+        if output:
+            # Only retry a busy upload slot. Never repeat inference on an uncertain delivery.
+            for attempt in range(4):
+                try:
+                    reply = self.send("result", id=job, result=output[0])
+                    if reply.get("action") != "ok":
+                        raise ValueError("result was not acknowledged")
+                    print("เว็บรับผลแล้ว", job[:8], flush=True)
+                    return
+                except Unavailable as exc:
+                    if exc.status in (409, 422):
+                        print("เว็บไม่รับผลลัพธ์", job[:8], flush=True)
+                        return
+                    if exc.status == 413:
+                        break
+                    if exc.status != 429:
+                        raise
+                    time.sleep(2**attempt)
+        self.send("fail", id=job)
+        print("ประมวลผลไม่ผ่าน", job[:8], flush=True)
+
+    def run(self):
+        joined = False
+        failures = 0
+        try:
+            while not self.stopped:
+                try:
+                    self.api.check()
+                    if not joined:
+                        reply = self.send("join", profile=self.api.profile, consent=True)
+                        if reply.get("action") != "joined" or not UUID.fullmatch(reply["id"]):
+                            raise ValueError("unexpected reply")
+                        joined = True
+                        print(f"แชร์ {self.api.profile} กับ {SITE} แล้ว • เครื่อง {reply['id'][:8]} • กด Ctrl+C เพื่อหยุดแชร์",flush=True)
+                    task = self.send("poll")
+                    if task["action"] == "stop":
+                        break
+                    if task["action"] == "expired":
+                        joined = False
+                        continue
+                    if task["action"] == "run":
+                        self.work(task)
+                    elif task["action"] != "wait":
+                        raise ValueError("unexpected reply")
+                    failures = 0
+                    continue
+                except Unavailable as exc:
+                    if exc.status in (401,403):
+                        if exc.status == 401 or not joined:
+                            raise RuntimeError("sharing authorization failed") from exc
+                        print("สิทธิ์แชร์สิ้นสุดแล้ว", flush=True)
+                        break
+                    if exc.status == 410:
+                        joined = False
+                except (OSError, http.client.HTTPException):
+                    pass
+                failures += 1
+                if failures >= 8:
+                    raise RuntimeError("share offline")
+                print("ยังติดต่อเว็บหรือ API ใน Pod ไม่ได้ กำลังตรวจซ้ำ", flush=True)
+                time.sleep(min(2**failures,30))
+        finally:
+            if joined:
+                with contextlib.suppress(Exception):
+                    self.send("leave")
+
+
+def main():
+    if os.environ.get("AICC_SHARE") != "1" or not os.environ.get("RUNPOD_POD_ID"):
+        raise ValueError("explicit sharing on Runpod required")
+    profile, port = sys.argv[1], int(sys.argv[2])
+    root = Path(os.environ["AICC_LOCAL_ROOT"])
+    api = LocalAPI(profile, port, local_key(root, profile))
+    def stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    print(f"กำลังแชร์ GPU ให้ {SITE} • เจ้าของ Pod จ่ายค่าเช่า • กด Ctrl+C เพื่อหยุดแชร์", flush=True)
+    Session(api).run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        sys.exit("เริ่มหรือรักษาการแชร์ไม่ได้ ตรวจโมเดล API และเครือข่ายของ Pod")
+    finally:
+        print("หยุดแชร์แล้ว งานที่เริ่มแล้วอาจยังทำต่อ การหยุดแชร์ไม่ได้ปิด Pod หรือหยุดค่าเช่า", flush=True)

@@ -1,3 +1,4 @@
+import {shareWorkerFixture} from './share-worker-fixture.mjs';
 // Real browser layout smoke test. Uses an isolated local server and fixture credentials.
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
 import assert from 'node:assert/strict';
@@ -150,6 +151,47 @@ try {
   assert.equal(await row.locator('[data-field="key"]').inputValue(), '');
   assert.equal(await page.locator('#stModel').inputValue(), 'qwen-rapid-aio-nsfw-v23');
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
+  const providerBeforeShare=await readProvider();
+  const worker=shareWorkerFixture(base);
+  const peer=await worker('join',{profile:'combo',consent:true});
+  await openDetails(page.locator('#sharedGpu'));
+  await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
+  await openDetails(page.locator('#shareCommands'));
+  assert.equal(await page.locator('#shareInstall option').count(),15);
+  await page.selectOption('#shareInstall','coder30');
+  await page.selectOption('#shareStorage','local');
+  assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --local coder$/);
+  await page.selectOption('#shareKind','swap');
+  for(const width of [390,1180]) {
+    await page.setViewportSize({width,height:900});
+    for(const id of ['Command','Image','Target','Send']) {
+      const box=await page.locator('#share'+id).boundingBox();
+      assert.ok(box && box.x >= 0 && box.x+box.width <= width+1,'Share '+id+' at '+width);
+    }
+  }
+  await page.selectOption('#shareKind','chat');
+  await page.check('#shareConsent');
+  await page.fill('#sharePrompt','ทักทาย');
+  assert.equal(await page.isChecked('#shareConsent'),false);
+  await page.check('#shareConsent');
+  const sent=page.waitForResponse('**/api/runpod/share/jobs');
+  await page.click('#shareSend');
+  const submitted=await sent;
+  assert.equal(submitted.status(),202,await submitted.text());
+  const job=await worker('poll');
+  assert.equal(job.prompt,'ทักทาย');
+  assert.equal(job.id,(await submitted.json()).id);
+  const output='<b>สวัสดี</b>';
+  await worker('result',{id:job.id,output});
+  await page.locator('#shareResult').filter({hasText:output}).waitFor({timeout:8000});
+  assert.equal(await page.locator('#shareResult b').count(),0);
+  assert.equal(await page.isChecked('#shareConsent'),false);
+  assert.deepEqual(await readProvider(),providerBeforeShare);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#shareWorkers button');
+  await page.locator('#shareCount').filter({hasText:'0 เครื่อง'}).waitFor({timeout:5000});
+  await page.locator('#sharedGpu').evaluate(el=>el.open=false);
+  console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
   // Six ten-second ticks with one saved, ready Pod. Count real browser
   // requests against local fixtures, independently of Cloudflare CPU time.
   const requests={bootstrap:0,diagnostics:0};
