@@ -12,13 +12,15 @@ from pathlib import Path
 
 import pod_ports
 
-VOLUME_ID = "cmxxeunli000007kx7du8h9ye"
-VOLUME_NAME = "limited_lime_tiglon"
 DIRECTORY = "aicc-models-v1"
-HELP = (f"ตรวจ Storage ใน Runpod Console และสิทธิ์อ่าน/เขียน หากใช้ Global ให้แนบ {VOLUME_NAME} ({VOLUME_ID}) "
+HELP = ("ตรวจ Storage และสิทธิ์อ่าน/เขียนของบัญชีหรือทีมที่สร้าง Pod หากใช้ Global ให้แนบคลังที่ต้องการตอน Deploy "
         "ห้ามสร้าง mount ด้วย mkdir หากตั้งใจใช้ดิสก์ชั่วคราวให้ใช้ AICC_STORAGE=ephemeral เฉพาะตอนติดตั้ง")
 NETWORK_FS = {"nfs", "nfs4", "fuse.juicefs", "ceph", "beegfs", "lustre"}
 LABELS = {"global": "Global Volume", "network": "Network Volume", "ephemeral": "ดิสก์ชั่วคราวใน Pod"}
+
+
+def valid_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", value) is not None
 
 
 def requested(env, *, maintenance=False):
@@ -27,6 +29,11 @@ def requested(env, *, maintenance=False):
         mode = "ephemeral"
     if mode not in (*LABELS, "auto"):
         raise ValueError("AICC_STORAGE ต้องเป็น auto, global, network หรือ ephemeral")
+    # An optional pin is fail-closed in auto mode, even if there is a Network volume.
+    if mode in ("auto", "global") and "AICC_GLOBAL_VOLUME_ID" in env:
+        if not valid_id(env["AICC_GLOBAL_VOLUME_ID"]):
+            raise ValueError("ตรวจ AICC_GLOBAL_VOLUME_ID หรือเอาตัวแปรนี้ออกเพื่อใช้ Global ที่แนบกับ Pod")
+        mode = "global"
     if maintenance:
         if mode == "ephemeral":
             raise ValueError("คำสั่งตรวจและย้ายต้องใช้ Volume ระบุ AICC_STORAGE=global หรือ network")
@@ -61,17 +68,25 @@ def attachment(env):
     pod = env.get("RUNPOD_POD_ID", "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod):
         raise ValueError("ต้องรันใน Pod ที่มี RUNPOD_POD_ID")
-    key = env.get("AICC_RUNPOD_READ_KEY") or env.get("RUNPOD_API_KEY")
-    hint = ("ตรวจสิทธิ์อ่าน GET /v2/pods/{id} ของ Pod นี้ผ่าน RUNPOD_API_KEY หรือ AICC_RUNPOD_READ_KEY "
+    pod_key = env.get("RUNPOD_API_KEY")
+    key = env.get("AICC_RUNPOD_READ_KEY") or pod_key
+    hint = ("ตรวจสิทธิ์อ่าน GET /v2/pods/{id} ของบัญชีหรือทีมที่สร้าง Pod นี้ผ่าน RUNPOD_API_KEY หรือ AICC_RUNPOD_READ_KEY "
             "ถ้าตั้งใจติดตั้งบนดิสก์ชั่วคราวโดยไม่ตรวจ Volume ให้ระบุ --local")
     if not key:
         raise ValueError("ไม่มี RUNPOD_API_KEY " + hint)
-    try:
-        data = json.loads(pod_ports.request("api.runpod.io", "/v2/pods/" + pod, key))
-    except (OSError, http.client.HTTPException, ValueError, RuntimeError) as exc:
-        # The response includes secrets. Never log the body, headers or an arbitrary exception.
-        code = str(exc) if re.fullmatch(r"HTTP \d{3}", str(exc)) else type(exc).__name__
-        raise RuntimeError(f"ตรวจรายการ Volume ผ่าน Runpod ไม่ได้ ({code}) {hint}") from None
+    while True:
+        try:
+            data = json.loads(pod_ports.request("api.runpod.io", "/v2/pods/" + pod, key))
+            break
+        except (OSError, http.client.HTTPException, ValueError, RuntimeError) as exc:
+            # Never log the response, headers or the key. An old template may carry an
+            # expired team credential. Retry only this Pod's endpoint with its own key.
+            code = str(exc) if re.fullmatch(r"HTTP \d{3}", str(exc)) else type(exc).__name__
+            if pod_key and key != pod_key and code in {"HTTP 401", "HTTP 403", "HTTP 404"}:
+                print("คีย์อ่านที่ตั้งไว้ใช้กับ Pod นี้ไม่ได้ กำลังตรวจด้วยสิทธิ์ของ Pod ปัจจุบัน")
+                key = pod_key
+                continue
+            raise RuntimeError(f"ตรวจรายการ Volume ผ่าน Runpod ไม่ได้ ({code}) {hint}") from None
     if not isinstance(data, dict) or data.get("id") != pod or not isinstance(data.get("mounts"), dict):
         raise ValueError("Runpod API ไม่ยืนยัน Pod และ mounts ของเครื่องนี้")
     return data["mounts"]
@@ -86,6 +101,9 @@ def select(local, spec, table, env):
             raise ValueError("Runpod ส่งรายการ mount ไม่ถูกต้อง")
     globals_ = spec.get("global", [])
     networks = spec.get("network", [])
+    if (len(globals_) > 1 or len(networks) > 4 or (globals_ and spec.get("external"))
+            or ((globals_ or networks) and spec.get("persistent"))):
+        raise ValueError("รายการแนบไม่ตรงกับข้อกำหนด Runpod ตรวจ Storage ของ Pod นี้")
     if mode == "auto":
         if "persistent" in spec and not isinstance(spec["persistent"], dict):
             raise ValueError("Runpod ส่งข้อมูล persistent disk ไม่ถูกต้อง")
@@ -99,22 +117,30 @@ def select(local, spec, table, env):
             if (spec.get("external") or spec.keys() - {"persistent", "global", "network", "external"}
                     or env.get("RUNPOD_VOLUME_ID") or env.get("AICC_VOLUME") or env.get("AICC_WRITER_POD")
                     or any(m.fs in NETWORK_FS or (m.fs.startswith("fuse") and m.fs != "fuse.overlayfs")
-                           or VOLUME_ID in m.source for m in table.values())):
+                           or re.search(r"global[-_]?volume", m.source, re.I) for m in table.values())):
                 raise ValueError("รายการ Volume ไม่ตรงกับ Pod ตรวจการแนบหรือเลือกพื้นที่เอง")
             print("Runpod ยืนยันว่าไม่มี Global หรือ Network Volume")
             return PodDisk(local)
     if mode == "global":
-        if len(globals_) != 1 or globals_[0].get("volumeId") != VOLUME_ID:
-            raise ValueError("ไม่พบ Global Volume ที่ตรงกับ " + VOLUME_ID)
+        if not globals_:
+            raise ValueError("ไม่ได้แนบ Global Volume กับ Pod นี้")
         item = globals_[0]
+        volume_id = item.get("volumeId")
+        if not valid_id(volume_id):
+            raise ValueError("ไม่มี Global Volume ID ที่ตรวจสอบได้")
+        if env.get("AICC_GLOBAL_VOLUME_ID", volume_id) != volume_id:
+            raise ValueError("Global ที่แนบไม่ตรงกับ AICC_GLOBAL_VOLUME_ID ตรวจบัญชี ทีม และ Volume ที่เลือก")
         raw = item.get("path")
+        # Runpod may omit the path. In that case only an exact ID in a mount
+        # source is evidence. A folder name or a caller-supplied path never is.
+        marker = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(volume_id)}(?![A-Za-z0-9_-])")
+        matches = [p for p, m in table.items() if marker.search(m.source)]
         if raw is None:
-            # The Global path is optional. Never infer it from a conventional folder name.
-            matches = [p for p, m in table.items() if re.search(
-                rf"(?<![A-Za-z0-9]){VOLUME_ID}(?![A-Za-z0-9])", m.source)]
             if len(matches) != 1:
                 raise ValueError("API ไม่คืน path และระบุ mount จาก Volume ID ไม่ได้ ตรวจ mount path ตอน Deploy")
             raw = str(matches[0])
+        elif matches and (len(matches) != 1 or not isinstance(raw, str) or matches[0] != Path(raw)):
+            raise ValueError("Global Volume ID ใน mount ไม่ตรงกับ path จาก Runpod API")
     else:
         if not networks:
             raise ValueError("ไม่ได้แนบ Network Volume")
@@ -123,7 +149,7 @@ def select(local, spec, table, env):
             raise ValueError("เลือก Network Volume หนึ่งชุดโดยกำหนด AICC_VOLUME ให้ตรงกับ mount จริง")
         item = chosen[0]
         volume_id = item.get("volumeId")
-        if not isinstance(volume_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", volume_id):
+        if not valid_id(volume_id):
             raise ValueError("ไม่มี Network Volume ID ที่ตรวจสอบได้")
         if len(networks) == 1 and env.get("RUNPOD_VOLUME_ID") and env["RUNPOD_VOLUME_ID"] != volume_id:
             raise ValueError("Network Volume ID ไม่ตรงกับ RUNPOD_VOLUME_ID")
@@ -140,11 +166,12 @@ def select(local, spec, table, env):
     if (mount.readonly or mount.fs in {"overlay", "tmpfs", "ramfs", "proc", "sysfs", "devtmpfs",
                                       "ext4", "xfs", "btrfs"} or mode == "global" and mount.fs in NETWORK_FS):
         raise ValueError("mount อ่านอย่างเดียวหรือเป็นดิสก์ชนิดอื่น")
-    if (any(n.get("path") == raw and n is not item for n in globals_ + networks)
+    if (any(n is not item and (n.get("path") == raw or n.get("volumeId") == volume_id)
+            for n in globals_ + networks + spec.get("external", []))
             or any(p.is_relative_to(path / DIRECTORY) for p in table)):
         raise ValueError("พบ mount ซ้อนหรือชนกับ Volume อื่น")
     if mode == "network":
-        return Volume(path, mount, (path,), mode=mode, volume_id=volume_id)
+        return Volume(path, mount, volume_id, (path,), mode=mode)
     networks = [Path(n["path"]) for n in networks if isinstance(n.get("path"), str)]
     legacy = env.get("AICC_IMPORT_NETWORK")
     if legacy and legacy != "off" and Path(legacy) not in networks:
@@ -152,16 +179,16 @@ def select(local, spec, table, env):
     sources = tuple(p for p in networks if p in table and p != Path("/") and
                     not (p.is_relative_to(path) or path.is_relative_to(p)) and
                     (not legacy or str(p) == legacy))
-    return Volume(path, mount, sources)
+    return Volume(path, mount, volume_id, sources)
 
 
 @dataclass(frozen=True)
 class Volume:
     path: Path
     mount: Mount
+    volume_id: str
     networks: tuple = ()
     mode: str = "global"
-    volume_id: str = VOLUME_ID
 
     @property
     def directory(self):
@@ -258,23 +285,36 @@ class PodDisk:
 
 def binding(volume):
     if volume.mode == "ephemeral":
-        return dict(mode=volume.mode, connected=False)
+        return dict(mode=volume.mode, connected=False, podId=os.environ.get("RUNPOD_POD_ID"))
     return dict(mode=volume.mode, connected=True, volumeId=volume.volume_id,
-                mountPath=str(volume.path), mountId=volume.mount.number)
+                mountPath=str(volume.path), mountId=volume.mount.number, podId=os.environ.get("RUNPOD_POD_ID"))
 
 
 def check_runtime(local, state):
     mode = state.get("mode")
     if mode not in LABELS or requested(os.environ) not in ("auto", mode):
         raise RuntimeError("พื้นที่จัดเก็บไม่ตรงกับรอบติดตั้ง")
+    if state.get("podId") != os.environ.get("RUNPOD_POD_ID"):
+        raise RuntimeError("ข้อมูล Pod ไม่ตรงกับรอบติดตั้ง")
+    if os.environ.get("AICC_PIN_STORAGE") == "1":
+        # The runtime no longer holds the API key. Use the local preflight and
+        # the kernel mount table, without another control-plane or storage read.
+        expected = json.loads(Path(os.environ["AICC_STATUS"] + ".storage").read_text())
+        fields = {"mode", "connected", "podId", "volumeId", "mountPath", "mountId"}
+        if expected != {key: state[key] for key in fields if key in state}:
+            raise RuntimeError("Pod หรือ Volume เปลี่ยนไปหลังตรวจครั้งแรก")
     if mode == "ephemeral":
         if state.get("connected") or state.get("mountId") or state.get("volumeId"):
             raise RuntimeError("สถานะดิสก์ Pod ไม่ถูกต้อง")
         PodDisk(local).check()
         return
-    mount = mounts().get(Path(state.get("mountPath", "/")))
-    if (state.get("mountPath") in (None, "", "/") or not mount or mount.readonly or mount.number != state.get("mountId") or not state.get("connected")
-            or not state.get("volumeId") or (mode == "global" and state["volumeId"] != VOLUME_ID)):
+    path = state.get("mountPath")
+    volume_id = state.get("volumeId")
+    if (not isinstance(path, str) or not path.startswith("/") or path == "/" or not valid_id(volume_id)
+            or (mode == "global" and os.environ.get("AICC_GLOBAL_VOLUME_ID", volume_id) != volume_id)):
+        raise RuntimeError("ข้อมูล Pod หรือ Volume ไม่ตรงกับรอบติดตั้ง")
+    mount = mounts().get(Path(path))
+    if not mount or mount.readonly or mount.number != state.get("mountId") or state.get("connected") is not True:
         raise RuntimeError("Volume หลุดหรือเปลี่ยนไปก่อนเริ่มบริการ")
 
 

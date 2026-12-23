@@ -16,7 +16,7 @@
 
 | การแนบใน Runpod | ที่เก็บโมเดลเมื่อใช้คำสั่งเดิม |
 |---|---|
-| Global อย่างเดียวหรือพร้อม Network | Global Volume `limited_lime_tiglon` ID `cmxxeunli000007kx7du8h9ye` |
+| Global อย่างเดียวหรือพร้อม Network | Global Volume ที่แนบกับ Pod ปัจจุบัน ใช้ได้กับทุกบัญชีหรือทีมที่มีสิทธิ์ |
 | Network อย่างเดียว | Network Volume ที่แนบ หากมีหลายชุดระบุ `AICC_VOLUME` เป็นพาธจริงที่เลือก |
 | ไม่แนบทั้งสองแบบ | เมื่อ Runpod ยืนยันแล้ว ระบบแจ้งก่อนใช้ดิสก์ชั่วคราวใน Pod ไฟล์อาจหายเมื่อหยุดหรือเปลี่ยน Pod |
 
@@ -38,6 +38,14 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 เลือก[ชุดอื่น](#เลือกชุดอัตโนมัติ) ด้วย `AICC_MODEL` เช่น `vl`, `combo`, `coder`, `qwen4`, `video` หรือ `sulphur` ใช้คลังเดียวกันทุกชุด ดาวน์โหลดเฉพาะชุดที่เลือก การติดตั้งซ้ำอาจหยุดงานที่รันอยู่ ส่วนคำสั่งตรวจและย้ายไม่หยุดบริการ
 
+### เปลี่ยนบัญชีที่ล็อกอิน Runpod
+
+1. หลังเปลี่ยนจากบัญชี A เป็น B ให้เปิด Pod ของ B ใน Console และรันคำสั่งเดิมใน Terminal ของเครื่องนั้น ตัวติดตั้งตรวจ `RUNPOD_POD_ID` และข้อมูลการแนบของ Pod ที่รันคำสั่งทุกครั้ง ใช้ `--share` เพื่อเชื่อมเว็บโดยไม่กรอกรหัสหรือสแกน QR เลือก `--local` ได้แม้ไม่มีสิทธิ์อ่านข้อมูล Volume
+2. ถ้าบัญชีหรือทีม B มีสิทธิ์แนบ Volume เดิม ให้เลือกตอน Deploy แล้วใช้ `--global` ได้เลย ถ้าเป็นคลังใหม่ที่ว่าง ระบบจะดาวน์โหลดไฟล์ที่ขาด หากมีสำเนาที่ B ได้รับอนุญาตและมองเห็นอยู่แล้ว ให้[ย้ายด้วย `--migrate`](#ตรวจและย้ายโมเดลเดิม) ก่อนติดตั้งเพื่อเลี่ยงการดาวน์โหลดซ้ำ
+3. การสลับล็อกอินในเบราว์เซอร์ไม่โอนสิทธิ์หรือไฟล์จาก A และไม่หยุด Pod เดิม หากเลิกแชร์ให้กด Ctrl+C ใน Terminal เดิม และจัดการ Pod กับค่าใช้จ่ายใน A แยกต่างหาก
+
+ปกติไม่ต้องกำหนด ID หากต้องการจำกัดเฉพาะคลังเดียว ให้ตั้ง `AICC_GLOBAL_VOLUME_ID` เป็น ID ที่คัดลอกจาก Console ของบัญชีนั้น โหมดอัตโนมัติและ `--global` จะหยุดก่อนเขียนเมื่อ ID ไม่ตรงหรือไม่มี Global หากเปลี่ยนบัญชีให้ตรวจตัวแปรที่เคยตั้งใน template เช่น ID พาธ และ Pod ผู้เขียน [ดูรายละเอียด](runpod/IMAGE_QUICKSTART_TH.md#การใช้-global-volume)
+
 ### แชร์ Runpod ให้เว็บโดยสมัครใจ
 
 เจ้าของ Pod ที่มีสิทธิ์ใช้เครื่องสามารถติดตั้งและเปิดรับงานจาก [AI Code Chat](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding#gpu) ได้ในคำสั่งเดียวด้วย `--share` เจ้าของ Pod รับค่าเช่า GPU ค่าพื้นที่และค่าโอนข้อมูลตลอดเวลาที่ใช้บริการ รอให้งานเดิมจบก่อนติดตั้ง เพราะตัวติดตั้งอาจหยุดบริการและยกเลิกงานเดิมของโปรเจกต์
@@ -48,7 +56,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --local image
 ```
 
-**ตัวอย่างแชท อ่านภาพและสร้างภาพด้วย Global Volume ของโครงการ** ใช้กับ Pod ที่แนบ Volume และอ่านข้อมูลการแนบจาก Runpod API ได้เท่านั้น หากยืนยันไม่ได้ การติดตั้งจะหยุดก่อนดาวน์โหลดโมเดล
+**ตัวอย่างแชท อ่านภาพและสร้างภาพด้วย Global Volume ของ Pod นี้** ใช้กับ Pod ที่แนบ Volume และอ่านข้อมูลการแนบจาก Runpod API ได้เท่านั้น หากยืนยันไม่ได้ การติดตั้งจะหยุดก่อนดาวน์โหลดโมเดล
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --global combo

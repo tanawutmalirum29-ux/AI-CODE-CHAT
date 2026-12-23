@@ -23,17 +23,24 @@ def installation():
         return {}
     try:
         state = json.loads(Path(path).read_text())
+        # The Pod ID is internal. Never advertise status from a copied runtime.
+        if state.pop("podId", None) != os.environ.get("RUNPOD_POD_ID"):
+            return {"installation": {"phase": "failed", "connected": False, "writable": False,
+                                     "storageError": "disconnected"}}
         if state["phase"] not in {"ready", "failed", "unverified"}:
             state["seconds"] = max(0, int(time.time() - float(os.environ["AICC_STARTED"])))
         # Check the kernel mount ID locally. Never issue paid storage reads on health polls.
-        if state.get("connected") and state.get("mountId"):
-            try:
-                live = any(line.split()[0] == str(state["mountId"])
-                           for line in Path("/proc/self/mountinfo").read_text().splitlines())
-            except OSError:
-                live = False
+        if state.get("connected"):
+            live = False
+            with suppress(OSError):
+                for line in Path("/proc/self/mountinfo").read_text().splitlines():
+                    fields = line.split()
+                    if fields[0] == str(state.get("mountId")):
+                        path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+                        live = path == state.get("mountPath") and "ro" not in (fields[5]+","+fields[-1]).split(",")
+                        break
             if not live:
-                state.update(connected=False, writable=False, storageError="disconnected")
+                state.update(phase="failed", connected=False, writable=False, storageError="disconnected")
         return {"installation": state}
     except (OSError, ValueError, KeyError):
         return {}

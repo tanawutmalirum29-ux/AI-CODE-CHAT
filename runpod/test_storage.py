@@ -19,6 +19,8 @@ import global_volume as gv
 from qwen_download import Asset
 
 DATA = b"model-weight" * 1024
+GLOBAL_A = "cmxxeunli000007kx7du8h9ye"
+GLOBAL_B = "gsb_team-Blue7"
 
 
 @pytest.fixture
@@ -74,7 +76,7 @@ def volume(tmp_path, monkeypatch):
     def request(host, route, key):
         assert (host, route, key) == ("api.runpod.io", "/v2/pods/testpod", "secret-key")
         return json.dumps({"id": "testpod", "env": {"secret": "must-not-log"},
-                           "mounts": {"global": [{"volumeId": gv.VOLUME_ID, "path": str(mount)}]}})
+                           "mounts": {"global": [{"volumeId": GLOBAL_A, "path": str(mount)}]}})
     monkeypatch.setattr(gv.pod_ports, "request", request)
     return gv.connect(tmp_path / "pod")
 
@@ -91,7 +93,7 @@ def run(root, volume, profile="one"):
 
 def test_mount_detection(tmp_path, monkeypatch):
     local, workspace, glob = [tmp_path / x for x in ("local", "workspace", "workspace-global")]
-    spec = {"global": [{"volumeId": gv.VOLUME_ID, "path": str(glob)}], "network": [{"path": str(workspace)}]}
+    spec = {"global": [{"volumeId": GLOBAL_A, "path": str(glob)}], "network": [{"path": str(workspace)}]}
     table = {workspace: gv.Mount(1, "nfs4", "net", False)}
     glob.mkdir()
     with pytest.raises(ValueError):
@@ -106,13 +108,13 @@ def test_mount_detection(tmp_path, monkeypatch):
     for env in [{"AICC_VOLUME": str(workspace)}, {"AICC_STORAGE": "network"}]:
         with pytest.raises(ValueError):
             gv.select(local, spec, table, env)
-    for invalid in ({}, {"global": []}, {"global": [{"volumeId": "wrong", "path": str(glob)}]}):
+    for invalid in ({}, {"global": []}, {"global": [{"volumeId": "bad/id", "path": str(glob)}]}):
         with pytest.raises(ValueError):
             gv.select(local, invalid, table, {})
     del spec["global"][0]["path"]
     with pytest.raises(ValueError):
         gv.select(local, spec, table, {})
-    table[glob] = gv.Mount(-1, "fuse", gv.VOLUME_ID, False)
+    table[glob] = gv.Mount(-1, "fuse", GLOBAL_A, False)
     assert gv.select(local, spec, table, {}).path == glob
     monkeypatch.setattr(gv, "mounts", lambda: table)
     with pytest.raises(RuntimeError, match="mount ID"):
@@ -231,11 +233,11 @@ def test_legacy_network_and_v1(tmp_path, volume, models):
     network = tmp_path / "old"
     (network / "models").mkdir(parents=True)
     (network / "models/a").write_bytes(DATA+b"/a")
-    volume = gv.Volume(volume.path, volume.mount, (network,))
+    volume = gv.Volume(volume.path, volume.mount, volume.volume_id, (network,))
     run(tmp_path / "pod", volume)
     first = next(volume.directory.iterdir())
     first.rename(first.with_name(first.stem + "-" + "a"*32 + ".model"))
-    run(tmp_path / "new", gv.Volume(volume.path, volume.mount))
+    run(tmp_path / "new", gv.Volume(volume.path, volume.mount, volume.volume_id))
     assert not models and len(list(volume.directory.iterdir())) == 1
 
 
@@ -296,7 +298,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
     env.pop("AICC_STORAGE")
     for args, expectation in [([], "image auto"), (["--local"], "image ephemeral"),
                               (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
-                              (["--global"], "image global " + gv.VOLUME_ID), (["main", "vl"], "vl auto")]:
+                              (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "vl"], "vl auto")]:
         output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
         assert expectation.encode() in output and b"plan only" in output and b"--share" not in output
 
@@ -439,7 +441,7 @@ root,mount,number,spec=sys.argv[1:]
 root, mount=Path(root), Path(mount)
 m=gv.Mount(int(number),'fuse','fixture',False)
 gv.mounts=lambda: {mount:m}
-v=gv.Volume(mount,m)
+v=gv.Volume(mount,m,"gsb_sim")
 storage.http.GIB=1
 storage.http.time.sleep=lambda n:None
 store=storage.Store(root,v,storage.Report(root),{'one':[storage.http.Asset(**json.loads(spec))]})
@@ -631,7 +633,7 @@ def test_network_only_and_migration_to_global(tmp_path, models, volume, monkeypa
     spec["network"].pop()
     new = tmp_path / "global"
     new.mkdir()
-    spec["global"] = [{"volumeId":gv.VOLUME_ID,"path":str(new)}]
+    spec["global"] = [{"volumeId":GLOBAL_A,"path":str(new)}]
     with pytest.raises(ValueError):
         gv.connect(tmp_path / "three")
     table[new] = volume.mount
@@ -671,3 +673,151 @@ def test_auto_rejects_ambiguous_or_unhealthy_attachments(tmp_path, volume, monke
     monkeypatch.setattr(gv.pod_ports,"request",lambda *_: (_ for _ in ()).throw(RuntimeError("HTTP 403")))
     with pytest.raises(RuntimeError,match="HTTP 403"):
         gv.connect(root)
+
+
+def test_switch_runpod_accounts_then_reuse_on_another_pod(tmp_path, models, volume, monkeypatch):
+    first = run(tmp_path / "a", volume)
+    original = next(volume.directory.glob("*.model"))
+    assert first.report.state["volumeId"] == GLOBAL_A and len(models) == 2
+
+    # Same kernel mount number but a fresh Pod under a different account.
+    other = tmp_path / "B storage"
+    other.mkdir()
+    monkeypatch.setenv("RUNPOD_POD_ID", "pod-b")
+    monkeypatch.setenv("RUNPOD_API_KEY", "key-b")
+    with pytest.raises(RuntimeError, match="Pod"):
+        gv.check_runtime(first.local, first.report.state)
+    gv.mounts().clear()
+    gv.mounts()[other] = volume.mount
+
+    def request(host, route, key):
+        pod = os.environ["RUNPOD_POD_ID"]
+        assert (host, route, key) == ("api.runpod.io", "/v2/pods/" + pod, "key-b")
+        return json.dumps({"id": pod, "mounts": {"global": [{"volumeId": GLOBAL_B, "path": str(other)}]}})
+    monkeypatch.setattr(gv.pod_ports, "request", request)
+    root = tmp_path / "b"
+    root.mkdir()
+    monkeypatch.setenv("AICC_GLOBAL_VOLUME_ID", GLOBAL_A)
+    with pytest.raises(ValueError, match="AICC_GLOBAL_VOLUME_ID"):
+        gv.connect(root)
+    assert not list(other.iterdir())
+    monkeypatch.delenv("AICC_GLOBAL_VOLUME_ID")
+    selected = gv.connect(root, maintenance=True)
+    fresh = storage.Store(root, selected, storage.Report(root))
+    fresh.audit()
+    assert fresh.used == 0 and not fresh.report.state["verified"]
+
+    # A trusted copy is explicitly made available to B. The installer cannot access account A.
+    transferable = tmp_path / "transfer"
+    transferable.mkdir()
+    shutil.copyfile(original, transferable / original.name)
+    monkeypatch.setenv("AICC_IMPORT_DIRS", str(transferable))
+    imported = storage.Store(root, selected, storage.Report(root))
+    imported.audit(migrate=True)
+    assert imported.report.state["verified"] == ["one"]
+    assert next(selected.directory.glob("*.model")).read_bytes() == original.read_bytes() == DATA+b"/a"
+    monkeypatch.delenv("AICC_IMPORT_DIRS")
+    monkeypatch.setenv("RUNPOD_POD_ID", "next-b")
+    monkeypatch.setenv("AICC_GLOBAL_VOLUME_ID", GLOBAL_B)
+    new_root = tmp_path / "replacement"
+    new = run(new_root, gv.connect(new_root))
+    assert new.report.state["reused"] == ["one"] and len(models) == 2
+    assert new.report.state["volumeId"] == GLOBAL_B and new.report.state["podId"] == "next-b"
+    assert "key-b" not in new.report.path.read_text()
+    gv.check_runtime(new_root, new.report.state)
+
+
+def test_optional_global_pin_never_downgrades(tmp_path):
+    root = tmp_path / "pod"
+    network = tmp_path / "network"
+    table = {network: gv.Mount(7, "nfs4", "network", False)}
+    net = {"network": [{"volumeId": "net-b", "path": str(network)}]}
+    pin = {"AICC_GLOBAL_VOLUME_ID": GLOBAL_A}
+    for spec in ({}, net):
+        with pytest.raises(ValueError, match="Global Volume"):
+            gv.select(root, spec, table, pin)
+    for bad in ("", " / ", "a:b", "x"*97):
+        with pytest.raises(ValueError, match="AICC_GLOBAL_VOLUME_ID"):
+            gv.requested({"AICC_GLOBAL_VOLUME_ID": bad})
+    assert gv.select(root, net, table, {**pin, "AICC_STORAGE": "network"}).mode == "network"
+    assert gv.select(root, {}, {}, {**pin, "AICC_STORAGE": "local"}).mode == "ephemeral"
+
+
+def test_global_source_must_uniquely_identify_current_mount(tmp_path):
+    root, mount, other = (tmp_path / x for x in ("local", "global", "other"))
+    attachment = {"volumeId": GLOBAL_B}
+    spec = {"global": [attachment]}
+    table = {mount: gv.Mount(3, "fuse", "runpod:"+GLOBAL_B, False)}
+    assert gv.select(root, spec, table, {}).path == mount
+    table[other] = gv.Mount(4, "fuse", GLOBAL_B, False)
+    with pytest.raises(ValueError):
+        gv.select(root, spec, table, {})
+    table[mount] = gv.Mount(3, "fuse", GLOBAL_B+"-other", False)
+    assert gv.select(root, spec, table, {}).path == other
+    attachment["path"] = str(mount)
+    with pytest.raises(ValueError, match="path"):
+        gv.select(root, spec, table, {})
+    del table[other]
+    del attachment["path"]
+    with pytest.raises(ValueError):
+        gv.select(root, spec, table, {})
+    attachment["path"] = str(mount)
+    for extra in ({"global": [attachment, attachment]}, {"external": [{}]}, {"persistent": {"path": "/x"}},
+                  {"network": [{"volumeId": GLOBAL_B, "path": str(other)}]}):
+        with pytest.raises(ValueError):
+            gv.select(root, {**spec, **extra}, table, {})
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+def test_old_template_credential_stays_scoped_to_current_pod(monkeypatch, status, capsys):
+    env = dict(AICC_RUNPOD_READ_KEY="team-a-key", RUNPOD_API_KEY="pod-b-key", RUNPOD_POD_ID="pod-b")
+    keys = []
+    def request(host, route, key):
+        assert (host, route) == ("api.runpod.io", "/v2/pods/pod-b")
+        keys.append(key)
+        if key == "team-a-key":
+            raise RuntimeError(f"HTTP {status}")
+        return json.dumps({"id": "pod-b", "mounts": {"global": [{"volumeId": GLOBAL_B}]}})
+    monkeypatch.setattr(gv.pod_ports, "request", request)
+    if status == 429:
+        with pytest.raises(RuntimeError, match="HTTP 429"):
+            gv.attachment(env)
+        assert keys == ["team-a-key"]
+    else:
+        assert gv.attachment(env)["global"][0]["volumeId"] == GLOBAL_B
+        assert keys == ["team-a-key", "pod-b-key"]
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: '{"id":"pod-a","mounts":{}}')
+    with pytest.raises(ValueError):
+        gv.attachment(env)
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: (_ for _ in ()).throw(RuntimeError("HTTP 403")))
+    with pytest.raises(RuntimeError, match="HTTP 403") as failure:
+        gv.attachment(env)
+    captured = capsys.readouterr()
+    assert all(k not in captured.out+captured.err+str(failure.value) for k in keys)
+
+
+def test_attachment_change_during_install_stops_before_transfer(tmp_path, models, volume, monkeypatch):
+    import prepare
+    root = tmp_path / "pod"
+    root.mkdir()
+    status = root / "install.json"
+    for k, v in dict(AICC_LOCAL_ROOT=str(root), AICC_PROFILE="one", AICC_STATUS=str(status),
+                     AICC_PIN_STORAGE="1").items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(storage, "check_capacity", lambda *_: None)
+    prepare.main("--probe")
+    updated = {"global": [{"volumeId": GLOBAL_B, "path": str(volume.path)}]}
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: json.dumps({"id": "testpod", "mounts": updated}))
+    with pytest.raises(RuntimeError, match="เปลี่ยนระหว่างติดตั้ง"):
+        prepare.main("--stage")
+    assert not models and not list(volume.directory.iterdir())
+    prepare.main("--probe")
+    prepare.main("--stage")
+    monkeypatch.delenv("RUNPOD_API_KEY")
+    prepare.main("--runtime")
+    prepare.main("--ready")
+    state = json.loads(status.read_text())
+    assert state["volumeId"] == GLOBAL_B and state["phase"] == "ready"
+    status.write_text(json.dumps({**state, "volumeId": GLOBAL_A}))
+    with pytest.raises(RuntimeError, match="Volume"):
+        prepare.main("--runtime")

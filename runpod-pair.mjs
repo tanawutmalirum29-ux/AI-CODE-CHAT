@@ -93,9 +93,10 @@ export function installationStatus(info) {
     'inswapper_128_fp16','simswap_256','simswap_unofficial_512','uniface_256','crossface_simswap',
     'crossface_ghost','crossface_hififace']) known.push('ff-'+name);
   if (['global','network'].includes(state.mode)) {
-    if (state.mode === 'global' && state.volumeId === 'cmxxeunli000007kx7du8h9ye') out.volumeId = state.volumeId;
-    if (state.mode === 'network' && typeof state.volumeId === 'string' &&
-        /^[a-z0-9_-]{1,32}$/.test(state.volumeId)) out.volumeId = state.volumeId;
+    // The Pod resolves its own attachment. Keep the public health allowlist
+    // short enough to exclude API keys and pairing tokens for both kinds.
+    if (typeof state.volumeId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/i.test(state.volumeId))
+      out.volumeId = state.volumeId;
     if (typeof state.mountPath === 'string' && /^\/[a-zA-Z0-9_ ./-]{1,160}$/.test(state.mountPath)
         && !state.mountPath.includes('..')) out.mountPath = state.mountPath;
     if (typeof state.connected === 'boolean') out.connected = state.connected;
