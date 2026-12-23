@@ -1,6 +1,6 @@
 // Probe only visible paired servers. Having a saved key is not proof of liveness.
 export function watchAI(getProviders,onChange) {
-  const active = new Set();
+  const active = new Set(), probes = new WeakMap();
   async function update() {
     if (document.hidden || window.AdminLock?.leaving) return;
     for (const el of document.querySelectorAll('[data-ai-status]')) {
@@ -17,11 +17,15 @@ export function watchAI(getProviders,onChange) {
       if (!['Online','Offline'].includes(el.textContent)) show('กำลังตรวจ…');
       active.add(el);
       const {id,type,baseUrl} = p;
-      void fetch('/api/models',{method:'POST',redirect:'error',cache:'no-store',
+      let check=probes.get(p);
+      if (!check) {
+        check=fetch('/api/models',{method:'POST',redirect:'error',cache:'no-store',
         headers:{'content-type':'application/json'},signal:AbortSignal.timeout(26000),
         body:JSON.stringify({provider:{id,type,baseUrl}})})
-        .then(async r => {
-          const catalog = r.ok && await r.json();
+          .then(r => r.ok ? r.json() : null).finally(()=>probes.delete(p));
+        probes.set(p,check);
+      }
+      void check.then(catalog => {
           const online = catalog && catalog.models?.length > 0;
           if (online && el.isConnected && getProviders().includes(p) &&
               JSON.stringify(p.models)!==JSON.stringify(catalog.models)) {

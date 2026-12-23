@@ -28,7 +28,7 @@ for (let attempt=0; attempt<48; attempt++) {
     await sleep(10000);
   }
 }
-const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs','mali-paint.mjs'];
+const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs','mali-paint.mjs','mali-reconnect.mjs'];
 const routes = [['/','home.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],
     ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','share-profiles.mjs',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
 const verified = await readDeployedAssets(routes,expected.assets,deployed,get,sleep);

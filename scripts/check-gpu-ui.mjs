@@ -167,7 +167,15 @@ try {
   await page.selectOption('#shareInstall','qwen4');
   assert.ok(await page.isHidden('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
+  await page.selectOption('#shareContext','16384');
+  assert.match(await page.inputValue('#shareCommand'),/--context=16384 qwen4$/);
+  await page.selectOption('#shareContext','custom');
+  await page.fill('#shareTokens','100');
+  assert.ok(await page.isDisabled('#shareCopy'));
+  await page.fill('#shareTokens','12288');
+  assert.match(await page.inputValue('#shareCommand'),/--context=12288 qwen4$/);
   await page.selectOption('#shareInstall','coder30');
+  assert.ok(await page.isHidden('#shareTokens'));
   await page.selectOption('#shareStorage','local');
   assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --qr --local coder$/);
   await page.selectOption('#shareKind','swap');
@@ -202,7 +210,7 @@ try {
   await page.locator('#sharedGpu').evaluate(el=>el.open=false);
   console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
   const artist=shareWorkerFixture(base);
-  await artist('join',{profile:'duo',consent:true,maliTurn:true});
+  await artist('join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true});
   const chat=await context.newPage();
   chat.on('pageerror',error=>errors.push(error.message));
   await chat.goto(base+'/admin/coding');
@@ -218,6 +226,7 @@ try {
     if(width===375) await chat.click('#paintToggle');
   }
   assert.equal(await chat.locator('#modeToggle').isVisible(),false);
+  await chat.check('#paintReview');
   const prompt='แมวส้มดูท้องฟ้า';
   await chat.fill('#msg',prompt);
   await chat.click('#send');
@@ -363,6 +372,59 @@ try {
   console.log('Phukan from the chat selector without a chat model, private QR and shared image-only routing passed');
   await chat.close();
   console.log('Mali + Phukan consent, text, reference, automatic image delivery, pause, reload and reconnection passed');
+  // A pending backend request must not hold the UI or reopen an older conversation.
+  const historyPage = await context.newPage();
+  historyPage.on('pageerror',error=>errors.push(error.message));
+  const chats = ['slow','long','other'].map((id,i)=>({id,title:'chat-'+id,updated:100-i}));
+  await historyPage.route('**/api/chats',route=>route.fulfill({json:chats}));
+  let finishSlow, finishDelete, quickCalls=0;
+  const blocked = new Promise(resolve=>{finishSlow=resolve;});
+  const deletion = new Promise(resolve=>{finishDelete=resolve;});
+  await historyPage.route('**/api/chats/*',async route=>{
+    const id=route.request().url().split('/').pop();
+    if (route.request().method()==='DELETE') {
+      await deletion;
+      return route.fulfill({json:{ok:true}});
+    }
+    if (id==='slow') await blocked;
+    const view=Array.from({length:id==='long'?1000:1},(_,i)=>({r:'u',text:id+'-'+i}));
+    return route.fulfill({json:{id,title:'chat-'+id,history:[{role:'user',text:id}],view}});
+  });
+  await historyPage.route('**/api/quick-key',async route=>{
+    quickCalls++;
+    assert.deepEqual(route.request().postDataJSON(),{key:'fixture-secret',testReply:false});
+    return route.fulfill({json:{test:{ok:true,skipped:true},settings:{providers:[fixture],cur:0},
+      name:'Fixture',host:'example.invalid',models:1,model:'test'}});
+  });
+  await historyPage.goto(base+'/admin/coding');
+  const selectChat=async id=>historyPage.locator('#chatRows [data-chat="'+id+'"]').evaluate(row=>row.click());
+  const slow=historyPage.waitForRequest('**/api/chats/slow');
+  await selectChat('slow');
+  await slow;
+  await selectChat('long');
+  await historyPage.locator('#log .m').filter({hasText:'long-999'}).first().waitFor({state:'attached',timeout:4000});
+  finishSlow();
+  assert.equal(await historyPage.locator('#log .m').count(),40);
+  await historyPage.locator('#log .older-messages').evaluate(b=>b.click());
+  assert.equal(await historyPage.locator('#log .m').count(),80);
+  const deleting=historyPage.waitForRequest(r=>r.method()==='DELETE' && r.url().endsWith('/api/chats/long'));
+  await historyPage.locator('#cDel').evaluate(b=>b.click());
+  await historyPage.click('#dlgOk');
+  await deleting;
+  assert.equal(await historyPage.locator('[data-chat="long"]').count(),0);
+  await selectChat('other');
+  await historyPage.locator('#ttl').filter({hasText:'chat-other'}).waitFor({state:'attached',timeout:4000});
+  finishDelete();
+  await historyPage.evaluate(()=>{ location.hash='add-key'; });
+  await historyPage.fill('#qKey','fixture-secret');
+  await historyPage.press('#qKey','Enter');
+  await historyPage.locator('#qOut').filter({hasText:'โหลดรายการโมเดลสำเร็จ'}).waitFor({timeout:5000});
+  assert.equal(quickCalls,1);
+  assert.equal(await historyPage.inputValue('#qKey'),'');
+  assert.equal(await historyPage.locator('#ttl').textContent(),'chat-other');
+  await historyPage.close();
+  assert.deepEqual(errors,[]);
+  console.log('Rapid chat switching, 1,000 messages, delayed delete and single key check passed');
   // Six ten-second ticks with one saved, ready Pod. Count real browser
   // requests against local fixtures, independently of Cloudflare CPU time.
   const requests={bootstrap:0,diagnostics:0};

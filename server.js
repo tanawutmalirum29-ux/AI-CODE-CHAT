@@ -25,6 +25,7 @@ import { isRunpodQwenChatProvider, planRunpodQwenTurnPurge } from './history-pur
 import { buildHistoryArchive } from './history-export.mjs';
 import { getAppVersionInfo } from './app-version.js';
 import { isSafeRunId } from './public/run-safety-utils.mjs';
+import { startMaliJob } from './mali-stream.mjs';
 import { sseData } from './provider-stream.mjs';
 import { retiredModel, visibleProvider } from './public/share-profiles.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
@@ -775,7 +776,7 @@ if (isWorker) app.use('/api', async (req,res,next) => {
   const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
   // Vault routes check the admin session. Import takes its own short write
   // transaction after validating the original, without hydrating Studio/Manga.
-  if (/^\/studio\/vault\//i.test(req.path)) return next();
+  if (/^\/studio\/(?:vault|duo|gpu)\//i.test(req.path)) return next();
   // Private uploads append atomically. Public uploads acquire the media lock
   // only after the required permission, file and moderation checks.
   if (req.method === 'POST' && /^\/(?:public\/)?studio\/upload\/?$/i.test(req.path)) return next();
@@ -1405,6 +1406,15 @@ app.post('/api/providers/reconcile', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.get('/api/settings', async (req, res) => { try { res.json(publicSettings(await loadSettings(req.login))); } catch (e) { res.status(500).json({ error: e.message }); } });
+app.patch('/api/settings/current', async (req, res) => {
+  try {
+    const st = await loadSettings(req.login);
+    const cur = (st.providers || []).findIndex(p => p.id === req.body?.id);
+    if (cur < 0) return res.status(404).json({error:'ไม่พบการเชื่อมต่อ'});
+    if (st.cur !== cur) await store.putSettings(req.login, seal(JSON.stringify({...st, cur})));
+    res.json({cur});
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.put('/api/settings', async (req, res) => {
   try {
     const b = req.body || {}, previousSettings = await loadSettings(req.login);
@@ -1431,7 +1441,7 @@ app.put('/api/settings', async (req, res) => {
       try { const host = new URL(baseUrl).hostname; legacyRunPod = kindOf(p) !== 'facefusion' && /\.proxy\.runpod\.net$/i.test(host) || String(p.name || o?.name || '') === 'RunPod Image'; const m = /-(\d+)\.proxy\.runpod\.net$/i.exec(host); if (m) detectedPort = Number(m[1]); } catch {}
       const modelKinds = Object.fromEntries(Object.entries(p.studioModelKinds || o?.studioModelKinds || {}).filter(([id, kind]) => /^[^\s]{1,160}$/.test(id) && ['image','video','chat'].includes(kind)).slice(0, 1000));
       const studioModelMetadata = (Array.isArray(p.studioModelMetadata) ? p.studioModelMetadata : (o?.studioModelMetadata || [])).slice(0, 1500).filter(m => m && typeof m === 'object' && String(m.id || '').length <= 160).map(m => {
-        const row = { id: String(m.id || ''), ...modelInputCapabilities(m) };
+        const row = { id: String(m.id || ''), ...modelLimits(m), ...modelInputCapabilities(m) };
         for (const k of ['kind','type','task','modality','modalities','capabilities']) {
           if (typeof m[k] === 'string') row[k] = m[k].slice(0, 80);
           else if (Array.isArray(m[k])) row[k] = m[k].slice(0, 20).map(v => typeof v === 'string' ? v.slice(0, 80) : '').filter(Boolean);
@@ -1783,22 +1793,37 @@ async function ping(p) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 const isDef = c => c.type !== 'openai' || c.name === 'OpenAI'; // เจ้าที่ใช้ Base URL เริ่มต้นได้
-async function quickKey(login, key) {
+async function quickKey(login, key, testReply = false) {
   key = normalizeNvidiaKey(key);
   if (key.length < 8 || /\s/.test(key)) throw new Error('คีย์ไม่ถูกต้อง (ต้องไม่มีช่องว่าง)');
   const strong = isNvidiaKey(key) ? CAND.filter(c => c.name === 'NVIDIA NIM') : isKobAIKey(key) ? CAND.filter(c => c.name === 'Kob AI') : CAND.filter(c => c.strong && c.re.test(key));
   const list = strong.length ? strong : CAND.filter(c => !c.strong || c.also); // คีย์ที่ไม่มี prefix เฉพาะ → ลอง OpenAI/DeepSeek/Mistral และ Gemini (กัน Google เปลี่ยนรูปแบบคีย์อีก)
-  const res = await Promise.allSettled(list.map(c => listModels({ type: c.type, base: c.base, key })));
-  const tried = list.map((c, i) => { const m = res[i].status === 'rejected' ? redactDiagnosticText(String(res[i].reason?.message || res[i].reason), [...diagnosticSecretValues, key], {max: 160}) : ''; return { name: c.name, ok: res[i].status === 'fulfilled', error: m.slice(0, 160) + (m && c.type === 'gemini' ? hintFor(m) : '') }; });
-  const hit = res.findIndex(r => r.status === 'fulfilled');
+  const probes = new AbortController();
+  const signal = AbortSignal.any([probes.signal, AbortSignal.timeout(15000)]);
+  const res = [];
+  try {
+    await Promise.any(list.map(async (c, i) => {
+      try {
+        const value = (await listModelCatalog({ type: c.type, base: c.base, key }, signal)).map(m => m.id);
+        if (!value.length) throw Error('ไม่พบโมเดล');
+        res[i] = {status:'fulfilled', value};
+      } catch (reason) {
+        res[i] = {status:'rejected', reason};
+        throw reason;
+      }
+    }));
+  } catch { /* Return the redacted errors below if all probes failed. */ }
+  finally { probes.abort(); }
+  const tried = list.map((c, i) => { const m = res[i]?.status === 'rejected' ? redactDiagnosticText(String(res[i].reason?.message || res[i].reason), [...diagnosticSecretValues, key], {max: 160}) : ''; return { name: c.name, ok: res[i]?.status === 'fulfilled', error: m.slice(0, 160) + (m && c.type === 'gemini' ? hintFor(m) : '') }; });
+  const hit = res.findIndex(r => r?.status === 'fulfilled');
   if (hit < 0) throw new Error('คีย์นี้ใช้ไม่ได้กับเจ้าที่ลอง — ' + tried.map(t => `${t.name}: ${t.error}`).join(' | '));
   const c = list[hit], models = res[hit].value, ranked = rankModels(c, models), cands = ranked.slice(0, 5); // shortlist สำหรับตัวเลือกเริ่มต้น
   let model = c.name === 'Kob AI' ? selectKobDefaultModel(models) : (cands[0] || ''), test = model ? null : { ok: false, error: 'ไม่พบโมเดลแชทที่เหมาะกับข้อความ' };
-  if ((!shouldPingOnQuickKey(c.name) || c.swapOnly) && model) {
+  if ((!testReply || !shouldPingOnQuickKey(c.name) || c.swapOnly) && model) {
     // /models ตรวจ API key และสิทธิ์เข้าถึงแล้ว; ไม่ยิง generation เพิ่มเพื่อไม่กินเครดิตตอนตั้งค่า
     test = { ok: true, skipped: true, message: c.swapOnly ? 'ตรวจ API key ผ่าน — Provider นี้ใช้เฉพาะโหมดสลับหน้าใน Studio' : 'ตรวจ API key และรายการโมเดลผ่าน; ข้าม Chat Completion ping เพื่อประหยัดเครดิต' };
   } else {
-    for (const m of cands) { model = m; test = await ping({ type: c.type, base: c.base, key, model: m }); if (test.ok) break; }
+    if (model) test = await ping({ type: c.type, base: c.base, key, model });
   }
   const st = await loadSettings(login), providers = st.providers || [];
   const base = baseOf({ type: c.type, baseUrl: isDef(c) ? '' : c.base });
@@ -1810,7 +1835,7 @@ async function quickKey(login, key) {
   await store.putSettings(login, seal(JSON.stringify(out)));
   return { name: c.name, host: new URL(c.base).hostname, models: models.length, model, test, tried, settings: publicSettings(out) };
 }
-app.post('/api/quick-key', async (req, res) => { try { res.json(await quickKey(req.login, req.body?.key)); } catch (e) { res.status(400).json({ error: e.message }); } });
+app.post('/api/quick-key', async (req, res) => { try { res.json(await quickKey(req.login, req.body?.key, req.body?.testReply === true)); } catch (e) { res.status(400).json({ error: e.message }); } });
 
 // ---------- Diagnostics Export (เฟส 7) ----------
 const diagnosticsSelfTests = new Map();
@@ -1869,7 +1894,7 @@ async function probeProviderForDiagnostics(saved, settings) {
       errorCode: String(error?.cause?.code || error?.code || error?.name || 'PROBE_FAILED').slice(0, 80) };
   }
 }
-async function runpodDiagnosticForProvider(saved, settings) {
+async function runpodDiagnosticForProvider(saved, settings, live = false) {
   const endpoint = runpodEndpointInfo(saved.baseUrl || '');
   if (!endpoint && !(saved.type === 'openai' && saved.gpuEndpoint === true)) return null;
   const port = endpoint?.port || Number(saved.gpuPort) || null;
@@ -1877,7 +1902,7 @@ async function runpodDiagnosticForProvider(saved, settings) {
   const started = Date.now();
   try {
     const p = resolveProvider(saved, settings.providers || []);
-    const response = await diagnosticFetch(diagnosticUrl(p.base, 'diagnostics'), { headers: { Authorization: `Bearer ${p.key}` } }, 10000);
+    const response = await diagnosticFetch(diagnosticUrl(p.base, 'diagnostics') + (live ? '?live=1' : ''), { headers: { Authorization: `Bearer ${p.key}` } }, 10000);
     const text = await cappedResponseText(response, 300 * 1024);
     const payload = (() => { try { return JSON.parse(text); } catch { return {}; } })();
     return { role, providerName: redactDiagnosticText(saved.name || 'RunPod', diagnosticSecretValues).slice(0, 80), port, status: response.ok ? 'ok' : 'error',
@@ -1925,7 +1950,7 @@ app.get('/api/studio/gpu/:providerId/diagnostics', async (req, res) => {
     const settings = await loadSettings(req.login);
     const saved = (settings.providers || []).find(provider => provider.id === req.params.providerId);
     if (!saved || !(saved.gpuEndpoint === true || isRunPodBase(saved.baseUrl))) return res.status(404).json({ error: 'ไม่พบ GPU Endpoint นี้' });
-    const result = await runpodDiagnosticForProvider(saved, settings);
+    const result = await runpodDiagnosticForProvider(saved, settings, req.get('X-GPU-Live') === '1');
     if (!result) return res.status(404).json({ error: 'Endpoint นี้ไม่รองรับ GPU Diagnostics' });
     res.json(result);
   } catch { res.status(503).json({ error: 'ยังอ่านสถานะ GPU ไม่ได้' }); }
@@ -2097,6 +2122,8 @@ function resolveProvider(p = {}, saved = []) {
   const model=(p.model || '').trim(), maximum=p.maxTokens ?? savedRecord?.maxTokens;
   return { type, base, key, model, maxTokens:isNvidiaBase(base) ? nvidiaMaxTokens(maximum) : (Number(maximum) || 65536),
     autoTokens:p.autoTokens ?? savedRecord?.autoTokens ?? (!maximum || Number(maximum)===65536),
+    maliResizable: model === 'qwen4-prompt' && savedRecord?.studioModelMetadata?.some(m => m.id === model && m.capabilities?.includes('mali_context_v1')),
+    maliJobs: model === 'qwen4-prompt' && savedRecord?.studioModelMetadata?.some(m => m.id === model && m.capabilities?.includes('chat_jobs_v1')),
     limits:modelLimits(savedRecord?.studioModelMetadata?.find(m=>m.id===model)),
     gpuEndpoint: savedRecord?.gpuEndpoint === true || isRunPodBase(base),
     memoryMode: ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(savedRecord?.studioMemoryMode) ? savedRecord.studioMemoryMode : 'auto',
@@ -2412,18 +2439,26 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     messages: toOpenAI(system, messages, p.model)
   };
   if (tools) body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
-  const r = p.aiKey
+  if (p.maliJobs && p.maliResizable && p.maliContext && !p.aiKey) {
+    body.aicc_context = p.maliContext;
+    // The Pod sees the real tokenized input and applies the output budget
+    // after resizing. A stale catalog must not clip this turn's output.
+    if (p.autoTokens) delete body.max_tokens;
+  }
+  if (p.maliOwner) p = {...p, maliKey:crypto.createHmac('sha256',p.maliOwner).update(JSON.stringify(body)).digest('hex')};
+  const job = p.maliJobs && !p.aiKey ? await startMaliJob(p, body, signal, send, providerEvents) : null;
+  const r = job ? null : p.aiKey
     ? await aiDispatch('submit','Bearer '+p.aiKey,{kind:'chat',payload:body},signal)
     : await fetchProvider(p.base + '/chat/completions', {
     method: 'POST', headers: { ...p.jobHeaders, ...(p.key ? { Authorization: 'Bearer ' + p.key } : {}), 'content-type': 'application/json' },
     body: JSON.stringify(body), signal, redirect: 'error'
   });
   if (p.aiKey && !r.ok) throw Error(r.status === 413 ? 'ข้อความใหญ่เกิน 16 MiB' : 'AI Server ไม่พร้อมตอบ ตรวจสถานะเครื่องและโมเดล');
-  if (!r.ok) throw await providerHttpError(r);
-  send({ accepted: true });
+  if (r && !r.ok) throw await providerHttpError(r);
+  if (r) send({ accepted: true });
   let fin = '', text = '', reasoningContent = '', terminal = false, reasoningSignaled = false;
   let u = { in: null, out: null, cached: null }; const calls = [];
-  for await (const d of providerEvents(r, send)) {
+  for await (const d of job || providerEvents(r, send)) {
     if (d === '[DONE]') { terminal = true; break; }
     let e; try { e = JSON.parse(d); } catch { continue; }
     if (e.error) throw providerStreamError(e);
@@ -2437,7 +2472,7 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     }
     if (delta.content) {
       text += delta.content;
-      send({ t: delta.content });
+      send({ t: delta.content, ...(job && p.maliOwner && {maliCursor:e.aiccCursor}) });
     }
     if (delta.tool_calls?.length) send({ streamed: true, toolDelta: true });
     for (const tc of delta.tool_calls || []) {
@@ -2448,7 +2483,10 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
       if (tc.function?.name) x.name += tc.function.name;
       if (tc.function?.arguments) x.json += tc.function.arguments;
     }
-    if (c?.finish_reason) { fin = c.finish_reason; terminal = true; break; }
+    if (c?.finish_reason) {
+      fin = c.finish_reason;
+      if (!job) { terminal = true; break; }
+    }
     if (e.usage) u = { in: e.usage.prompt_tokens==null?null:Number(e.usage.prompt_tokens)||0, out: e.usage.completion_tokens==null?null:Number(e.usage.completion_tokens)||0, cached: e.usage.prompt_tokens_details?.cached_tokens==null?null:Number(e.usage.prompt_tokens_details.cached_tokens)||0 };
   }
   if (!terminal) {
@@ -2778,13 +2816,15 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
   let stream = streamerOf(p), usedFallback = false;
-  if (p.autoTokens && !p.aiKey && !p.jobHeaders) {
+  if ((p.autoTokens || p.model === 'qwen4-prompt') && !p.maliJobs && !p.aiKey && !p.jobHeaders) {
     // Read only the already-authorized provider's catalog. Missing or stale
     // metadata must never prevent a call to a manually selected model.
     try {
       const catalog = await listModelCatalog(p,AbortSignal.any([signal,AbortSignal.timeout(3500)]));
       const row=catalog.find(m=>m.id===p.model);
-      if (row) p={...p,limits:{...p.limits,...modelLimits(row)}};
+      if (row) p={...p,limits:{...p.limits,...modelLimits(row)},
+        maliResizable: p.model==='qwen4-prompt' && row.capabilities?.includes('mali_context_v1'),
+        maliJobs: p.model==='qwen4-prompt' && row.capabilities?.includes('chat_jobs_v1')};
     } catch { signal.throwIfAborted(); }
   }
   const conv = [...messages], tot = { in: null, out: null, cached: null }, meter = createRequestMeter();
@@ -2804,7 +2844,9 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     let recoveredPartial = false;
     for (;;) {
       send({ activity: 'waiting_model', detail: `กำลังรอโมเดลตอบกลับ · รอบ ${step + 1}` });
-      const budget=tokenBudget(p,sys,conv,tools);
+      if (p.maliContext && !(p.maliJobs && p.maliResizable))
+        throw new Error('Pod นี้ยังไม่รองรับการเปลี่ยน Context โปรดติดตั้งและจับคู่ Pod รุ่นใหม่');
+      const budget=tokenBudget(p.maliContext ? {...p,limits:{...p.limits,runtime_context_length:undefined}} : p,sys,conv,tools);
       send({tokenBudget:budget});
       try {
         r = await withMeteredRetry(
@@ -2822,7 +2864,7 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
           continue;
         }
         if (!contextOverflow(error)) {
-          if (error?.partialText && !signal.aborted && partialRecoveries++ === 0) {
+          if (!p.maliJobs && error?.partialText && !signal.aborted && partialRecoveries++ === 0) {
             const interruptedToolCall = error.partialToolCall
               ? ' มี Tool-call ที่ Stream ส่งมาไม่ครบ แต่ยังไม่มี Tool-call ใดถูกเรียกใช้งาน เพราะระบบจะเริ่ม Tool หลังได้รับ call ที่สมบูรณ์เท่านั้น; โปรดตัดสินใจสร้าง Tool-call ใหม่เองหากยังจำเป็น'
               : '';
@@ -2957,6 +2999,51 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   return { wrote, projectChanges, githubMutations };
 }
 
+function maliOwner(login, provider, run) {
+  return crypto.createHmac('sha256',SECRET).update(JSON.stringify(['mali-chat',login,provider,run])).digest('hex');
+}
+// Only resume text-only runs. Never replay agent/tool actions or resubmit a prompt here.
+const resumeMaliPath = '/api/chat/mali/:provider/:run/:job/:cursor';
+async function resumeMali(req,res) {
+  const {provider,run,job,cursor} = req.params;
+  if (!safeRunId(run) || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(job) ||
+      !/^\d{1,6}$/.test(cursor)) return res.sendStatus(400);
+  const ac = new AbortController();
+  res.on('close',()=>{ if(!res.writableEnded) ac.abort(); });
+  const send = event => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event)+'\n'); };
+  let heartbeat;
+  try {
+    const {providers=[]} = await loadSettings(req.login);
+    const saved = providers.find(p=>p.id===provider);
+    if (!saved) return res.sendStatus(404);
+    const p=resolveProvider({...saved,model:'qwen4-prompt'},providers);
+    if (!p.gpuEndpoint || !p.key || p.type!=='openai' || p.aiKey) return res.sendStatus(403);
+    await assertPublic(p.base, ALLOW_PRIVATE);
+    const owner=maliOwner(req.login,provider,run);
+    if (req.method==='DELETE') {
+      const result=await fetch(p.base+'/chat/jobs/'+job,{method:'DELETE',redirect:'error',
+        headers:{Authorization:'Bearer '+p.key,'X-Bridge-Owner':owner},signal:AbortSignal.timeout(8000)});
+      await result.body?.cancel();
+      return res.status(result.ok?200:502).json({ok:result.ok});
+    }
+    res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'private, no-store, no-transform',
+      'X-Accel-Buffering':'no'});
+    res.flushHeaders();
+    heartbeat=setInterval(()=>send({ping:1}),15000);
+    const answer=await streamOpenAI({...p,maliOwner:owner,maliJobs:true,resumeJob:job,resumeCursor:Number(cursor)},
+      '',[],null,ac.signal,send);
+    send({done:true,reconnected:true,model:p.model,truncated:answer.truncated,usage:answer.usage});
+    res.end();
+  } catch (error) {
+    if(!res.headersSent) return res.sendStatus(503);
+    if (error.status===404 || error.phase==='stream_event')
+      send({error:error.status===404?'งานมะลิหมดอายุแล้ว':error.message});
+    res.end();
+  } finally { clearInterval(heartbeat); }
+}
+app.get(resumeMaliPath,resumeMali);
+app.delete(resumeMaliPath,resumeMali);
+
 app.post('/api/chat', async (req, res) => {
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
@@ -3004,6 +3091,14 @@ app.post('/api/chat', async (req, res) => {
     const useGameModel = game?.models.coding && !messages.some(m=>m.images?.length);
     const p = useGameModel ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
     const savedProvider = (settings.providers || []).find(x => x.id === (useGameModel ? game.models.coding.providerId : provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
+    if (req.body.maliContext != null && p.model === 'qwen4-prompt' && !useGameModel && !p.aiKey) {
+      const value=req.body.maliContext;
+      if (value!=='auto' && (!Number.isSafeInteger(value) || value<4096 || value>1048576))
+        throw Object.assign(Error('Context มะลิไม่ถูกต้อง'),{status:400});
+      p.maliContext=value;
+    }
+    if (runId && mode === 'off' && p.model === 'qwen4-prompt' && p.gpuEndpoint && savedProvider?.id && !provider?.apiKey)
+      p.maliOwner = maliOwner(req.login,savedProvider.id,runId);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
     if (!p.aiKey) await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });

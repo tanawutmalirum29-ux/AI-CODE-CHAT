@@ -13,6 +13,7 @@ from job_store import principal
 from settings import Settings
 from video_models import VideoModelSpec
 from video_service import VideoService
+from gpu_control import GPUManager
 
 
 class Backend:
@@ -92,7 +93,9 @@ def service(tmp_path, backend=None, slots=None):
                         job_cancel_timeout=0.02, job_disk_reserve_bytes=0)
     model = VideoModelSpec(id="wan-2.2-ti2v-5b", display_name="Wan", diffusion_model="wan.safetensors",
                           text_encoder="clip.safetensors", vae="vae.safetensors")
-    return VideoService(settings, backend or Backend(), slots or Slots(), {model.id: model}, output_dir=tmp_path / "videos")
+    slots = slots or Slots()
+    slots.comfy, slots.mali, slots.gpu = backend or Backend(), None, GPUManager()
+    return VideoService(settings, slots.comfy, slots, {model.id: model}, output_dir=tmp_path / "videos")
 
 
 FIELDS = {"model": "wan-2.2-ti2v-5b", "prompt": "paper kite", "size": "640x640", "seconds": "1"}

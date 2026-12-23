@@ -68,7 +68,7 @@ DIRECT_GROUPS = {"qwen4", "qwen3-coder-30b", "qwen25-coder-14b"}
 
 
 def direct_enabled(volume):
-    return volume.mode == "global" and os.getenv("AICC_DIRECT_MODELS") == "1"
+    return os.getenv("AICC_DIRECT_MODELS") == "1" and volume.mode == "global"
 
 
 def alias_path(root, asset):

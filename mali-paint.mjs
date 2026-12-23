@@ -38,7 +38,10 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
     const {provider,id}=req.params;
     const submit=req.method==='POST', image=req.path.endsWith('/content');
     if(!submit && !uuid.test(id)) return res.sendStatus(400);
-    const {prompt,key,maliTurn,phukanOnly,useReference,images}=req.body || {};
+    const {prompt,key,maliTurn,phukanOnly,useReference,images,mode,review}=req.body || {};
+    const custom=submit && (mode!==undefined || review!==undefined);
+    if(custom && (maliTurn!==true || !['auto','chat','prompt','expand','direct'].includes(mode) || typeof review!=='boolean'))
+      return res.sendStatus(400);
     const direct=submit && phukanOnly===true;
     if(direct && maliTurn===true) return res.sendStatus(400);
     if(submit && (!uuid.test(key) || typeof prompt!=='string' || !prompt.trim() || prompt.length>6000))
@@ -56,9 +59,13 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
       await assertPublic(target.base,false);
       const owner=createHmac('sha256',secret).update(JSON.stringify(['duo',req.login,provider])).digest('hex');
       const headers={Authorization:'Bearer '+target.key,'X-Bridge-Owner':owner};
-      const options={method:submit?'POST':'GET',headers,redirect:'error',signal:AbortSignal.timeout(image||reference?60000:20000)};
+      const options={method:req.method,headers,redirect:'error',signal:AbortSignal.timeout(image||reference?60000:20000)};
       if(submit) {
         headers['Idempotency-Key']=key;
+        if(custom) {
+          headers['X-Mali-Mode']=mode;
+          headers['X-Mali-Review']=review?'1':'0';
+        }
         const model='qwen-rapid-aio-nsfw-v23';
         if(reference) {
           const form=new FormData();
@@ -72,7 +79,7 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
           options.body=JSON.stringify({model,size:'1024x1024',prompt});
         }
       }
-      const action=direct ? (reference?'/edits':'') : (maliTurn===true?'/mali/turn':'/mali');
+      const action=custom ? '/mali/choose' : direct ? (reference?'/edits':'') : (maliTurn===true?'/mali/turn':'/mali');
       const path=submit ? action : '/'+id+(image?'/content/0':'');
       const reply=await fetchPod(target.base+'/images/jobs'+path,options);
       if(!reply.ok) {
@@ -89,7 +96,7 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
       }
       const row=JSON.parse((await read(reply,65536)).toString('utf8'));
       if(!uuid.test(row.id) || (!submit && row.id!==id)) throw Error('Invalid job id');
-      const info={id:row.id,status:row.status==='completed'?'done':['cancelled','failed'].includes(row.status)?'failed':'running',
+      const info={id:row.id,status:row.status==='completed'?'done':['cancelled','failed'].includes(row.status)?row.status:'running',
         stage:stages.has(row.stage)?row.stage:undefined};
       if(row.status==='completed' && row.reply!==undefined) {
         if(row.image_count!==0 || typeof row.reply!=='string' || !row.reply.trim() || row.reply.length>6000)
@@ -107,5 +114,6 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
   }
   app.post(route,handle);
   app.get(route+'/:id',handle);
+  app.delete(route+'/:id',handle);
   app.get(route+'/:id/content',handle);
 }

@@ -391,8 +391,11 @@ try:
         data['bf16Supported']=bool(torch.cuda.is_bf16_supported())
         sample=torch.ones(8,device='cuda')
         result=(sample+sample).sum().item()
+        q=torch.ones((1,1,16,64),device='cuda',dtype=torch.float16)
+        attn=torch.nn.functional.scaled_dot_product_attention(q,q,q)
+        data['sdpaReady']=bool(torch.isfinite(attn).all().item() and torch.allclose(q,attn,atol=.01))
         torch.cuda.synchronize()
-        data['cudaKernelReady']=result==16
+        data['cudaKernelReady']=result==16 and data['sdpaReady']
 except Exception as exc:
     message=str(exc).lower()
     data['errorCode']='unsupported_gpu_architecture' if any(x in message for x in ('no kernel image','invalid device function','not compatible')) else type(exc).__name__

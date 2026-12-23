@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import mali_runtime
+import mali_process
 from fake_comfy import png_bytes
 from test_image_jobs import AUTH, BODY, create_app, done, rig, submit, until
 
@@ -22,7 +22,7 @@ TURN = DUO + "/turn"
 HEAD = {**AUTH, "Idempotency-Key": "duo-image-test-1"}
 
 STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 assert not os.environ.get("IMAGE_API_KEY")
@@ -33,15 +33,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(body).encode())
 
     def do_GET(self):
-        self.reply({"data":[{"id":"qwen4-prompt"}],"default_generation_settings":{"n_ctx":8192}})
+        context = int(sys.argv[sys.argv.index("--ctx-size")+1])
+        self.reply({"data":[{"id":"qwen4-prompt","meta":{"n_ctx_train":65536}}],
+                    "default_generation_settings":{"n_ctx":context if context != 32768 else 8192}})
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-length"])))
-        if self.path=="/tokenize": return self.reply({"tokens":[1]})
-        if self.path=="/apply-template": return self.reply({"prompt":"prompt"})
+        if self.path=="/tokenize": return self.reply({"tokens":[1]*(7500 if "long" in data["content"] else 1)})
+        if self.path=="/apply-template": return self.reply({"prompt":str(data["messages"])})
         content = data["messages"][-1]["content"]
         with Path(__file__).with_name("requests").open("a") as out:
             out.write(json.dumps([os.getpid(),data])+"\n")
+        if data.get("stream"):
+            self.send_response(200)
+            self.send_header("content-type","text/event-stream")
+            self.end_headers()
+            for text in ("สวัสดี", "ครับ"):
+                frame = {"choices":[{"delta":{"content":text}}], "timings":{"prompt_per_second":11,"predicted_per_second":2.5}}
+                self.wfile.write(("data: " + json.dumps(frame) + "\n\n").encode())
+                self.wfile.flush()
+                if content == "hold": time.sleep(3)
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if data.get("tools"):
             if (content[0]["text"] if isinstance(content,list) else content) == "ขอไอเดีย ยังไม่ต้องวาด":
                 return self.reply({"choices":[{"finish_reason":"stop","message":{"content":"ลองใช้สีน้ำค่ะ"}}]})
@@ -62,7 +75,7 @@ def duo(rig, tmp_path, monkeypatch):
     monkeypatch.setenv("AICC_PROFILE", "duo")
     monkeypatch.setenv("AICC_LOCAL_ROOT", str(tmp_path))
     monkeypatch.setenv("IMAGE_API_KEY", "must-not-reach-llama")
-    monkeypatch.setattr(mali_runtime, "gpu_info", lambda _: {"memoryFreeMiB": 46000})
+    monkeypatch.setattr(mali_process, "gpu_info", lambda _: {"memoryFreeMiB": 46000})
     binary = tmp_path / "runpod/qwen4-prompt/build-b13005-89/bin/llama-server"
     binary.parent.mkdir(parents=True)
     binary.write_text(STUB)
@@ -98,6 +111,7 @@ def test_gpu_handoff_review_and_chat(duo, route):
         row = done(client, job_id)
         assert row["status"]=="completed" and row["report"]=="blue image", row
         assert row["metrics"]["vram_free_after_mali_mib"]==46000
+        assert 0 < row["metrics"]["generation_seconds"] <= row["metrics"]["processing_seconds"] < row["metrics"]["total_seconds"]
         assert row["expanded"]=="a lighthouse, watercolor on paper"
         first, second = [json.loads(line) for line in requests.read_text().splitlines()]
         assert first[0]!=second[0] and mali.child.pid==second[0]
@@ -212,7 +226,7 @@ def test_malformed_tools_never_start_generation(duo):
 
 def test_gpu_unknown_never_generates(duo,monkeypatch):
     app, fake, _ = duo
-    monkeypatch.setattr(mali_runtime, "gpu_info", lambda _: {})
+    monkeypatch.setattr(mali_process, "gpu_info", lambda _: {})
     with TestClient(app) as client:
         row = done(client,client.post(DUO, headers=HEAD, json=BODY).json()["id"])
         assert row["error"]["code"]=="gpu_unknown" and not fake.prompts
@@ -297,3 +311,110 @@ def test_restart_after_saving_only_retries_review(duo, route):
         restarted.state.service.mali.plan.assert_not_called()
         if route == TURN:
             assert restarted.state.service.mali.review.await_args.args[2:] == ("call_1", row["expanded"], None)
+
+
+@pytest.mark.parametrize("mode, calls, draws", [("prompt", 1, 0), ("chat", 1, 0), ("direct", 0, 1), ("expand", 1, 1)])
+def test_select_mode_without_review(duo, mode, calls, draws):
+    app, fake, requests = duo
+    headers = {**HEAD, "X-Mali-Mode":mode, "X-Mali-Review":"0"}
+    with TestClient(app) as client:
+        route = DUO + "/choose"
+        assert client.post(route, headers={**headers, "X-Mali-Mode":"invalid"}, json=BODY).status_code == 400
+        job = client.post(route, headers=headers, json=BODY)
+        row = done(client, job.json()["id"])
+        assert row["status"] == "completed" and row["image_count"] == draws, row
+        assert len(fake.prompts) == draws and not row.get("report")
+        assert (len(requests.read_text().splitlines()) if requests.exists() else 0) == calls
+        if not draws:
+            assert row["reply"]
+            assert row["metrics"]["generation_seconds"] == 0
+        if mode == "direct":
+            assert app.state.service.mali.child is None and row["expanded"] == BODY["prompt"]
+            assert client.post(route, headers={**headers, "X-Mali-Review":"1"}, json=BODY).status_code == 409
+
+
+def test_chat_job_replay_scope_and_timings(duo):
+    app, fake, requests = duo
+    path = "/v1/chat/jobs"
+    body = {"model":"qwen4-prompt", "messages":[{"role":"user","content":"สวัสดี"}]}
+    with TestClient(app) as client:
+        assert client.post(path, json=body).status_code == 401
+        accepted = client.post(path, headers=HEAD, json=body)
+        assert accepted.status_code == 202
+        id = accepted.json()["id"]
+        assert client.post(path, headers=HEAD, json=body).json()["id"] == id
+        assert client.post(path, headers=HEAD, json={**body,"temperature":.1}).status_code == 409
+        job = path + "/" + id
+        assert client.get(job, headers={**HEAD, "X-Bridge-Owner":"other"}).status_code == 404
+        data = client.get(job + "/events/0", headers=HEAD).text
+        assert "id: 1" in data and "id: 2" in data and "data: [DONE]" in data
+        tail = client.get(job + "/events/1", headers=HEAD).text
+        assert "id: 1" not in tail and "id: 2" in tail
+        assert client.get(job + "/events/3", headers=HEAD).status_code == 400
+        assert client.get(job, headers=HEAD).json()["status"] == "completed"
+        assert len(requests.read_text().splitlines()) == 1
+        live = client.get("/v1/diagnostics?live=1",headers=HEAD).json()["gpuManager"]
+        assert live["context"] == 8192 and live["promptTps"] == 11 and live["generationTps"] == 2.5
+        assert live["models"][0]["state"] == "READY"
+        assert "data: [DONE]" in client.post("/v1/chat/completions", headers=HEAD, json={**body, "stream":True}).text
+
+
+def test_cancel_live_chat_releases_slot(duo):
+    import time
+    app, _, _ = duo
+    body = {"model":"qwen4-prompt", "messages":[{"role":"user","content":"hold"}]}
+    with TestClient(app) as client:
+        path = "/v1/chat/jobs"
+        id = client.post(path, json=body, headers=HEAD).json()["id"]
+        job = path + "/" + id
+        deadline = time.monotonic()+8
+        while client.get(job,headers=HEAD).json()["cursor"] < 1:
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        assert client.delete(job, headers=HEAD).json()["status"] == "cancelled"
+        assert app.state.service.free_slots == 1
+
+
+
+def test_local_measurement_reads_completed_frames_only(duo):
+    import importlib.util\n    spec = importlib.util.spec_from_file_location('mali_probe',Path(__file__).resolve().parents[2]/'benchmark/mali.py')\n    module = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(module)\n    measure, CASES = module.measure, module.CASES
+    app, _, _ = duo
+    with TestClient(app, headers=AUTH) as client:
+        first = measure(client, CASES[0])
+        second = measure(client, CASES[1])
+        assert not first["ready_before"] and second["ready_before"]
+        assert first["receipt_seconds"] <= first["first_text_seconds"] <= first["total_seconds"]
+        assert first["timings"]["prompt_per_second"] == 11
+        assert first["timings"]["predicted_n"] is None
+        assert "สวัสดี" not in str(first)
+
+
+def test_context_auto_manual_reuse_and_rollback(duo):
+    app, _, requests = duo
+    path = "/v1/chat/jobs"
+    with TestClient(app) as client:
+        def run(policy, key, text="short"):
+            body = {"model": "qwen4-prompt", "messages":[{"role":"user", "content":text}], "aicc_context":policy}
+            response = client.post(path, headers={**HEAD, "Idempotency-Key":key}, json=body)
+            if response.status_code == 400:
+                return "invalid"
+            job = path + "/" + response.json()["id"]
+            stream = client.get(job + "/events/0", headers=HEAD).text
+            status = client.get(job, headers=HEAD).json()["status"]
+            if status == "completed":
+                assert '"aicc_stage": "context"' in stream
+            return status
+        mali = app.state.service.mali
+        assert run("8192", "invalid01") == "invalid"
+        assert run("auto", "context01") == "completed" and mali.context == 8192
+        pid = mali.child.pid
+        assert run("auto", "context02", "long") == "completed" and mali.context == 16384
+        assert mali.child.pid != pid
+        pid = mali.child.pid
+        assert run("auto", "context03") == "completed" and mali.child.pid == pid
+        assert run(32768, "context04") == "failed" and mali.context == 16384 and mali.alive
+        assert run(131072, "context05") == "failed" and mali.context == 16384 and mali.alive
+        assert run(4096, "context06") == "completed" and mali.context == 4096
+        assert run(4096, "context07", "long") == "failed"
+        assert len(requests.read_text().splitlines()) == 4
+        assert "aicc_context" not in requests.read_text()

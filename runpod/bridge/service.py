@@ -19,6 +19,7 @@ from settings import Settings
 from workflows import build_workflow
 from output_cleanup import cleanup_output
 from resource_manager import ResourceManager, media_plan
+from gpu_control import GPUManager, managed_job
 
 log = logging.getLogger("bridge.service")
 
@@ -30,6 +31,7 @@ class ImageService:
         self.default_model = default_model
         self.models = models
         self.mali = None
+        self.gpu = GPUManager()
         # slot pool: ใช้ชื่อไฟล์อัปโหลดตาม slot เพื่อให้ไฟล์ใน input/ ของ ComfyUI ไม่งอกไม่จำกัด
         self._slots: asyncio.Queue[int] = asyncio.Queue()
         for i in range(settings.concurrency):
@@ -297,6 +299,7 @@ class ImageService:
                 node_schemas[node] = await self.comfy.object_info(node)
         return node_schemas
 
+    @managed_job
     async def generate(self, req: ImageRequest, *, context=None) -> list[bytes]:
         if context and context.record.get("submission_started"):
             return await self._recover(req, context)
@@ -328,6 +331,7 @@ class ImageService:
         settled = True
         watcher = None
         gpu_start = time.monotonic()
+        media_start = None
         try:
             if context:
                 if context.record.get("cancel_requested"):
@@ -346,7 +350,7 @@ class ImageService:
                         context.stage("planning")
                         # The model supplies only the instruction. The same validated
                         # source stays bound to this job for ComfyUI and visual review.
-                        decision = await self.mali.plan(req.prompt, req.images[0] if req.images else None)
+                        decision = await self.mali.choose(req.mali_mode, req.prompt, req.images[0] if req.images else None)
                         if "reply" in decision:
                             context.update(reply=decision["reply"], quality=None,
                                            metrics={**context.record["metrics"], "image_count": 0})
@@ -357,27 +361,36 @@ class ImageService:
                     context.stage("expanding")
                     context.update(expanded=await self.mali.expand(req.prompt))
                 req = replace(req, prompt=context.record["expanded"])
-                context.stage("releasing")
-            if self.mali:
-                free = await self.mali.sleep()
-                if context and free:
-                    context.metric(vram_free_after_mali_mib=free)
+                if req.mali_mode != "direct":
+                    context.stage("releasing")
             if context:
                 context.stage("loading_model")
+                self.gpu.metrics["queueSeconds"] = context.record["metrics"]["queue_seconds"]
+            media_start = time.monotonic()
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
             plan = await asyncio.to_thread(resources.plan, spec,
                                            None if req.memory_mode == "auto" else req.memory_mode)
-            workload = media_plan(plan, *size, outputs=req.n)
+            media_plan(plan, *size, outputs=req.n)
+            # Only the pre-handoff sample can determine if co-residency is safe.
+            recovering = bool(context and context.record.get("submission_started"))
+            cold, free = await self.gpu.prepare_media(self, spec, plan, size, recovering)
+            if free:
+                plan = await asyncio.to_thread(resources.plan, spec,
+                                               None if req.memory_mode == "auto" else req.memory_mode)
+                media_plan(plan, *size, outputs=req.n)
+            media_start = time.monotonic()
             if context:
                 context.metric(memory_profile=plan.get("profile"), memory_mode=plan.get("mode"),
                                resource_warnings=plan.get("warnings", []),
                                memory_active_profile=plan.get("active_profile"), memory_active_mode=plan.get("active_mode"),
                                memory_restart_required=plan.get("restart_required", False))
-            # Never free/reload an executor model while reattaching a running job.
-            recovering = bool(context and context.record.get("submission_started"))
-            if workload["release_cache"] and not recovering and self.s.concurrency == 1:
-                await self.comfy.free_memory(wait=True)
-            cold = False if recovering else await self.comfy.activate_model(spec.id)
+            if context and free:
+                context.metric(vram_free_after_mali_mib=free)
+            if context and self.gpu.parallel:
+                context.metric(co_resident=True, vram_free_with_mali_mib=plan["resources"]["gpu"]["memoryFreeMiB"])
+            if context:
+                context.started = time.monotonic()  # exclude queue, prompt planning and handoff
+                context.last_progress = context.started
             if context:
                 context.metric(cold_start=None if recovering else cold, cache_state="unknown_after_restart" if recovering else ("cold" if cold is True else "warm" if cold is False else "unknown"))
             image_name = mask_name = None
@@ -476,7 +489,12 @@ class ImageService:
                             settled = await self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout) if pid else True
                             if not settled:
                                 raise BridgeError(503, "gpu_cleanup_unconfirmed", "ยืนยันการหยุดงานเดิมไม่ได้; หยุดคิว GPU เพื่อป้องกันงานซ้อน") from exc
-                            await self.comfy.free_memory()
+                            self.gpu.parallel = False
+                            async with self.gpu.guard:
+                                if self.mali and self.mali.shared:
+                                    await self.mali.sleep()
+                                else:
+                                    await self.comfy.free_memory(wait=True)
                             attempt += 1
                             plan = await asyncio.to_thread(context.resources.plan, spec,
                                                          None if req.memory_mode == "auto" else req.memory_mode, attempt)
@@ -486,6 +504,7 @@ class ImageService:
                             pid = None
                             if plan.get("blockers"):
                                 raise exc
+                            await self.gpu.prepare_media(self, spec, plan, size)
                             continue
                         raise
                     finally:
@@ -494,10 +513,21 @@ class ImageService:
                             await asyncio.gather(watcher, return_exceptions=True)
                             watcher = None
             if context:
-                context.metric(processing_seconds=time.monotonic() - gpu_start, generation_seconds=time.monotonic() - gpu_start)
+                context.metric(processing_seconds=time.monotonic() - gpu_start, generation_seconds=time.monotonic() - media_start)
+            self.gpu.state(spec.id, "READY")
+            if not recovering:
+                self.gpu.metrics["imageSeconds"] = round(time.monotonic() - media_start, 3)
             return out
-        except BaseException:
-            self.comfy.mark_model_unknown()
+        except BaseException as exc:
+            if media_start is None:
+                if req.mali and not isinstance(exc, asyncio.CancelledError):
+                    self.gpu.error("qwen4-prompt", exc)
+            else:
+                if isinstance(exc, asyncio.CancelledError):
+                    self.gpu.state(spec.id, "IDLE")
+                else:
+                    self.gpu.error(spec.id, exc)
+                self.comfy.mark_model_unknown()
             if not (context and context.shutting_down):
                 if pid:
                     settled = await asyncio.shield(self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout))
@@ -505,9 +535,19 @@ class ImageService:
                     settled = False
             raise
         finally:
-            if watcher:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
+            self.gpu.parallel = False
+            # A cancellation during the final wait must not leak a slot or
+            # allow a model switch while another chat is still using llama.
+            task = asyncio.create_task(self._finish_slot(slot, watcher, settled, pid, context))
+            self._cleanup_tasks.add(task)
+            task.add_done_callback(self._cleanup_tasks.discard)
+            await asyncio.shield(task)
+
+    async def _finish_slot(self, slot, watcher, settled, pid, context):
+        if watcher:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        async with self.gpu.guard:
             if settled or (context and context.shutting_down):
                 self._slots.put_nowait(slot)
             else:

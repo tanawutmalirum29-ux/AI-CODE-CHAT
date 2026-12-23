@@ -128,3 +128,36 @@ def test_direct_gguf_receipt_and_mutation(mounted, monkeypatch):
     assert not model_receipts.valid(volume, model_receipts.metadata(volume, source, asset))
     with pytest.raises(RuntimeError, match="changed"):
         storage.model_path(second, asset)
+
+
+def test_newest_valid_generation_and_fallback_after_corruption(mounted,monkeypatch):
+    local, volume = mounted
+    target = local / "runtime"
+    target.mkdir()
+    (target/"data").write_bytes(b"original")
+    rc.save(local,volume,"engine","runtime","v1")
+    monkeypatch.setenv("AICC_RUNTIME_CACHE","refresh")
+    (target/"data").write_bytes(b"current")
+    rc.save(local,volume,"engine","runtime","v1")
+    monkeypatch.delenv("AICC_RUNTIME_CACHE")
+    shutil.rmtree(target)
+    assert rc.restore(local,volume,"engine","runtime","v1")
+    assert (target/"data").read_bytes() == b"current"
+    cache = volume.path / rc.DIRECTORY
+    records = sorted([json.loads(p.read_text()) for p in cache.glob("*.json")],key=lambda r:r["created_ns"])
+    archive = cache/records[-1]["archive"]
+    archive.write_bytes(b"x"*archive.stat().st_size)
+    shutil.rmtree(target)
+    assert rc.restore(local,volume,"engine","runtime","v1")
+    assert (target/"data").read_bytes() == b"original"
+    rc.save(local,volume,"engine","runtime","v1")
+    assert len(list(cache.glob("*.json"))) == 2
+
+
+def test_cache_status_preserves_probe_result(mounted):
+    local, _ = mounted
+    (local/"runpod").mkdir()
+    rc.status(local,"engine","HIT")
+    rc.status(local,"engine","LOCAL")
+    rc.status(local,"code","MISS")
+    assert json.loads((local/"runpod/runtime-status.json").read_text()) == {"engine":"HIT","code":"MISS"}

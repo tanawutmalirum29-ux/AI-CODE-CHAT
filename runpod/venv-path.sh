@@ -12,4 +12,7 @@ if [[ -z "${AICC_LOCAL_ROOT:-}" && -d "$local_root" && ! -L "$local_root" && -O 
   VENV_DIR="$local_root"
 fi
 COMFY_VENV="$VENV_DIR/comfyui"
+if [[ -f "$VENV_DIR/.comfy-selected" && "$(<"$VENV_DIR/.comfy-selected")" == comfyui-cu130 ]]; then
+  COMFY_VENV="$VENV_DIR/comfyui-cu130"
+fi
 BRIDGE_VENV="$VENV_DIR/bridge"

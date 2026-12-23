@@ -16,6 +16,8 @@ sys.path.insert(0, str(HERE))
 def launch(tmp_path):
     root, home = tmp_path / "pod", tmp_path / "runpod"
     (home / "bridge").mkdir(parents=True)
+    (home / "bridge/gpu_control.py").write_text("print(46000)")
+    shutil.copy(HERE / "bridge/mali_config.py", home / "bridge")
     (root / "runpod").mkdir(parents=True)
     for script in ("launch.sh", "model-env.sh", "start-share.sh"):
         shutil.copy(HERE / script, home)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import urllib.error
@@ -192,6 +193,10 @@ class ComfyClient:
         deadline = time.monotonic() + 60
         while True:
             devices = (await self.system_stats()).get("devices") or []
+            if os.environ.get("RUNPOD_POD_ID") and not any(
+                    d.get("type") == "cuda" and all(type(d.get(k)) in (int, float)
+                    for k in ("torch_vram_total", "torch_vram_free")) for d in devices):
+                raise BridgeError(503, "gpu_unknown", "ComfyUI ยังไม่รายงานหน่วยความจำ CUDA")
             if not any(d.get("type") == "cuda" and
                        d.get("torch_vram_total", 0) - d.get("torch_vram_free", 0) > 1024 ** 3
                        for d in devices):

@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.64.0">
+<meta name="app-version" content="1.65.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -664,9 +664,31 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="log"></div>
   <div id="in">
     <div id="workspaceTarget"></div>
+    <div id="maliContextControls" hidden>
+      <label for="maliContext">Context มะลิ</label>
+      <select id="maliContext">
+        <option value="">ตาม Pod</option>
+        <option value="auto">อัตโนมัติถึง 64K</option>
+        <option value="4096">4K</option><option value="8192">8K</option>
+        <option value="16384">16K</option><option value="32768">32K</option>
+        <option value="65536">64K</option><option value="custom">กำหนดเอง</option>
+      </select>
+      <input id="maliTokens" type="number" min="4096" max="1048576" value="8192" inputmode="numeric" aria-label="จำนวนโทเคนที่ต้องการ" hidden>
+      <small id="maliWindow" role="status"></small>
+    </div>
     <div id="paintPanel" hidden>
       <div><strong id="paintTitle">มะลิ + พู่กัน</strong> · <a href="#gpu">จัดการ GPU</a><small id="paintAvailability" role="status"></small></div>
       <select id="paintSource" aria-label="เลือก Pod สำหรับสร้างภาพ"></select>
+      <div id="paintOptions">
+        <select id="paintMode" aria-label="วิธีทำงานของมะลิ">
+          <option value="auto">ให้มะลิเลือกตอบหรือวาด</option>
+          <option value="chat">คุยกับมะลิอย่างเดียว</option>
+          <option value="prompt">เขียนพรอมป์อย่างเดียว</option>
+          <option value="expand">ปรับพรอมป์แล้ววาด</option>
+          <option value="direct">ส่งพรอมป์ให้พู่กันทันที</option>
+        </select>
+        <label><input id="paintReview" type="checkbox"> ให้มะลิตรวจภาพ</label>
+      </div>
       <button class="g" id="paintAttach" type="button" aria-label="แนบภาพต้นฉบับจากเครื่องหรือ Studio"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg> แนบภาพต้นฉบับ</button>
       <small id="paintHint" role="status">แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ</small>
     </div>
@@ -871,8 +893,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <h1>เพิ่ม API</h1>
     <div class="cfg-form">
       <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>ตรวจหาผู้ให้บริการอัตโนมัติ</h3>
-      <p>เมื่อกดปุ่ม ระบบจะตรวจสอบคีย์และโมเดล บันทึกคีย์แบบเข้ารหัส และตั้งให้เป็นตัวที่ใช้งาน การทดสอบอาจใช้เครดิตของผู้ให้บริการ</p>
+      <p>เมื่อกดปุ่ม ระบบจะตรวจสอบคีย์และโมเดล บันทึกคีย์แบบเข้ารหัส และตั้งให้เป็นตัวที่ใช้งาน ใช้รายการโมเดลเพื่อตรวจคีย์</p>
       <label>API Key<input id="qKey" type="password" placeholder="วาง API Key" autocomplete="off"></label>
+      <label><input type="checkbox" id="qPing"> ลองให้โมเดลตอบ 1 ครั้งด้วย (อาจใช้เครดิตและต้องรอนานขึ้น)</label>
       <button id="qSubmit" type="button">ตรวจสอบและเชื่อมต่อ</button>
       <div id="qOut" role="status"></div>
     </div>
@@ -912,6 +935,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
           <p>รันเฉพาะบนเครื่องที่คุณมีสิทธิ์ใช้ เจ้าของ Pod จ่ายค่าเช่าและค่าบริการ คำสั่งนี้เปิดรับงานจาก <b>ai-code-chat.tanawutmalirum29.workers.dev</b> ขณะเปิด Terminal ไว้ กด Ctrl+C เพื่อหยุดแชร์ แล้วปิด Pod ใน Runpod เมื่อเลิกใช้</p>
           <div class="share-fields">
             <label>ชุดที่ติดตั้ง<select id="shareInstall"></select></label>
+            <label hidden>Context มะลิ<select id="shareContext">
+              <option value="4096">4K</option><option value="8192" selected>8K · แนะนำ</option>
+              <option value="16384">16K</option><option value="32768">32K</option>
+              <option value="65536">64K</option><option value="custom">กำหนดเอง</option>
+            </select></label>
+            <label hidden>จำนวนโทเคน<input id="shareTokens" type="number" min="4096" max="1048576" value="8192" inputmode="numeric"></label>
             <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ที่แนบกับ Pod</option><option value="network">Network Volume</option></select></label>
           </div>
           <p>ทุกชุดคืนพอร์ตที่ต้องใช้ให้อัตโนมัติ โปรแกรมเดิมที่ฟังพอร์ตนั้นจะถูกหยุด เมื่อเปิด HTTP เช่น 8001 ไว้และทดสอบผ่าน Terminal จะแสดง QR ใช้ครั้งเดียว 10 นาที พร้อม URL และ API Key สำรอง เก็บไว้ส่วนตัว หากไม่มีพอร์ต HTTP ยังรับงานอัตโนมัติได้</p>
@@ -997,7 +1026,8 @@ import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, 
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { modelLabel, retiredModel, isPhukanProvider } from '/share-profiles.mjs';
-import { setPaintMode, showPaintTarget, paintTarget, submitPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
+import { chatEvents } from '/mali-reconnect.mjs';
+import { setPaintMode, showPaintTarget, paintTarget, submitPaint,cancelPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
@@ -1082,7 +1112,8 @@ function renderHistory() {
     item.className = 'g';
     item.textContent = item.title = option.text;
     item.setAttribute('aria-pressed', String(option.selected));
-    item.onclick = () => { closeNav(); if (!option.selected) openChat(option.value); };
+    item.dataset.chat = option.value;
+    item.onclick = () => { closeNav(); openChat(option.value); };
     frag.append(item);
   }
   $('#chatRows').replaceChildren(frag.childElementCount ? frag : 'ไม่พบแชท');
@@ -1290,9 +1321,13 @@ async function refreshGameQueue() {
 }
 setInterval(refreshGameQueue,5000);
 const projectApi = (id, suffix='') => `projects/${encodeURIComponent(id)}${suffix}`;
+let projectRead = 0;
 async function refreshProjects(preferId = undefined) {
+  const revision = ++projectRead, project = selectedProjectId;
   try {
-    const j=await api('projects'); const ps=Array.isArray(j.projects)?j.projects:[];
+    const j=await api('projects');
+    if (revision !== projectRead || project !== selectedProjectId) return;
+    const ps=Array.isArray(j.projects)?j.projects:[];
     const wanted=preferId !== undefined ? preferId : (selectedProjectId || ls('selectedProjectId',''));
     if (preferId !== undefined) {
       selectedProjectId = preferId === null ? null : (ps.some(p=>p.id===preferId) ? preferId : (ps.some(p=>p.id==='default') ? 'default' : (ps[0]?.id||null)));
@@ -1669,14 +1704,21 @@ function queueSettings(write) {
 async function saveSettings(redraw, strict = false, sys = systemPrompt) {
   try {
     await queueSettings(async () => {
-      const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: providers.map(({ hasKey, ...p }) => p), cur, sys, amode: $('#aMode').value }) });
-      providers = st.providers; if (cur >= providers.length) cur = 0;
+      const sent = providers, models = sent.map(p => p.model);
+      const st = await api('settings', { method: 'PUT', body: JSON.stringify({ providers: sent.map(({ hasKey, ...p }) => p), cur, sys, amode: $('#aMode').value }) });
+      // Do not replace an edit made while an older autosave was in flight.
+      if (providers === sent) {
+        const saved = new Map(st.providers.map(p => [p.id, p]));
+        sent.forEach((p,i) => { if (models[i] !== p.model && saved.has(p.id)) saved.get(p.id).model = p.model; });
+        providers = st.providers;
+        if (cur >= providers.length) cur = 0;
+      }
     });
   } catch (e) { if (strict) throw e; toast('บันทึกการตั้งค่าไม่สำเร็จ: ' + e.message); }
   if (redraw) drawProviders();
 }
 async function submitProvider() {
-  if (deletingProviders.size) await settingsWrites;
+  await settingsWrites;
   const index = Number($('#pSel').value), old = providers[index];
   if (index >= 0 && !old) return;
   const previous = providers, previousCur = cur;
@@ -1722,27 +1764,30 @@ function drawCfg() {
     <div class="kc-tools" ${deletingProviders.has(p.id) ? 'inert' : ''}><button class="g" data-a="edit">แก้ไข</button><button class="g" data-a="test">ทดสอบ</button><button class="g" data-a="use">เลือกใช้</button>
       <details><summary aria-label="ตัวเลือกการลบ">•••</summary><div>${p.hasKey ? '<button class="danger" data-a="delkey">ลบคีย์</button>' : ''}<button class="danger" data-a="delprov">ลบรายการ</button></div></details></div></div>`).join('');
   $('#cfgDelAll').disabled = deletingProviders.size > 0 || !cards.some(p => p.hasKey);
-  filterProviders();
-  checkAI();
-}
-function filterProviders() {
-  const query = $('#findProvider').value.toLowerCase().trim();
-  const filter = $('#providerFilter').value, cards = providerCards();
-  let total = 0;
   document.querySelectorAll('#cfgList .kc').forEach((card,i) => {
-    const p = cards[i], configured = !!(p.hasKey || p.hasEnvKey);
-    card.hidden = ![p.name,p.type,p.model,modelLabel(p.model),hostOf(p)].join(' ').toLowerCase().includes(query)
-      || (filter !== 'all' && configured !== (filter === 'configured'));
-    if (!card.hidden) total++;
-    const use = card.querySelector('[data-a="use"]');
-    use.disabled = !!p.retiredMali || !!(p.retiredModel && !p.model) || p.id === providers[cur]?.id;
+    const p = cards[i], use = card.querySelector('[data-a="use"]');
+    card.searchText = [p.name,p.type,p.model,modelLabel(p.model),hostOf(p)].join(' ').toLowerCase();
+    card.configured = !!(p.hasKey || p.hasEnvKey);
+    use.disabled = !!p.retiredMali || !!(p.retiredModel && !p.model) || p.id === current;
     use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
     if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
   });
-  $('#cfgEmpty').hidden = !!total || !cards.length;
   $('#cfgStart').hidden = !!cards.length;
   $('.cfg-danger').hidden = !cards.some(p => p.hasKey);
   $('#providerBar').hidden = !cards.length;
+  filterProviders();
+  requestAnimationFrame(checkAI);
+}
+function filterProviders() {
+  const query = $('#findProvider').value.toLowerCase().trim();
+  const filter = $('#providerFilter').value, cards = $('#cfgList').children;
+  let total = 0;
+  for (const card of cards) {
+    const hidden = !card.searchText.includes(query) || (filter !== 'all' && card.configured !== (filter === 'configured'));
+    if (card.hidden !== hidden) card.hidden = hidden;
+    if (!hidden) total++;
+  }
+  $('#cfgEmpty').hidden = !!total || !cards.length;
 }
 $('#findProvider').oninput = $('#providerFilter').onchange = filterProviders;
 const openCfg = () => { location.hash = 'providers'; };
@@ -1752,13 +1797,13 @@ async function deleteProviderData(id, action, purgeHistory = false) {
   if (!targets.length || targets.some(key => deletingProviders.has(key))) return;
   for (const key of targets) deletingProviders.set(key, action);
   const redraw = () => {
-    drawCfg();
+    if (location.hash === '#providers') drawCfg();
     if (location.hash === '#gpu') { gpuCaptureEdits(); gpuDraw(); }
   };
   try {
     redraw();
     return await queueSettings(async () => {
-      if (purgeHistory) await persistChain.catch(() => false);
+      if (purgeHistory) await flushChats();
       const path = id == null ? 'keys' : 'providers/' + encodeURIComponent(id) + (action === 'key' ? '/key' : '');
       const result = await api(path, { method: 'DELETE' });
       if (!Array.isArray(result.providers) || result.providers.some(p =>
@@ -1891,7 +1936,22 @@ $('#cfgList').onclick = async e => {
       if (isGpuEndpoint(p)) { location.hash = 'gpu'; return; }
       pendingEdit = i; location.hash = 'manual'; return;
     }
-    if (b.dataset.a === 'use') { const previous = cur; cur = i; try { await saveSettings(true, true); } catch (error) { cur = previous; throw error; } drawCfg(); toast('ใช้ ' + p.name + ' แล้ว'); }
+    if (b.dataset.a === 'use') {
+      cur = i; badge(); drawCfg();
+      try {
+        await queueSettings(() => api('settings/current', {method:'PATCH', body:JSON.stringify({id})}));
+        if (providers[cur]?.id === id) toast('ใช้ ' + p.name + ' แล้ว');
+      } catch (error) {
+        if (providers[cur]?.id === id) {
+          const saved = await api('settings');
+          if (providers[cur]?.id === id) {
+            cur = Math.max(0, providers.findIndex(item => item.id === saved.providers[saved.cur]?.id));
+            badge(); drawCfg();
+          }
+        }
+        throw error;
+      }
+    }
     else if (b.dataset.a === 'test') {
       say('⏳ กำลังทดสอบ…'); b.disabled = true;
       try { const j = await api('models', { method: 'POST', body: JSON.stringify({ provider: { id: p.id, name: p.name, type: p.type, baseUrl: p.baseUrl, model: p.model, envKey: p.envKey } }) }); say(`✓ ใช้งานได้ — พบ ${j.models.length} โมเดล`, 'var(--ok)'); }
@@ -2194,10 +2254,12 @@ function addMessageCopyAction(node, text) {
   button.copyText = value;
   actions.append(button); node.append(actions); return node;
 }
-function add(cls, html, copyText) {
+function add(cls, html, copyText, fragment) {
   const d = document.createElement('div'); d.className = 'm ' + cls; d.innerHTML = html;
   if (copyText !== undefined && copyText !== null) addMessageCopyAction(d, copyText);
-  $('#log').append(d); $('#log').scrollTop = 1e9; return d;
+  if (fragment) fragment.append(d);
+  else { $('#log').append(d); $('#log').scrollTop = 1e9; }
+  return d;
 }
 async function copyChatText(text) {
   const value = String(text ?? '');
@@ -2401,7 +2463,7 @@ async function enqueueGithub(run, provider, wait) {
   try {
     const messages = await visionMessages(provider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
     if (outbox && !provider.apiKey) {
-      await persistChain.catch(()=>{});
+      await flushChats();
       const snapshot = chatSnapshot();
       initial = await outbox.submit(run.id, snapshot, {chatId, github:run.github, provider, messages, system:systemPrompt});
       saved = true;
@@ -2453,11 +2515,12 @@ function switchPaint(profile) {
 }
 $('#paintToggle').onclick=()=>switchPaint(painting()?'':'duo');
 $('#paintSource').onchange=reflectPaint;
+$('#paintMode').onchange=reflectPaint;
 window.addEventListener('focus',()=>{ if(painting() && !ctl) void showPaintTarget(api); });
 
-async function paintTurn(existing,node) {
+async function paintTurn(existing,node,cancel=false) {
   if(ctl || activeJob()) return toast('รอให้งานปัจจุบันเสร็จก่อน');
-  const prompt=$('#msg').value.trim(), {source,direct}=paintTarget();
+  const prompt=$('#msg').value.trim(), {source,direct,mode,review}=paintTarget();
   const target=direct?'พู่กัน':'มะลิ';
   const reference=images[0], current=chatId;
   if(!existing) {
@@ -2477,8 +2540,12 @@ async function paintTurn(existing,node) {
   button.textContent='กำลังส่ง';
   let paint=existing;
   try {
+    if(cancel && paint) {
+      await cancelPaint(api,paint);
+      if(paint.failed) return;
+    }
     if(!paint) {
-      paint=await submitPaint(api,source,prompt,reference,direct);
+      paint=await submitPaint(api,source,prompt,reference,direct,{mode,review});
       const user={r:'u',text:prompt,at:Date.now(),chips:direct?'โหมดภาพ · พู่กัน':'โหมดภาพ · มะลิ + พู่กัน'};
       if(reference) {
         user.chips+=' · ใช้ภาพอ้างอิง 1 ภาพ';
@@ -2508,10 +2575,10 @@ async function paintTurn(existing,node) {
     ctl=null;
     setProjectControlsBusy(false);
     button.disabled=false;
-    button.textContent=painting()?'ส่งให้'+(paintTarget().direct?'พู่กัน':'มะลิ'):'ส่ง';
+    button.textContent=painting()?'ส่งให้'+(paintTarget().direct || paintTarget().mode==='direct'?'พู่กัน':'มะลิ'):'ส่ง';
     button.classList.remove('stop');
     if(paint) {
-      renderPaint(node,paint,p=>paintTurn(p,node));
+      renderPaint(node,paint,(p,cancel)=>paintTurn(p,node,cancel));
       const result=node.querySelector('.paint-card img');
       if(result && !result.complete) result.onload=()=>{
         if(node.isConnected && !node.nextElementSibling) $('#log').scrollTop=1e9;
@@ -2522,10 +2589,14 @@ async function paintTurn(existing,node) {
   }
 }
 async function send() {
+  if (openingChat) return toast('กำลังเปิดแชท…');
   if (ctl) { ctl.abort(); return; }
   if (activeJob()) return toast('ใช้ปุ่มควบคุมงานด้านบน หรือเปิดแชทใหม่เพื่อทำงานอื่น');
   if (painting()) return paintTurn();
   if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) return toast('โมเดลเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
+  const maliContext = requestedMaliContext();
+  if (typeof maliContext==='number' && (!Number.isSafeInteger(maliContext) || maliContext<4096 || maliContext>1048576))
+    return toast('กรอก Context เป็นจำนวนเต็ม 4,096 ถึง 1,048,576 โทเคน');
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
@@ -2714,16 +2785,9 @@ async function send() {
   try {
     const messages = await visionMessages(runProvider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: runProvider, system: systemPrompt, messages, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: runProvider, maliContext, system: systemPrompt, messages, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
-    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
-    for (;;) {
-      const { done, value } = await rd.read(); if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue;
-        const o = JSON.parse(line);
+    for await (const o of chatEvents(r,runProvider.id,run.id,ctl.signal)) {
         if (o.ping) {
           activity.lastHeartbeatAt = Date.now();
           // Persist a compact server-backed checkpoint every 30 seconds. This is
@@ -2761,6 +2825,10 @@ async function send() {
         }
         if (o.error) { if (o.failure) last.requestFailure = o.failure; throw new Error(o.error); }
         if (o.tokenBudget) run.tokenBudget = o.tokenBudget;
+        if (o.maliContext) {
+          run.tokenBudget = {...run.tokenBudget,context:o.maliContext};
+          if (providers[cur]?.id===runProvider.id) $('#maliWindow').textContent='ใช้จริง '+o.maliContext.toLocaleString('th-TH')+' โทเคน';
+        }
         if (o.activity === 'preparing_context') setActivity('preparing', 'กำลังเตรียมบริบทของโปรเจกต์', o.detail || 'กำลังรวบรวมข้อมูลที่จำเป็นก่อนเรียกโมเดล');
         if (o.activity === 'context_ready') setActivity('waiting', 'เตรียมบริบทเสร็จแล้ว', o.detail || 'กำลังส่งคำขอไปยังโมเดล');
         if (o.activity === 'waiting_model') setActivity('waiting', 'กำลังรอโมเดลตอบกลับ', o.detail || 'ระบบกำลังรอข้อมูลจาก Provider');
@@ -2874,7 +2942,6 @@ async function send() {
           run.finishedAt = Date.now();
           runEvent('run_completed', { status: run.status, requests: { ...requestMeter } });
         }
-      }
     }
     if (!last.done) {
       const settled = settlePendingRequests(requestMeter, 'unknown');
@@ -2937,19 +3004,40 @@ $('#msg').onkeydown = e => { if (e.key === 'Enter' && !ctl && !e.isComposing && 
 $('#clear').onclick = newChat;
 // ---- ประวัติแชท (เก็บบนเซิร์ฟเวอร์ ข้ามเครื่อง) ----
 const metaAll = () => api('chats').catch(() => null);
-const chatGet = id => api('chats/' + encodeURIComponent(id)).catch(() => null);
+const chatGet = (id, signal) => api('chats/' + encodeURIComponent(id), { signal, cache:'no-store' });
 const chatPut = c => api('chats/' + encodeURIComponent(c.id), { method: 'PUT', body: JSON.stringify(c) }).then(() => { $('#cStat').textContent = ''; return true; }).catch(e => { $('#cStat').textContent = '⚠ บันทึกแชทขึ้นเซิร์ฟเวอร์ไม่สำเร็จ: ' + e.message; return false; });
 const chatDel = id => api('chats/' + encodeURIComponent(id), { method: 'DELETE' });
 const deletingChats = new Set();
-let chatOpenRevision = 0, pendingMetaRead = null;
+let chatOpenRevision = 0, pendingMetaRead = null, openingChat;
+function cancelOpenChat() {
+  openingChat?.abort();
+  openingChat = null;
+  $('#log').removeAttribute('aria-busy');
+  $('#cStat').textContent = '';
+  return ++chatOpenRevision;
+}
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let chatId = uid(), chatTitle = '', view = [], metas = [];
-let persistChain = Promise.resolve(true);
+const pendingChatWrites = new Map();
+const flushChats = async () => (await Promise.allSettled([...pendingChatWrites.values()]))
+  .every(row => row.status === 'fulfilled' && row.value);
 function drawChats() {
   const list = metas.filter(m => !deletingChats.has(m.id));
   if (!list.some(m => m.id === chatId)) list.unshift({ id: chatId, title: chatTitle || '(แชทใหม่)' });
-  $('#cSel').innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('');
-  $('#cSel').value = chatId; renderHistory(); $('#ttl').textContent = chatTitle || metas.find(m => m.id === chatId)?.title || 'แชทใหม่';
+  const signature = JSON.stringify(list.map(m => [m.id, m.title]));
+  if (drawChats.signature !== signature) {
+    drawChats.signature = signature;
+    $('#cSel').innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('');
+    $('#cSel').value = chatId;
+    renderHistory();
+  } else {
+    $('#cSel').value = chatId;
+    for (const row of $('#chatRows').children) {
+      if (row.getAttribute('aria-pressed') === 'true' || row.dataset.chat === chatId)
+        row.setAttribute('aria-pressed', String(row.dataset.chat === chatId));
+    }
+  }
+  $('#ttl').textContent = chatTitle || metas.find(m => m.id === chatId)?.title || 'แชทใหม่';
 }
 async function refreshMetas() {
   const removed = new Set();
@@ -2973,12 +3061,20 @@ async function persist(refresh = true, submitting = false) {
   if (!history.length && !chatRuns.length) return true;
   const snapshot = chatSnapshot();
   // serialize writes so a delayed autosave cannot overwrite a newer final snapshot
-  persistChain = persistChain.catch(() => false).then(() => chatPut(snapshot));
-  const ok = await persistChain;
-  if (ok && refresh && !deletingChats.has(snapshot.id)) await refreshMetas();
+  const previous = pendingChatWrites.get(snapshot.id);
+  const write = previous ? previous.then(() => chatPut(snapshot)) : chatPut(snapshot);
+  pendingChatWrites.set(snapshot.id, write);
+  const ok = await write;
+  if (pendingChatWrites.get(snapshot.id) === write) pendingChatWrites.delete(snapshot.id);
+  if (ok && refresh && !deletingChats.has(snapshot.id)) {
+    const {id, title, updated} = snapshot;
+    metas = [{id, title, updated}, ...metas.filter(m => m.id !== id)];
+    drawChats();
+    void refreshMetas();
+  }
   return ok;
 }
-function renderUserMessage(v) {
+function renderUserMessage(v, fragment) {
   const text = v.text ?? '';
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   const links = (Array.isArray(v.attachments) ? v.attachments : []).slice(0,32).map((row,index)=>{
@@ -2993,40 +3089,82 @@ function renderUserMessage(v) {
     return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${preview}" loading="lazy" width="80" height="80" style="object-fit:cover;border-radius:8px" alt="ดูภาพแนบ ${index+1}"></a>`;
   }).join('');
   add('user', esc(text) + (v.chips ? '\n<small>' + esc(v.chips) + '</small>' : '') +
-    (links ? '<div class="chat-photos">'+links+'</div>' : ''), text);
+    (links ? '<div class="chat-photos">'+links+'</div>' : ''), text, fragment);
 }
 function paintChat() {
-  blocks = []; $('#log').innerHTML = '';
-  for (const v of view) {
-    if (v.r === 'u') renderUserMessage(v);
-    else if(v.paint) {
-      const node=add('assistant','');
-      renderPaint(node,v.paint,p=>paintTurn(p,node));
-    } else {
-      const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
-      const node = add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
-      if (v.runId && chatRuns.some(r => r.id === v.runId && r.background && r.finishedAt && r.toolCalls)) jobTools(node, v.runId);
+  blocks = [];
+  const log = $('#log'), rows = view;
+  const toolRuns = new Set(chatRuns.filter(r => r.background && r.finishedAt && r.toolCalls).map(r => r.id));
+  let until = rows.length;
+  function page() {
+    const fragment = document.createDocumentFragment(), end = until;
+    until = Math.max(0, end - 40);
+    if (until) {
+      const more = document.createElement('button');
+      more.type = 'button'; more.className = 'g older-messages';
+      more.textContent = 'ดูข้อความก่อนหน้า (' + until + ')';
+      more.onclick = () => {
+        if (rows !== view || !more.isConnected) return;
+        const height = log.scrollHeight, top = log.scrollTop;
+        more.replaceWith(page());
+        log.scrollTop = top + log.scrollHeight - height;
+      };
+      fragment.append(more);
     }
+    for (const v of rows.slice(until, end)) {
+      if (v.r === 'u') renderUserMessage(v, fragment);
+      else if(v.paint) {
+        const node=add('assistant','',undefined,fragment);
+        renderPaint(node,v.paint,(p,cancel)=>paintTurn(p,node,cancel));
+      } else {
+        const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
+        const node = add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText, fragment);
+        if (v.runId && toolRuns.has(v.runId)) jobTools(node, v.runId);
+      }
+    }
+    return fragment;
   }
+  log.replaceChildren(page());
+  syncEmpty();
   appendResumeAction();
   watchJob();
   $('#log').scrollTop = 1e9;
 }
 async function openChat(id) {
   if (ctl || githubWorkspace.pending || deletingChats.has(id)) return drawChats();
-  const revision = ++chatOpenRevision;
-  const c = await chatGet(id);
-  if (!c || revision !== chatOpenRevision || ctl || githubWorkspace.pending) return;
+  const revision = cancelOpenChat();
+  if (id === chatId) return drawChats();
+  const controller = openingChat = new AbortController();
+  $('#log').setAttribute('aria-busy','true');
+  $('#cStat').textContent = 'กำลังเปิดแชท…';
+  let c;
+  try {
+    if (pendingChatWrites.has(id)) await pendingChatWrites.get(id);
+    c = await chatGet(id, controller.signal);
+    if (c?.id !== id) throw Error('ข้อมูลแชทไม่ครบ');
+  } catch (error) {
+    if (!controller.signal.aborted) { drawChats(); toast('เปิดแชทไม่สำเร็จ · ' + error.message); }
+    return;
+  } finally {
+    if (openingChat === controller) {
+      openingChat = null;
+      $('#log').removeAttribute('aria-busy');
+      $('#cStat').textContent = '';
+    }
+  }
+  if (revision !== chatOpenRevision || ctl || githubWorkspace.pending || deletingChats.has(id)) return;
+  const previousProject = selectedProjectId;
   chatId = c.id; chatTitle = c.title; selectedProjectId = c.projectId || null; chatProjectVersionId = c.projectVersionId || null; save('selectedProjectId',selectedProjectId); history = Array.isArray(c.history) ? c.history : []; view = Array.isArray(c.view) ? c.view : []; chatRuns = Array.isArray(c.runs) ? c.runs : [];
   githubWorkspace.restore(c.github || null);
   let recoveredRun=false;
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
-  save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github) refreshProjects(selectedProjectId).then(refreshLocal);
+  save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github && previousProject !== selectedProjectId && revision === chatOpenRevision)
+    refreshProjects(selectedProjectId).then(() => { if (revision === chatOpenRevision) return refreshLocal(); });
   const pending=view.at(-1)?.paint;
   if(stArchiveAdmin && !ctl && !activeJob() && revision===chatOpenRevision && canResumePaint(pending) && !pending.error)
     paintTurn(pending,Array.from(document.querySelectorAll('#log .paint-card')).at(-1).parentElement);
 }
-function newChat() { if (ctl) return; stopWatching?.(); chatOpenRevision++; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
+function newChat() { if (ctl) return; stopWatching?.(); cancelOpenChat(); closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
 async function downloadHistoryArchive(scope) {
   if (ctl) return toast('รอให้งานปัจจุบันจบหรือกดหยุดก่อนส่งออก');
@@ -3046,7 +3184,7 @@ async function downloadHistoryArchive(scope) {
 }
 $('#cExport').onclick = () => downloadHistoryArchive('current');
 $('#cExportAll').onclick = () => downloadHistoryArchive('all');
-$('#cSel').onchange = e => { if (e.target.value !== chatId) openChat(e.target.value); };
+$('#cSel').onchange = e => openChat(e.target.value);
 $('#cRen').onclick = () => { const row = $('#cRenRow'); row.hidden = !row.hidden; if (!row.hidden) { $('#cRenIn').value = chatTitle || metas.find(m => m.id === chatId)?.title || ''; $('#cRenIn').focus(); $('#cRenIn').select(); } };
 async function doRename() {
   const t = $('#cRenIn').value.trim(); $('#cRenRow').hidden = true; if (!t) return;
@@ -3071,7 +3209,7 @@ $('#cDel').onclick = async () => {
   const revision = chatOpenRevision;
   try {
     // A final autosave may still be in flight. Never let its PUT recreate the chat.
-    await persistChain.catch(() => false);
+    await pendingChatWrites.get(id)?.catch(() => false);
     if (!(await chatDel(id)).ok) throw new Error('เซิร์ฟเวอร์ยังไม่ยืนยันการลบ');
     // Preserve any other chat saved while this list request was in flight.
     pendingMetaRead?.add(id);
@@ -3096,9 +3234,20 @@ async function quickKey() {
   $('#qSubmit').disabled = $('#qKey').disabled = true;
   out.style.color = 'var(--mute)'; out.textContent = '⏳ กำลังตรวจจับผู้ให้บริการ ตรวจ API key และคัดเลือกโมเดล…';
   try {
-    const r = await queueSettings(() => api('quick-key', { method: 'POST', body: JSON.stringify({ key }) }));
+    const testReply = $('#qPing').checked;
+    const r = await queueSettings(async () => {
+      const selected = providers[cur]?.id;
+      const result = await api('quick-key', { method: 'POST', body: JSON.stringify({ key, testReply }) });
+      const next = providers[cur]?.id;
+      providers = result.settings.providers;
+      const changed = next !== selected ? providers.findIndex(p => p.id === next) : -1;
+      cur = changed >= 0 ? changed : result.settings.cur;
+      return result;
+    });
     $('#qKey').value = '';
-    providers = r.settings.providers; cur = r.settings.cur; drawProviders(); settingsChanged = true; $('#mList').innerHTML = ''; $('#mStat').textContent = '';
+    drawProviders(); settingsChanged = true;
+    if (location.hash === '#providers') drawCfg();
+    $('#mList').innerHTML = ''; $('#mStat').textContent = '';
     out.style.color = r.test.ok ? '#7ee2a0' : '#ffb86b';
     const testText = r.test.skipped
       ? 'โหลดรายการโมเดลสำเร็จ · ยังไม่ได้ทดสอบการตอบจริงของโมเดล'
@@ -3153,6 +3302,7 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
   const linkedGame = new URLSearchParams(location.search).get('game');
   await Promise.all([githubWorkspace.init(), refreshProjects(linkedGame || undefined), refreshMetas()]);
   await refreshLocal();
+  if (chatOpenRevision || ctl) return;
   if (linkedGame) {
     if (gameProjectId!==linkedGame) return toast('ไม่พบ Game Studio Project ที่เชื่อมไว้');
     githubWorkspace.restore(null);
@@ -3221,7 +3371,30 @@ $('#mobileChangesView').onclick = () => {
 };
 $('#nc').onclick = newChat;
 $('#sideNew').onclick = () => { closeNav(); newChat(); };
+function requestedMaliContext() {
+  if ($('#maliContextControls').hidden) return;
+  const value=$('#maliContext').value;
+  if (!value || value==='auto') return value || undefined;
+  return value==='custom' ? $('#maliTokens').valueAsNumber : Number(value);
+}
+function contextHint() {
+  const value=$('#maliContext').value;
+  $('#maliTokens').hidden=value!=='custom';
+  $('#maliWindow').textContent=value==='auto' ? 'เพิ่มเมื่อใกล้เต็ม อาจต้องโหลดโมเดลใหม่'
+    : value ? 'มีผลเมื่อส่งข้อความถัดไป อาจต้องโหลดโมเดลใหม่' : 'ใช้ขนาดปัจจุบันของเครื่อง';
+}
+$('#maliContext').onchange=contextHint;
+$('#maliTokens').oninput=contextHint;
 function badge() {
+  const panel=$('#maliContextControls'), active=providers[cur];
+  const meta=active?.studioModelMetadata?.find(m=>m.id==='qwen4-prompt');
+  panel.hidden=painting() || active?.model!=='qwen4-prompt' || !meta?.capabilities?.includes('mali_context_v1');
+  if (!panel.hidden && panel.dataset.provider!==active.id) {
+    panel.dataset.provider=active.id;
+    $('#maliContext').value='';
+    contextHint();
+    if (meta.runtime_context_length) $('#maliWindow').textContent='ตอนเชื่อมต่อ '+Number(meta.runtime_context_length).toLocaleString('th-TH')+' โทเคน';
+  }
   const sel = $('#qModel'); if (!sel) return;
   const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p)
     .filter(m=>!(stArchiveAdmin && m==='qwen-rapid-aio-nsfw-v23' && isPhukanProvider(p))) })).filter(({ p, models }) => {
@@ -4378,7 +4551,7 @@ $('#gpuReview').onclick=async()=>{
     }
     $('#gpuFiles').hidden=!received.length;
     const warnings=received.filter(o=>o.vaultError).length;
-    const saved=await persistChain.catch(()=>false);
+    const saved=await flushChats();
     const chat=history.length || chatRuns.length ? await chatGet(chatId) : null;
     const chatStatus=ctl ? 'แชทยังตอบไม่จบ' : !history.length && !chatRuns.length ? 'ไม่มีแชทที่เปิดอยู่' :
       saved && chat && JSON.stringify(chat.history)===JSON.stringify(history) && chat.runs?.length===chatRuns.length ?
@@ -4395,7 +4568,7 @@ function gpuDraw() {
      <small>${esc(modelLabel(p.model))}</small><a href="#providers">จัดการการเชื่อมต่อ</a></div>`).join('');
   checkAI();
   $('#gpuPaired').innerHTML=providers.filter(p=>(p.chatOnly || p.type==='facefusion') && isRunPodBase(p.baseUrl)).map(p=>
-    `<div data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div></div>`).join('');
+    `<div data-id="${esc(p.id)}" data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div><div class="gpu-status" data-telemetry role="status"></div></div>`).join('');
   const saved = providerCards().filter(isGpuEndpoint);
   const rows = [...saved, ...gpuDrafts];
   if (!rows.length && !deletingProviders.size) gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 });
@@ -4460,8 +4633,8 @@ async function gpuPersistAndTest(targetId = '') {
       studioSecondsMax: Math.max(1, Math.min(Number(row.querySelector('[data-field="seconds"]').value) || old?.studioSecondsMax || 180, 600)), modelRates: old?.modelRates || {}, creditBudget: 0 });
   }
   // Validate edited Pods before replacing a working credential or its catalog.
-  const tests = next.filter(p => !targetId || p.id === targetId || changed.has(p.id));
-  for (const rec of tests) {
+  const tests = next.filter(p => p.id === targetId || changed.has(p.id) || (!targetId && !changed.size));
+  const check = async rec => {
     let result;
     try {
       const { id, name, type, baseUrl, model, envKey, apiKey } = rec;
@@ -4476,7 +4649,9 @@ async function gpuPersistAndTest(targetId = '') {
     rec.studioModelMetadata = result.modelDetails || result.models.map(id => ({ id }));
     rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
     if (!rec.model) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
-  }
+  };
+  // Bound the fan-out on mobile and keep unrelated offline Pods out of a key replacement.
+  for (let start=0; start<tests.length; start+=4) await Promise.all(tests.slice(start,start+4).map(check));
   // A test can finish after another action removed a saved endpoint.
   if (deletingProviders.size || endpointRows.some(row => !row.isConnected)) throw new Error('รายการ GPU เปลี่ยนแล้ว กรุณาตรวจรายการอีกครั้ง');
   const previous = providers, previousIndex = cur;
@@ -4567,12 +4742,17 @@ $('#gpuEndpoints').addEventListener('input', event => {
   clearTimeout(row.installTimer);
   row.installTimer = setTimeout(() => { if (gpuPanelVisible()) gpuInstallStatus(row); }, 500);
 });
-async function gpuRefreshTelemetry(row) {
+async function gpuRefreshTelemetry(row, live=false) {
   const provider = providers.find(item => item.id === row?.dataset.id), target = row?.querySelector('[data-telemetry]');
   if (!provider || !target || row.dataset.telemetryBusy === '1') return;
   row.dataset.telemetryBusy = '1';
   row.lastTelemetry = Date.now();
-  try { target.textContent = formatGpuDiagnostics(await api('studio/gpu/' + encodeURIComponent(provider.id) + '/diagnostics')); }
+  try {
+    const info=await api('studio/gpu/' + encodeURIComponent(provider.id) + '/diagnostics',
+      live ? {headers:{'X-GPU-Live':'1'},cache:'no-store'} : {cache:'no-store'});
+    row.gpuActive=['PROCESSING','WAITING_FOR_VRAM','LOADING','UNLOADING'].includes(info.diagnostics?.gpuManager?.state);
+    target.textContent = formatGpuDiagnostics(info);
+  }
   catch (error) { target.textContent = 'อ่านสถานะ GPU ไม่สำเร็จ: ' + error.message; }
   finally { row.dataset.telemetryBusy = ''; }
 }
@@ -4583,13 +4763,13 @@ async function gpuPollRow(row) {
   if (row.dataset.polling) return;
   await gpuInstallStatus(row);
   if (!row.isConnected || !gpuPanelVisible() || row.installing || row.installFailures) return;
-  if (row.lastTelemetry && Date.now() - row.lastTelemetry < 30_000) return;
+  if (row.lastTelemetry && Date.now() - row.lastTelemetry < (row.gpuActive ? 9000 : 30_000)) return;
   const saved = providers.find(p => p.id === row.dataset.id);
-  if (saved && row.querySelector('[data-field="url"]').value === saved.baseUrl) gpuRefreshTelemetry(row);
+  if (saved && (row.dataset.pairedUrl || row.querySelector('[data-field="url"]').value) === saved.baseUrl) gpuRefreshTelemetry(row,true);
 }
 setInterval(() => {
   if (!gpuPanelVisible()) return;
-  for (const row of $('#gpuPaired').children) gpuInstallStatus(row);
+  for (const row of $('#gpuPaired').children) gpuPollRow(row);
   for (const row of gpuRows()) gpuPollRow(row);
 }, 10000);
 $('#gpuEndpoints').addEventListener('click', async event => {

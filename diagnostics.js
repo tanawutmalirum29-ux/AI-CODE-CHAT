@@ -145,6 +145,14 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
     return selected;
   };
   out.status = String(payload.status || 'ok').slice(0, 30);
+  if (payload.gpuManager && typeof payload.gpuManager === 'object') {
+    const manager = payload.gpuManager;
+    out.gpuManager = pick(manager, ['state','context','parallel','cache','promptTps','generationTps','loadSeconds',
+      'mediaLoadSeconds','queueSeconds','switchSeconds','imageSeconds','lastError','gpuLayers','totalLayers',
+      'cpuModelMiB','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown']);
+    out.gpuManager.models = (Array.isArray(manager.models) ? manager.models : []).slice(0, 8)
+      .map(row => pick(row, ['model','state','vramMiB']));
+  }
   if (kind === 'gateway') {
     out.versions = pick(payload.versions, ['python', 'vllm']);
     out.gpu = pick(payload.gpu, ['available', 'name', 'computeCapability', 'memoryTotalMiB', 'memoryFreeMiB', 'memoryUsedMiB', 'driverVersion']);
@@ -179,7 +187,7 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
     disk: pick(resources.disk, ['totalBytes', 'freeBytes', 'usedBytes']),
     runtime: pick(resources.runtime, ['mode', 'profile', 'torch', 'cuda', 'driverVersion'])
   };
-  out.resources.runtime.torch = pick(resources.runtime?.torch, ['version', 'cudaVersion', 'cudaAvailable', 'bf16Supported', 'fp8StorageAvailable', 'sdpaAvailable']);
+  out.resources.runtime.torch = pick(resources.runtime?.torch, ['version', 'cudaVersion', 'cudaAvailable', 'bf16Supported', 'fp8StorageAvailable', 'sdpaAvailable', 'sdpaReady', 'cudaKernelReady']);
   const adaptive = payload.adaptive || {};
   out.adaptive = {
     ...pick(adaptive, ['profile', 'mode', 'active_profile', 'active_mode', 'restart_required', 'loadedModel']),

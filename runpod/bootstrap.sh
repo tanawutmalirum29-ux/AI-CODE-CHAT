@@ -8,7 +8,7 @@ main() (
   local args=() share=() qr=() arg storage="" options=()
   for arg in "$@"; do
     case "$arg" in
-      --verify-full|--rebuild|--no-runtime-cache|--direct-models|--replica-models) options+=("$arg") ;;
+      --context=*|--verify-full|--rebuild|--no-runtime-cache|--direct-models|--replica-models) options+=("$arg") ;;
       --share) share=(--share) ;;
       --qr) qr=(--qr) ;;
       --local|--global|--network|--auto)

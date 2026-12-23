@@ -9,6 +9,7 @@ install_aicc() (
   unset AICC_BACKUP_PORTS
   for arg in "$@"; do
     case "$arg" in
+      --context=*) export AICC_CONTEXT="${arg#*=}" ;;
       --verify-full) export AICC_VERIFY_FULL=1 ;;
       --rebuild) export AICC_RUNTIME_CACHE=refresh ;;
       --no-runtime-cache) export AICC_RUNTIME_CACHE=off ;;

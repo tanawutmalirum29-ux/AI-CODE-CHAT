@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
 const bridge = await readFile(new URL('../runpod/bridge/main.py', import.meta.url), 'utf8');
+const chatRoutes = await readFile(new URL('../runpod/bridge/chat_jobs.py', import.meta.url), 'utf8');
 const cleanup = await readFile(new URL('../runpod/cleanup-chat-ai.sh', import.meta.url), 'utf8');
 
 test('RunPod Chat provider can be removed with only its tagged turns', () => {
@@ -18,8 +19,9 @@ test('RunPod Chat provider can be removed with only its tagged turns', () => {
 test('Only duo adds Mali chat to the image Bridge', () => {
   assert.doesNotMatch(bridge,/wut-friend|RUNPOD_COMBO|ai-code-chat-fiction/);
   assert.match(bridge,/duo = os\.environ\.get\("AICC_PROFILE"\) == "duo"/);
-  assert.match(bridge,/if duo:\s+app\.post\("\/v1\/chat\/completions"\)\(chat_completions\)/);
-  assert.match(bridge,/body\.get\("model"\) != MODEL/);
+  assert.match(bridge,/if duo:\s+chats\.register\(app, authed\)/);
+  assert.match(chatRoutes,/@app\.post\("\/v1\/chat\/completions"\)/);
+  assert.match(chatRoutes,/body\.get\("model"\) != MODEL/);
 });
 
 test('RunPod cleanup is guarded, targets only the named Qwen models, and keeps image services', () => {

@@ -29,6 +29,8 @@ class ImageRequest:
     allow_vae_tiling: bool = False
     mali: bool = False
     mali_turn: bool = False
+    mali_mode: str = "auto"
+    review: bool = True
 
     @property
     def kind(self) -> str:

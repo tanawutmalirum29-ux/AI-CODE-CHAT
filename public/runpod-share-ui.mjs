@@ -1,11 +1,15 @@
 import {shareProfiles,shareKinds} from './share-profiles.mjs';
 
-export function shareCommand(id,storage) {
+export function shareCommand(id,storage,context=8192) {
   if (!shareProfiles.has(id) || !['','global','network','local'].includes(storage)) throw Error('ตัวเลือกไม่ถูกต้อง');
+  const mali=['duo','qwen4'].includes(id);
+  if (mali && (!Number.isInteger(context) || context<4096 || context>1048576))
+    throw Error('เลือกจำนวนโทเคน 4,096–1,048,576 ภายในขีดจำกัดโมเดลและ VRAM');
+  const arg=mali && context!==8192 ? '--context='+context+' ' : '';
   const coder=id.startsWith('coder');
   const choice=coder?'AICC_CODER='+id.slice(5)+' ':'';
   return 'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | '+
-    choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+(coder?'coder':id);
+    choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+arg+(coder?'coder':id);
 }
 
 export async function publicImage(file) {
@@ -40,10 +44,21 @@ export function mountSharedGPU(api) {
   el('Install').value='image';
   function updateCommand() {
     el('Reopen').hidden=el('Install').value!=='image';
-    el('Command').value=shareCommand(el('Install').value,el('Storage').value);
+    const mali=['duo','qwen4'].includes(el('Install').value);
+    const custom=el('Context').value==='custom';
+    el('Context').parentElement.hidden=!mali;
+    el('Tokens').parentElement.hidden=!mali || !custom;
+    try {
+      const n=custom ? el('Tokens').valueAsNumber : Number(el('Context').value);
+      el('Command').value=shareCommand(el('Install').value,el('Storage').value,n);
+      el('Copy').disabled=false;
+    } catch (err) {
+      el('Command').value=err.message;
+      el('Copy').disabled=true;
+    }
     el('Copy').textContent='คัดลอกคำสั่ง';
   }
-  el('Install').onchange=el('Storage').onchange=updateCommand;
+  el('Install').onchange=el('Storage').onchange=el('Context').onchange=el('Tokens').oninput=updateCommand;
   updateCommand();
   for(const prefix of ['','Reopen']) {
     const button=el(prefix+'Copy'), command=el(prefix+'Command');

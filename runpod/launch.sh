@@ -14,6 +14,25 @@ case "$profile" in
   coder) export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/coder-install.json" ;;
 esac
 export AICC_PIN_STORAGE=1
+if [[ "${AICC_PLAN:-0}" != 1 ]]; then
+  printf '{}\n' > "$AICC_LOCAL_ROOT/runpod/runtime-status.json.tmp"
+  mv -T "$AICC_LOCAL_ROOT/runpod/runtime-status.json.tmp" "$AICC_LOCAL_ROOT/runpod/runtime-status.json"
+fi
+# Hold this only for the service handoff. Jobs on all profiles use shared locks.
+begin_gpu_handoff() {
+  [[ ! -L "$AICC_LOCAL_ROOT/runpod/gpu.lock" ]] || exit 1
+  exec 7>"$AICC_LOCAL_ROOT/runpod/gpu.lock"
+  echo "รอให้งานเดิมบน GPU เสร็จก่อนเปลี่ยนชุด AI"
+  flock -w 14400 7 || { echo "GPU ยังทำงานอยู่ ยกเลิกการสลับ" >&2; exit 1; }
+  AICC_FREE_TARGET="$(python3 "$AICC_HOME/bridge/gpu_control.py")"
+}
+end_gpu_handoff() {
+  local free
+  free="$(python3 "$AICC_HOME/bridge/gpu_control.py" "$AICC_FREE_TARGET")"
+  echo "ตรวจ VRAM หลังหยุดบริการแล้ว ว่าง $free MiB"
+  exec 7>&-
+}
+export -f begin_gpu_handoff end_gpu_handoff
 if [[ "$profile" == coder ]]; then exec bash "$AICC_HOME/coder.sh"; fi
 if [[ "$profile" == qwen4 ]]; then exec bash "$AICC_HOME/qwen4-prompt.sh"; fi
 export ENV_FILE="$AICC_HOME/.env"
@@ -31,16 +50,17 @@ case "$profile" in
   duo)
     command -v nvcc >/dev/null && [[ "$(uname -m)" == x86_64 ]] || {
       echo 'มะลิ + พู่กัน ต้องใช้ CUDA development template บน Linux x86-64' >&2; exit 1; }
+    python3 bridge/mali_config.py >/dev/null
     export GPU_INDEX=0
     ;;
   hyperswap) command -v ffmpeg >/dev/null; command -v python3.12 >/dev/null ;;
 esac
 python3 prepare.py --check
-# ปกติผู้ใช้ลบ Pod ส่วนตัวหลังใช้งาน จึงมักไม่มีงานเดิมที่ต้องทำต่อ
-# ทุกชุดให้งานติดตั้งใหม่มาก่อน เพื่อให้ใช้คำสั่งเดียวได้โดยไม่ต้องเคลียร์ GPU หรือพอร์ตเอง
+begin_gpu_handoff
 echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod'
-python3 chat-takeover.py
 bash stop.sh all
+python3 chat-takeover.py
+end_gpu_handoff
 if [[ -n "${AICC_REMOVE:-}" ]]; then
   python3 prepare.py --remove
   unset AICC_REMOVE

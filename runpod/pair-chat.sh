@@ -8,7 +8,7 @@ local_port="$2"
 model="$3"
 mkdir -p "$root"
 [[ "$(realpath "$root")" == "$root" ]] || exit 1
-cp "$AICC_HOME/bridge/chat_runtime.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/pod_chat.py" "$root/"
+cp "$AICC_HOME/bridge/errors.py" "$AICC_HOME/bridge/mali_process.py" "$AICC_HOME/bridge/gpu_control.py" "$AICC_HOME/bridge/resource_manager.py" "$AICC_HOME/bridge/mali_config.py" "$AICC_HOME/bridge/chat_jobs.py" "$AICC_HOME/bridge/chat_runtime.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/pod_chat.py" "$root/"
 echo "เตรียม Chat Gateway และตรวจแพ็กเกจสำหรับ HTTP $port"
 py="$root/venv/bin/python"
 source "$AICC_HOME/create-venv.sh"

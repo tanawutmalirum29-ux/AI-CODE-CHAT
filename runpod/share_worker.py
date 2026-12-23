@@ -12,6 +12,9 @@ import sys
 import threading
 import time
 
+sys.path.append(str(Path(__file__).resolve().parent / "bridge"))
+from gpu_control import pod_job
+
 SITE = "ai-code-chat.tanawutmalirum29.workers.dev"
 ROUTE = "/api/runpod/share/worker"
 MAX_RESULT = 8 * 1024 * 1024
@@ -36,11 +39,13 @@ class Unavailable(Exception):
         self.status = status
 
 
-def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1024, job_key=None):
+def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1024, job_key=None, options=None):
     if isinstance(data, dict):
         data = json.dumps(data, ensure_ascii=False).encode()
     headers = {"Content-Type": mime, "Authorization": "Bearer " + key, "Cache-Control": "no-store",
                "User-Agent": "AI-Code-Chat-Runpod/1.0"}
+    if options:
+        headers.update({"X-Mali-Mode": options[0], "X-Mali-Review": "1" if options[1] else "0"})
     if job_key:
         headers["Idempotency-Key"] = job_key
     with contextlib.closing(conn):
@@ -94,12 +99,14 @@ class LocalAPI:
             raise ValueError("unsupported profile")
         self.profile, self.port, self.key = profile, port, key
         self.stage = None
+        self.cancelled = threading.Event()
+        self.cancel_confirmed = False
         self.expected = set(MODELS[profile].values())
         self.model = next(iter(MODELS[profile].values()))
 
-    def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False, job_key=None):
+    def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False, job_key=None, options=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        reply = exchange(conn, "/v1" + path, self.key, data, mime, MAX_RESULT if raw else 12*1024*1024, job_key)
+        reply = exchange(conn, "/v1" + path, self.key, data, mime, MAX_RESULT if raw else 12*1024*1024, job_key, options)
         return reply if raw else json.loads(reply)
 
     def check(self):
@@ -117,13 +124,16 @@ class LocalAPI:
         path = "/videos/" + response["id"]
         deadline = time.monotonic() + 1650
         while response["status"] != "completed":
-            if response["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+            if self.cancelled.is_set() or time.monotonic() > deadline:
+                self.request(path + "/cancel", {})
+                raise ValueError("cancel requested")
+            if response["status"] in ("failed", "cancelled"):
                 raise ValueError("video failed")
             time.sleep(4)
             response = self.request(path)
         return self.request(path + "/content", raw=True, timeout=60)
 
-    def paint(self, prompt, job, turn=False, reference=None):
+    def paint(self, prompt, job, turn=False, reference=None, options=None):
         if not UUID.fullmatch(job):
             raise ValueError("invalid job identifier")
         self.stage = "queued"
@@ -131,19 +141,32 @@ class LocalAPI:
             route = "/images/jobs/edits"
         else:
             route = "/images/jobs/mali/turn" if turn else "/images/jobs/mali"
+        if options:
+            if not turn or options[0] not in ("auto", "chat", "prompt", "direct", "expand") or type(options[1]) is not bool:
+                raise ValueError("invalid paint mode")
+            route = "/images/jobs/mali/choose"
         fields = {"model": IMAGE, "prompt": prompt, "size": "1024x1024"}
         if reference is not None:
             fields["size"] = "auto"
             data, mime = multipart(fields, base64.b64decode(reference.split(",", 1)[1], validate=True))
-            response = self.request(route, data, mime=mime, job_key="share-" + job)
+            response = self.request(route, data, mime=mime, job_key="share-" + job, **({"options": options} if options else {}))
         else:
-            response = self.request(route, fields, job_key="share-" + job)
+            response = self.request(route, fields, job_key="share-" + job, **({"options": options} if options else {}))
         if not UUID.fullmatch(response["id"]):
             raise ValueError("invalid image id")
         path = "/images/jobs/" + response["id"]
         deadline = time.monotonic() + 1700
         while response["status"] != "completed":
-            if response["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+            if self.cancelled.is_set() or time.monotonic() > deadline:
+                state = self.request(path + "/cancel", {})
+                for _ in range(12):
+                    if state["status"] in ("failed", "cancelled", "completed"):
+                        break
+                    time.sleep(1)
+                    state = self.request(path)
+                self.cancel_confirmed = state["status"] == "cancelled" and not state.get("cleanup_pending")
+                raise ValueError("cancel requested")
+            if response["status"] in ("failed", "cancelled"):
                 raise ValueError("image failed")
             self.stage = response.get("stage")
             time.sleep(2)
@@ -177,13 +200,15 @@ class LocalAPI:
             if kind == "vision":
                 content = [{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":images[0]}}]
             body = {"model":model, "messages":[{"role":"user","content":content}], "stream":False, "max_tokens":2048}
-            reply = self.request("/chat/completions", body, timeout=900)
+            with pod_job():
+                reply = self.request("/chat/completions", body, timeout=900)
             return reply["choices"][0]["message"]["content"].encode()
         if kind == "video":
             return self.video(prompt, model)
         if kind == "image":
             if self.profile == "duo" or reference:
-                return self.paint(prompt, task["id"], turn, images[0] if reference else None)
+                options = (task["mode"], task.get("review")) if "mode" in task else None
+                return self.paint(prompt, task["id"], turn, images[0] if reference else None, options)
             reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
         elif kind == "swap" and task.get("faceConsent") is True:
             reply = self.request("/images/face-swap", {"model":model,"consent":True,"source_image":images[0],
@@ -213,6 +238,8 @@ class Session:
         job = task["id"]
         if not UUID.fullmatch(job):
             raise ValueError("invalid job identifier")
+        self.api.cancelled = threading.Event()
+        self.api.cancel_confirmed = False
         done = threading.Event()
         output = []
 
@@ -232,8 +259,12 @@ class Session:
         painting = self.api.profile == "duo" and task.get("kind") == "image"
         while not done.wait(4 if painting else 15):
             try:
-                self.send("beat", id=job, **({"stage": self.api.stage} if painting else {}))
+                ack = self.send("beat", id=job, **({"stage": self.api.stage} if painting else {}))
+                if ack.get("action") == "cancel":
+                    self.api.cancelled.set()
             except Unavailable as exc:
+                if exc.status in (403, 409, 410):
+                    self.api.cancelled.set()
                 if exc.status == 403:
                     raise
                 if exc.status in (409,410):
@@ -260,7 +291,7 @@ class Session:
                     if exc.status != 429:
                         raise
                     time.sleep(2**attempt)
-        self.send("fail", id=job)
+        self.send("fail", id=job, **({"cancelled": True} if self.api.cancel_confirmed else {}))
         print("ประมวลผลไม่ผ่าน", job[:8], flush=True)
 
     def run(self):
@@ -274,6 +305,8 @@ class Session:
                         features = {"imageEdit": True} if self.api.profile == "image" else {}
                         if self.api.profile == "duo" and any("mali_turn" in m.get("capabilities", []) for m in models):
                             features["maliTurn"] = True
+                            if any("paint_options" in m.get("capabilities", []) for m in models):
+                                features["paintOptions"] = True
                         reply = self.send("join", profile=self.api.profile, consent=True, **features)
                         if reply.get("action") != "joined" or not UUID.fullmatch(reply["id"]):
                             raise ValueError("unexpected reply")

@@ -14,6 +14,9 @@ function checkedInput(body) {
   if (body?.allowExternal !== true) fail(400,'ต้องอนุญาตให้ส่งงานนี้ให้เครื่องภายนอก');
   const {kind, prompt, images = [], profile = ''} = body;
   const turn=body.maliTurn===true, reference=body.useReference===true;
+  const custom=body.mode!==undefined || body.review!==undefined;
+  if (custom && (!turn || !['auto','chat','prompt','expand','direct'].includes(body.mode) || typeof body.review!=='boolean'))
+    fail(400,'ตรวจโหมดของมะลิและการตรวจภาพ');
   if (turn && (profile!=='duo' || kind!=='image'))
     fail(400,'โหมดภาพของมะลิต้องใช้ชุด duo');
   if (reference && !turn && (profile!=='image' || kind!=='image')) fail(400,'ภาพอ้างอิงต้องใช้พู่กัน');
@@ -29,7 +32,7 @@ function checkedInput(body) {
       fail(400,'ใช้ภาพ JPEG ขนาดไม่เกิน 1 MB');
   }
   return {kind, profile, prompt:kind === 'swap' ? '' : prompt.trim(), images, faceConsent:kind === 'swap',
-    ...(turn ? {maliTurn:true} : {}), ...(reference ? {useReference:true} : {})};
+    ...(custom && {mode:body.mode,review:body.review}), ...(turn ? {maliTurn:true} : {}), ...(reference ? {useReference:true} : {})};
 }
 
 const paintStages=new Set(['queued','planning','expanding','releasing','loading_model','encoding','processing','decoding','saving','reviewing']);
@@ -136,7 +139,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         if (++rate.count > 12) fail(429,'รอก่อนเชื่อมต่อใหม่');
         joins.set(ip,rate);
         const id=randomUUID();
-        peers.set(key,{key,id,profile:body.profile,maliTurn:body.profile==='duo' && body.maliTurn===true,
+        peers.set(key,{key,id,profile:body.profile,paintOptions:body.profile==='duo' && body.paintOptions===true,maliTurn:body.profile==='duo' && body.maliTurn===true,
           imageEdit:body.profile==='image' && body.imageEdit===true,seen:now(),order:0,job:null});
         return {action:'joined',id};
       }
@@ -145,8 +148,9 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       if (body?.action === 'beat' || body?.action === 'fail') {
         const job = active(key,body.id);
         peer.seen = now();
+        if (job.cancelRequested && body.action==='beat') return {action:'cancel'};
         if (job.paint && paintStages.has(body.stage)) job.stage=body.stage;
-        if (body.action==='fail') finish(job,'failed');
+        if (body.action==='fail') finish(job,job.cancelRequested && body.cancelled===true?'cancelled':'failed');
         return {action:'ok'};
       }
       if (body?.action !== 'poll') fail(400,'คำขอไม่ถูกต้อง');
@@ -196,9 +200,9 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     },
     list() {
       clean();
-      return [...peers.values()].map(({id,profile,job,seen,maliTurn,imageEdit})=>({
+      return [...peers.values()].map(({id,profile,job,seen,maliTurn,paintOptions,imageEdit})=>({
         id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000),
-        ...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
+        ...(paintOptions && {paintOptions}),...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
       }));
     },
     revoke(id) {
@@ -215,7 +219,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       if (jobs.size>=64 || buffered()+input.images.reduce((n,x)=>n+x.length,0)>20*MiB)
         fail(429,'มีงานสะสมมากเกินไป ลองใหม่ภายหลัง');
       const peer=[...peers.values()].filter(p=>!p.job && (!input.profile || p.profile===input.profile)
-        && (!input.maliTurn || p.maliTurn)
+        && (!input.maliTurn || p.maliTurn) && (!input.mode || p.paintOptions)
         && (!input.useReference || input.maliTurn || p.imageEdit)
         && shareProfiles.get(p.profile).slice(1).includes(input.kind)).sort((a,b)=>a.order-b.order)[0];
       if (!peer && input.maliTurn) fail(409,'ไม่มีเครื่องว่างที่รองรับโหมดภาพของมะลิ ตรวจคิวหรืออัปเดตชุด duo บน Pod');
@@ -228,6 +232,19 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         kind:input.kind,input,status:'pending',expires:now()+45000});
       if (peer.wake) peer.wake(take(peer));
       return {id,peer:peer.id,profile:peer.profile};
+    },
+    cancel(id) {
+      clean();
+      const job=jobs.get(id);
+      if(!job) fail(404,'ไม่พบงาน');
+      if(job.status==='running' && !peers.get(job.owner)?.paintOptions)
+        fail(409,'Pod รุ่นนี้ไม่รองรับการหยุดงาน');
+      if(job.status==='pending') finish(job,'cancelled');
+      else if(job.status==='running') {
+        job.cancelRequested=true;
+        job.stage='cleanup_pending';
+      }
+      return {status:job.status};
     },
     read(id) {
       clean();
@@ -284,6 +301,7 @@ export function registerShareAdmin(app,pool) {
     res.json({ok:true});
   }));
   app.post(base+'/jobs',handle((req,res)=>res.status(202).json(pool().submit(req.body))));
+  app.delete(base+'/jobs/:id',handle((req,res)=>res.json(pool().cancel(req.params.id))));
   app.get(base+'/jobs/:id',handle((req,res)=>{
     const {bytes,type,...info}=pool().read(req.params.id);
     res.set('Cache-Control','private, no-store');

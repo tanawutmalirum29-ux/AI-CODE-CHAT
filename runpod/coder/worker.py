@@ -13,6 +13,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[1] / "bridge"))
+from gpu_control import pod_job
 
 from agent import Agent
 from model import LocalModel, MODELS
@@ -174,7 +176,7 @@ def main():
             claim=site.call("claim",model=args.model,gpu=args.gpu,context=args.context)
             (ROOT/"online").touch()
             if claim["job"]:
-                with tempfile.TemporaryDirectory(dir=ROOT,prefix="job-") as temp:
+                with pod_job(), tempfile.TemporaryDirectory(dir=ROOT,prefix="job-") as temp:
                     Run(site,model,claim["job"]).run(Path(temp),claim["data"])
                 continue
         except LostLease:

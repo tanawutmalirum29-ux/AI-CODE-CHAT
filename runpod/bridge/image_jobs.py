@@ -18,6 +18,7 @@ from benchmark_stats import summarize_jobs
 from errors import BridgeError
 from job_store import JobStore, TERMINAL, fingerprint
 from params import SEED_MAX
+from gpu_control import managed_job
 from resource_manager import ResourceManager
 
 log = logging.getLogger("bridge.jobs")
@@ -62,6 +63,8 @@ class JobExecution:
         if self.record["stage"] != stage:
             self.stage_started = time.monotonic()
             self.last_progress = self.stage_started
+        if stage in {"loading_model", "processing", "encoding", "decoding", "saving"} and self.record.get("model"):
+            self.manager.service.gpu.state(self.record["model"], "LOADING" if stage == "loading_model" else "PROCESSING")
         self.update(stage=stage, status=stage, progress=progress, reconnecting=False)
 
     def on_event(self, event):
@@ -80,6 +83,7 @@ class JobExecution:
                 self.last_progress = time.monotonic()
                 if self.loader_started is not None:
                     self.model_seconds += time.monotonic() - self.loader_started
+                    self.manager.service.gpu.metrics["mediaLoadSeconds"] = round(self.model_seconds, 3)
                     self.metric(model_load_seconds=round(self.model_seconds, 3), model_load_measurement="loader-node wall time; lazy loading may occur later")
                     self.loader_started = None
                 self.current_node = node_id
@@ -350,6 +354,7 @@ class ImageJobs:
                 self.active_task = None
                 self.active_id = None
 
+    @managed_job
     async def _review(self, context, req):
         path = self.store.result_path(context.record, 0)
         if not path:
@@ -381,7 +386,7 @@ class ImageJobs:
             # A saved reply is terminal. A saved image can only need its visual review.
             if not req.mali or not (record.get("outputs") or record.get("reply")):
                 await self.service.generate(req, context=context)
-            if req.mali and context.record.get("outputs") and not context.record.get("report"):
+            if req.mali and req.review and context.record.get("outputs") and not context.record.get("report"):
                 await self._review(context, req)
             context.update(status="completed", stage="completed", progress=100, completed_at=time.time(), prompt_id=None)
         except asyncio.CancelledError:
@@ -413,8 +418,14 @@ class ImageJobs:
             if not self.shutting_down:
                 row = self.store.get(record["id"])
                 if row and row["status"] in TERMINAL:
-                    start = row.get("started_at")
                     context.record = row
+                    # Preserve the measured ComfyUI interval. Total time includes
+                    # queueing, Mali planning, handoff and optional visual review.
+                    generated = row["metrics"].get("generation_seconds")
+                    if row.get("reply") or not row.get("started_at"):
+                        generated = 0.0
+                    elif row["metrics"].get("recovered_executor"):
+                        generated = None
                     context.metric(total_seconds=max(0, time.time() - row["created_at"]),
-                                   generation_seconds=(None if row["metrics"].get("recovered_executor") else max(0, time.time() - start) if start else 0))
+                                   generation_seconds=generated)
                     self.store.remove_inputs(record["id"])

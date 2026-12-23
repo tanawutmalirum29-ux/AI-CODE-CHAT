@@ -9,8 +9,10 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
-from chat_runtime import validate_media, estimate_prompt, gpu_memory
+from contextlib import asynccontextmanager
+from chat_jobs import Chats
+from chat_runtime import gpu_memory
+from mali_config import log_summary
 from pod_pair import register_pairing, installation
 
 
@@ -60,8 +62,13 @@ async def qwen_context(client, base):
     return context
 
 
-async def qwen_output_budget(client, base, body):
-    context = await qwen_context(client, base)
+async def qwen_output_budget(client, base, body, context=None):
+    context = context or await qwen_context(client, base)
+    return output_budget(context, await qwen_prompt_tokens(client, base, body),
+                         body.get("max_tokens", body.get("max_completion_tokens")))
+
+
+async def qwen_prompt_tokens(client, base, body):
     formatted = await client.post(base + "/apply-template", json={
         k: body[k] for k in ("messages", "tools", "tool_choice", "chat_template_kwargs") if k in body
     })
@@ -70,14 +77,20 @@ async def qwen_output_budget(client, base, body):
         "content": formatted.json()["prompt"], "add_special": True, "parse_special": True
     })
     tokens.raise_for_status()
-    return output_budget(context, len(tokens.json()["tokens"]),
-                         body.get("max_tokens", body.get("max_completion_tokens")))
+    return len(tokens.json()["tokens"])
 
 
 def create_app(port, upstream, model, key):
     if model != "qwen4-prompt":
         raise ValueError("Only the registered Mali model is available")
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            await chats.close()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     register_pairing(app, port, "chat", key)
     base = f"http://127.0.0.1:{upstream}"
     def auth(request):
@@ -101,64 +114,24 @@ def create_app(port, upstream, model, key):
             limits = {"context_length": native} if type(native) is int and native > 0 else {}
             try:
                 limits["runtime_context_length"] = await qwen_context(client, base)
+                chats.gpu.metrics["context"] = limits["runtime_context_length"]
             except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
                 pass
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": os.environ.get("AICC_QWEN4_VISION") == "1", "owned_by": "llama.cpp",
+                "capabilities": ["chat_jobs_v1"] + (["mali_context_v1"] if chats.mali else []), "vision": os.environ.get("AICC_QWEN4_VISION") == "1", "owned_by": "llama.cpp",
                 "gpu": await asyncio.to_thread(gpu_memory), **limits}]}
 
-    @app.post("/v1/chat/completions")
-    async def chat(request: Request):
-        auth(request)
-        data = bytearray()
-        async for chunk in request.stream():
-            if len(data) + len(chunk) > 24 * 1024 * 1024:
-                raise HTTPException(413, "Payload too large")
-            data.extend(chunk)
-        try:
-            body = json.loads(data)
-        except (ValueError, UnicodeError):
-            raise HTTPException(400, "Bad JSON")
-        if not isinstance(body, dict) or body.get("model") != model or not isinstance(body.get("messages"), list) or not body["messages"]:
-            raise HTTPException(400, "Invalid model or messages")
-        try:
-            validate_media(body["messages"])
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        apply_mali_prompt(body["messages"])
-        body.setdefault("temperature", 0.4)
-        client = httpx.AsyncClient(timeout=600, trust_env=False)
-        try:
-            try:
-                if any(isinstance(m.get("content"), list) for m in body["messages"]):
-                    # Template endpoints can reject media before inference.
-                    # Never let an estimate prevent the actual API request.
-                    remaining = await qwen_context(client, base) - estimate_prompt(body) - 16
-                    if remaining > 0:
-                        body["max_tokens"] = min(remaining, body.get("max_tokens") or body.get("max_completion_tokens") or remaining)
-                        body.pop("max_completion_tokens", None)
-                else:
-                    body["max_tokens"] = await qwen_output_budget(client, base, body)
-                    body.pop("max_completion_tokens", None)
-            except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                pass
-            req = client.build_request("POST", f"http://127.0.0.1:{upstream}/v1/chat/completions", json=body)
-            reply = await client.send(req, stream=True)
-        except BaseException:
-            await client.aclose()
-            raise
+    chats = Chats(base)
+    chats.register(app, auth)
 
-        async def chunks():
-            try:
-                async for chunk in reply.aiter_bytes():
-                    yield chunk
-            finally:
-                await reply.aclose()
-                await client.aclose()
-        return StreamingResponse(chunks(), status_code=reply.status_code,
-                                 media_type="text/event-stream" if body.get("stream") else "application/json")
+    @app.get("/v1/diagnostics")
+    async def diagnostics(request: Request):
+        auth(request)
+        if root := os.getenv("AICC_LOCAL_ROOT"):
+            chats.gpu.metrics.update(log_summary(Path(root) / "runpod/qwen4-prompt/llama.log"))
+        return await chats.gpu.diagnostics()
 
     return app
 

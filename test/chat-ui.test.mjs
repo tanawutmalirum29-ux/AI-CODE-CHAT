@@ -15,9 +15,9 @@ test('left sidebar scrolls vertically only and wraps overflowing content', () =>
 
 test('user prompts and assistant responses expose per-message copy actions', () => {
   assert.match(html, /function addMessageCopyAction\(node, text\)/);
-  assert.match(html, /add\('user',[\s\S]{0,240}, text\);/);
+  assert.match(html, /add\('user',[\s\S]{0,240}, text, fragment\);/);
   assert.match(html, /addMessageCopyAction\(wait, txt\(\)\)/);
-  assert.match(html, /add\('assistant',[\s\S]{0,400}, assistantText\)/);
+  assert.match(html, /add\('assistant',[\s\S]{0,400}, assistantText, fragment\)/);
   assert.match(html, /button\.dataset\.a = 'copy-message'/);
 });
 

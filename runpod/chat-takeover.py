@@ -32,23 +32,8 @@ def gpu_pids():
     return {int(line.strip()) for line in out.splitlines() if line.strip().isdigit()}
 
 
-def local_gpu_process(pid):
-    # NVIDIA can report host PIDs. Never signal a numeric match blindly.
-    try:
-        for fd in Path(f"/proc/{pid}/fd").iterdir():
-            try:
-                if os.readlink(fd).startswith("/dev/nvidia"):
-                    return True
-            except OSError:
-                continue
-    except OSError:
-        pass
-    return False
-
-
 def targets():
     protected = ancestors()
-    shared = os.environ.get("AICC_SHARE") == "1"
     found = set()
     for proc in Path("/proc").iterdir():
         if not proc.name.isdigit():
@@ -56,12 +41,11 @@ def targets():
         try:
             args = (proc / "cmdline").read_bytes().split(b"\0")
             exe = os.path.basename(args[0])
-            if shared:
-                # The managed gateway, HyperSwap and Ollama all start in a project directory.
-                # Do not touch an unrelated GPU workload or an Ollama system service.
-                cwd = (proc / "cwd").resolve(strict=True)
-                if not cwd.is_relative_to(root):
-                    continue
+            # Only clean up project-owned orphan services. Occupied GPU
+            # capacity alone never authorizes killing an unrelated workload.
+            cwd = (proc / "cwd").resolve(strict=True)
+            if not cwd.is_relative_to(root):
+                continue
             if args[1:2] == [bytes(root / "runpod/chat-gateway/pod_chat.py")] and exe.startswith(b"python"):
                 found.add(int(proc.name))
             if (args[1:4] == [b"-m", b"uvicorn", b"hyperswap_api:app"] or
@@ -73,24 +57,10 @@ def targets():
                 found.add(int(proc.name))
         except OSError:
             pass
-    for pid in ([] if shared else gpu_pids()):
-        if local_gpu_process(pid):
-            found.add(pid)
     return {pid: stamp for pid in found - protected if (stamp := identity(pid)) is not None}
 
 
-def stop_service(command):
-    try:
-        subprocess.run(command, timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
-
-
 def stop_workloads():
-    if os.environ.get("AICC_SHARE") != "1":
-        stop_service(["supervisorctl", "stop", "ollama"])
-        stop_service(["service", "ollama", "stop"])
-
     for attempt in range(15):
         found = targets()
         if not found:

@@ -56,6 +56,9 @@ def verify_duo(client):
         if image.size != (512, 512) or not reply.get("report"):
             raise RuntimeError("ภาพหรือคำตอบของมะลิไม่ครบ")
     free = reply["metrics"].get("vram_free_after_mali_mib")
+    if reply["metrics"].get("co_resident"):
+        print("ใช้ GPU ร่วมกันระหว่างสร้างภาพ เหลือ VRAM ก่อนสร้าง", reply["metrics"]["vram_free_with_mali_mib"], "MiB")
+        return
     if not free:
         raise RuntimeError("ไม่พบผลวัด VRAM")
     print(f"ตรวจการสั่งพู่กัน สลับ GPU และรับภาพกลับมาตอบแล้ว · VRAM ว่างหลังพักมะลิ {free} MiB")
