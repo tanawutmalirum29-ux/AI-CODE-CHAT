@@ -43,7 +43,7 @@ let cpuAt = Date.now(), cpuMark = process.cpuUsage(), gatewayCpu = 0;
 const state = () => maintenance ? 'maintenance' : stopping || restart || Date.now() < retryAt ? 'recovering' :
   !child ? 'idle' : !health ? 'starting' : !online ? 'offline' : 'online';
 function status() {
-  return {status:state(), version, url:site(), tunnel, wifi, online, checked, settings:preferences(config),
+  return {status:state(), apk:!!apk, version, url:site(), tunnel, wifi, online, checked, settings:preferences(config),
     ...health, gatewayRss:process.memoryUsage().rss, gatewayCpu, gatewayUptime:process.uptime(),
     uploaded, downloaded, history, pid:child?.pid};
 }
@@ -176,7 +176,7 @@ async function start() {
   const current = child = fork(new URL('./backend.mjs', import.meta.url), [], {
     env:{ AICC_HOME:root, AICC_SOCKET:socketPath, PATH:process.env.PATH, HOME:process.env.HOME,
       PREFIX:process.env.PREFIX, TMPDIR:process.env.TMPDIR, LD_PRELOAD:process.env.LD_PRELOAD,
-      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, NODE_ENV:'production' },
+      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, NODE_OPTIONS:apk?'--use-bundled-ca':undefined, NODE_ENV:'production' },
     execArgv:config.mode === 'low' ? ['--max-old-space-size=384'] : [],
     stdio:['ignore','ignore','ignore','ipc']
   });

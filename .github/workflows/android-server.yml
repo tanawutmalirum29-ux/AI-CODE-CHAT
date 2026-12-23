@@ -78,7 +78,13 @@ jobs:
           path: android-server/cache
           key: bionic-${{ matrix.abi }}-${{ hashFiles('android-server/native.lock.json') }}
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Locate Android SDK
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
+          fi
       - run: android-server/build.sh ${{ matrix.abi }} ${{ matrix.flavor }}
       - if: matrix.flavor == 'preview'
         name: Sign isolated emulator package with temporary test certificate
@@ -119,7 +125,7 @@ jobs:
         with:
           name: unsigned-arm64
           path: input
-      - run: sdkmanager 'build-tools;35.0.0'
+      - run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
       - name: Sign with the existing server identity
         env:
           ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}

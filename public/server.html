@@ -53,8 +53,9 @@ li{padding:6px 0;border-bottom:1px solid #31404c}time{display:inline-block;min-w
 <label>ดาวน์โหลด (KiB/s)<input type="number" name="download" min="0" max="102400" required></label>
 </div>
 <p>จำกัดต่อการรับส่งผ่าน Gateway เท่านั้น ตั้ง 0 เพื่อไม่จำกัด โหมด Low ทำงานทีละงาน</p>
-<label><input name="wifiOnly" type="checkbox"> เริ่มงานและเปิด Tunnel เมื่อพบ Wi-Fi เท่านั้น (ต้องมี Termux:API)</label>
-<p>หากอ่าน Wi-Fi ไม่ได้ ระบบจะหยุด Tunnel ใช้ aicc mobile บนโทรศัพท์เพื่อกลับมาใช้ทุกเครือข่าย</p>
+<label><input name="wifiOnly" type="checkbox"> เริ่มงานและเปิด Tunnel เมื่อพบ Wi-Fi เท่านั้น</label>
+<p id="apk-info" hidden>อัปเดตโดยติดตั้ง APK ที่เซ็นด้วยกุญแจเดิม หากเลือกเฉพาะ Wi-Fi ต้องเชื่อมต่อ Wi-Fi เพื่อเปลี่ยนการตั้งค่านี้</p>
+<p id="termux-info">ใน Termux ต้องมี Termux:API หากอ่าน Wi-Fi ไม่ได้ ระบบจะหยุด Tunnel ใช้ aicc mobile บนโทรศัพท์เพื่อกลับมาใช้ทุกเครือข่าย</p>
 <button class="primary">บันทึกการตั้งค่า</button>
 </form>
 </section>

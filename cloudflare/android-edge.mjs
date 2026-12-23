@@ -25,10 +25,10 @@ function unavailable(request) {
     <meta http-equiv="refresh" content="15"><title>AI Code Chat · Android</title>
     <body style="background:#10171c;color:#edf3fc;font:18px/1.65 system-ui;margin:12vw">
     <h1>AI Code Chat</h1><p>กำลังเชื่อมต่อโทรศัพท์อีกครั้ง</p>
-    <p>ตรวจอินเทอร์เน็ตและปลดล็อกโทรศัพท์หลังเปิดเครื่อง หาก Android หยุดแอป ให้เปิด Termux แล้วใช้ <code>aicc start</code></p>
+    <p>ตรวจอินเทอร์เน็ตและปลดล็อกโทรศัพท์หลังเปิดเครื่อง เปิด AI Code Chat Server แล้วกดเริ่มเซิร์ฟเวอร์ หรือเปิด Termux แล้วใช้ <code>aicc start</code></p>
     <p>หน้านี้จะลองอีกครั้งใน 15 วินาที</p></body></html>`,
     {status:503,headers:{...noStore,'content-type':'text/html; charset=utf-8'}});
-  return Response.json({offline:true,error:'ติดต่อโทรศัพท์ไม่ได้ ตรวจอินเทอร์เน็ตและเปิด Termux'},
+  return Response.json({offline:true,error:'ติดต่อโทรศัพท์ไม่ได้ ตรวจอินเทอร์เน็ตและเปิด AI Code Chat Server หรือ Termux'},
     {status:503,headers:{...noStore,'retry-after':'15'}});
 }
 export default {
