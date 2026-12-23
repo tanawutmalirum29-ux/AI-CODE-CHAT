@@ -377,7 +377,11 @@ def test_cancel_live_chat_releases_slot(duo):
 
 
 def test_local_measurement_reads_completed_frames_only(duo):
-    import importlib.util\n    spec = importlib.util.spec_from_file_location('mali_probe',Path(__file__).resolve().parents[2]/'benchmark/mali.py')\n    module = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(module)\n    measure, CASES = module.measure, module.CASES
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('mali_probe',Path(__file__).resolve().parents[2]/'benchmark/mali.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    measure, CASES = module.measure, module.CASES
     app, _, _ = duo
     with TestClient(app, headers=AUTH) as client:
         first = measure(client, CASES[0])
