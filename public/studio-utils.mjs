@@ -297,7 +297,7 @@ export function vaultInputs({kind,slot='reference',provider={},model='',meta={},
     // Let the configured API answer for unknown capabilities; never drop attachments.
     const explicitlyTextOnly = textOnly || meta.vision===false || meta.supports_vision===false ||
       /^(?:text-only|qwen4-prompt)(?::latest)?$/i.test(model);
-    if (explicitlyTextOnly || isSwapOnlyType(provider.type) || (!model && !draft)) {
+    if (isSwapOnlyType(provider.type) || (!model && !draft)) {
       max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน';
     } else if (!model) note='แนบไว้ก่อนได้ เลือกโมเดลก่อนส่ง';
     else if (!Array.isArray(modalities) && meta.vision!==true && meta.supports_vision!==true && meta.supports_image_input!==true) {
