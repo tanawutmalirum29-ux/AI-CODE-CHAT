@@ -78,7 +78,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   threads.resolve();
   await page.locator('[data-thread="one"].on').waitFor();
   assert.equal(await page.locator('#stModel').inputValue(),'');
-  assert.equal(await page.locator('.iv-foot span').textContent(),'เลือก 1 / 1');
+  assert.equal(await page.locator('.iv-foot span').textContent(),'เลือก 1 / 8');
   models.resolve({models:['qwen-rapid-aio-nsfw-v23']});
   await page.waitForFunction(()=>document.querySelector('#stModel').value==='qwen-rapid-aio-nsfw-v23');
   await confirm();
@@ -104,7 +104,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await expectChange('เปิดคลังในแชทที่ต้องการ');
   assert.equal(await refs.count(),0);
 
-  // A background catalog may disallow input even if an import already started.
+  // A catalog refresh cannot invalidate a user selection during import.
   models=Promise.withResolvers();
   hold=Promise.withResolvers();
   await load();
@@ -116,8 +116,8 @@ export async function checkVaultContext(browser, base, storageState, png) {
   models.resolve({models:['gpt-image-1'],modelDetails:[{id:'gpt-image-1',supports_image_input:false}]});
   await page.waitForFunction(()=>document.querySelector('#stModel').value==='gpt-image-1');
   hold.resolve();
-  await expectChange('ไม่รองรับภาพอ้างอิง');
-  assert.equal(await refs.count(),0);
+  await refs.waitFor();
+  assert.equal(await refs.getAttribute('data-id'),imported);
 
   // With no provider, drafts work, but cannot be sent to a model.
   settings.providers=[];
@@ -126,7 +126,7 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await confirm();
   await page.locator('#chips b').waitFor();
   await page.locator('#send').click();
-  await page.locator('#toast').filter({hasText:'รองรับ'}).waitFor();
+  await page.locator('#toast').filter({hasText:'เลือกโมเดลปลายทาง'}).waitFor();
   assert.equal(sends,0);
   assert.equal(await page.locator('#chips b').count(),1);
   await page.locator('#stOpen').click();
@@ -135,17 +135,17 @@ export async function checkVaultContext(browser, base, storageState, png) {
   await refs.waitFor();
   assert.equal(imports,4);
 
-  // Selecting a compatible model allows the same staged image to be sent.
+  // An explicitly text-only model must get the staged file.
   await page.locator('#stClose').click();
-  settings.providers=[chat];
+  settings.providers=[{...chat,model:'text-only',studioModelMetadata:[{id:'text-only',vision:false,supports_image_input:false}]}];
   await page.locator('#saveSys').evaluate(el=>el.onclick());
   await page.locator('#aMode').evaluate(el=>{el.value='off';});
   const sent=page.waitForRequest(r=>r.url().endsWith('/api/chat'));
   await page.locator('#send').click();
   const payload=(await sent).postDataJSON();
-  assert.equal(payload.provider.model,'gpt-4o');
+  assert.equal(payload.provider.model,'text-only');
   assert.equal(payload.messages.at(-1).images[0].vaultId,item.id);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('Vault contexts passed: settings refresh, delayed thread and GPU catalog, incompatible model, destination changes and drafts before connection.');
+  console.log('Vault contexts passed: settings refresh, delayed thread and GPU catalog, text-only model, destination changes and drafts before connection.');
 }

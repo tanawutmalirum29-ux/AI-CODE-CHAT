@@ -112,11 +112,8 @@ function modelsFor(provider, kind) {
     ...(provider?.studioModelMetadata || []).map(item => item.id),
     ...(provider?.model ? [provider.model] : [])
   ].filter(Boolean));
-  return [...rows].filter(id => {
-    if (kind === 'swap') return ['fal', 'replicate', 'facefusion'].includes(provider.type) ||
-      (provider.studioModelKinds?.[id] || classifyMediaModel(id)) === 'image';
-    return (provider.studioModelKinds?.[id] || classifyMediaModel(id)) === kind;
-  });
+  const preferred=id=>(provider.studioModelKinds?.[id] || classifyMediaModel(id))===kind;
+  return [...rows].sort((a,b)=>Number(preferred(b))-Number(preferred(a)));
 }
 function fillModel(kind) {
   const provider = providers.find(item => item.id === $(`${kind}Provider`).value);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isWorker, scopedMap, workerVaultImport } from './worker-runtime.mjs';
-import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs } from './public/studio-utils.mjs';
+import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia } from './public/studio-utils.mjs';
 
 const MiB = 1024 * 1024;
 const types = new Set([...Object.keys(MEDIA_EXT), 'video/quicktime']);
@@ -10,7 +10,7 @@ const clip = (value, max) => String(value ?? '').slice(0, max);
 export class StudioError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
-export function createVault({store, media, fetchImpl, service, imageVaultToken, imageVaultUrl, ID_RE, REF_MIMES, SWAP_TARGET_MIMES}) {
+export function createVault({store, media, fetchImpl, service, imageVaultToken, imageVaultUrl, ID_RE, MEDIA_MIMES}) {
   const uuid = value => {
     if (typeof value !== 'string' || !ID_RE.test(value)) throw new StudioError('รหัสไฟล์หรืออัลบั้มไม่ถูกต้อง',400);
     return value;
@@ -164,7 +164,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
   async function readOriginal(login,id,{slot,signal,progress,remaining},write) {
     const response = await vaultGet(filePath(login,id)+'/file',{stream:true,signal,timeoutMs:isWorker?60_000:undefined});
     const mime = response.headers.get('content-type')?.split(';')[0];
-    const allowed = new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]);
+    const allowed = MEDIA_MIMES;
     const total = Number(response.headers.get('content-length') || 0);
     const limit = Math.min(remaining ?? Infinity, isWorker ? 24*MiB : Infinity,
       mime?.startsWith('video/') ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes);
@@ -191,17 +191,23 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     if (!size || sniffMedia(prefix)!==mime) throw new StudioError('ข้อมูลจริงไม่ตรงกับชนิดไฟล์',415);
     return {mime,size,revision:response.headers.get('etag') || ''};
   }
-  async function vaultChatImages(login,messages,signal,provider={},meta) {
-    const policy = vaultInputs({kind:'chat',provider,model:provider.model,meta});
+  async function vaultChatImages(login,messages,signal) {
     let remaining = (isWorker ? 8 : 24)*MiB, count = 0;
     for (const message of messages) {
       if (!Array.isArray(message?.images)) continue;
       for (const image of message.images) {
-        if (!image?.vaultId) continue;
-        if (!policy.max) throw new StudioError(policy.note || 'โมเดลนี้ไม่รองรับภาพ',400);
-        if (message.role!=='user' || ++count>policy.max) throw new StudioError('จำนวนภาพเกินกำหนด',400);
+        if (!image || message.role!=='user' || ++count>STUDIO_LIMITS.maxRefs)
+          throw new StudioError('ไฟล์แนบในข้อความไม่ถูกต้องหรือเกินจำนวนที่กำหนด',400);
+        if (!image.vaultId) {
+          if (!MEDIA_MIMES.has(image.mime) || typeof image.data!=='string' || !image.data ||
+              /[^A-Za-z0-9+/=]/.test(image.data) || image.data.length%4 || /=.+[^=]|={3}/.test(image.data))
+            throw new StudioError('ไฟล์แนบไม่ครบหรือชนิดไฟล์ไม่ถูกต้อง กรุณาแนบไฟล์อีกครั้ง',415);
+          const prefix=Buffer.from(image.data.slice(0,44),'base64');
+          if (sniffMedia(prefix)!==image.mime) throw new StudioError('ข้อมูลจริงไม่ตรงกับชนิดไฟล์',415);
+          continue;
+        }
         const parts = [];
-        const {mime,size} = await readOriginal(login,image.vaultId,{slot:'chat',signal,remaining:Math.min(remaining,policy.maxBytes)},b=>parts.push(b));
+        const {mime,size} = await readOriginal(login,image.vaultId,{slot:'chat',signal,remaining},b=>parts.push(b));
         remaining -= size;
         image.mime = mime;
         image.data = Buffer.concat(parts,size).toString('base64');
@@ -213,7 +219,7 @@ export function createVault({store, media, fetchImpl, service, imageVaultToken, 
     if (!['reference','mask','face','target'].includes(slot)) throw new StudioError('ช่องแนบไฟล์ไม่ถูกต้อง',400);
     uuid(id);
     const verify=async previous=>{
-      if(!new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]).has(previous.mime))return false;
+      if(!MEDIA_MIMES.has(previous.mime))return false;
       const info=await vaultJson(await vaultGet(filePath(login,id)+'/info',{signal}));
       return info.id===id && info.etag===previous.vaultRevision && info.mime===previous.mime && info.sizeBytes===previous.size;
     };

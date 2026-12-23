@@ -104,12 +104,15 @@ test('admin uploads allow larger images and do not prune at the public upload-co
   assert.ok(studio.media('admin', first.id), 'admin uploads are not pruned when the public count cap is crossed');
 });
 
-test('FaceFusion upload accepts a video only in the target slot', () => {
+test('Video uploads validate the bytes independently of the attachment slot', () => {
   const { studio } = setup(() => json({}));
   const video = studio.upload('u1', { name: 'target.mp4', slot: 'target', data: MP4.toString('base64') });
   assert.equal(video.mime, 'video/mp4');
   assert.equal(studio.media('u1', video.id).mime, 'video/mp4');
-  assert.throws(() => studio.upload('u1', { name: 'not-source.mp4', slot: 'face', data: MP4.toString('base64') }), /PNG, JPG, WebP/);
+  for (const slot of ['face','chat','reference','mask']) {
+    assert.equal(studio.upload('u1',{name:'clip.mp4',slot,data:MP4}).mime,'video/mp4');
+    assert.throws(()=>studio.upload('u1',{name:'clip.mp4',slot,mime:'video/mp4',data:PNG}),{status:415});
+  }
 });
 
 test('ephemeral Manga jobs stay out of Studio history and survive ordinary history cleanup until finalized', async () => {
@@ -934,12 +937,16 @@ test('routes: admin and public visitors can delete one item or clear all, scoped
   assert.equal(studio.list('public:visitor-2').length, 0);
 });
 
-test('swap rejects the single-input RunPod Bridge before submitting any provider request', async () => {
-  const { studio, calls } = setupRunPod(() => { throw new Error('must not send'); });
+test('swap forwards both inputs to RunPod and surfaces the remote API rejection', async () => {
+  const { studio, calls } = setupRunPod(() => json({error:{message:'two inputs unsupported'}},400));
   const [face, target] = upTwo(studio);
-  await assert.rejects(studio.generate('u1', { kind: 'swap', model: 'local-image-edit', faceId: face.id, targetId: target.id, consent: true, provider: {} }), /GPU Image Bridge/);
-  assert.equal(calls.length, 0);
-  assert.equal(studio.list('u1').length, 0);
+  const item=await studio.generate('u1', { kind: 'swap', model: 'local-image-edit', faceId: face.id, targetId: target.id, consent: true, provider: {} });
+  const result=await waitDone(studio,'u1',item.id);
+  assert.equal(result.status,'error');
+  assert.match(result.error,/two inputs unsupported/);
+  const form=calls.find(call=>call.url.endsWith('/images/edits')).init.body;
+  assert.equal(form.get('model'),'local-image-edit');
+  assert.deepEqual(await Promise.all(form.getAll('image[]').map(async f=>Buffer.from(await f.arrayBuffer()))),[PNG,PNG2]);
 });
 
 test('private swap reports an exact input echo as unverified, not a confirmed edit', async () => {

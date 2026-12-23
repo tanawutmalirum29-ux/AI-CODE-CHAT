@@ -258,7 +258,7 @@ test('Private binding resumes an interrupted large video, seeks and reuses an au
   assert.equal(preview.status,206);
   assert.equal(await preview.text(),'ftypmp42');
   assert.equal((await studio.vaultPreview('shared',id,'bytes='+size+'-')).status,416);
-  await assert.rejects(studio.vaultImport('shared',id,'face'),{status:415});
+  assert.equal((await studio.vaultImport('shared',id,'face')).size,size);
   await assert.rejects(studio.vaultImport('another',id,'target'),{status:502});
   const chosen=await studio.vaultImport('shared',id,'target');
   assert.equal(chosen.size,size);
@@ -268,7 +268,7 @@ test('Private binding resumes an interrupted large video, seeks and reuses an au
   assert.equal(fs.statSync(studio.media('shared',chosen.id).file).size,size);
 });
 
-test('Chat fetches verified Vault bytes only for an image-capable model. Invalid or aborted imports never publish',async t=>{
+test('Chat fetches verified Vault bytes regardless of model capabilities. Invalid or aborted imports never publish',async t=>{
   let reads=0;
   const id=crypto.randomUUID();
   const {studio}=setup(t,{fetchImpl:async (url,init)=>{
@@ -277,9 +277,8 @@ test('Chat fetches verified Vault bytes only for an image-capable model. Invalid
     return new Response(PNG,{headers:{'content-type':'image/png','content-length':String(PNG.length)}});
   }});
   const messages=[{role:'user',images:[{vaultId:id,mime:'image/jpeg'}]}];
-  await assert.rejects(studio.vaultChatImages('shared',messages,null,{model:'text-only'}),{status:400});
-  assert.equal(reads,0);
-  await studio.vaultChatImages('shared',messages,null,{model:'gpt-4o'});
+  await studio.vaultChatImages('shared',messages,null,{model:'text-only'},{vision:false});
+  assert.equal(reads,1);
   assert.deepEqual(messages[0].images,[{mime:'image/png',data:PNG.toString('base64')}]);
   await assert.rejects(studio.vaultImport('shared','https://invalid.test/','face'),{status:400});
   await assert.rejects(studio.vaultImport('shared',id,'face',AbortSignal.abort()));
@@ -340,11 +339,18 @@ test('Vault references reach Qwen edits, Veo first/last frames and FaceFusion in
     assert.fail('generation timeout');
   };
   const edit={kind:'image',model:'qwen-rapid-aio-nsfw-v23'};
-  await assert.rejects(submit('openai',{...edit,refIds:[a.id,b.id]}),{status:400});
+  await submit('openai',{...edit,refIds:[a.id,b.id]});
+  const images=submitted.shift().getAll('image[]');
+  assert.deepEqual(await Promise.all(images.map(async f=>Buffer.from(await f.arrayBuffer()))),[PNG,JPEG]);
+  await submit('openai',{...edit,model:'unknown',refIds:[c.id]});
+  const uploaded=submitted.shift().get('image');
+  assert.equal(uploaded.type,'video/mp4');
+  assert.deepEqual(Buffer.from(await uploaded.arrayBuffer()),video);
   await submit('openai',{...edit,refIds:[a.id]});
   assert.deepEqual(Buffer.from(await submitted[0].get('image').arrayBuffer()),PNG);
   const frames={kind:'video',refIds:[a.id,b.id],seconds:5};
-  await assert.rejects(submit('gemini',{...frames,model:'veo-3.0-fast-generate-001'}),{status:400});
+  await submit('gemini',{...frames,model:'veo-3.0-fast-generate-001'});
+  assert.equal(JSON.parse(submitted.splice(1,1)[0]).instances[0].lastFrame.bytesBase64Encoded,JPEG.toString('base64'));
   const result=await submit('gemini',{...frames,model:'veo-3.1-generate-preview'});
   const {instances:[instance],parameters}=JSON.parse(submitted[1]);
   assert.equal(instance.image.bytesBase64Encoded,PNG.toString('base64'));
@@ -356,32 +362,23 @@ test('Vault references reach Qwen edits, Veo first/last frames and FaceFusion in
   assert.deepEqual(Buffer.from(await submitted[2].get('target_media').arrayBuffer()),video);
 });
 
-test('Picker limits use catalog capabilities and adapter-specific media types',async()=>{
-  const {vaultInputs}=await import('../public/studio-utils.mjs');
-  assert.equal(vaultInputs({kind:'chat'}).max,0);
-  assert.ok(vaultInputs({kind:'chat',draft:true}).max>0);
-  assert.equal(vaultInputs({kind:'chat',draft:true,model:'text-only'}).max,0);
-  assert.equal(vaultInputs({kind:'chat',model:'qwen4-prompt'}).max,0);
-  assert.equal(vaultInputs({kind:'chat',model:'custom',meta:{vision:false}}).max,0);
-  assert.ok(vaultInputs({kind:'chat',model:'custom-unknown'}).max>0);
-  assert.ok(vaultInputs({kind:'chat',model:'qwen3.5-27b'}).max>0);
-  assert.ok(vaultInputs({kind:'chat',model:'custom',meta:{supports_image_input:true}}).max>0);
-  for (const kind of ['image','video','swap']) assert.ok(vaultInputs({kind,model:'custom-unknown',provider:{type:'openai'}}).max>0);
-  assert.equal(vaultInputs({kind:'chat',draft:true,meta:{vision:false}}).max,0);
-  assert.equal(vaultInputs({kind:'chat',draft:true,meta:{input_modalities:['text']}}).max,0);
-  assert.equal(vaultInputs({kind:'chat',draft:true,provider:{type:'facefusion'}}).max,0);
-  assert.equal(vaultInputs({kind:'chat',model:'gpt-4o',meta:{input_modalities:['text']}}).max,0);
-  assert.equal(vaultInputs({kind:'chat',model:'custom',meta:{input_modalities:['text','image'],max_images:3},used:1}).max,2);
-  assert.equal(vaultInputs({kind:'video',model:'veo-3.1',provider:{type:'gemini'}}).max,2);
-  assert.equal(vaultInputs({kind:'image',model:'imagen-4'}).max,0);
-  assert.equal(vaultInputs({kind:'image',provider:{gpuEndpoint:true}}).max,1);
-  assert.equal(vaultInputs({kind:'video',meta:{supports_image_input:false}}).max,0);
-  assert.equal(vaultInputs({kind:'swap',slot:'face',provider:{type:'facefusion'}}).types.includes('video/mp4'),false);
-  assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'facefusion'}}).types.includes('video/mp4'),true);
-  const hyper = vaultInputs({kind:'swap',slot:'target',provider:{type:'facefusion',baseUrl:'https://pod123-8001.proxy.runpod.net/v1'}});
-  assert.equal(hyper.types.includes('video/mp4'),false);
-  assert.equal(hyper.maxBytes,8*1024*1024);
-  assert.equal(vaultInputs({kind:'swap',slot:'target',provider:{type:'replicate'}}).types.includes('video/mp4'),false);
+test('Picker preserves the same file policy across modes, providers and contradictory metadata',async()=>{
+  const {vaultInputs,STUDIO_LIMITS}=await import('../public/studio-utils.mjs');
+  for (const kind of ['chat','image','video','swap']) {
+    for (const model of ['', 'gpt-4o','qwen4-prompt','text-only','custom-unknown','imagen-4','veo-3.1']) {
+      for (const type of ['openai','gemini','anthropic','facefusion','replicate','fal']) {
+        const options={kind,model,provider:{type,gpuEndpoint:true},meta:{vision:false,supports_vision:false,
+          supports_image_input:false,input_modalities:['text'],max_images:0}};
+        for (const slot of ['chat','reference','target','face','mask']) {
+          const limit=vaultInputs({...options,slot});
+          assert.deepEqual(limit,vaultInputs({slot}));
+          assert.equal(limit.max,['chat','reference'].includes(slot)?STUDIO_LIMITS.maxRefs:1);
+          for (const mime of ['image/png','image/jpeg','image/webp','video/mp4','video/webm']) assert.ok(limit.types.includes(mime));
+          assert.equal(vaultInputs({...options,slot,used:limit.max}).max,0);
+        }
+      }
+    }
+  }
 });
 
 test('Automatic archive runs once for a successful private job, off by default',async t=>{

@@ -17,6 +17,7 @@ function revision(files) {
 // Rewrite only literal paths to local assets, including lazy imports in JS.
 export async function prepareAssets() {
   const paths = (await readdir(source, {recursive:true})).sort();
+  paths.push('vendor/jsQR.js','vendor/heic-to.mjs');
   const files = paths.filter(path => /\.(?:html|m?js|css)$/.test(path) && !path.startsWith('vendor/'));
   const originals = await Promise.all(files.map(path => readFile(new URL(path, source),'utf8')));
   const sha = revision(originals);

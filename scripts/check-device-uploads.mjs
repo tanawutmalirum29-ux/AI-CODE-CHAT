@@ -53,7 +53,14 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
     assert.equal(uploads.length,5,'reject malformed files before sending');
     await page.locator('[data-mode="swap"]').click();
     assert.match(await page.locator('#swapNotice').innerText(),/ภาพเป้าหมาย/);
-    assert.ok(await page.locator('#faceFile').isDisabled());
+    assert.ok(await page.locator('#faceFile').isEnabled());
+    assert.ok(await page.locator('#generate').isDisabled(),'No credentials/consent for swap');
+    const clip={name:'blue.mp4',mimeType:'video/mp4',buffer:await readFile(new URL('../test/fixtures/blue.mp4',import.meta.url))};
+    await page.locator('#faceFile').setInputFiles(clip);
+    await page.waitForFunction(()=>!document.getElementById('faceFile').disabled);
+    assert.equal(uploads.at(-1).body.mime,'video/mp4');
+    const video = await page.request.get(base+'/api/studio/media/'+uploads.at(-1).body.id);
+    assert.deepEqual(await video.body(),clip.buffer);
     await page.setViewportSize({width:820,height:1180});
     await page.goto(base+'/admin/coding',{waitUntil:'networkidle'});
     let sent;
@@ -61,16 +68,17 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
       sent=route.request().postDataJSON();
       return route.fulfill({contentType:'application/x-ndjson',body:'{"delta":"fixture"}\n{"done":true}\n'});
     });
-    await page.locator('#file').setInputFiles(files);
-    await page.locator('#chips b').nth(3).waitFor();
+    await page.locator('#file').setInputFiles([...files,clip]);
+    await page.locator('#chips b').nth(4).waitFor();
     await page.locator('#msg').fill('Check the attached images');
     await page.locator('#send').click();
     await page.waitForFunction(()=>!document.querySelector('#send.stop'));
     const last=sent?.messages?.at(-1);
     assert.match(last?.text || '',/Check the attached images/);
-    assert.deepEqual(last.images.map(i=>i.mime),['image/png','image/jpeg','image/jpeg','image/webp']);
+    assert.deepEqual(last.images.map(i=>i.mime),['image/png','image/jpeg','image/jpeg','image/webp','video/mp4']);
+    assert.deepEqual(Buffer.from(last.images.at(-1).data,'base64'),clip.buffer);
     assert.ok(last.images.every(i=>i.data));
-    assert.equal(uploads.length,5,'Code Chat must keep inline inputs independent of Studio storage');
+    assert.equal(uploads.length,6,'Code Chat must keep inline inputs independent of Studio storage');
     // Advertise the same R2 capability returned by the production Worker.
     // Use the real authenticated app routes for upload, readback and chat saves.
     await page.route('**/api/me',async route=>{
@@ -80,7 +88,7 @@ export async function checkDeviceUploads(browser, base, storageState, png) {
     await page.reload({waitUntil:'networkidle'});
     await page.locator('#file').setInputFiles(files.slice(0,2));
     await page.locator('#chips b').nth(1).waitFor();
-    assert.equal(uploads.length,7);
+    assert.equal(uploads.length,8);
     await page.locator('#msg').fill('Keep these two images for history');
     const saved=page.waitForResponse(r=>r.request().method()==='PUT' && r.url().includes('/api/chats/') && r.request().postData()?.includes('Keep these two images'));
     await page.locator('#send').click();

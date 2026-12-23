@@ -153,7 +153,8 @@ async function serve(req,res) {
     if (typeof message?.content === 'string' || message?.content == null) continue;
     if (!Array.isArray(message.content) || message.content.some(p=>
       !(p?.type==='text' && typeof p.text==='string' ||
-        p?.type==='image_url' && /^data:image\/(png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(p.image_url?.url))))
+        p?.type==='image_url' && /^data:image\/(png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(p.image_url?.url) ||
+        p?.type==='video_url' && /^data:video\/(mp4|webm);base64,[a-z\d+/=]+$/i.test(p.video_url?.url))))
       return json(400,{error:'Remote media disabled'});
   }
   const ac = new AbortController();

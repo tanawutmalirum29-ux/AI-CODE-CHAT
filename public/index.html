@@ -747,9 +747,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <div id="stRefs"></div>
     <div class="st-promptrow"><textarea id="stPrompt" rows="1" aria-label="พรอมต์สำหรับ Studio" placeholder="อธิบายภาพหรือวิดีโอที่อยากสร้าง…"></textarea><button class="g st-icon-btn" id="stAttach" type="button" aria-label="แนบภาพอ้างอิง" title="แนบภาพอ้างอิง"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button><button class="g st-icon-btn" id="stOptionsToggle" type="button" aria-label="ตั้งค่าการสร้าง" aria-controls="stOptionsPanel" aria-expanded="false" title="ตั้งค่าการสร้าง">⚙</button><button id="stSend" type="button">เจน</button></div>
     <small id="stUploadProgress" role="status"></small>
-    <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
-    <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" multiple hidden>
-    <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" hidden>
+    <input type="file" id="stMaskFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm" hidden>
+    <input type="file" id="stFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm" multiple hidden>
+    <input type="file" id="stSlotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm" hidden>
   </div>
 </div>
 <div id="promptLibrary" class="prompt-library-modal" hidden role="dialog" aria-modal="true" aria-labelledby="promptLibraryTitle">
@@ -865,7 +865,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <label>Model ID<div class="cfg-bar"><input id="pModel" list="mList" placeholder="ป้อนรหัสหรือโหลดรายการโมเดล" autocomplete="off"><button class="g" id="pLoad">โหลดโมเดล</button></div></label>
       <datalist id="mList"></datalist><small id="mStat" role="status"></small>
       <details><summary>เครดิตและจำนวนโทเคน</summary>
-        <div class="cfg-grid"><label>เครดิตโดยประมาณต่อคำขอ<input id="pCreditRate" type="number" min="0" step="0.01" placeholder="เครดิต / Request (ใช้ประเมินเท่านั้น)"></label><label>Output tokens สูงสุด<input id="pMaxTokens" type="number" min="1" step="1" value="65536" placeholder="Max output tokens"></label></div>
+        <div class="cfg-grid"><label>เครดิตโดยประมาณต่อคำขอ<input id="pCreditRate" type="number" min="0" step="0.01" placeholder="เครดิต / Request (ใช้ประเมินเท่านั้น)"></label><label>Output tokens สูงสุด<input id="pMaxTokens" type="number" min="1" step="1" placeholder="อัตโนมัติตาม Context"></label></div>
       </details>
       <div class="cfg-bar"><button id="pSave">บันทึกการแก้ไข</button><button id="pAdd">เพิ่มและใช้งาน</button><a href="#providers">ยกเลิก</a></div>
     </div>
@@ -932,10 +932,10 @@ const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
-import { canvasBlob, isImageFile, imageName, prepareImage, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
+import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
 import { createStudioDeletes } from "/studio-deletes.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
-import { vaultInputs, classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap, swapBridgeError } from "/studio-utils.mjs";
+import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap } from "/studio-utils.mjs";
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -1438,7 +1438,7 @@ function fillForm() {
   $('#pName').value = p.name || ''; $('#pType').value = p.type || 'anthropic'; $('#pUrl').value = p.baseUrl || '';
   $('#pModel').value = p.model || ''; $('#pKey').value = ''; $('#pKey').placeholder = p.hasKey ? '✓ บันทึกบนเซิร์ฟเวอร์แล้ว (เว้นว่าง = ใช้ค่าเดิม)' : 'API Key (หรือเว้นว่างแล้วตั้งใน env)'; $('#pEnv').value = p.envKey || '';
   $('#pCreditRate').value = p.model && p.modelRates && p.modelRates[p.model] != null ? p.modelRates[p.model] : '';
-  $('#pMaxTokens').value = Number(p.maxTokens) > 0 ? p.maxTokens : 65536;
+  $('#pMaxTokens').value = p.autoTokens || (!p.maxTokens || (p.autoTokens==null && p.maxTokens===65536)) ? '' : p.maxTokens;
   $('#pUrl').placeholder = p.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
 }
 
@@ -1499,7 +1499,7 @@ $('#pPreset').onchange = e => {
   resetCatalog(); const x = PRESETS[+e.target.value]; if (!x.type) return;
   $('#pName').value = x.name; $('#pType').value = x.type; $('#pUrl').value = x.baseUrl;
   $('#pUrl').placeholder = x.type === 'facefusion' ? 'HTTPS Worker URL เช่น https://gpu.example.com (ไม่ต้องเติม /v1)' : 'Base URL (เว้นว่าง = ค่าเริ่มต้น)';
-  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey || ''; $('#pCreditRate').value = ''; $('#pMaxTokens').value = x.maxTokens || 65536;
+  $('#pModel').value = ''; $('#pKey').value = ''; $('#pEnv').value = x.envKey || ''; $('#pCreditRate').value = ''; $('#pMaxTokens').value = '';
   $('#mList').innerHTML = ''; $('#mStat').textContent = x.hint || 'ใส่ API Key (หรือใช้ env บนเซิร์ฟเวอร์) แล้วกด "โหลด" เพื่อดูรายการโมเดล';
   e.target.value = '0';
 };
@@ -1514,7 +1514,7 @@ const formProvider = (old = null) => {
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error('Max output tokens ต้องเป็นจำนวนเต็มมากกว่า 0');
   return {
     name: $('#pName').value.trim() || 'Provider', type: $('#pType').value, baseUrl: $('#pUrl').value.trim().replace(/\/+$/, ''),
-    model, maxTokens, apiKey: $('#pKey').value.trim(), envKey: $('#pEnv').value.trim(), modelRates, creditBudget: 0
+    model, maxTokens, autoTokens: rawMaxTokens==='', apiKey: $('#pKey').value.trim(), envKey: $('#pEnv').value.trim(), modelRates, creditBudget: 0
   };
 }
 function isKobForm() {
@@ -1556,18 +1556,11 @@ function kobModelGroup(model) {
   return 'coding';
 }
 function modelChoicesForProvider(p, models = null) {
-  const metadata = Array.isArray(p?.studioModelMetadata) ? p.studioModelMetadata : [];
-  const overrides = p?.studioModelKinds || {};
-  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(Boolean))]
-    .filter(model => {
-      const detail = metadata.find(item => String(item?.id || '') === String(model));
-      const entry = detail ? { ...detail, id: model, kind: detail.kind || detail.classification } : model;
-      return !['image', 'video'].includes(classifyMediaModel(entry, overrides));
-    });
+  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(Boolean))];
   if (!isKobProvider(p)) return all;
   const ranked = rankKobClientModels([...(p?.recommendedModels || []), ...all]);
   if (p?.model && !ranked.includes(p.model)) return [p.model, ...ranked];
-  return ranked;
+  return [...new Set([...ranked,...all])];
 }
 const hasPodPlaceholder = url => /YOUR_POD_ID/i.test(String(url || ''));
 const POD_ID_MSG = 'Base URL ยังมี YOUR_POD_ID — แทนด้วย Pod ID จริงจากหน้า RunPod ก่อน';
@@ -1867,8 +1860,9 @@ $('#file').onchange = async e => {
   try {
     for (const f of chosen) {
       try {
-        if (isImageFile(f)) {
-          const blob = await prepareImage(f, STUDIO_LIMITS.maxUploadBytes, text => { $('#fileProgress').textContent=text; });
+        if (isImageFile(f) || isVideoFile(f)) {
+          if (images.length>=STUDIO_LIMITS.maxRefs) throw new Error("แนบไฟล์สื่อครบแล้ว");
+          const blob = await prepareMedia(f, STUDIO_LIMITS.maxUploadBytes, text => { $('#fileProgress').textContent=text; });
           const data = await new Promise((resolve,reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result.split(',')[1]);
@@ -1899,7 +1893,7 @@ function chips() {
   host.replaceChildren();
   for (const list of [files,images]) for (const file of list) {
     const chip=document.createElement('b'), remove=document.createElement('button');
-    chip.textContent=(list===files?'ไฟล์ · ':'รูป · ')+file.name;
+    chip.textContent=(list===files?'ไฟล์ · ':file.mime?.startsWith('video/')?'วิดีโอ · ':'รูป · ')+file.name;
     remove.type='button'; remove.className='chip-remove';
     remove.setAttribute('aria-label','นำ '+file.name+' ออก');
     remove.onclick=()=>{const index=list.indexOf(file); if(index>=0) list.splice(index,1); chips();};
@@ -2332,14 +2326,7 @@ async function send() {
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
-  if (images.some(image=>image.vaultId)) {
-    const provider=providers[cur], model=provider?.model;
-    const meta=provider?.studioModelMetadata?.find(m=>m.id===model);
-    const policy=vaultInputs({kind:'chat',provider,model,meta});
-    if (!model || !policy.max) return toast(policy.note || 'เลือกโมเดลแชทที่รองรับภาพก่อนส่ง');
-    if (images.length>policy.max || images.some(image=>image.vaultId && image.sizeBytes>policy.maxBytes))
-      return toast('จำนวนหรือขนาดภาพเกินที่โมเดลนี้รองรับ กรุณาปรับไฟล์แนบก่อนส่ง');
-  }
+  if (images.length && !providers[cur]?.model) return toast('เลือกโมเดลปลายทางก่อนส่งไฟล์');
   const wantsResume = !files.length && !images.length && isResumeIntent(text);
   const resume = wantsResume ? pendingResumeState() : null;
   const runMode = resume ? resume.agentMode : $('#aMode').value;
@@ -2371,7 +2358,10 @@ async function send() {
   for (const f of files) full += `\n\n--- ${f.name} ---\n\`\`\`\n${f.text}\n\`\`\``;
   const keep = { files: files.slice(), images: images.slice() };
   const sourceIndex = resume?.userMessageIndex;
-  history.forEach((m, index) => { if (m.images?.length && (!resume || index !== sourceIndex)) m.images = []; }); // คงภาพของคำสั่งต้นฉบับไว้ระหว่าง Resume ในหน้าเดิม
+  // Do not resend private media from an unrelated turn to a new model.
+  const priorMedia=history.some((m,i)=>m.images?.length && i!==sourceIndex);
+  if (priorMedia) toast('ไฟล์เก่าอยู่ในประวัติ ส่งเฉพาะไฟล์ที่แนบกับคำสั่งนี้');
+
   const msg = resume
     ? { role: 'user', text: buildResumeInstruction(resume), internal: true, resumeOfRunId: resume.run.id }
     : { role: 'user', text: full, images: images.map(({ name, mime, data, vaultId, sizeBytes }) => ({ name, mime, data, vaultId, sizeBytes })) };
@@ -2381,7 +2371,7 @@ async function send() {
   const visibleChips = $('#chips').textContent + (resume ? `\n↻ ต่อจาก Run ${resume.run.id} · คำสั่งและโหมดเดิม` : '');
   const userView = { r: 'u', at: Date.now(), text, chips: visibleChips };
   if (storeChatImages && !resume && images.length) {
-    userView.attachments = images.map(i=>i.vaultId ? {vaultId:i.vaultId} : {mediaId:i.mediaId});
+    userView.attachments = images.map(i=>i.vaultId ? {vaultId:i.vaultId,mime:i.mime} : {mediaId:i.mediaId,mime:i.mime});
   }
   renderUserMessage(userView);
   view.push(userView);
@@ -2785,6 +2775,7 @@ function renderUserMessage(v) {
     const id = isVault ? row.vaultId : row?.mediaId;
     if (typeof id !== 'string' || !uuid.test(id)) return '';
     const url = isVault ? '/api/studio/vault/'+id+'/file' : '/api/studio/media/'+id;
+    if (row.mime?.startsWith('video/')) return `<a href="${url}" target="_blank" rel="noopener noreferrer">วิดีโอแนบ ${index+1}</a>`;
     const preview = isVault ? '/api/studio/vault/'+id+'/thumbnail' : localThumbnail(id) || url;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${preview}" loading="lazy" width="80" height="80" style="object-fit:cover;border-radius:8px" alt="ดูภาพแนบ ${index+1}"></a>`;
   }).join('');
@@ -3014,7 +3005,7 @@ $('#sideNew').onclick = () => { closeNav(); newChat(); };
 function badge() {
   const sel = $('#qModel'); if (!sel) return;
   const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p) })).filter(({ p, models }) => {
-    if (isSwapOnlyType(p.type) || isRunpodQwenProvider(p) || !models.length) return false;
+    if (isSwapOnlyType(p.type) || !models.length) return false;
     if (p.pairedAI) return p.hasKey;
     if (p.hasKey || p.hasEnvKey) return true;
     return !!(p.baseUrl && (p.model || p.models?.length));
@@ -3094,13 +3085,13 @@ function stArchiveClick(e) {
   void stArchiveImage(button.dataset.stArchive).then(()=>{ if(typeof stVault!=='undefined') void stVault.refresh(); });
   return true;
 }
-const stProviders = () => providers.filter(p => !p.chatOnly && p.type !== 'anthropic' && (p.hasKey || p.envKey || p.gpuEndpoint || (p.type === 'openai' && isRunPodBase(p.baseUrl))) && (st.kind === 'swap' || !isSwapOnlyType(p.type)));
+const stProviders = () => providers.filter(p => !p.pairedAI && (p.hasKey || p.envKey || p.gpuEndpoint || (p.type === 'openai' && isRunPodBase(p.baseUrl))) && (st.kind === 'swap' || !isSwapOnlyType(p.type)));
 const stProv = () => { const list = stProviders(); return list.find(p => p.id === $('#stProv').value) || list[0] || null; };
 const stModelKey = () => `studio.model.${st.kind}.${stProv()?.id || ''}`;
 
 function stDrawProviders() {
   $('#stSetup').classList.toggle('needs-provider', !stProviders().length);
-  const list = stProviders(), sel = $('#stProv'), want = ls('studio.prov', '') || providers[cur]?.id;
+  const list = stProviders(), sel = $('#stProv'), want = ls('studio.prov', '') || (providers[cur]?.chatOnly ? list.find(p=>!p.chatOnly)?.id : providers[cur]?.id);
   sel.innerHTML = list.length ? list.map(p => `<option value="${esc(p.id)}">${esc(p.name || p.baseUrl || p.type)}</option>`).join('') : '<option value="">ยังไม่มี Provider ที่เจนภาพได้</option>';
   if (list.some(p => p.id === want)) sel.value = want;
   stFillModel();
@@ -3183,7 +3174,7 @@ function stFillModel() {
   stModelOverrideDraw(); stModelDefaults();
   if (st.kind === 'swap') {
     $('#stNote').textContent = !p ? 'ใช้ FaceFusion ผ่าน GPU หรือเลือก API สำหรับสลับหน้า'
-      : swapBridgeError(p) || (isPodHyperSwap(p) ? 'HyperSwap 1a · ภาพ PNG, JPG หรือ WebP สองใบ ไม่เกิน 8 MiB ต่อไฟล์ · ต้องได้รับอนุญาตให้ใช้ทั้งสองภาพ'
+      : (isPodHyperSwap(p) ? 'HyperSwap 1a · ภาพ PNG, JPG หรือ WebP สองใบ ไม่เกิน 8 MiB ต่อไฟล์ · ต้องได้รับอนุญาตให้ใช้ทั้งสองภาพ'
       : p.type === 'facefusion' ? 'FaceFusion Cloud GPU · ใบหน้าต้นทางเป็นภาพ · เป้าหมายรองรับภาพหรือวิดีโอ MP4/WebM สูงสุด 128 MB · ประมวลผลบน GPU Worker ของคุณ'
       : isSwapOnlyType(p.type) ? 'โมเดลสลับหน้าเฉพาะทาง · ใบหน้าต้นทาง → วางลงบนภาพเป้าหมาย (ช่องข้อความไม่จำเป็น)'
       : 'ใช้โมเดลแก้ภาพ AI สลับหน้า — ผลอาจไม่เหมือนเป๊ะ และบางรุ่นอาจปฏิเสธภาพคน · ใส่คำสั่งเพิ่มเติมได้');
@@ -3208,7 +3199,7 @@ async function stLoadModels(quiet = false, force = false) {
     stGpuStatus(p, true, statusText);
     await saveSettings(false);
     const had = $('#stModel').value; stFillModel();
-    if (had && !ls(stModelKey(), '')) $('#stModel').value = $('#stModel').value || had;
+    if (had && stProv()?.id===p.id) $('#stModel').value = had;
     if (!quiet) { const list = stDatalist(); toast(`โหลดแล้ว ${j.models?.length || 0} โมเดล · โหมดนี้พบ ${list.length} รุ่น`); }
   } catch (e) { if (isGpuEndpoint(p) && providers.some(row => row.id === p.id && row.baseUrl === p.baseUrl)) stGpuStatus(p, false, gpuStatusText(e)); if (!quiet) toast('โหลดโมเดลไม่ได้: ' + e.message); }
   finally { btn.disabled = false; }
@@ -3315,14 +3306,14 @@ function stRefsDraw() {
   stAdvDraw();
   if (st.kind === 'swap') { $('#stRefs').innerHTML = ''; return; }
   const tools = '<div class="st-chip-tools"><button type="button" data-crop aria-label="ครอปภาพ" title="ครอป">✂</button><button type="button" data-paint aria-label="ระบายพื้นที่ที่จะแก้" title="ระบายพื้นที่ที่จะแก้">🖌</button></div>';
-  $('#stRefs').innerHTML = st.refs.map(r => { const edit = st.kind === 'image' && !r.busy && r.id === first?.id; return `<div class="st-chip ${r.busy ? 'busy' : ''} ${edit ? 'has-tools' : ''} ${stArchiveAdmin && !r.busy ? 'has-archive' : ''}" data-id="${esc(r.id)}">${r.busy ? '' : `<img src="${localThumbnail(r.id) || stMedia(r.id)}" data-lb="${esc(r.id)}" alt="${esc(r.name)}">`}<button type="button" data-rm="${esc(r.id)}" aria-label="เอาภาพอ้างอิงออก">✕</button>${edit ? tools : ''}${r.busy ? '' : stArchiveButton(r.id, r.mime)}</div>`; }).join('');
+  $('#stRefs').innerHTML = st.refs.map(r => { const edit = st.kind === 'image' && !r.mime?.startsWith('video/') && !r.busy && r.id === first?.id; return `<div class="st-chip ${r.busy ? 'busy' : ''} ${edit ? 'has-tools' : ''} ${stArchiveAdmin && !r.busy ? 'has-archive' : ''}" data-id="${esc(r.id)}">${r.busy ? '' : r.mime?.startsWith('video/') ? `<video width="60" height="60" src="${stMedia(r.id)}" muted playsinline preload="metadata"></video>` : `<img src="${localThumbnail(r.id) || stMedia(r.id)}" data-lb="${esc(r.id)}" alt="${esc(r.name)}">`}<button type="button" data-rm="${esc(r.id)}" aria-label="เอาภาพอ้างอิงออก">✕</button>${edit ? tools : ''}${r.busy ? '' : stArchiveButton(r.id, r.mime)}</div>`; }).join('');
   stChipState();
-  if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = stProv()?.type==='gemini' && /veo-3[.]1/i.test($('#stModel').value) ? 'ภาพแรกเป็นเฟรมเริ่มต้น ภาพที่สองเป็นเฟรมสุดท้าย · 8 วินาที' : 'วิดีโอใช้ภาพแรกเป็นเฟรมเริ่มต้นเท่านั้น';
+  if (st.kind === 'video' && st.refs.length > 1) $('#stNote').textContent = stProv()?.type==='gemini' && /veo-3[.]1/i.test($('#stModel').value) ? 'ภาพแรกเป็นเฟรมเริ่มต้น ภาพที่สองเป็นเฟรมสุดท้าย · 8 วินาที' : 'ส่งไฟล์ทั้งหมดตามลำดับที่เลือกไปยัง API';
 }
 const stUploadProgress = text => { $('#stUploadProgress').textContent = text; };
-async function stUploadFile(file,slot,video=false) {
+async function stUploadFile(file,slot) {
   try {
-    const blob = video ? file : await prepareImage(file,STUDIO_LIMITS.maxAdminUploadBytes,stUploadProgress);
+    const blob = await prepareMedia(file,isVideoFile(file) ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes,stUploadProgress);
     return await uploadMedia(blob,{name:imageName(file,blob),slot,progress:stUploadProgress});
   } finally { stUploadProgress(''); }
 }
@@ -3636,35 +3627,23 @@ async function stPrepareFrame(body) {
 
 // ---- สลับหน้า: ช่องเลือก ใบหน้าต้นทาง / ภาพเป้าหมาย ----
 const SLOT_LABEL = { face: ['① ใบหน้าต้นทาง', 'ใบหน้าที่จะนำไปใช้'], target: ['② ภาพเป้าหมาย', 'ภาพที่จะถูกเปลี่ยนใบหน้า'] };
-const stAllowsSwapVideo = () => stProv()?.type === 'facefusion' && !isPodHyperSwap(stProv());
-const stSwapBlock = () => st.kind === 'swap' ? swapBridgeError(stProv() || {}) : '';
 function stSwapDraw() {
-  const reason = stSwapBlock();
-  $('#stSwapNotice').hidden = !reason;
-  $('#stSwapNotice').textContent = reason;
+  $('#stSwapNotice').hidden = true;
   for (const [slot, el] of [['face', $('#stFace')], ['target', $('#stTarget')]]) {
     const v = st.swap[slot], [title, sub] = SLOT_LABEL[slot];
-    el.setAttribute('aria-disabled',String(!!reason && !v));
-    el.title = reason;
     const isVideo = v?.mime?.startsWith('video/');
-    const hint = slot === 'target' && stAllowsSwapVideo() ? 'ภาพหรือวิดีโอ MP4 / WebM' : sub;
+    const hint = 'ภาพหรือวิดีโอ MP4 / WebM';
     el.classList.toggle('has', !!v && !v.busy); el.classList.toggle('busy', !!v?.busy);
     el.innerHTML = v && !v.busy
       ? `${isVideo ? `<video src="${stMedia(v.id)}" muted playsinline preload="metadata"></video>` : `<img src="${localThumbnail(v.id) || stMedia(v.id)}" data-lb="${esc(v.id)}" alt="${esc(title)}">`}<button class="x" type="button" data-clear="${slot}" aria-label="เอาออก">✕</button><span class="cap">${esc(title)}${isVideo ? ' · วิดีโอ' : ''}</span>${stArchiveButton(v.id, v.mime)}`
-      : `<b>${esc(title)}</b><span>${v?.busy ? 'กำลังอัปโหลด…' : esc(hint)}</span><span>${v?.busy ? '' : reason ? 'ต้องใช้บริการที่รับภาพสองใบ' : '＋ แตะเพื่อเลือกไฟล์'}</span>`;
+      : `<b>${esc(title)}</b><span>${v?.busy ? 'กำลังอัปโหลด…' : esc(hint)}</span><span>${v?.busy ? '' : '＋ แตะเพื่อเลือกไฟล์'}</span>`;
   }
 }
 async function stSetSlot(slot, file) {
   if (!file) return;
-  if (stSwapBlock()) return toast(stSwapBlock());
-  const faceImage = isImageFile(file);
-  const fusionVideo = slot === 'target' && stAllowsSwapVideo() && /^video\/(mp4|webm)$/.test(file.type);
-  if (!faceImage && !fusionVideo) return toast(slot === 'target' && stAllowsSwapVideo() ? 'เป้าหมายรองรับ PNG, JPG, WebP, MP4 หรือ WebM; ใบหน้าต้นทางต้องเป็นภาพ' : 'รองรับภาพ PNG, JPG, WebP เท่านั้น');
-  const maxBytes = isPodHyperSwap(stProv()) ? 8 * 1024 * 1024 : fusionVideo ? STUDIO_LIMITS.maxSwapVideoBytes : STUDIO_LIMITS.maxAdminUploadBytes;
-  if (file.size > maxBytes) return toast(`${file.name} ใหญ่เกิน ${Math.round(maxBytes / 1048576)} MB`);
   const tmp = { id: 'tmp', name: file.name, mime: file.type, busy: true }; st.swap[slot] = tmp; stSwapDraw();
   try {
-    const j = await stUploadFile(file,slot,fusionVideo);
+    const j = await stUploadFile(file,slot);
     if (st.swap[slot] === tmp) st.swap[slot] = { id: j.id, name: file.name, mime: j.mime, busy: false };
   } catch (e) { if (st.swap[slot] === tmp) st.swap[slot] = null; toast('อัปโหลดไม่สำเร็จ: ' + e.message); }
   stSwapDraw();
@@ -3674,10 +3653,9 @@ $('#stSwap').onclick = e => {
   const lb = e.target.closest('[data-lb]'); if (lb) return stLight(lb.dataset.lb);
   const clr = e.target.closest('[data-clear]'); if (clr) { st.swap[clr.dataset.clear] = null; return stSwapDraw(); }
   const slot = e.target.closest('[data-slot]')?.dataset.slot; if (!slot) return;
-  if (stSwapBlock()) return toast(stSwapBlock());
-  st.slotPick = slot; $('#stSlotFile').accept = slot === 'target' && stAllowsSwapVideo() ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile'));
+  st.slotPick = slot; stVault.source(st.slotPick,$('#stSlotFile'));
 };
-$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); if (stSwapBlock()) return toast(stSwapBlock()); st.slotPick = e.target.dataset.slot; $('#stSlotFile').accept = st.slotPick === 'target' && stAllowsSwapVideo() ? 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm' : 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'; stVault.source(st.slotPick,$('#stSlotFile')); } });
+$('#stSwap').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.slot) { e.preventDefault(); st.slotPick = e.target.dataset.slot; stVault.source(st.slotPick,$('#stSlotFile')); } });
 $('#stSlotFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (st.slotPick) stSetSlot(st.slotPick, f); };
 for (const el of [$('#stFace'), $('#stTarget')]) {
   ['dragenter', 'dragover'].forEach(t => el.addEventListener(t, e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); } }));
@@ -4010,13 +3988,10 @@ async function stSubmit(body) {
   }
   if (hasPodPlaceholder(body.provider.baseUrl)) return toast(POD_ID_MSG);
   if (body.kind === 'swap') {
-    const incompatibility = swapBridgeError({ ...body.provider, gpuEndpoint: providers.find(p => p.id === body.provider.id)?.gpuEndpoint === true });
-    if (incompatibility) return toast(incompatibility);
     if (st.swap.face?.busy || st.swap.target?.busy) return toast('รอภาพอัปโหลดให้เสร็จก่อน');
     if (!body.faceId || !body.targetId) { stSetOptions(true); return toast('เลือกทั้ง ① ใบหน้าต้นทาง และ ② ภาพเป้าหมายก่อน'); }
     if (!body.model) return toast('ใส่ชื่อโมเดลสลับหน้าก่อน');
     if (!body.consent) { stSetOptions(true); return toast('ติ๊กยืนยันสิทธิ์การใช้ใบหน้าก่อน'); }
-    if (st.swap.target?.mime?.startsWith('video/') && (body.provider.type !== 'facefusion' || isPodHyperSwap(body.provider))) return toast('วิดีโอเป้าหมายรองรับเฉพาะ FaceFusion Cloud GPU');
   } else {
   if (!body.prompt) return toast('พิมพ์สิ่งที่ต้องการให้เจนก่อน');
   if (!body.model) return toast('ใส่ชื่อโมเดลเจนภาพ/วิดีโอก่อน');
@@ -4237,7 +4212,7 @@ async function gpuPersistAndTest(targetId = '') {
     rec.models = result.models;
     rec.studioModelMetadata = result.modelDetails || result.models.map(id => ({ id }));
     rec.studioModelsFetchedAt = result.fetchedAt || Date.now();
-    if (!rec.models.includes(rec.model)) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
+    if (!rec.model) rec.model = pickStudioModel('image', rec.studioModelMetadata, rec.studioModelKinds) || rec.models[0];
   }
   // A test can finish after another action removed a saved endpoint.
   if (deletingProviders.size || endpointRows.some(row => !row.isConnected)) throw new Error('รายการ GPU เปลี่ยนแล้ว กรุณาตรวจรายการอีกครั้ง');
@@ -4376,17 +4351,16 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   if (!slot) return {slot:st.kind==='swap'?'swap':'reference'};
   if (slot==='chat') {
     const provider=providers[cur] || {}, model=provider.model;
-    const meta=provider.studioModelMetadata?.find(m=>m.id===model);
-    return {kind:'chat',threadId:chatId,provider,model,meta,used:images.length,onUse(rows){
+    return {kind:'chat',threadId:chatId,provider,model,used:images.length,onUse(rows){
       for (const {name,mime,vaultId,sizeBytes} of rows) {
         if (!images.some(img=>img.vaultId===vaultId)) images.push({name,mime,vaultId,sizeBytes});
       }
-      chips(); toast('แนบภาพจาก Image Vault แล้ว');
+      chips(); toast('แนบไฟล์จาก Image Vault แล้ว');
     }};
   }
-  const kind=st.kind, provider=stProv(), model=$('#stModel').value.trim(), meta=stModelMetadata();
+  const kind=st.kind, provider=stProv(), model=$('#stModel').value.trim();
   const threadId=st.threadId===stInitialThreadId ? '' : st.threadId;
-  return {kind,threadId,modelSelection:stModelSelection,provider,model,meta,used:slot==='reference'?st.refs.length:0,onUse(rows){
+  return {kind,threadId,modelSelection:stModelSelection,provider,model,used:slot==='reference'?st.refs.length:0,onUse(rows){
     const [first]=rows;
     if (slot==='target'||slot==='face') {
       st.swap[slot]=first; stSwapDraw();

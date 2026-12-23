@@ -16,7 +16,9 @@ for(const location of Object.keys(lock.packages||{})){
 
 // Only browsers without native HEIC decoding need this same-origin asset.
 // Keep the decoder out of the Worker bundle and images off third-party CDNs.
-const vendor = new URL('../public/vendor/', import.meta.url);
+const {prepareAssets,directory} = await import('./worker-assets.mjs');
+await prepareAssets();
+const vendor = new URL('vendor/',directory);
 await mkdir(vendor, {recursive:true});
 for (const [src, dest] of [['dist/csp/heic-to.js','heic-to.mjs'], ['LICENSE','heic-to.LICENSE.txt']]) {
   await copyFile(new URL('../node_modules/heic-to/' + src, import.meta.url), new URL(dest, vendor));
@@ -24,6 +26,3 @@ for (const [src, dest] of [['dist/csp/heic-to.js','heic-to.mjs'], ['LICENSE','he
 for (const [src,dest] of [['dist/jsQR.js','jsQR.js'],['LICENSE','jsQR.LICENSE.txt']]) {
   await copyFile(new URL('../node_modules/jsqr/' + src,import.meta.url),new URL(dest,vendor));
 }
-
-const {prepareAssets} = await import('./worker-assets.mjs');
-await prepareAssets();

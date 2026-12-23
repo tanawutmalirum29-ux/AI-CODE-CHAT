@@ -9,6 +9,7 @@ export async function createWorkerTestProvider() {
   const imageModel = 'qwen-rapid-aio-nsfw-v23', codingModel = 'ci-fake-coding-model';
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   const codingFile = { path: 'ci-worker-fixture.mjs', content: 'export const answer = 42;\n' };
+  const mediaRequests = [];
   const jobs = new Map(), byKey = new Map(), calls = [], errors = [];
   let gate;
   const snapshot = job => ({ id: job.id, status: job.status, stage: job.status, progress: job.status === 'completed' ? 100 : 37, elapsed_seconds: 12 });
@@ -35,6 +36,12 @@ export async function createWorkerTestProvider() {
           assert.deepEqual(Buffer.from(await body.image.arrayBuffer()),png);
         }
         if (url.pathname === '/v1/chat/completions') {
+          if (['vision-fixture','text-only','unknown-fixture'].includes(body.model)) {
+            mediaRequests.push(body);
+            if (body.model==='text-only') return json({error:{message:'fixture media rejection'}},400);
+            res.writeHead(200,{'content-type':'text/event-stream'});
+            return res.end('data: '+JSON.stringify({choices:[{delta:{content:'fixture received both files'},finish_reason:'length'}]})+'\n\ndata: [DONE]\n\n');
+          }
           assert.equal(body.model, codingModel); assert.equal(body.stream, true);
           if (body.tools.some(tool => tool.function.name === 'github_read_file')) {
             const result = body.messages.find(message => message.role === 'tool');
@@ -51,6 +58,7 @@ export async function createWorkerTestProvider() {
           if (!followup) {
             const message = body.messages.find(m=>m.role==='user');
             assert.ok(message.content.some(c=>c.type==='text' && c.text.includes('fixture file')));
+            assert.ok(message.content.some(c=>c.video_url?.url.startsWith('data:video/mp4;base64,')));
             assert.ok(message.content.some(c=>c.image_url?.url==='data:image/png;base64,'+png.toString('base64')));
           }
           const delta = followup ? { content: 'Fake coding fixture finished.' } : { tool_calls: [{
@@ -103,7 +111,7 @@ export async function createWorkerTestProvider() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   let closing;
   return {
-    key, imageModel, codingModel, png, codingFile, jobs, calls, errors,
+    key, imageModel, codingModel, mediaRequests, png, codingFile, jobs, calls, errors,
     baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
     pauseNextStatus(){
       gate={reached:Promise.withResolvers(),release:Promise.withResolvers()};

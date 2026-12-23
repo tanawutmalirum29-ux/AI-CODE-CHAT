@@ -1,3 +1,4 @@
+import { modelLimits, tokenBudget } from './context-budget.mjs';
 import { projectJob } from './public/job-progress.mjs';
 import {developerStore, developerSchema} from './developer-store.mjs';
 import {developer} from './developer.mjs';
@@ -39,7 +40,7 @@ import {
   checkPublicPrompt, PUBLIC_CREDIT_POLICY
 } from './public-access.mjs';
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './diagnostics.js';
-import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, isPodHyperSwap, swapBridgeError } from './public/studio-utils.mjs';
+import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, isPodHyperSwap } from './public/studio-utils.mjs';
 
 // Runtime-dependent state is deliberately constructed after binding validation
 // in Workers; uploading a Worker must not require database or auth secrets.
@@ -864,7 +865,7 @@ app.use('/api/public/studio/upload', (req, res, next) => {
 // throttling run first. JSON uploads remain supported for older pages.
 const imageTypes = ['image/png','image/jpeg','image/webp'];
 app.post('/api/studio/upload', express.raw({type:[...imageTypes,'video/mp4','video/webm'], limit:isWorker?'24mb':'128mb', inflate:false}));
-app.post('/api/public/studio/upload', express.raw({type:imageTypes, limit:'12mb', inflate:false}));
+app.post('/api/public/studio/upload', express.raw({type:[...imageTypes,'video/mp4','video/webm'], limit:'12mb', inflate:false}));
 app.use(['/api/studio/upload','/api/public/studio/upload'], (err,req,res,next) => {
   if (!['entity.too.large','entity.parse.failed','encoding.unsupported','request.size.invalid'].includes(err.type)) return next(err);
   const large = err.type === 'entity.too.large';
@@ -908,7 +909,7 @@ app.get('/api/public/me', async (req, res) => {
         modes: Object.fromEntries(['image', 'video', 'swap'].map(kind => {
           const mode = state.config.modes?.[kind] || (kind === 'image' ? state.config : null);
           const provider = settings.providers?.find(p => p.id === mode?.providerId);
-          const configured = !!(mode?.providerId && mode?.model && provider && !(kind === 'swap' && swapBridgeError(provider)));
+          const configured = !!(mode?.providerId && mode?.model && provider);
           return [kind, { enabled: configured && entitlements[kind] === true, configured, authorized: entitlements[kind] === true }];
         }))
       },
@@ -1090,18 +1091,6 @@ app.put('/api/admin/public-config', async (req, res) => {
       if (!mode.providerId) continue;
       const provider = (settings.providers || []).find(item => item.id === mode.providerId);
       if (!provider) return res.status(400).json({ error: `ไม่พบ Provider สำหรับโหมด ${kind}` });
-      const detail = provider.studioModelMetadata?.find(row => row.id === mode.model);
-      const mediaKind = provider.studioModelKinds?.[mode.model] || classifyMediaModel(detail || mode.model);
-      // An unclassified model may be a valid custom image/video API model.
-      // Explicitly configured modes still require a valid provider and key.
-      const unknownKind = mediaKind === 'other' && !provider.studioModelKinds?.[mode.model] &&
-        !['kind','type','task','modality','modalities','capabilities'].some(key => detail?.[key]) &&
-        !/embedding|whisper|audio|speech|transcrib|\btts\b|\basr\b/i.test(mode.model);
-      const swapProvider = ['facefusion', 'replicate', 'fal'].includes(provider.type);
-      if (kind === 'swap' && swapBridgeError(provider)) return res.status(400).json({error:swapBridgeError(provider)});
-      if (kind === 'image' && mediaKind !== 'image' && !unknownKind) return res.status(400).json({ error: 'โหมดภาพต้องเลือกโมเดลภาพ' });
-      if (kind === 'video' && mediaKind !== 'video' && !unknownKind) return res.status(400).json({ error: 'โหมดวิดีโอต้องเลือกโมเดลวิดีโอ' });
-      if (kind === 'swap' && !swapProvider && mediaKind !== 'image' && !unknownKind) return res.status(400).json({ error: 'โหมดสลับหน้าต้องเลือก Provider สลับหน้า หรือโมเดลภาพที่รองรับ' });
       const resolved = resolveProvider({ ...provider, model: mode.model }, settings.providers || []);
       if (!resolved.key) return res.status(400).json({ error: `Provider สำหรับโหมด ${kind} ยังไม่มีคีย์ที่พร้อมใช้` });
       await assertPublic(resolved.base, ALLOW_PRIVATE);
@@ -1453,8 +1442,10 @@ app.put('/api/settings', async (req, res) => {
         const models = (Array.isArray(p.models) ? p.models : o.models)
           .filter(id => typeof id === 'string' && /^[\w./:+@-]{1,160}$/.test(id) && id !== 'ai-code-chat-fiction').slice(0,200);
         return {...o, name:String(p.name || o.name).slice(0,60), model:models.includes(p.model) ? p.model : o.model,
-          models, studioModelMetadata:models.map(id => ({id,kind:'chat'})),
-          maxTokens:Math.min(65536,Math.max(1,Number(p.maxTokens) || o.maxTokens))};
+          models, studioModelMetadata:models.map(id => ({id,kind:'chat',
+            ...modelLimits(o.studioModelMetadata?.find(m=>m.id===id))})),
+          autoTokens:p.autoTokens ?? o.autoTokens ?? true,
+          maxTokens:Number.isSafeInteger(p.maxTokens) && p.maxTokens>0 ? p.maxTokens : o.maxTokens};
       }
       const baseUrl = String(p.baseUrl || o?.baseUrl || '').slice(0, 300);
       let legacyRunPod = false, detectedPort = 8001;
@@ -1482,7 +1473,7 @@ app.put('/api/settings', async (req, res) => {
       const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? (isNvidiaBase(baseUrl) ? NVIDIA_DEFAULT_MAX_TOKENS : 65536));
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
-      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
+      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, autoTokens:p.autoTokens ?? o?.autoTokens ?? (maxTokens===65536 || !p.maxTokens), envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
     });
     // A settings save from another open tab must not silently disconnect a server.
     for (const record of old.values()) {
@@ -2123,7 +2114,10 @@ function resolveProvider(p = {}, saved = []) {
   if (isNvidiaBase(base)) key = normalizeNvidiaKey(key);
   if (key && !diagnosticSecretValues.includes(key)) diagnosticSecretValues.push(key);
   const savedRecord = p.id ? (saved || []).find(x => x.id === p.id && baseOf(x) === base) : null;
-  return { type, base, key, model: (p.model || '').trim(), maxTokens: isNvidiaBase(base) ? nvidiaMaxTokens(p.maxTokens) : (Number(p.maxTokens) || 65536),
+  const model=(p.model || '').trim(), maximum=p.maxTokens ?? savedRecord?.maxTokens;
+  return { type, base, key, model, maxTokens:isNvidiaBase(base) ? nvidiaMaxTokens(maximum) : (Number(maximum) || 65536),
+    autoTokens:p.autoTokens ?? savedRecord?.autoTokens ?? (!maximum || Number(maximum)===65536),
+    limits:modelLimits(savedRecord?.studioModelMetadata?.find(m=>m.id===model)),
     gpuEndpoint: savedRecord?.gpuEndpoint === true || isRunPodBase(base),
     memoryMode: ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(savedRecord?.studioMemoryMode) ? savedRecord.studioMemoryMode : 'auto',
     allowVaeTiling: savedRecord?.studioAllowVaeTiling === true,
@@ -2308,12 +2302,12 @@ function providerStreamError(payload) {
   return error;
 }
 
-async function listModelCatalog(p) {
+async function listModelCatalog(p, signal) {
   if (p.aiKey) return aiCatalog(aiDispatch,p.aiKey);
   const fetchJson = async (url, headers = {}) => {
     let r, j;
     try {
-      r = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+      r = await fetch(url, { headers, redirect: 'error', signal:signal || AbortSignal.timeout(15000) });
     } catch (error) {
       if (error?.name === 'TimeoutError') throw Object.assign(new Error('หมดเวลารอ Provider (15 วินาที)'), { status: 524, code: 'PROVIDER_TIMEOUT' });
       throw Object.assign(new Error(error?.cause?.code || error?.message || 'เชื่อมต่อ Provider ไม่ได้'), { status: 502, code: error?.cause?.code || error?.name || 'PROVIDER_CONNECTION_FAILED' });
@@ -2362,7 +2356,6 @@ async function listModels(p) {
 
 async function ensureModel(p) {
   if (p.model) return;
-  if (p.type === 'anthropic') p.model = (await listModels(p))[0];
   if (!p.model) throw new Error('ยังไม่ได้เลือกโมเดล — กดปุ่ม "โหลด" ที่ช่อง Model แล้วเลือกจากรายการ');
 }
 
@@ -2373,7 +2366,7 @@ function toAnthropic(messages, cache) {
   const msgs = messages.map(m => {
     if (m.role === 'tool') return { role: 'user', content: m.results.map(r => ({ type: 'tool_result', tool_use_id: r.id, content: r.content || ' ', ...(r.isError ? { is_error: true } : {}) })) };
     if (m.role === 'assistant' && m.toolCalls?.length) return { role: 'assistant', content: [...(m.text ? [{ type: 'text', text: m.text }] : []), ...m.toolCalls.map(t => ({ type: 'tool_use', id: t.id, name: t.name, input: t.input }))] };
-    return { role: m.role, content: [...(m.images || []).map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } })), { type: 'text', text: m.text || ' ' }] };
+    return { role: m.role, content: [...(m.images || []).map(i => ({ type: i.mime.startsWith('video/')?'video':'image', source: { type: 'base64', media_type: i.mime, data: i.data } })), { type: 'text', text: m.text || ' ' }] };
   });
   const size = messages.reduce((n, m) => n + (m.text || '').length + (m.results || []).reduce((k, r) => k + r.content.length, 0), 0);
   if (cache || size > 4000) { const c = msgs[msgs.length - 1].content; c[c.length - 1].cache_control = { type: 'ephemeral' }; } // prompt caching
@@ -2383,18 +2376,15 @@ function toOpenAI(system, messages, model = '') {
   const out = system ? [{ role: 'system', content: system }] : [];
   for (const m of messages) {
     if (m.role === 'tool') for (const r of m.results) out.push({ role: 'tool', tool_call_id: r.id, content: r.content });
-    else if (m.role === 'assistant') {
-      if (m.toolCalls?.length || (String(model).toLowerCase().includes('minimax') && m.reasoningContent)) {
-        const assistant = buildOpenAIAssistantMessage(m, model);
-        if (m.images?.length) assistant.content = [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))];
-        out.push(assistant);
-      } else out.push({ role: m.role, content: m.images?.length
-        ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
-        : m.text });
+    else {
+      const row = m.role==='assistant' && (m.toolCalls?.length || (String(model).toLowerCase().includes('minimax') && m.reasoningContent))
+        ? buildOpenAIAssistantMessage(m, model) : {role:m.role,content:m.text};
+      if (m.images?.length) row.content = [{type:'text',text:m.text || ' '},...m.images.map(i=>{
+        const type=i.mime.startsWith('video/')?'video_url':'image_url';
+        return {type,[type]:{url:`data:${i.mime};base64,${i.data}`}};
+      })];
+      out.push(row);
     }
-    else out.push({ role: m.role, content: m.images?.length
-      ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
-      : m.text });
   }
   return out;
 }
@@ -2550,7 +2540,7 @@ const streamerOf = p => ({ anthropic: streamAnthropic, gemini: streamGemini }[p.
 
 // Preserve only bounded input capabilities from provider catalogs, both in settings and on refresh.
 function modelInputCapabilities(model) {
-  const out={};
+  const out=modelLimits(model);
   const modalities=model.input_modalities ?? model.architecture?.input_modalities;
   if (Array.isArray(modalities)) out.input_modalities=modalities.filter(m=>typeof m==='string').slice(0,12).map(m=>m.slice(0,32).toLowerCase());
   for (const key of ['vision','supports_vision','supports_image_input']) if (typeof model[key]==='boolean') out[key]=model[key];
@@ -2607,7 +2597,7 @@ app.post('/api/models', async (req, res) => {
         record.models = models;
         record.studioModelMetadata = modelDetails;
         record.studioModelsFetchedAt = Date.now();
-        if (!models.includes(record.model)) record.model=models[0];
+        if (!record.model) record.model=models[0];
         await store.putSettings(req.login,seal(JSON.stringify(current)));
       }
     }
@@ -2811,8 +2801,18 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   if (mode !== 'off' && !localRunEnabled && !ctx.github) sys += RUN_DISABLED_NOTE;
 
   let stream = streamerOf(p), usedFallback = false;
+  if (p.autoTokens && !p.aiKey && !p.jobHeaders) {
+    // Read only the already-authorized provider's catalog. Missing or stale
+    // metadata must never prevent a call to a manually selected model.
+    try {
+      const catalog = await listModelCatalog(p,AbortSignal.any([signal,AbortSignal.timeout(3500)]));
+      const row=catalog.find(m=>m.id===p.model);
+      if (row) p={...p,limits:{...p.limits,...modelLimits(row)}};
+    } catch { signal.throwIfAborted(); }
+  }
   const conv = [...messages], tot = { in: null, out: null, cached: null }, meter = createRequestMeter();
   const c = { ...ctx, mode, signal };
+  let partialRecoveries = 0;
   let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false, githubMutations = 0;
   const hasCreditRate = creditRate !== null && creditRate !== undefined && Number.isFinite(Number(creditRate)) && Number(creditRate) >= 0;
   const rate = hasCreditRate ? Number(creditRate) : null;
@@ -2827,15 +2827,16 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     let recoveredPartial = false;
     for (;;) {
       send({ activity: 'waiting_model', detail: `กำลังรอโมเดลตอบกลับ · รอบ ${step + 1}` });
-      const packed = { messages: conv };
+      const budget=tokenBudget(p,sys,conv,tools);
+      send({tokenBudget:budget});
       try {
         r = await withMeteredRetry(
-          sd => stream(p, sys, packed.messages, tools, signal, sd),
+          sd => stream({...p,maxTokens:budget.maxTokens}, sys, conv, tools, signal, sd),
           { send, signal, meter, retryDelaysMs: RETRY_DELAYS_MS, shouldRetry, beforeAttempt: beforeRequestAttempt }
         );
         break;
       } catch (error) {
-        if (ctx.game && !usedFallback && /(?:tools?|function.call).{0,60}(?:unsupported|not support|not available|not allow)|(?:unsupported|does not support).{0,60}(?:tools?|function.call)/i.test(error.message)) {
+        if (ctx.game && !conv.some(m=>m.images?.length) && !usedFallback && /(?:tools?|function.call).{0,60}(?:unsupported|not support|not available|not allow)|(?:unsupported|does not support).{0,60}(?:tools?|function.call)/i.test(error.message)) {
           if (!ctx.game.models.fallback) throw new Error('โมเดลไม่รองรับ Tool Calling โปรดเลือกโมเดลสำรองใน Game Studio');
           usedFallback=true;
           p=await gameProvider(ctx.login,ctx.game.models.fallback);
@@ -2844,7 +2845,7 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
           continue;
         }
         if (!contextOverflow(error)) {
-          if (error?.partialText && !signal.aborted) {
+          if (error?.partialText && !signal.aborted && partialRecoveries++ === 0) {
             const interruptedToolCall = error.partialToolCall
               ? ' มี Tool-call ที่ Stream ส่งมาไม่ครบ แต่ยังไม่มี Tool-call ใดถูกเรียกใช้งาน เพราะระบบจะเริ่ม Tool หลังได้รับ call ที่สมบูรณ์เท่านั้น; โปรดตัดสินใจสร้าง Tool-call ใหม่เองหากยังจำเป็น'
               : '';
@@ -2873,6 +2874,8 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         if (!reduced.trimmed && !reduced.compacted && reduced.chars >= currentSize) {
           throw new Error(`Provider แจ้งว่าบริบทเกิน Context Window แม้ถอดข้อมูลเสริมที่ไม่จำเป็นแล้ว และไม่มีประวัติเดิมให้ลดอีก (ประวัติปัจจุบันประมาณ ${currentSize.toLocaleString()} ตัวอักษร). ข้อความล่าสุดและไฟล์ยังคงไว้; ต้องลด prompt จริงหรือเลือกโมเดลที่มี Context Window ใหญ่กว่า`);
         }
+        if (reduced.messages.reduce((n,m)=>n+(m.images?.length||0),0)!==conv.reduce((n,m)=>n+(m.images?.length||0),0))
+          throw new Error('Context เต็ม ไม่สามารถย่อประวัติโดยเก็บไฟล์แนบครบได้ กรุณาเริ่มแชทใหม่');
         conv.splice(0, conv.length, ...reduced.messages);
         send({ t: `\n\nℹ Provider แจ้งว่า Context Window เต็มจริง จึงย่อเฉพาะประวัติ/ผลเครื่องมือเก่าบางส่วนและลองใหม่ (เหลือ ${reduced.chars.toLocaleString()} ตัวอักษร; เก็บคำสั่งล่าสุดและผลเครื่องมือล่าสุดไว้)\n` });
       }
@@ -2883,17 +2886,13 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     truncated = r.truncated;
     step++;
 
-    // Qwen4 gateway already reserves the actual remaining context for output.
-    // Re-sending its entire generated reply would consume that context again.
-    if (r.truncated && !r.toolCalls.length && isRunPodBase(p.base) && p.model === 'qwen4-prompt') {
+    // A length stop is terminal. Leave continuation to an explicit user action.
+    if (r.truncated) {
+      send({ activity:'output_limit', detail:'ถึงขีดจำกัดคำตอบแล้ว หยุดเพื่อไม่ส่งคำตอบเดิมซ้ำ' });
       ended = true;
       break;
     }
-    if (r.truncated && !r.toolCalls.length) {
-      conv.push({ role: 'assistant', text: r.text || '', reasoningContent: r.reasoningContent || '' }, { role: 'user', text: 'คำตอบก่อนหน้าถึงขีดจำกัด Output Tokens ของ Provider แล้ว โปรดดำเนินต่อจากอักขระสุดท้ายทันที ห้ามทวนส่วนที่ตอบไปแล้ว และทำงาน/เรียกเครื่องมือต่อจนกว่าจะเสร็จจริง', internal: true });
-      send({ t: '\n\n↻ Provider ตัดคำตอบเพราะถึง Output Tokens ที่ตั้งไว้ — กำลังให้โมเดลต่อจากจุดเดิมโดยไม่ทวนข้อความเดิม\n' });
-      continue;
-    }
+    partialRecoveries = 0;
 
     if (!r.toolCalls.length) {
       ended = true;
@@ -3025,13 +3024,14 @@ app.post('/api/chat', async (req, res) => {
     const game=mode==='local' && !github ? await gameStudio.agent(req.login,projectId) : null;
     if (req.body.gameTarget!==undefined && mode==='local' && JSON.stringify(game?.target)!==JSON.stringify(req.body.gameTarget))
       throw Object.assign(Error('ปลายทาง Game Studio เปลี่ยนแล้ว กรุณาโหลดโปรเจกต์ใหม่'),{status:409});
-    const p = game?.models.coding ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
-    const savedProvider = (settings.providers || []).find(x => x.id === (game?.models.coding?.providerId || provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
+    const useGameModel = game?.models.coding && !messages.some(m=>m.images?.length);
+    const p = useGameModel ? await gameProvider(req.login,game.models.coding) : resolveProvider(provider, settings.providers);
+    const savedProvider = (settings.providers || []).find(x => x.id === (useGameModel ? game.models.coding.providerId : provider?.id) && kindOf(x) === p.type && baseOf(x) === p.base);
     const creditRate = savedProvider?.modelRates?.[p.model] ?? null;
     if (!p.aiKey) await assertPublic(p.base, ALLOW_PRIVATE);
     if (isSwapOnlyType(p.type)) throw Object.assign(new Error('Provider นี้ (Replicate/fal/FaceFusion) ใช้เฉพาะโหมด "สลับหน้า" ใน Studio — เลือก Provider แชทอื่นสำหรับเขียนโค้ด'), { status: 400 });
     await ensureModel(p);
-    await studioDiagnostics.vaultChatImages(req.login,messages,ac.signal,p,savedProvider?.studioModelMetadata?.find(m=>m.id===p.model));
+    await studioDiagnostics.vaultChatImages(req.login,messages,ac.signal);
     if (resumeFromRunId) {
       const claim = await store.claimResume(req.login, resumeFromRunId, runId, RESUME_CLAIM_TTL_MS);
       if (!claim.ok) throw Object.assign(new Error(`Run ${resumeFromRunId} ถูกทำงานต่อไปแล้วโดย Run ${claim.targetRunId || 'อื่น'} เพื่อป้องกันการทำงานซ้ำ กรุณาเปิด Run ล่าสุด`), { status: 409, resumeClaimedByRunId: claim.targetRunId || null });
@@ -3140,11 +3140,11 @@ if (backgroundJobs) {
         await ensureModel(p);
         const saved = settings.providers?.find(x => x.id === body.provider.id && kindOf(x) === p.type && baseOf(x) === p.base);
         const provider = { id: body.provider.id, type: p.type, baseUrl: p.base, model: p.model,
-          maxTokens: p.maxTokens, envKey: body.provider.envKey };
+          maxTokens: p.maxTokens, autoTokens:p.autoTokens, envKey: body.provider.envKey };
         // An explicitly supplied one-off key is encrypted in the job only.
         if (body.provider.apiKey && p.key !== saved?.apiKey) provider.apiKey = body.provider.apiKey;
         const { messages } = prepHistory(body.messages);
-        await studioDiagnostics.vaultChatImages(req.login, messages, AbortSignal.timeout(60000), p, saved?.studioModelMetadata?.find(m => m.id === p.model));
+        await studioDiagnostics.vaultChatImages(req.login, messages, AbortSignal.timeout(60000));
         const source = run.resumedFromRunId;
         if (source) {
           if (!safeRunId(source) || !chat.runs.some(x => x.id === source && !x.background))

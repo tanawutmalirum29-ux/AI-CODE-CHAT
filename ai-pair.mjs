@@ -1,3 +1,4 @@
+import { modelLimits } from './context-budget.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest } from './ai-queue.mjs';
 
@@ -16,23 +17,25 @@ export function resolveAI(input, saved) {
     fail(400,'เปลี่ยนปลายทางหรือคีย์ของ AI Server ไม่ได้');
   return {type:'openai', base:saved.baseUrl, aiKey:saved.apiKey, key:'',
     model:String(input.model || saved.model).slice(0,160),
-    maxTokens:Math.min(65536,Math.max(1,Number(input.maxTokens || saved.maxTokens) || 4096))};
+    limits:modelLimits(saved.studioModelMetadata?.find(row=>row.id===(input.model || saved.model))),
+    autoTokens:input.autoTokens ?? saved.autoTokens ?? true,
+    maxTokens:Math.max(1,Number(input.maxTokens || saved.maxTokens) || 4096)};
 }
 
 export async function aiCatalog(dispatch, key) {
   const response = await dispatch('submit','Bearer '+key,{kind:'models',payload:{}});
   if (!response.ok) fail(503,'AI Server Offline · ตรวจอินเทอร์เน็ตและโปรแกรมที่รันโมเดล');
   const {data} = await response.json().catch(()=>({}));
-  const ids = new Set();
+  const ids = new Map();
   for (const item of Array.isArray(data) ? data.slice(0,200) : []) {
     const id = item?.id;
     if (typeof id !== 'string' || !/^[\w./:+@-]{1,160}$/.test(id) ||
         id.includes(key) || id === 'ai-code-chat-fiction' || id === '__proto__') continue;
     if (item.kind && item.kind !== 'chat') continue;
-    ids.add(id);
+    ids.set(id,{id,kind:'chat',...modelLimits(item)});
   }
   if (!ids.size) fail(422,'AI Server ยังไม่มีโมเดลแชทที่พร้อมใช้');
-  return [...ids].map(id => ({id,kind:'chat'}));
+  return [...ids.values()];
 }
 
 export async function pairAI(code, {dispatch,origin,load,save}) {
@@ -56,7 +59,7 @@ export async function pairAI(code, {dispatch,origin,load,save}) {
   const ids = models.map(m=>m.id);
   const record = {...old, id:old?.id || randomUUID(), name:old?.name || label+' · '+digest(device).slice(0,6),
     baseUrl, type:'openai', apiKey:key, envKey:'', pairedAI:true, chatOnly:true, gpuEndpoint:false,
-    models:ids, model:ids.includes(old?.model) ? old.model : ids[0], maxTokens:old?.maxTokens || 4096,
+    models:ids, model:ids.includes(old?.model) ? old.model : ids[0], maxTokens:old?.maxTokens || 4096, autoTokens:old?.autoTokens ?? true,
     studioModelMetadata:models, studioModelsFetchedAt:Date.now()};
   providers[index] = record;
   await save({...st, providers, cur:index, amode:'off'});
