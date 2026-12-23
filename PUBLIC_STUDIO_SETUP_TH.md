@@ -43,7 +43,7 @@
 
 ## RunPod: เพิ่ม Wan 2.2 วิดีโอ (ทำครั้งเดียว)
 
-แนบ [Global Volume](runpod/IMAGE_QUICKSTART_TH.md) และเผื่อ Container Disk 85 GB สำหรับภาพและ Wan รอให้งานที่ค้างจบก่อนติดตั้งใหม่
+เลือก[ที่เก็บโมเดล](runpod/IMAGE_QUICKSTART_TH.md) โดยใช้ Global, Network หรือดิสก์ใน Pod และเผื่อ Container Disk 85 GB สำหรับภาพและ Wan รอให้งานที่ค้างจบก่อนติดตั้งใหม่
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=video bash

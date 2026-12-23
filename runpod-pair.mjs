@@ -92,11 +92,19 @@ export function installationStatus(info) {
     'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',
     'inswapper_128_fp16','simswap_256','simswap_unofficial_512','uniface_256','crossface_simswap',
     'crossface_ghost','crossface_hififace']) known.push('ff-'+name);
-  if (state.mode === 'global') {
-    if (state.volumeId === 'cmxxeunli000007kx7du8h9ye') out.volumeId = state.volumeId;
+  if (['global','network'].includes(state.mode)) {
+    if (state.mode === 'global' && state.volumeId === 'cmxxeunli000007kx7du8h9ye') out.volumeId = state.volumeId;
+    if (state.mode === 'network' && typeof state.volumeId === 'string' &&
+        /^[a-z0-9_-]{1,32}$/.test(state.volumeId)) out.volumeId = state.volumeId;
     if (typeof state.mountPath === 'string' && /^\/[a-zA-Z0-9_ ./-]{1,160}$/.test(state.mountPath)
         && !state.mountPath.includes('..')) out.mountPath = state.mountPath;
     if (typeof state.connected === 'boolean') out.connected = state.connected;
+  }
+  if (state.mode === 'auto' && state.phase === 'failed' && ['io','check'].includes(state.storageError)) {
+    out.storageError = state.storageError;
+  }
+  if (['global','ephemeral','network'].includes(state.mode)) {
+    out.mode = state.mode;
     if (['io','check','disconnected'].includes(state.storageError)) out.storageError = state.storageError;
     if (Array.isArray(state.reused)) out.reused = known.filter(k=>state.reused.includes(k));
     if (state.inventory && typeof state.inventory === 'object') {
@@ -108,7 +116,6 @@ export function installationStatus(info) {
       }
     }
   }
-  if (['global','ephemeral','network'].includes(state.mode)) out.mode = state.mode;
   if (['setup','verify','download','restore','publish','ready','failed','unverified'].includes(state.phase))
     out.phase = state.phase;
   if (known.includes(state.model)) out.model = state.model;
