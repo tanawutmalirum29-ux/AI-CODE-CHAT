@@ -101,8 +101,6 @@ def create_app(port, upstream, model, key):
                             isinstance(image, dict) and str(image.get("url", "")).startswith("data:image/")):
                         raise HTTPException(400, "Inline images only")
         if model == "qwen4-prompt":
-            if body.get("tools") or any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"]) for m in body["messages"]):
-                raise HTTPException(400, "Qwen4 Prompt supports text only")
             instruction = ("You write image-generation prompts from the user\u0027s description. "
                            "Preserve the requested subject, setting and details. Return only the ready-to-copy "
                            "prompt in English unless the user requests another language. "
@@ -115,7 +113,7 @@ def create_app(port, upstream, model, key):
             body.setdefault("temperature", 0.4)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:
-            if model == "qwen4-prompt":
+            if model == "qwen4-prompt" and not any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"]) for m in body["messages"]) and not body.get("tools"):
                 try:
                     body["max_tokens"] = await qwen_output_budget(client, f"http://127.0.0.1:{upstream}", body)
                     body.pop("max_completion_tokens", None)
