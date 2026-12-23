@@ -112,7 +112,10 @@ public final class Dashboard extends Activity {
         brand.setOrientation(LinearLayout.VERTICAL);
         put(header,brand,0,true);
         text(brand,"AI Code Chat",20,WHITE,true,0);
-        text(brand,"SERVER   /   1.0.0",11,MINT,true,0).setLetterSpacing(0.12f);
+        String version;
+        try { version = getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch (PackageManager.NameNotFoundException ignored) { version=""; }
+        text(brand,"SERVER   /   "+version,11,MINT,true,0).setLetterSpacing(0.12f);
         TextView mode = new TextView(this);
         mode.setText(getPackageName().endsWith(".preview")?"TEST":"ANDROID");
         mode.setTextSize(11); mode.setTextColor(MUTED);
@@ -197,10 +200,10 @@ public final class Dashboard extends Activity {
         network.setText(active ? ("local".equals(tunnel)?"ปิด Cloudflare · เข้าได้เฉพาะเครื่องนี้":
             (ready?"Cloudflare · "+tunnel:"กำลังตรวจการเชื่อมต่อ"))+"\nหยุดเซิร์ฟเวอร์ก่อนเปลี่ยนการเชื่อมต่อ"
             : paired?"ใช้ URL เดิมของ Cloudflare เมื่อเริ่มเซิร์ฟเวอร์":"ใช้ URL เดิมผ่าน Cloudflare ได้หลังจับคู่ครั้งเดียว");
-        transfer.setVisibility(active || RuntimeFiles.home(this).exists()?View.GONE:View.VISIBLE);
-        pair.setVisibility(active?View.GONE:View.VISIBLE);
+        ((View)transfer.getParent()).setVisibility(active || RuntimeFiles.home(this).exists()?View.GONE:View.VISIBLE);
+        ((View)pair.getParent()).setVisibility(active?View.GONE:View.VISIBLE);
         pair.setText(paired?"จับคู่ Cloudflare ใหม่":"เชื่อมกับเว็บเดิมผ่าน Cloudflare");
-        local.setVisibility(!active&&paired?View.VISIBLE:View.GONE);
+        ((View)local.getParent()).setVisibility(!active&&paired?View.VISIBLE:View.GONE);
         boolean exempt = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
         lock.setText((Server.awake?"ถือ Wake Lock แล้ว":"ไม่ได้ถือ Wake Lock")+"   ·   "+(exempt?"ไม่จำกัดแบตเตอรี่":"ตรวจข้อจำกัดแบตเตอรี่"));
         Intent bat = registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

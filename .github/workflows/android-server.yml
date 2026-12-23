@@ -121,6 +121,8 @@ jobs:
     name: Sign and verify pinned release
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [test, build]
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -133,13 +135,49 @@ jobs:
           name: unsigned-arm64
           path: input
       - run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Identify package version
+        id: identity
+        run: |
+          version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging input/unsigned.apk |
+            sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Sign with the existing server identity
         env:
           ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
-        run: android-server/sign.sh release input/unsigned.apk AI-Code-Chat-Server-1.0.0-arm64.apk
+        run: android-server/sign.sh release input/unsigned.apk AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64.apk
       - uses: actions/upload-artifact@v6
         with:
-          name: AI-Code-Chat-Server-1.0.0-arm64
+          name: AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64
           path: AI-Code-Chat-Server-*.apk*
           compression-level: 0
           if-no-files-found: error
+
+  publish:
+    name: Publish Android download
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: AI-Code-Chat-Server-${{ needs.sign.outputs.version }}-arm64
+      - name: Create a download once per Android version
+        env:
+          VERSION: ${{ needs.sign.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="android-server-v$VERSION"
+          file="AI-Code-Chat-Server-$VERSION-arm64.apk"
+          sha256sum -c "$file.sha256"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "This version already has a download. New build available as a workflow artifact." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Leave the web/Termux release selected by /releases/latest intact.
+            gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --latest=false \
+              --title "AI Code Chat Server $VERSION · Android ARM64" \
+              --notes "Android 9+ · [การติดตั้งและย้ายจาก Termux](https://github.com/$GH_REPO/blob/$GITHUB_SHA/android-server/README.md)"
+          fi

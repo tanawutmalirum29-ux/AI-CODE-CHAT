@@ -18,11 +18,12 @@ export async function provision(command, pair = pairPhone) {
     return;
   }
   if (!['start','local','pair'].includes(action)) throw Error('Invalid mode');
+  const pairing = action === 'pair' ? await pair(command.password) : null;
   const fresh = !existsSync(root + '/config.json');
   const config = await initialize(randomBytes(18).toString('base64url'), 'local');
   if (fresh) config.mode = 'always';
   if (action === 'pair') {
-    const {port,token} = await pair(command.password);
+    const {port,token} = pairing;
     if (!/^[\w.+/=-]{32,4096}$/.test(token) || typeof token !== 'string' || port !== 28763)
       throw Error('Unexpected pairing');
     write('tunnel.token',token);

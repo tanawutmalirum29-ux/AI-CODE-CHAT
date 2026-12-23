@@ -46,17 +46,29 @@ ready() {
   return 1
 }
 ready
-sleep 4
+sleep 7
 adb exec-out screencap -p > dashboard.png
+host_pid=$(adb shell pidof "$pkg")
+test -n "$host_pid"
+adb shell input keyevent KEYCODE_HOME
 adb shell input keyevent KEYCODE_SLEEP
 sleep 15
-adb shell dumpsys power | grep 'aicc:server' >/dev/null
+adb shell dumpsys power > power.txt
+grep -E 'mWakefulness=(Asleep|Dozing)' power.txt
+grep 'aicc:server' power.txt
+test "$(adb shell pidof "$pkg")" = "$host_pid"
 check
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell am start -W -n "$pkg/dev.aicc.server.Dashboard"
 tap 'เริ่มใหม่'
 sleep 4
 ready
 tap 'หยุดเซิร์ฟเวอร์'
-for attempt in {1..20}; do if ! check; then echo 'Android lifecycle OK'; exit 0; fi; sleep 1; done
+for attempt in {1..20}; do
+  adb shell dumpsys power > power.txt
+  if ! check && ! grep -q 'aicc:server' power.txt; then echo 'Android lifecycle OK'; exit 0; fi
+  sleep 1
+done
+diagnose
 exit 1
