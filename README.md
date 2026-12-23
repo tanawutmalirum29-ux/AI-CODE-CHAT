@@ -177,11 +177,23 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 **Qwen4 Prompt · AtomicChat Qwen4-35B-A3B v6 AD-IQ3_S + Repair LoRA (ข้อความเท่านั้น)**
 
-ใช้ RunPod Linux x86-64 แบบ CUDA development ที่มี `nvcc` แนะนำ GPU 48 GB ขึ้นไปและ Container Disk 64 GB เปิด HTTP 8001 ใช้คำสั่งเดียว:
+ใช้ RunPod Linux x86-64 แบบ CUDA development ที่มี `nvcc` แนะนำ GPU 48 GB ขึ้นไปและ Container Disk 64 GB เปิด HTTP 8001 เลือกใช้เพียงหนึ่งคำสั่ง:
+
+**แบบคอมไพล์เร็ว (8 งานพร้อมกัน)** — สำหรับ Pod ที่มี CPU และ RAM เพียงพอ
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=qwen4 AICC_BUILD_JOBS=8 bash
+```
+
+**แบบปกติ (3 งานพร้อมกัน)** — สำหรับ Pod ที่มี CPU หรือ RAM จำกัด หรือเมื่อแบบเร็วพบปัญหาหน่วยความจำไม่พอ
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=qwen4 bash
 ```
+
+`AICC_BUILD_JOBS=8` เพิ่มจำนวนงานคอมไพล์ llama.cpp CUDA ที่ทำพร้อมกันจากค่าเริ่มต้น 3 เป็น 8 ไม่ได้เปลี่ยนโมเดล คุณภาพคำตอบ หรือความเร็วในการดาวน์โหลดโมเดล และไม่รับประกันว่าจะเร็วขึ้นทุกเครื่อง ตรวจจำนวน CPU ด้วย `nproc` และ RAM ด้วย `free -h` ก่อนเลือก หาก RAM ไม่พอให้ลดเป็น `AICC_BUILD_JOBS=4` หรือใช้คำสั่งปกติ ไม่ต้องรันทั้งสองคำสั่งพร้อมกัน
+
+ระหว่างติดตั้ง ข้อความ `Building CUDA object ...` และเปอร์เซ็นต์ที่เพิ่มขึ้นเป็นการคอมไพล์ระบบประมวลผล GPU หลังดาวน์โหลดและตรวจสอบไฟล์โมเดล ไม่ใช่การดาวน์โหลดหลายโมเดล เปอร์เซ็นต์ไม่ใช่เวลาที่เหลือโดยตรง ให้รอจนขึ้น `MODEL READY (qwen4-prompt)` และมี QR สำหรับเชื่อมต่อ หากคอมไพล์ล้มเหลว ให้รันใหม่ใน Pod เดิมด้วยจำนวนงานที่ต่ำลง สคริปต์สามารถใช้ไฟล์โมเดลที่ตรวจสอบแล้วและไดเรกทอรี build เดิมซ้ำได้ โดยไม่จำเป็นต้องเริ่มจาก Pod ใหม่
 
 ดาวน์โหลด GGUF สองส่วนและ Repair LoRA จาก [ต้นทาง](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) (ประมาณ 31.1 GB) ตรวจ SHA-256 และสร้าง llama.cpp CUDA จาก tag b13005 โดยอัตโนมัติ จับคู่ด้วย QR เดิม เลือก `qwen4-prompt` ในแชท พิมพ์คำอธิบายภาษาไทยแล้วรับ Prompt ข้อความพร้อมคัดลอก ไม่สร้างภาพเอง ไม่รองรับไฟล์ภาพแนบ ไม่โหลด ComfyUI หรือโมเดลภาพ ไม่ต้องมี Network Volume และยังไม่รองรับ Global cache หรือ `AICC_REMOVE` สำหรับชุดนี้ โฟลเดอร์โมเดลอยู่ในดิสก์ Pod (`/opt/aicc/runpod/qwen4-prompt/models`) การ Terminate จะลบไฟล์ใน Pod ตามปกติ ตัวติดตั้งตรวจ inference ข้อความก่อนออก QR แต่ยังต้องยืนยันการทำงานบน RunPod จริง
 
