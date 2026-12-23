@@ -2,16 +2,21 @@
 set -euo pipefail
 umask 077
 args=()
+export AICC_BACKUP=0
+unset AICC_BACKUP_PORTS
 for arg in "$@"; do
   case "$arg" in
     --share) args=(--share) ;;
+    --qr) export AICC_BACKUP=1 ;;
     --local|--global|--network) export AICC_STORAGE="${arg#--}" ;;
     *) echo 'ตัวเลือกไม่ถูกต้อง' >&2; exit 2 ;;
   esac
 done
+if [[ "$AICC_BACKUP" == 1 && ${#args[@]} == 0 ]]; then echo 'ใช้ --share --qr ด้วยกัน' >&2; exit 2; fi
 if ((${#args[@]})); then
   [[ -n "${RUNPOD_POD_ID:-}" && -z "${AICC_UPSTREAM:-}" ]] || { echo 'ใช้ --share กับมะลิใน Runpod เท่านั้น' >&2; exit 2; }
   echo 'แชร์มะลิให้ ai-code-chat.tanawutmalirum29.workers.dev เจ้าของ Pod รับค่าเช่า กด Ctrl+C เพื่อหยุดแชร์'
+  if [[ "$AICC_BACKUP" == 1 ]]; then echo 'สำรองด้วย QR, URL และ API Key เมื่อมี HTTP Proxy ที่ตรวจผ่าน'; fi
   if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo 'มะลิ --share (plan only)'; exit 0; fi
 fi
 version=28260a7f174a1b239d9789d0ccf6c047e358b883

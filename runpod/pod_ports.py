@@ -157,7 +157,9 @@ def private_ports(public):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--private"]:
+        if sys.argv[1:] == ["--backup-ports"]:
+            print(",".join(str(p) for p in candidates(os.environ) if p not in (22, 8888)))
+        elif sys.argv[1:] == ["--private"]:
             print(*private_ports(port_number(os.environ["AICC_PUBLIC_PORT"])))
         else:
             print(choose(os.environ))

@@ -92,5 +92,5 @@ else
   fi
 fi
 if [[ "${AICC_SHARE:-0}" == 1 ]]; then
-  exec python3 -u "$AICC_HOME/share_worker.py" "$profile" "$port"
+  exec bash "$AICC_HOME/start-share.sh" "$profile" "$port"
 fi

@@ -52,7 +52,7 @@ main() (
       cd "$root/facefusion"
       python install.py cuda@12 --skip-conda
     )
-    python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3' 'segno==1.6.6'
+    python -m pip install 'onnxruntime-gpu[cuda,cudnn]==1.24.4' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'Pillow>=10.3' 'segno==1.6.6' 'httpx>=0.27,<1'
     python -m pip check
     printf '%s\n' "$stamp" > "$root/venv/.installed"
   fi

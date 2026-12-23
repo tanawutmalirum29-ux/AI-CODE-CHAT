@@ -278,7 +278,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                                          env={**env,"AICC_MODEL":model if script=="install" else "video"})
         assert f"{model} ephemeral ".encode() in output and b"MODEL READY" not in output
     # Named installers and bootstrap must explicitly request sharing on each invocation.
-    env["AICC_SHARE"] = "1"
+    env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
     for model, script, args in [
         ("14","qwen3-14b-abliterated",[]),("32","qwen3-32b-abliterated",[]),
         ("vl","qwen3-vl-8b-abliterated",[]),("combo","install-image-and-vl",[]),
@@ -292,6 +292,13 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         assert "--share • "+model+" •" in output and "เจ้าของ Pod" in output
         assert "Ctrl+C" in output and "READY" not in output
         assert ("qwen3-coder-30b" if model=="coder" else model+" ephemeral ") in output
+        combined = subprocess.check_output(["bash","-s","--",*args,"--share","--qr"],
+                                            input=(HERE/(script+".sh")).read_bytes(),env=env).decode()
+        assert "--share • "+model+" •" in combined and "สำรองด้วย QR, URL และ API Key" in combined
+        assert "READY" not in combined and "QR PNG" not in combined
+    for script in ["bootstrap.sh", "install.sh"]:
+        blocked = subprocess.run(["bash","-s","--","--qr","combo"],input=(HERE/script).read_bytes(),env=env)
+        assert blocked.returncode == 2
     for flag in ["--volume","--scan","--migrate","--unknown"]:
         blocked = subprocess.run(["bash","-s","--","--share",flag],input=(HERE/"bootstrap.sh").read_bytes(),env=env)
         assert blocked.returncode == 2
@@ -300,7 +307,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                               (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
                               (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "vl"], "vl auto")]:
         output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
-        assert expectation.encode() in output and b"plan only" in output and b"--share" not in output
+        assert expectation.encode() in output and b"plan only" in output and b"--share" not in output and b"API Key" not in output
 
 
 @pytest.mark.parametrize("ignore_range", [True, False])

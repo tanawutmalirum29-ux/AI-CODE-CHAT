@@ -139,6 +139,6 @@ export AICC_QWEN4_VISION=1
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 trap - ERR
 python3 prepare.py --ready
-if [[ "${AICC_SHARE:-0}" == 1 ]]; then exec python3 -u "$AICC_HOME/share_worker.py" qwen4 "$port"; fi
+if [[ "${AICC_SHARE:-0}" == 1 ]]; then exec bash "$AICC_HOME/start-share.sh" qwen4 "$port"; fi
 "$AICC_LOCAL_ROOT/runpod/chat-gateway/venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" chat
 echo "MODEL READY ($model) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"

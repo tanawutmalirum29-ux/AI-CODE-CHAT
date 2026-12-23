@@ -55,6 +55,8 @@ def test_keys_are_local_only_and_share_is_explicit(tmp_path, monkeypatch):
     cmd = ["bash", HERE.parent / "ai-server/install.sh", "--share", "--local"]
     env = dict(AICC_PLAN="1", RUNPOD_POD_ID="testpod")
     assert "plan only" in subprocess.check_output(cmd, env=env, text=True)
+    assert "QR, URL" in subprocess.check_output([*cmd,"--qr"],env=env,text=True)
+    assert subprocess.run([*cmd[:2],"--qr"],env=env).returncode == 2
     assert subprocess.run(cmd,env={**env,"AICC_UPSTREAM":"https://example.invalid"}).returncode == 2
 
 

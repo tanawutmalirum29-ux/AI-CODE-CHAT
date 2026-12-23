@@ -1,4 +1,4 @@
-"""Foreground, opt-in Runpod inference. All traffic is initiated by the volunteer."""
+"""Foreground, opt-in Runpod inference. Optional QR access is separate from the outbound job channel."""
 import base64
 import contextlib
 import http.client
@@ -88,6 +88,8 @@ class LocalAPI:
         if profile not in MODELS or not 1 <= port <= 65535:
             raise ValueError("unsupported profile")
         self.profile, self.port, self.key = profile, port, key
+        self.expected = set(MODELS[profile].values())
+        self.model = next(iter(MODELS[profile].values()))
 
     def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
@@ -96,8 +98,9 @@ class LocalAPI:
 
     def check(self):
         rows = self.request("/models")["data"]
-        if not set(MODELS[self.profile].values()).issubset({m["id"] for m in rows}):
+        if not self.expected.issubset({m["id"] for m in rows}):
             raise ValueError("model unavailable")
+        return rows
 
     def video(self, prompt, model):
         boundary = secrets.token_hex(24)
@@ -266,12 +269,37 @@ def main():
     profile, port = sys.argv[1], int(sys.argv[2])
     root = Path(os.environ["AICC_LOCAL_ROOT"])
     api = LocalAPI(profile, port, local_key(root, profile))
+    # The terminal sends INT to the process group and the Mali launcher can
+    # also forward TERM. Do not interrupt leave() or QR cleanup a second time.
+    stopping = False
     def stop(*_):
-        raise KeyboardInterrupt
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     print(f"กำลังแชร์ GPU ให้ {SITE} • เจ้าของ Pod จ่ายค่าเช่า • กด Ctrl+C เพื่อหยุดแชร์", flush=True)
-    Session(api).run()
+    with contextlib.ExitStack() as stack:
+        active = None
+        if os.environ.get("AICC_BACKUP") == "1":
+            try:
+                from share_backup import backup
+                active = stack.enter_context(backup(api, root))
+            except Exception as exc:
+                print(f"เตรียม QR สำรองไม่ได้ ({type(exc).__name__}) จะลองเชื่อมเว็บอัตโนมัติต่อ", flush=True)
+        try:
+            Session(api).run()
+        except Exception:
+            if not active:
+                raise
+            # A registration outage must not take down the already verified
+            # manual endpoint. Explicit stop/disconnect still closes both.
+            print("เชื่อมเว็บอัตโนมัติไม่ได้ ใช้ QR หรือ URL และ API Key สำรองได้ กด Ctrl+C เพื่อปิด", flush=True)
+            while not active.should_exit:
+                time.sleep(5)
+                api.check()
 
 
 if __name__ == "__main__":

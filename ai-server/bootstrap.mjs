@@ -96,6 +96,13 @@ async function launch() {
     execFileSync('bash',[],{input:installer,stdio:['pipe','inherit','inherit'],
       env:{...process.env,AICC_MODEL:profile,AICC_PLAN:'0',AICC_REMOVE:'',AICC_REF:'main'}});
     if (!await matches(modelDir+'/'+file,hash)) throw Error('Runpod model verification failed');
+    if (share && process.env.AICC_BACKUP === '1') {
+      const script = resolve(process.env.AICC_LOCAL_ROOT || '/opt/aicc', 'runpod/source/runpod/pod_ports.py');
+      try {
+        process.env.AICC_BACKUP_PORTS = execFileSync('python3',[script,'--backup-ports'],
+          {encoding:'utf8',env:{...process.env,AICC_PROFILE:profile},stdio:['ignore','pipe','inherit']}).trim();
+      } catch { process.env.AICC_BACKUP_PORTS = ''; }
+    }
     for (const name of ['RUNPOD_API_KEY','AICC_RUNPOD_READ_KEY','HF_TOKEN','HUGGING_FACE_HUB_TOKEN']) delete process.env[name];
   } else {
     await download('https://huggingface.co/'+repo+'/resolve/'+revision+'/'+file,root+'/'+file,hash);
@@ -139,7 +146,7 @@ async function launch() {
 if (!process.argv.includes('--renew') && !process.env.AICC_UPSTREAM) await launch();
 if (share) {
   const local = resolve(process.env.AICC_LOCAL_ROOT || '/opt/aicc');
-  const worker = spawn('python3',['-u',local+'/runpod/source/runpod/share_worker.py',installedProfile,'19190'],
+  const worker = spawn('bash',[local+'/runpod/source/runpod/start-share.sh',installedProfile,'19190'],
     {stdio:'inherit',env:{...process.env,AICC_SHARE:'1',AICC_LOCAL_ROOT:local,AICC_AI_HOME:root}});
   const stop = () => worker.kill('SIGTERM');
   process.once('exit',stop);

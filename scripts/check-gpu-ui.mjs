@@ -160,7 +160,7 @@ try {
   assert.equal(await page.locator('#shareInstall option').count(),15);
   await page.selectOption('#shareInstall','coder30');
   await page.selectOption('#shareStorage','local');
-  assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --local coder$/);
+  assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --qr --local coder$/);
   await page.selectOption('#shareKind','swap');
   for(const width of [390,1180]) {
     await page.setViewportSize({width,height:900});

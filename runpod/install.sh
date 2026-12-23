@@ -5,10 +5,12 @@ install_aicc() (
   umask 077
   export GIT_TERMINAL_PROMPT=0 AICC_STARTED="$(date +%s)"
   local profile="${AICC_MODEL:-}" ref="${AICC_REF:-main}" arg chosen="" storage=""
-  export AICC_SHARE=0
+  export AICC_SHARE=0 AICC_BACKUP=0
+  unset AICC_BACKUP_PORTS
   for arg in "$@"; do
     case "$arg" in
       --share) export AICC_SHARE=1 ;;
+      --qr) export AICC_BACKUP=1 ;;
       --local|--global|--network)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage="${arg#--}"; export AICC_STORAGE="$storage" ;;
@@ -16,6 +18,10 @@ install_aicc() (
       *) [[ -z "$chosen" ]] || exit 2; chosen="$arg" ;;
     esac
   done
+  if [[ "$AICC_BACKUP" == 1 && "$AICC_SHARE" != 1 ]]; then
+    echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
+    exit 2
+  fi
   profile="${profile:-$chosen}"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
@@ -39,6 +45,11 @@ install_aicc() (
     esac
     echo "--share • $profile • อนุญาตให้ ai-code-chat.tanawutmalirum29.workers.dev ส่งงาน AI มายัง GPU นี้"
     echo 'เจ้าของ Pod รับค่าเช่าและค่าบริการ กด Ctrl+C เพื่อหยุดแชร์ การหยุดแชร์ไม่ได้ปิด Pod'
+    local backup_flags=()
+    if [[ "$AICC_BACKUP" == 1 ]]; then
+      backup_flags=(--qr)
+      echo 'สำรองด้วย QR, URL และ API Key บนพอร์ต HTTP ของ Pod ที่ตรวจผ่าน เก็บข้อมูลเชื่อมต่อเป็นความลับ'
+    fi
     [[ -z "${AICC_REMOVE:-}" ]] || { echo 'แยกคำสั่งลบโมเดลออกจาก --share' >&2; exit 2; }
     if [[ "${AICC_PLAN:-0}" != 1 ]]; then
       [[ -n "${RUNPOD_POD_ID:-}" ]] || { echo 'ใช้ --share ภายใน Runpod เท่านั้น' >&2; exit 2; }
@@ -47,7 +58,7 @@ install_aicc() (
         launcher="$(mktemp /tmp/aicc-mali.XXXXXXXX)"
         trap 'rm -f "$launcher"' EXIT
         curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/ai-server/install.sh" -o "$launcher"
-        AICC_MALI_PROFILE="$profile" bash "$launcher" --share
+        AICC_MALI_PROFILE="$profile" bash "$launcher" --share "${backup_flags[@]}"
         exit $?
       fi
     fi
@@ -130,6 +141,12 @@ PY
   export XDG_CONFIG_HOME="$HOME/.config" HF_HOME="$XDG_CACHE_HOME/huggingface"
   export CUDA_CACHE_PATH="$XDG_CACHE_HOME/cuda" TORCH_HOME="$XDG_CACHE_HOME/torch"
   mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+  if [[ "$AICC_BACKUP" == 1 && "${AICC_PLAN:-0}" != 1 ]]; then
+    # Capture candidate numbers before local runtimes replace AICC_PUBLIC_PORT
+    # and discard Runpod credentials. Never make sharing depend on a proxy.
+    AICC_BACKUP_PORTS="$(python3 "$AICC_HOME/pod_ports.py" --backup-ports)" || AICC_BACKUP_PORTS=""
+    export AICC_BACKUP_PORTS
+  fi
   bash "$AICC_HOME/launch.sh" 9>&-
 )
 install_aicc "$@"

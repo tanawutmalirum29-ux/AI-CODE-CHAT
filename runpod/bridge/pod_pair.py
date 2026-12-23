@@ -110,7 +110,7 @@ class Pairing:
                 if copy.read(len(original) + 1) == original:
                     path.unlink()
 
-    def issue(self):
+    def issue(self, *, terminal=False):
         from io import BytesIO
 
         import segno
@@ -130,7 +130,7 @@ class Pairing:
             command = shlex.join([*env, sys.executable, str(Path(__file__).resolve()), str(self.port), self.role])
             _write(self.renew, ("#!/bin/sh\nexec " + command + "\n").encode())
             visible = self.publish_png(image.getvalue())
-        if sys.stdout.isatty() and __name__ == "__main__":
+        if sys.stdout.isatty() and (terminal or __name__ == "__main__"):
             qr.terminal(compact=True)
         print(f"QR PNG  {visible} (10 min, single use)\nRenew   bash {self.renew}", flush=True)
 
@@ -150,6 +150,11 @@ class Pairing:
             self._clear()
             return valid
 
+    def revoke(self):
+        with self.locked():
+            self._clear()
+            self.renew.unlink(missing_ok=True)
+
     def _clear(self):
         self.state.unlink(missing_ok=True)
         self.remove_workspace_png()
@@ -168,15 +173,10 @@ def revoke_all(root):
             pair = Pairing(data["pod"], int(match[1]), data["role"], root=root)
         except (FileNotFoundError, ValueError, KeyError, TypeError):
             continue
-        with pair.locked():
-            pair._clear()
-            pair.renew.unlink(missing_ok=True)
+        pair.revoke()
 
 
 def register_pairing(app, port, role, key, *, root=ROOT):
-    from fastapi import HTTPException, Request
-    from fastapi.responses import JSONResponse
-
     pod = os.environ.get("RUNPOD_POD_ID")
     if not pod or os.environ.get("AICC_SHARE") == "1":
         return
@@ -184,12 +184,19 @@ def register_pairing(app, port, role, key, *, root=ROOT):
     if not os.environ.get("AICC_STATUS"):
         pair.issue()
 
+    register_redemption(app, pair, key)
+
+
+def register_redemption(app, pair, key):
+    from fastapi import HTTPException, Request
+    from fastapi.responses import JSONResponse
+
     @app.post("/v1/pair", include_in_schema=False)
     def redeem(request: Request):
         header = request.headers.get("authorization", "")
         if not header.startswith("Pair ") or not pair.claim(header[5:]):
             raise HTTPException(401, "Pairing code invalid or expired")
-        return JSONResponse({"pod": pod, "port": port, "role": role, "key": key},
+        return JSONResponse({"pod": pair.pod, "port": pair.port, "role": pair.role, "key": key},
                             headers={"Cache-Control": "private, no-store"})
 
 
