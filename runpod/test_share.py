@@ -1,0 +1,204 @@
+"""Exercise the foreground worker over local HTTP, with fake site and model responses."""
+import base64
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+from unittest.mock import Mock
+import uuid
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import share_worker as share
+import pod_ports
+
+JPEG = "data:image/jpeg;base64,/9j/2Q=="
+LOCAL = "local-secret-" + "X"*32
+
+
+def test_outbound_share_does_not_need_http_ports_or_kill_other_listeners(monkeypatch):
+    monkeypatch.setenv("AICC_SHARE", "1")
+    monkeypatch.setattr(pod_ports, "request", lambda *_: pytest.fail("unexpected proxy probe"))
+    monkeypatch.setattr(pod_ports.port_cleanup, "release", lambda *_: pytest.fail("unexpected takeover"))
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        chosen = pod_ports.choose({"AICC_SHARE":"1", "AICC_PORT":str(port)})
+        assert 1 <= chosen <= 65535 and port != chosen
+        with pytest.raises(OSError):
+            pod_ports.port_cleanup.ensure_free(port)
+
+
+def test_keys_are_local_only_and_share_is_explicit(tmp_path, monkeypatch):
+    monkeypatch.setattr(share, "__file__", str(tmp_path/"share_worker.py"))
+    monkeypatch.setenv("AICC_AI_HOME", str(tmp_path))
+    for name in ["runpod/chat-gateway/api.key","coder/local.key","runpod/hyperswap/api.key","llama.key",".env"]:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(("IMAGE_API_KEY=" if name==".env" else "") + LOCAL + "\n")
+    for profile in share.MODELS:
+        assert share.local_key(tmp_path, profile) == LOCAL
+    monkeypatch.delenv("AICC_SHARE", raising=False)
+    with pytest.raises(ValueError, match="explicit"):
+        share.main()
+    monkeypatch.setenv("AICC_SHARE", "1")
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    with pytest.raises(ValueError, match="explicit"):
+        share.main()
+    cmd = ["bash", HERE.parent / "ai-server/install.sh", "--share", "--local"]
+    env = dict(AICC_PLAN="1", RUNPOD_POD_ID="testpod")
+    assert "plan only" in subprocess.check_output(cmd, env=env, text=True)
+    assert subprocess.run(cmd,env={**env,"AICC_UPSTREAM":"https://example.invalid"}).returncode == 2
+
+
+def test_ui_and_worker_profiles_match():
+    # The Python worker needs no Node runtime on the Pod.
+    import re
+    source = (HERE.parent / "public/share-profiles.mjs").read_text()
+    declared = {k:set(re.findall(r"'(\w+)'",v)) for k,v in
+                re.findall(r"\['(\w+)', \['[^']+', (.*?)\]\]",source)}
+    assert declared == {k:set(v) for k,v in share.MODELS.items()}
+
+
+@pytest.mark.parametrize("profile", share.MODELS)
+def test_every_profile_checks_the_local_catalog_and_runs_only_fixed_inference(profile,monkeypatch):
+    api = share.LocalAPI(profile, 8001, LOCAL)
+    api.request = Mock(return_value={"data":[]})
+    with pytest.raises(ValueError,match="model unavailable"):
+        api.check()
+    api.request.return_value = {"data":[{"id":name} for name in share.MODELS[profile].values()]}
+    api.check()
+    api.request.assert_called_with("/models")
+    monkeypatch.setattr(share.time, "sleep", lambda _:None)
+    for kind, name in share.MODELS[profile].items():
+        task = {"kind":kind,"prompt":"hello","images":[JPEG]*{"vision":1,"swap":2}.get(kind,0),
+                "faceConsent":True, "tools":[{}], "url":"https://example.invalid","model":"wrong"}
+        api.request.reset_mock()
+        if kind=="video":
+            video_id = str(uuid.uuid4())
+            api.request.side_effect = [{"id":video_id,"status":"queued"},{"status":"completed"},b"sample"]
+        else:
+            api.request.return_value = {"choices":[{"message":{"content":"sample"}}],
+                                        "data":[{"b64_json":base64.b64encode(b"sample").decode()}]}
+        assert api.infer(task) == b"sample"
+        path, body = api.request.call_args_list[0].args
+        if kind=="video":
+            assert name.encode() in body and b"640x640" in body and b"example.invalid" not in body
+            assert [r.args[0] for r in api.request.call_args_list] == [
+                "/videos","/videos/"+video_id,"/videos/"+video_id+"/content"]
+        else:
+            assert body["model"] == name and "tools" not in body and "url" not in body
+            if kind=="image":
+                assert path=="/images/generations" and body["size"]=="768x768"
+            elif kind=="swap":
+                assert path=="/images/face-swap" and body["consent"] and body["source_image"]==JPEG
+            else:
+                assert path=="/chat/completions" and len(body["messages"])==1 and not body["stream"]
+                if kind=="vision":
+                    assert body["messages"][0]["content"][1]["image_url"]["url"] == JPEG
+
+
+def test_rejects_external_inputs_and_unknown_commands():
+    for profile, task in [
+        ("hyperswap",dict(kind="swap",images=[JPEG,JPEG],prompt="")),
+        ("vl",dict(kind="vision",images=["https://example.invalid"],prompt="x")),
+        ("vl",dict(kind="vision",images=["file:///etc/hosts"],prompt="x")),
+        ("coder14",dict(kind="tool",prompt="x")),
+        ("image",dict(kind="image",prompt="X"*6001)),
+    ]:
+        api = share.LocalAPI(profile,8001,LOCAL)
+        api.request = Mock()
+        with pytest.raises((ValueError,KeyError)):
+            api.infer(task)
+        api.request.assert_not_called()
+
+
+def test_exchange_over_loopback_separates_credentials_and_limits_response(monkeypatch,capsys):
+    job, peer = str(uuid.uuid4()), str(uuid.uuid4())
+    events = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def do_GET(self):
+            self.do_POST()
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length",0)))
+            events.append((self.path,self.headers["Authorization"],raw))
+            if self.path=="/v1/models":
+                response = {"data":[{"id":share.MODELS["14"]["chat"]}]}
+            elif self.path=="/v1/chat/completions":
+                response = {"choices":[{"message":{"content":"hello"}}]}
+            elif self.path==share.ROUTE+"/result/"+job:
+                response = {"action":"ok"}
+            else:
+                action = json.loads(raw)["action"]
+                response = {"action":"stop"}
+                if action=="join":
+                    response={"action":"joined","id":peer}
+                elif action=="poll" and len(events)==3:
+                    response={"action":"run","kind":"chat","id":job,"prompt":"private fixture"}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+    with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        api = share.LocalAPI("14",server.server_port,LOCAL)
+        def connect(host,timeout):
+            assert host==share.SITE
+            return http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=timeout)
+        monkeypatch.setattr(http.client,"HTTPSConnection",connect)
+        client = share.Session(api)
+        try:
+            client.run()
+        finally:
+            server.shutdown()
+    assert len(client.token)==43 and client.token!=share.Session(api).token
+    assert [e[0] for e in events]==["/v1/models",share.ROUTE,share.ROUTE,"/v1/chat/completions",
+                                   share.ROUTE+"/result/"+job,"/v1/models",share.ROUTE,share.ROUTE]
+    for path, auth, data in events:
+        assert auth=="Bearer "+(LOCAL if path.startswith("/v1") else client.token)
+        assert LOCAL.encode() not in data and client.token.encode() not in data
+    assert json.loads(events[1][2])==dict(action="join",profile="14",consent=True)
+    assert events[4][2]==b"hello" and json.loads(events[-1][2])==dict(action="leave")
+    log=capsys.readouterr().out
+    assert "private fixture" not in log and LOCAL not in log and client.token not in log
+    assert peer[:8] in log
+
+
+def test_reconnect_no_duplicate_and_failure_redaction(monkeypatch):
+    api=Mock(profile="14")
+    api.infer.side_effect=Exception(LOCAL)
+    client=share.Session(api)
+    joined={"action":"joined","id":str(uuid.uuid4())}
+    task={"action":"run","id":str(uuid.uuid4())}
+    client.send=Mock(side_effect=[joined, share.Unavailable(410), joined, task, {}, {"action":"stop"}, {}])
+    monkeypatch.setattr(share.time, "sleep", lambda _:None)
+    client.run()
+    assert [r.args[0] for r in client.send.call_args_list]==["join","poll","join","poll","fail","poll","leave"]
+    assert client.send.call_args_list[4].kwargs=={"id":task["id"]}
+    api.infer.assert_called_once()
+    client.send=Mock(side_effect=share.Unavailable(401))
+    with pytest.raises(RuntimeError):
+        client.run()
+
+
+def test_busy_upload_retries_only_the_result(monkeypatch):
+    api = Mock(profile="14")
+    api.infer.return_value = b"hello"
+    client = share.Session(api)
+    client.send = Mock(side_effect=[share.Unavailable(429), {"action":"ok"}])
+    monkeypatch.setattr(share.time,"sleep",lambda _:None)
+    client.work({"id":str(uuid.uuid4())})
+    api.infer.assert_called_once()
+    assert len(client.send.call_args_list) == 2
+    assert client.send.call_args_list[0] == client.send.call_args_list[1]

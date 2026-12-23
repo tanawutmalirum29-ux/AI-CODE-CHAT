@@ -171,7 +171,7 @@ def register_pairing(app, port, role, key, *, root=ROOT):
     from fastapi.responses import JSONResponse
 
     pod = os.environ.get("RUNPOD_POD_ID")
-    if not pod:
+    if not pod or os.environ.get("AICC_SHARE") == "1":
         return
     pair = Pairing(pod, port, role, root=root)
     if not os.environ.get("AICC_STATUS"):

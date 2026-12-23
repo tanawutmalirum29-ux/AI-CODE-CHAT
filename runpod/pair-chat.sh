@@ -30,7 +30,10 @@ from pathlib import Path
 port, root, pid, model = sys.argv[1:]
 url = f"https://{os.environ['RUNPOD_POD_ID']}-{port}.proxy.runpod.net/v1"
 with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
-    for label, base in [("Gateway ใน Pod", f"http://127.0.0.1:{port}/v1"), ("Runpod HTTP Proxy", url)]:
+    targets = [("Gateway ใน Pod", f"http://127.0.0.1:{port}/v1")]
+    if os.environ.get("AICC_SHARE") != "1":
+        targets.append(("Runpod HTTP Proxy", url))
+    for label, base in targets:
         print(f"ตรวจ {label} พอร์ต {port}", flush=True)
         for attempt in range(15):
             try:
@@ -55,5 +58,6 @@ with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
             raise SystemExit(f"{label} พอร์ต {port} ตรวจโมเดลไม่ผ่าน HTTP {response.status_code}")
         if model not in {m.get("id") for m in response.json()["data"]}:
             raise SystemExit(f"{label} ไม่พบโมเดลที่เลือก")
-print(f"URL     {url}\nAPI Key {key}")
+if os.environ.get("AICC_SHARE") != "1":
+    print(f"URL     {url}\nAPI Key {key}")
 PY

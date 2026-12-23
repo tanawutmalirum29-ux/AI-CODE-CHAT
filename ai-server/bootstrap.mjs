@@ -11,6 +11,10 @@ process.umask(0o077);
 const root = resolve(process.env.AICC_AI_HOME || homedir()+'/.aicc-ai');
 mkdirSync(root,{recursive:true,mode:0o700});
 const pod = Boolean(process.env.RUNPOD_POD_ID);
+const share = process.argv.includes('--share');
+if (share && (!pod || process.env.AICC_UPSTREAM || process.argv.includes('--renew')))
+  throw Error('ใช้ --share กับมะลิที่ติดตั้งใน Runpod เท่านั้น');
+let installedProfile;
 const modelDir = pod ? resolve(process.env.AICC_LOCAL_ROOT || '/opt/aicc', 'mali/models') : root;
 const GiB = 1024**3;
 const disk = () => { const {bavail,bsize} = statfsSync(root); return bavail*bsize; };
@@ -70,19 +74,23 @@ async function binary() {
 }
 async function launch() {
   const profile = root+'/mali-variant';
-  const variant = process.env.AICC_MALI_VARIANT || (existsSync(profile) ? readFileSync(profile,'utf8').trim() : 'standard');
+  const selected = share && process.env.AICC_MALI_PROFILE;
+  const variant = selected ? (selected === 'mali4u' ? 'uncensored' : 'standard') : process.env.AICC_MALI_VARIANT || (existsSync(profile) ? readFileSync(profile,'utf8').trim() : 'standard');
   if (!['uncensored','standard'].includes(variant)) throw Error('AICC_MALI_VARIANT ต้องเป็น standard หรือ uncensored');
   const candidates = variant === 'uncensored'
     ? [[uncensored.id,uncensored.bytes,5,uncensored.revision,uncensored.hash,uncensored.repo]] : models;
+  const profiles = new Map([[standardId,'mali4'],[uncensored.id,'mali4u'],['Qwen3-1.7B','mali17'],['Qwen3-0.6B','mali06']]);
   const bin = await binary();
   const model = candidates.find(([id,size,min])=>{
+    if (selected && profiles.get(id) !== selected) return false;
     const path = modelDir+'/'+id+'-Q4_K_M.gguf';
     return memory >= min*GiB && disk() > 350*1024**2+(existsSync(path) && statSync(path).size===size ? 0 : size);
   });
   if (!model) throw Error('RAM หรือพื้นที่ว่างไม่พอสำหรับ Qwen3');
   const [id,,,revision,hash,repo='unsloth/'+id+'-GGUF'] = model, file=id+'-Q4_K_M.gguf';
   if (pod) {
-    const profile = new Map([[standardId,'mali4'],[uncensored.id,'mali4u'],['Qwen3-1.7B','mali17'],['Qwen3-0.6B','mali06']]).get(id);
+    const profile = profiles.get(id);
+    installedProfile = profile;
     if (!profile) throw Error('เพิ่มโมเดลใน Runpod catalog ก่อน');
     const installer = execFileSync('curl',['-fsSL','--retry','3','https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh']);
     execFileSync('bash',[],{input:installer,stdio:['pipe','inherit','inherit'],
@@ -129,4 +137,12 @@ async function launch() {
   throw Error('หมดเวลารอ llama-server');
 }
 if (!process.argv.includes('--renew') && !process.env.AICC_UPSTREAM) await launch();
-await import('./server.mjs');
+if (share) {
+  const local = resolve(process.env.AICC_LOCAL_ROOT || '/opt/aicc');
+  const worker = spawn('python3',['-u',local+'/runpod/source/runpod/share_worker.py',installedProfile,'19190'],
+    {stdio:'inherit',env:{...process.env,AICC_SHARE:'1',AICC_LOCAL_ROOT:local,AICC_AI_HOME:root}});
+  const stop = () => worker.kill('SIGTERM');
+  process.once('exit',stop);
+  process.once('SIGHUP',()=>process.exit(129));
+  worker.once('exit',code=>process.exit(code ?? 1));
+} else await import('./server.mjs');

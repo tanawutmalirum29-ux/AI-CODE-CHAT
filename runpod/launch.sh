@@ -68,17 +68,19 @@ case "$profile" in
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
-# Each service has checked the local API and the authenticated RunPod proxy.
-# Issue exactly one code, including for combo, using the service's own segno venv.
-case "$profile" in
-  14|32|vl) role=chat; venv=runpod/chat-gateway/venv ;;
-  image|video|sulphur) role=studio; venv=venvs/bridge ;;
-  combo) role=combo; venv=venvs/bridge ;;
-  hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
-  *) exit 2 ;;
-esac
-"$AICC_LOCAL_ROOT/$venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" "$role"
-echo "API READY ($profile) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"
+# Each service checks its local API. Private pairing also requires the authenticated RunPod proxy.
+if [[ "${AICC_SHARE:-0}" != 1 ]]; then
+  # Issue exactly one code, including for combo, using the service's own segno venv.
+  case "$profile" in
+    14|32|vl) role=chat; venv=runpod/chat-gateway/venv ;;
+    image|video|sulphur) role=studio; venv=venvs/bridge ;;
+    combo) role=combo; venv=venvs/bridge ;;
+    hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
+    *) exit 2 ;;
+  esac
+  "$AICC_LOCAL_ROOT/$venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" "$role"
+  echo "API READY ($profile) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"
+fi
 if [[ "$profile" == hyperswap && "${AICC_SWAP_CONSENT:-0}" != 1 ]]; then
   python3 prepare.py --unverified
 else
@@ -88,4 +90,7 @@ else
   else
     echo "คำขอแรกอาจใช้เวลาโหลดโมเดลเข้า GPU"
   fi
+fi
+if [[ "${AICC_SHARE:-0}" == 1 ]]; then
+  exec python3 -u "$AICC_HOME/share_worker.py" "$profile" "$port"
 fi

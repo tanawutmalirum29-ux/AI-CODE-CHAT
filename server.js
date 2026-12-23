@@ -4,10 +4,11 @@ import {developerStore, developerSchema} from './developer-store.mjs';
 import {developer} from './developer.mjs';
 import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
+import { createSharePool, registerShareWorker, registerShareAdmin } from './runpod-share.mjs';
 import { createAIQueue, workerQueue, workerHandler } from './ai-queue.mjs';
 import { pairAI, aiCatalog, resolveAI, revokeAI } from './ai-pair.mjs';
 import { pairRunPod, installationStatus } from './runpod-pair.mjs';
-import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
+import { isWorker, workerSharePool, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,9 @@ app.use((req, res, next) => {
 // Anonymous endpoints accept only small prompts/codes, except public image uploads.
 app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
 app.use('/api/developer', express.json({limit:'2mb'}));
+const localShares = isWorker ? null : createSharePool();
+const sharePool = isWorker ? workerSharePool : () => localShares;
+registerShareWorker(app,sharePool);
 const aiDispatch = isWorker ? workerQueue(runtimeEnv.STUDIO_SESSIONS) : createAIQueue();
 // Credential-only worker endpoint. It cannot submit jobs or invoke admin routes.
 app.post('/api/ai/worker', express.json({limit:'256kb'}), workerHandler(aiDispatch));
@@ -746,6 +750,7 @@ app.use('/api', async (req, res, next) => {
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
+registerShareAdmin(app,sharePool);
 // Authentication and public visitor cookies are established by the existing middleware above.
 // The owner always comes from the authenticated session. No bucket or path
 // can be supplied by a client. Backfill is explicit and non-destructive.

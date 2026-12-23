@@ -51,7 +51,9 @@ class ImageAssetTests(unittest.TestCase):
     def test_comfyui_must_bind_loopback_and_bridge_is_proxy_facing(self):
         start = self.read("start.sh")
         self.assertIn('--listen 127.0.0.1 --port "$COMFYUI_PORT"', start)
-        self.assertIn('HOST=0.0.0.0 PORT="$IMAGE_PORT"', start)
+        self.assertIn('bridge_host=0.0.0.0', start)
+        self.assertIn('if [[ "${AICC_SHARE:-0}" == 1 ]]; then bridge_host=127.0.0.1', start)
+        self.assertIn('HOST="$bridge_host" PORT="$IMAGE_PORT"', start)
         self.assertIn('COMFYUI_URL="http://127.0.0.1:$COMFYUI_PORT"', start)
 
     def test_scripts_do_not_use_docker_systemd_or_sudo(self):

@@ -108,6 +108,13 @@ def verify_route(pod, port):
 
 
 def choose(env):
+    if env.get("AICC_SHARE") == "1":
+        # No inbound service is required for a volunteer. Avoid touching existing listeners.
+        with socket.socket() as local:
+            local.bind(("127.0.0.1", 0))
+            port = local.getsockname()[1]
+        note(f"โหมดแชร์ ใช้พอร์ตภายใน Pod {port} โดยไม่เปิด Runpod HTTP Proxy")
+        return port
     ports = candidates(env)
     for attempt in range(2):
         retry = []

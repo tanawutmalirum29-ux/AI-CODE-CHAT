@@ -23,18 +23,20 @@ gpu="$(read_setting gpu)"
 model="$(read_setting model)"
 arch="$(read_setting compute)"
 file="$(read_setting file)"
-# The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
-node_home="$root/node-v24.22.3"
-if [[ ! -x "$node_home/bin/node" ]]; then
-  curl --retry 3 -fLsS https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz -o "$root/node.tar.xz"
-  echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $root/node.tar.xz" | sha256sum -c -
-  mkdir -p "$node_home"
-  tar xJf "$root/node.tar.xz" --strip-components=1 -C "$node_home"
+if [[ "${AICC_SHARE:-0}" != 1 ]]; then
+  # The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
+  node_home="$root/node-v24.22.3"
+  if [[ ! -x "$node_home/bin/node" ]]; then
+    curl --retry 3 -fLsS https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz -o "$root/node.tar.xz"
+    echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $root/node.tar.xz" | sha256sum -c -
+    mkdir -p "$node_home"
+    tar xJf "$root/node.tar.xz" --strip-components=1 -C "$node_home"
+  fi
+  export PATH="$node_home/bin:$PATH"
+  [[ "$(node -v)" == v24.22.3 && "$(npm -v)" == 11.19.1 ]] || exit 1
+  python3 coder/sandbox.py setup
+  python3 coder/sandbox.py self-test
 fi
-export PATH="$node_home/bin:$PATH"
-[[ "$(node -v)" == v24.22.3 && "$(npm -v)" == 11.19.1 ]] || exit 1
-python3 coder/sandbox.py setup
-python3 coder/sandbox.py self-test
 # Build only the selected Compute Capability. Pin native Qwen3-Coder parser.
 src="$root/llama-b11000"
 if [[ ! -d "$src/.git" ]]; then
@@ -66,6 +68,17 @@ for ((i=0; i<300; i++)); do
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
 [[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
+# Volunteers only expose text inference. Never start the GitHub agent, tools or command runner.
+if [[ "${AICC_SHARE:-0}" == 1 ]]; then
+  case "$model" in
+    qwen3-coder-30b) share_profile=coder30 ;;
+    qwen25-coder-14b) share_profile=coder14 ;;
+    *) exit 2 ;;
+  esac
+  python3 prepare.py --ready
+  trap - ERR
+  exec python3 -u "$AICC_HOME/share_worker.py" "$share_profile" "$port"
+fi
 options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
 python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
 site="${AICC_SITE:-}"

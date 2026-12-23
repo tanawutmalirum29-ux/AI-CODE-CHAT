@@ -4,15 +4,32 @@ main() (
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  # Keep the original default and positional ref/profile. Maintenance never starts a service.
+  # Sharing requires an explicit flag on this invocation. Keep the old ref/profile syntax.
+  local args=() share=() arg storage=""
+  for arg in "$@"; do
+    case "$arg" in
+      --share) share=(--share) ;;
+      --local|--global|--network)
+        [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
+        storage="${arg#--}" ;;
+      *) args+=("$arg") ;;
+    esac
+  done
+  set -- "${args[@]}"
+  if (( $# > 2 )); then echo 'ระบุชุด AI ครั้งละชุด' >&2; exit 2; fi
+  if [[ -n "$storage" ]]; then export AICC_STORAGE="$storage"; fi
   case "${1:-}" in
-    --local|--global|--network)
-      export AICC_STORAGE="${1#--}" AICC_MODEL="${2:-image}" AICC_REF=main ;;
     --volume|--scan|--migrate) export AICC_MODEL="${1#--}" AICC_REF=main ;;
-    *) export AICC_MODEL="${2:-image}" AICC_REF="${1:-main}" ;;
+    --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
+    *)
+      if [[ ( -n "$storage" || ${#share[@]} == 1 ) && $# -lt 2 ]]; then
+        export AICC_MODEL="${1:-${AICC_MODEL:-image}}" AICC_REF=main
+      else
+        export AICC_MODEL="${2:-image}" AICC_REF="${1:-main}"
+      fi ;;
   esac
   export AICC_STORAGE="${AICC_STORAGE:-auto}"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp"
+  bash "$tmp" "${share[@]}"
 )
 main "$@"

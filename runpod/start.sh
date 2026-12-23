@@ -293,7 +293,9 @@ PY
   if [[ "${RUNPOD_COMBO:-0}" == 1 ]]; then IMAGE_CONCURRENCY=1; fi
   # Secret goes through the process environment (prefix assignment), never argv: `env KEY=...`
   # would expose it in `ps` and /proc/<pid>/cmdline.
-  IMAGE_API_KEY="$IMAGE_API_KEY" start_service bridge "$LOG_DIR/bridge.log" env HOST=0.0.0.0 PORT="$IMAGE_PORT" \
+  bridge_host=0.0.0.0
+  if [[ "${AICC_SHARE:-0}" == 1 ]]; then bridge_host=127.0.0.1; fi
+  IMAGE_API_KEY="$IMAGE_API_KEY" start_service bridge "$LOG_DIR/bridge.log" env HOST="$bridge_host" PORT="$IMAGE_PORT" \
     IMAGE_MODELS_CONFIG="$IMAGE_MODELS_CONFIG" \
     IMAGE_REQUEST_TIMEOUT="${IMAGE_REQUEST_TIMEOUT:-280}" IMAGE_COMFY_TIMEOUT="${IMAGE_COMFY_TIMEOUT:-240}" \
     IMAGE_NETWORK_TIMEOUT="${IMAGE_NETWORK_TIMEOUT:-30}" IMAGE_POLL_INTERVAL="${IMAGE_POLL_INTERVAL:-0.5}" \

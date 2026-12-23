@@ -62,7 +62,8 @@ def attachment(env):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod):
         raise ValueError("ต้องรันใน Pod ที่มี RUNPOD_POD_ID")
     key = env.get("AICC_RUNPOD_READ_KEY") or env.get("RUNPOD_API_KEY")
-    hint = "ใช้ Runpod Secret ชื่อ AICC_RUNPOD_READ_KEY ที่อ่าน GET /v2/pods/{id} ของ Pod นี้ได้"
+    hint = ("ตรวจสิทธิ์อ่าน GET /v2/pods/{id} ของ Pod นี้ผ่าน RUNPOD_API_KEY หรือ AICC_RUNPOD_READ_KEY "
+            "ถ้าตั้งใจติดตั้งบนดิสก์ชั่วคราวโดยไม่ตรวจ Volume ให้ระบุ --local")
     if not key:
         raise ValueError("ไม่มี RUNPOD_API_KEY " + hint)
     try:
