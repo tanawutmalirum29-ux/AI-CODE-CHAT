@@ -10,7 +10,16 @@ const validKey = key => typeof key === 'string' && /^[\w-]{43}$/.test(key);
 // record can select the outbound queue. Never accept a destination from a QR.
 export const aiBase = device => 'aicc://' + digest(device).slice(0,32) + '/v1';
 
+// Old bundled servers identified themselves as Mali plus the device fingerprint.
+// Leave custom upstreams (including ones serving Qwen3) and stored history alone.
+export function retiredMali(provider) {
+  return provider?.pairedAI === true && /^มะลิ(?: · [\w-]{6})?$/.test(provider.name) &&
+    /^Qwen3-(?:4B-Instruct-2507(?:-Uncensored)?|1\.7B|0\.6B)$/.test(provider.model);
+}
+const retiredMessage = 'มะลิรุ่นเดิมเลิกใช้แล้ว ติดตั้งมะลิ Qwen4 Prompt บน RunPod แล้วเชื่อมต่อใหม่';
+
 export function resolveAI(input, saved) {
+  if (retiredMali(saved)) fail(410,retiredMessage);
   if (!validKey(saved.apiKey)) fail(403,'ตัดการเชื่อมต่อแล้ว กรุณาสแกน QR ใหม่');
   if (!/^aicc:\/\/[\w-]{32}\/v1$/.test(saved.baseUrl) || saved.baseUrl !== input.baseUrl ||
       input.type !== 'openai' || input.envKey || input.apiKey && input.apiKey !== saved.apiKey)
@@ -61,6 +70,10 @@ export async function pairAI(code, {dispatch,origin,load,save}) {
     baseUrl, type:'openai', apiKey:key, envKey:'', pairedAI:true, chatOnly:true, gpuEndpoint:false,
     models:ids, model:ids.includes(old?.model) ? old.model : ids[0], maxTokens:old?.maxTokens || 4096, autoTokens:old?.autoTokens ?? true,
     studioModelMetadata:models, studioModelsFetchedAt:Date.now()};
+  if (retiredMali(record)) {
+    await revokeAI(dispatch,record);
+    fail(410,retiredMessage);
+  }
   providers[index] = record;
   await save({...st, providers, cur:index, amode:'off'});
   if (old?.apiKey && old.apiKey !== key) await revokeAI(dispatch,old);

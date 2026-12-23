@@ -1,44 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bundledChat, standardId, uncensored, cpuContext } from '../ai-server/mali.mjs';
+import {randomBytes} from 'node:crypto';
+import {pairRunPod} from '../runpod-pair.mjs';
+import {resolveAI, retiredMali} from '../ai-pair.mjs';
+import {modelLabel,shareProfiles} from '../public/share-profiles.mjs';
 
-test('Mali retains the website system prompt and old history without replacing a stale selection',()=>{
-  const messages=[
-    {role:'system',content:'ตอบภาษาไทย'},
-    {role:'assistant',content:'ฉันคือ Qwen'},
-    {role:'user',content:'ชื่ออะไรเอ่ย'}
-  ];
-  const before=structuredClone(messages);
-  const result=bundledChat({messages,model:standardId},[{id:uncensored.id}],'มะลิ');
-  assert.equal(result.model,standardId);
-  assert.equal(result.messages.filter(m=>m.role==='system').length,1);
-  assert.match(result.messages[0].content,/ตอบภาษาไทย/);
-  assert.match(result.messages[0].content,/ชื่อ “มะลิ”/);
-  assert.deepEqual(result.messages.slice(1),messages.slice(1));
-  assert.deepEqual(messages,before);
+test('Mali is the visible name of the Qwen4 prompt assistant only',()=>{
+  assert.equal(modelLabel('qwen4-prompt'),'มะลิ');
+  for (const id of ['wut-friend','qwen4','unrelated','qwen4-prompt-other']) assert.equal(modelLabel(id),id);
+  assert.deepEqual([...shareProfiles].filter(([,p])=>p[0]==='มะลิ').map(([id])=>id),['qwen4']);
 });
 
-test('No model is silently replaced after a server profile change',()=>{
-  const messages=[{role:'user',content:'Hello'}];
-  const config=(model,id)=>bundledChat({model,messages},[{id}],'Test');
-  assert.equal(config(standardId,uncensored.id).model,standardId);
-  assert.equal(config('another',uncensored.id).model,'another');
-  assert.equal(config(uncensored.id,standardId).model,uncensored.id);
-  assert.match(config(standardId,standardId).messages[0].content,/ชื่อ “Test”/);
-  assert.equal(messages.length,1);
+test('pairing Mali keeps the Qwen4 API ID and vision support without overwriting custom names',async()=>{
+  let state={providers:[]};
+  const pod='testpod42',port=8001;
+  const token=randomBytes(32).toString('base64url'),key=randomBytes(36).toString('base64url');
+  const pair=()=>pairRunPod(['AICC1',pod,port,token].join(':'),{
+    load:async()=>state,save:async s=>{state=s;},
+    fetchPod:async path=>Response.json(path.endsWith('/pair')?{pod,port,key,role:'chat'}:
+      {data:[{id:'qwen4-prompt',type:'chat',vision:true}]})
+  });
+  assert.equal((await pair()).model,'qwen4-prompt');
+  assert.equal(state.providers[0].name,'มะลิ · 8001');
+  assert.deepEqual(state.providers[0].models,['qwen4-prompt']);
+  assert.equal(state.providers[0].studioModelMetadata[0].vision,true);
+  state.providers[0].name='My GPU';
+  await pair();
+  assert.equal(state.providers.length,1);
+  assert.equal(state.providers[0].name,'My GPU');
 });
 
-test('CPU context uses GGUF KV geometry and currently free RAM',()=>{
-  const header=Buffer.concat(Object.entries({context_length:131072,block_count:32,'attention.head_count_kv':8,
-    'attention.key_length':128,'attention.value_length':128}).map(([key,value])=>{
-    const field='qwen3.'+key, bytes=Buffer.alloc(field.length+16);
-    bytes.writeBigUInt64LE(BigInt(field.length));
-    bytes.write(field,8);
-    bytes.writeUInt32LE(4,field.length+8);
-    bytes.writeUInt32LE(value,field.length+12);
-    return bytes;
-  }));
-  assert.equal(cpuContext(header,2*1024**3,32*1024**3),131072);
-  assert.equal(cpuContext(header,2*1024**3,4*1024**3),12288);
-  assert.equal(cpuContext(Buffer.alloc(0),2*1024**3,4*1024**3),undefined);
+test('retired built-in Mali sessions cannot serve chat or silently change models',()=>{
+  for (const model of ['Qwen3-4B-Instruct-2507','Qwen3-4B-Instruct-2507-Uncensored','Qwen3-1.7B','Qwen3-0.6B']) {
+    const saved={pairedAI:true,model,name:'มะลิ · ab_-12'};
+    assert.equal(retiredMali(saved),true);
+    assert.throws(()=>resolveAI(saved,saved),{status:410});
+    assert.equal(retiredMali({...saved,name:'Local API'}),false);
+    assert.equal(retiredMali({...saved,pairedAI:false}),false);
+    assert.equal(retiredMali({...saved,model:'qwen4-prompt'}),false);
+    assert.equal(saved.model,model);
+  }
 });

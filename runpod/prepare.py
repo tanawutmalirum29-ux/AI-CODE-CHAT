@@ -91,7 +91,7 @@ def main(action):
         return
     token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
     reserve = {"image": 10, "video": 10, "sulphur": 15, "combo": 15, "hyperswap": 12,
-               "wan": 2, "qwen4": 12, "moderation": 2}.get(profile, 3 if profile.startswith("mali") else 6)
+               "wan": 2, "qwen4": 12, "moderation": 2}.get(profile, 6)
     if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:
         raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
     if action == "--stage":

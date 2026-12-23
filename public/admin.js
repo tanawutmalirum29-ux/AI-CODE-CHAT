@@ -1,3 +1,4 @@
+import { modelLabel } from './share-profiles.mjs';
 import { watchAI } from './ai-status.mjs';
 import { classifyMediaModel } from './studio-utils.mjs';
 
@@ -119,7 +120,7 @@ function fillModel(kind) {
   const provider = providers.find(item => item.id === $(`${kind}Provider`).value);
   const list = $(`${kind}Models`);
   list.replaceChildren();
-  for (const id of modelsFor(provider, kind)) list.append(new Option(id, id));
+  for (const id of modelsFor(provider, kind)) list.append(new Option(modelLabel(id), id));
 }
 function renderConfig(config) {
   edits.clear();
@@ -227,13 +228,13 @@ function renderProviders() {
   for (const provider of providers) {
     const models = [...new Set([...(provider.models || []), ...(provider.studioModelMetadata || [])]
       .map(item => typeof item === 'string' ? item : item?.id).filter(Boolean))];
-    if (![provider.name,provider.type,...models].join(' ').toLowerCase().includes(term)) continue;
+    if (![provider.name,provider.type,...models,...models.map(modelLabel)].join(' ').toLowerCase().includes(term)) continue;
     const row = node('article',null,'item provider-item');
     const description = node('div');
     description.append(node('strong',provider.name || provider.type), node('small',provider.type));
     if (models.length) {
       const catalog = node('details');
-      catalog.append(node('summary','ดูโมเดล '+models.length+' รายการ'),node('p',models.join(' · ')));
+      catalog.append(node('summary','ดูโมเดล '+models.length+' รายการ'),node('p',models.map(modelLabel).join(' · ')));
       description.append(catalog);
     }
     const button = node('button','ทดสอบและดึงโมเดล');

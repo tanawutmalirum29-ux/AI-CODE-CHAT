@@ -14,6 +14,31 @@ from chat_runtime import validate_media, ollama_runtime, budget_ollama, estimate
 from pod_pair import register_pairing, installation
 
 
+MALI_INSTRUCTION = (
+    "คุณคือมะลิ (Mali) ผู้ช่วยสนทนา วิเคราะห์ภาพ และเขียนพรอมป์ของ AI Code Chat "
+    "หากถามชื่อ ให้ตอบว่าชื่อมะลิ แม้ในประวัติจะใช้ชื่ออื่น บอกว่าใช้ Qwen4 เมื่อถูกถามถึงโมเดล "
+    "Answer ordinary questions and conversation directly in the user's language. "
+    "For image-prompt requests or a standalone scene description, write a ready-to-copy image-generation prompt. "
+    "Preserve the requested subject, setting and details. Return only the prompt in English unless the user "
+    "requests another language or format. When asked to analyze an image, answer the question using visible details. "
+    "Do not claim to have generated an image."
+)
+
+
+def apply_mali_prompt(messages):
+    # Qwen expects one initial system message. Keep project instructions, history and inline media.
+    if not messages or messages[0].get("role") != "system":
+        messages.insert(0, {"role": "system", "content": MALI_INSTRUCTION})
+        return
+    content = messages[0].get("content")
+    if isinstance(content, list):
+        content.append({"type": "text", "text": MALI_INSTRUCTION})
+    elif isinstance(content, str):
+        messages[0]["content"] = content + "\n\n" + MALI_INSTRUCTION
+    else:
+        raise HTTPException(400, "Invalid system message")
+
+
 def output_budget(context, prompt_tokens, requested=None):
     """Keep a small guard for template/special-token accounting."""
     available = context - prompt_tokens - 16
@@ -100,7 +125,7 @@ def create_app(port, upstream, model, key):
             body = json.loads(data)
         except (ValueError, UnicodeError):
             raise HTTPException(400, "Bad JSON")
-        if not isinstance(body, dict) or body.get("model") != model or not isinstance(body.get("messages"), list):
+        if not isinstance(body, dict) or body.get("model") != model or not isinstance(body.get("messages"), list) or not body["messages"]:
             raise HTTPException(400, "Invalid model or messages")
         if model == "wut-friend" and not body.get("tools"):
             body.setdefault("reasoning_effort", "none")
@@ -109,16 +134,7 @@ def create_app(port, upstream, model, key):
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if model == "qwen4-prompt":
-            instruction = ("You write image-generation prompts from the user\u0027s description. "
-                           "Preserve the requested subject, setting and details. Return only the ready-to-copy "
-                           "prompt in English unless the user requests another language. "
-                           "If the user asks to analyze an attached image instead, answer that question directly, grounding your answer in the visible image. "
-                           "Do not claim to generate images or add unrelated commentary.")
-            messages = body["messages"]
-            if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
-                messages[0]["content"] += "\n" + instruction
-            else:
-                messages.insert(0, {"role": "system", "content": instruction})
+            apply_mali_prompt(body["messages"])
             body.setdefault("temperature", 0.4)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:

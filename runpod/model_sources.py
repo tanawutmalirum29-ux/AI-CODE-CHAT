@@ -15,7 +15,7 @@ def folders(local, networks=()):
     for base in dict.fromkeys([home, Path("/root") if os.geteuid() == 0 else home, local / "home", local, *networks]):
         for suffix in (".cache/huggingface", ".cache/modelscope", ".cache/torch", ".ollama/models",
                        ".aicc-ai", ".insightface/models", "ComfyUI/models", "models", "aicc-coder-models",
-                       "coder/models", "mali/models", "runpod/story/models", "runpod/vision-friend/models",
+                       "coder/models", "runpod/story/models", "runpod/vision-friend/models",
                        "runpod/qwen4-prompt/models", "runpod/hyperswap/facefusion/.assets/models",
                        "facefusion/.assets/models", DIRECTORY):
             yield base / suffix

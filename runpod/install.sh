@@ -5,10 +5,12 @@ install_aicc() (
   umask 077
   export GIT_TERMINAL_PROMPT=0 AICC_STARTED="$(date +%s)"
   local profile="${AICC_MODEL:-}" ref="${AICC_REF:-main}" arg chosen="" storage=""
-  export AICC_SHARE=0
+  export AICC_SHARE=0 AICC_BACKUP=0
+  unset AICC_BACKUP_PORTS
   for arg in "$@"; do
     case "$arg" in
       --share) export AICC_SHARE=1 ;;
+      --qr) export AICC_BACKUP=1 ;;
       --local|--global|--network)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage="${arg#--}"; export AICC_STORAGE="$storage" ;;
@@ -16,19 +18,26 @@ install_aicc() (
       *) [[ -z "$chosen" ]] || exit 2; chosen="$arg" ;;
     esac
   done
+  if [[ "$AICC_BACKUP" == 1 && "$AICC_SHARE" != 1 ]]; then
+    echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
+    exit 2
+  fi
   profile="${profile:-$chosen}"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
   if [[ -z "$profile" ]]; then
     printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) แชทและอ่านภาพ Qwen3.5 27B Abliterated' \
-      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI' '9) Qwen4 Prompt (ข้อความ)' '10) ภาพ + วิดีโอ Sulphur 2 (ทดลอง)'
+      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI' '9) มะลิ · Qwen4 Prompt (สนทนา เขียนพรอมป์ และอ่านภาพ)' '10) ภาพ + วิดีโอ Sulphur 2 (ทดลอง)'
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in
     1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
     4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
-    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan|volume|scan|migrate|mali4|mali4u|mali17|mali06) ;;
+    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan|volume|scan|migrate) ;;
+    mali4|mali4u|mali17|mali06)
+      echo 'มะลิรุ่นเดิมเลิกใช้แล้ว เลือก qwen4 สำหรับมะลิ Qwen4 Prompt ต้องใช้ GPU 48 GB ขึ้นไป' >&2
+      exit 2 ;;
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
@@ -39,23 +48,18 @@ install_aicc() (
     esac
     echo "--share • $profile • อนุญาตให้ ai-code-chat.tanawutmalirum29.workers.dev ส่งงาน AI มายัง GPU นี้"
     echo 'เจ้าของ Pod รับค่าเช่าและค่าบริการ กด Ctrl+C เพื่อหยุดแชร์ การหยุดแชร์ไม่ได้ปิด Pod'
+    if [[ "$AICC_BACKUP" == 1 ]]; then
+      echo 'สำรองด้วย QR, URL และ API Key บนพอร์ต HTTP ของ Pod ที่ตรวจผ่าน เก็บข้อมูลเชื่อมต่อเป็นความลับ'
+    fi
     [[ -z "${AICC_REMOVE:-}" ]] || { echo 'แยกคำสั่งลบโมเดลออกจาก --share' >&2; exit 2; }
     if [[ "${AICC_PLAN:-0}" != 1 ]]; then
       [[ -n "${RUNPOD_POD_ID:-}" ]] || { echo 'ใช้ --share ภายใน Runpod เท่านั้น' >&2; exit 2; }
-      if [[ "$profile" == mali* ]]; then
-        local launcher
-        launcher="$(mktemp /tmp/aicc-mali.XXXXXXXX)"
-        trap 'rm -f "$launcher"' EXIT
-        curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$ref/ai-server/install.sh" -o "$launcher"
-        AICC_MALI_PROFILE="$profile" bash "$launcher" --share
-        exit $?
-      fi
     fi
   fi
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
     command -v git >/dev/null || packages+=(git)
-    [[ "$profile" =~ ^(remove|volume|scan|migrate|mali.*)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
+    [[ "$profile" =~ ^(remove|volume|scan|migrate)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
     command -v flock >/dev/null || packages+=(util-linux)
     if [[ "$profile" == qwen4 ]]; then
       for cmd in cmake make g++ sha256sum; do
@@ -130,6 +134,12 @@ PY
   export XDG_CONFIG_HOME="$HOME/.config" HF_HOME="$XDG_CACHE_HOME/huggingface"
   export CUDA_CACHE_PATH="$XDG_CACHE_HOME/cuda" TORCH_HOME="$XDG_CACHE_HOME/torch"
   mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+  if [[ "$AICC_BACKUP" == 1 && "${AICC_PLAN:-0}" != 1 ]]; then
+    # Capture candidate numbers before local runtimes replace AICC_PUBLIC_PORT
+    # and discard Runpod credentials. Never make sharing depend on a proxy.
+    AICC_BACKUP_PORTS="$(python3 "$AICC_HOME/pod_ports.py" --backup-ports)" || AICC_BACKUP_PORTS=""
+    export AICC_BACKUP_PORTS
+  fi
   bash "$AICC_HOME/launch.sh" 9>&-
 )
 install_aicc "$@"

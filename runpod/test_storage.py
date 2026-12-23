@@ -273,12 +273,12 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
     for model, script in [("14","qwen3-14b-abliterated"),("32","qwen3-32b-abliterated"),
                           ("vl","qwen3-vl-8b-abliterated"),("image","bootstrap"),("combo","install-image-and-vl"),
                           ("hyperswap","hyperswap-1a"),("wan","install-wan-video-model"),("video","install"),
-                          ("sulphur","install"),("qwen4","install"),("mali4","install")]:
+                          ("sulphur","install"),("qwen4","install")]:
         output = subprocess.check_output(["bash"], input=(HERE / (script+".sh")).read_bytes(),
                                          env={**env,"AICC_MODEL":model if script=="install" else "video"})
         assert f"{model} ephemeral ".encode() in output and b"MODEL READY" not in output
     # Named installers and bootstrap must explicitly request sharing on each invocation.
-    env["AICC_SHARE"] = "1"
+    env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
     for model, script, args in [
         ("14","qwen3-14b-abliterated",[]),("32","qwen3-32b-abliterated",[]),
         ("vl","qwen3-vl-8b-abliterated",[]),("combo","install-image-and-vl",[]),
@@ -286,12 +286,31 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         ("image","bootstrap",[]),("image","image_quickstart",[]),("32","story-bootstrap",["32B"]),
         ("video","install",["video"]),("qwen4","install",["qwen4"]),
         *((profile,"bootstrap",["--local",profile]) for profile in
-          ["image","14","32","vl","qwen4","combo","video","sulphur","coder","hyperswap","mali4","mali4u","mali17","mali06"])]:
+          ["image","14","32","vl","qwen4","combo","video","sulphur","coder","hyperswap"])]:
         output = subprocess.check_output(["bash","-s","--",*args,"--share"],
                                          input=(HERE / (script+".sh")).read_bytes(),env=env).decode()
         assert "--share • "+model+" •" in output and "เจ้าของ Pod" in output
         assert "Ctrl+C" in output and "READY" not in output
         assert ("qwen3-coder-30b" if model=="coder" else model+" ephemeral ") in output
+        combined = subprocess.check_output(["bash","-s","--",*args,"--share","--qr"],
+                                            input=(HERE/(script+".sh")).read_bytes(),env=env).decode()
+        assert "--share • "+model+" •" in combined and "สำรองด้วย QR, URL และ API Key" in combined
+        assert "READY" not in combined and "QR PNG" not in combined
+    # The old AI Server entry point now delegates to the one Qwen4 installer.
+    for flags in ([], ["--share"], ["--share","--qr"]):
+        output = subprocess.check_output(["bash", HERE.parent/"ai-server/install.sh", *flags, "--local"],
+                                         env={**env, "RUNPOD_POD_ID":"testpod"},text=True)
+        assert "qwen4 ephemeral 31991638976 bytes (plan only)" in output
+        assert ("--share • qwen4" in output) == ("--share" in flags)
+        assert ("QR, URL" in output) == ("--qr" in flags)
+    for old in ("mali4", "mali4u", "mali17", "mali06"):
+        assert old not in storage.catalog()
+        blocked = subprocess.run(["bash", HERE/"bootstrap.sh", "--share","--qr",old],env=env,
+                                 capture_output=True,text=True)
+        assert blocked.returncode == 2 and "qwen4" in blocked.stderr
+    for script in ["bootstrap.sh", "install.sh"]:
+        blocked = subprocess.run(["bash","-s","--","--qr","combo"],input=(HERE/script).read_bytes(),env=env)
+        assert blocked.returncode == 2
     for flag in ["--volume","--scan","--migrate","--unknown"]:
         blocked = subprocess.run(["bash","-s","--","--share",flag],input=(HERE/"bootstrap.sh").read_bytes(),env=env)
         assert blocked.returncode == 2
@@ -300,7 +319,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                               (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
                               (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "vl"], "vl auto")]:
         output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
-        assert expectation.encode() in output and b"plan only" in output and b"--share" not in output
+        assert expectation.encode() in output and b"plan only" in output and b"--share" not in output and b"API Key" not in output
 
 
 @pytest.mark.parametrize("ignore_range", [True, False])
@@ -508,8 +527,9 @@ def test_maintenance_cli_refuses_fake_mount_and_missing_key(tmp_path):
     fake.mkdir()
     env = dict(PATH=os.environ["PATH"], AICC_LOCAL_ROOT=str(pod), AICC_HOME=str(HERE),
                AICC_VOLUME=str(fake), RUNPOD_POD_ID="testpod")
-    for profile in ("volume", "migrate", "mali4"):
-        result = subprocess.run(["bash", HERE / "launch.sh"], env={**env, "AICC_PROFILE": profile},
+    for profile in ("volume", "migrate", "qwen4"):
+        cmd = [sys.executable, HERE / "prepare.py", "--probe"] if profile == "qwen4" else ["bash", HERE / "launch.sh"]
+        result = subprocess.run(cmd, env={**env, "AICC_PROFILE": profile, "AICC_STATUS": str(pod / "status.json")},
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode and "AICC_RUNPOD_READ_KEY" in result.stderr
         assert "READY" not in result.stdout and not list(fake.iterdir())

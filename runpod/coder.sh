@@ -77,7 +77,7 @@ if [[ "${AICC_SHARE:-0}" == 1 ]]; then
   esac
   python3 prepare.py --ready
   trap - ERR
-  exec python3 -u "$AICC_HOME/share_worker.py" "$share_profile" "$port"
+  exec bash "$AICC_HOME/start-share.sh" "$share_profile" "$port"
 fi
 options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
 python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health

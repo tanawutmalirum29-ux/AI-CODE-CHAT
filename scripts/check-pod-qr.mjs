@@ -31,7 +31,7 @@ def service(port,role):
     async def models(request:Request):
         if request.headers.get('authorization')!='Bearer '+key:
             raise HTTPException(401)
-        return {'data':[{'id':'wut-friend','type':'chat'}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
+        return {'data':[{'id':'qwen4-prompt' if port==8000 else 'wut-friend','type':'chat','vision':True}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
     main.mount('/'+str(port),app)
 service(8001,'studio')
 service(8000,'chat')
@@ -50,9 +50,9 @@ try {
     SESSION_SECRET:randomUUID(),NODE_ENV:'test',ALLOW_PRIVATE_URLS:'1',RUNPOD_IMAGE_BASE_URL:'',RUNPOD_IMAGE_API_KEY:''});
   const modelBodies=[];
   globalThis.fetch=(url,opts)=>{
-    if (String(url)==='https://testpod42-8000.proxy.runpod.net/v1/chat/completions') {
+    if (['8000','9213'].some(port=>String(url)==='https://testpod42-'+port+'.proxy.runpod.net/v1/chat/completions')) {
       modelBodies.push(JSON.parse(opts.body));
-      const delta = {choices:[{delta:{content:'fixture-image-ok'},finish_reason:'stop'}]};
+      const delta = {choices:[{delta:{content:'fixture-image-ok-'+modelBodies.length},finish_reason:'stop'}]};
       return new Response('data: '+JSON.stringify(delta)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
     }
     const match=/^https:\/\/testpod42-(\d+)\.proxy\.runpod\.net(\/v1\/(?:pair|models))$/.exec(String(url));
@@ -153,7 +153,9 @@ try {
   assert(state.providers.filter(p=>p.pairedRunPod && p.hasKey && !p.apiKey).length===3);
   // Exercise a newly selected tablet photo through the real chat path.
   await page.goto('/admin/coding');
-  await page.waitForFunction(()=>document.querySelector('#qModel option:checked')?.textContent.includes('wut-friend'));
+  await page.waitForFunction(()=>document.querySelector('#qModel option:checked')?.textContent==='มะลิ');
+  assert.match(await page.inputValue('#qModel'),/\|qwen4-prompt$/);
+  assert.equal(await page.locator('#qModel option[value$="|wut-friend"]').textContent(),'wut-friend');
   if (await page.inputValue('#aMode')==='local') await page.click('#modeToggle');
   const photos=await page.evaluate(()=>{
     const canvas=document.createElement('canvas');
@@ -168,9 +170,25 @@ try {
   await page.waitForFunction(()=>document.getElementById('chips').textContent.includes('photo.jpg'));
   await page.fill('#msg','Describe the test colours');
   await page.click('#send');
-  await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok'));
+  await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok-1'));
   assert.equal(modelBodies.length,1);
-  const parts=modelBodies[0].messages.at(-1).content.slice(1);
+  assert.equal(modelBodies[0].model,'qwen4-prompt');
+  const originals=modelBodies[0].messages.at(-1).content.slice(1);
+  assert.deepEqual(originals.map(part=>part.image_url.url.split(';')[0]), ['data:image/webp','data:image/png','data:image/jpeg']);
+  console.log('Mali selected, API used qwen4-prompt and received all three original formats');
+  // The other Pod uses the existing wut-friend JPEG compatibility conversion.
+  const other=await page.locator('#qModel option[value$="|wut-friend"]').getAttribute('value');
+  await page.selectOption('#qModel',other);
+  await page.setInputFiles('#file',photos.map((photo,i)=>({
+    name:'other.'+['webp','png','jpg'][i],mimeType:'image/'+['webp','png','jpeg'][i],buffer:Buffer.from(photo,'base64')
+  })));
+  await page.waitForFunction(()=>document.getElementById('chips').textContent.includes('other.jpg'));
+  await page.fill('#msg','Describe these test colours again');
+  await page.click('#send');
+  await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok-2'));
+  assert.equal(modelBodies.length,2);
+  assert.equal(modelBodies[1].model,'wut-friend');
+  const parts=modelBodies[1].messages.at(-1).content.slice(1);
   assert.equal(parts.length,3);
   for(const part of parts) {
     assert.match(part.image_url.url,/^data:image\/jpeg;base64,\/9j\//);

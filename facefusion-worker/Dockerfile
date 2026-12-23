@@ -19,7 +19,7 @@ COPY requirements.txt /tmp/facefusion-worker-requirements.txt
 RUN python -m pip install --no-cache-dir -r /tmp/facefusion-worker-requirements.txt
 # Pin the same native-Python store in the standalone image (build context is this directory).
 # Keep Git metadata and all unrelated repository files out of the final layer.
-ARG STORE_REV=6db2af26f29fcf7d3640074084c96ac447cdc3f0
+ARG STORE_REV=aa51ae704723eb6a582bfb5e12e2d60dabdc3f24
 RUN git init -q /opt/aicc-store \
     && git -C /opt/aicc-store fetch --depth=1 https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git "$STORE_REV" \
     && git -C /opt/aicc-store checkout "$STORE_REV" -- runpod \

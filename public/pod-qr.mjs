@@ -1,3 +1,4 @@
+import { modelLabel } from './share-profiles.mjs';
 // Only load the decoder after the admin opens the scanner. Frames stay on this device.
 const browser = /** @type {Window & {jsQR?:Function}} */ (window);
 let loading;
@@ -98,7 +99,7 @@ export async function scanPod(onPaired) {
     dialog.classList.add('paired');
     get('h2').textContent='เชื่อมต่อแล้ว';
     get('[data-note]').textContent=ai ? result.name : pod+' · พอร์ต '+port;
-    report([result.model,result.image,result.video].filter((m,i,a)=>m && a.indexOf(m)===i).join(' · '));
+    report([result.model,result.image,result.video].filter((m,i,a)=>m && a.indexOf(m)===i).map(modelLabel).join(' · '));
     get('.pod-actions').replaceChildren();
     const done=document.createElement('button');
     done.type='button'; done.textContent='เสร็จแล้ว'; done.onclick=()=>dialog.close();

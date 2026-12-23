@@ -5,16 +5,21 @@ main() (
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
   # Sharing requires an explicit flag on this invocation. Keep the old ref/profile syntax.
-  local args=() share=() arg storage=""
+  local args=() share=() qr=() arg storage=""
   for arg in "$@"; do
     case "$arg" in
       --share) share=(--share) ;;
+      --qr) qr=(--qr) ;;
       --local|--global|--network)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage="${arg#--}" ;;
       *) args+=("$arg") ;;
     esac
   done
+  if (( ${#qr[@]} && ! ${#share[@]} )); then
+    echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
+    exit 2
+  fi
   set -- "${args[@]}"
   if (( $# > 2 )); then echo 'ระบุชุด AI ครั้งละชุด' >&2; exit 2; fi
   if [[ -n "$storage" ]]; then export AICC_STORAGE="$storage"; fi
@@ -30,6 +35,6 @@ main() (
   esac
   export AICC_STORAGE="${AICC_STORAGE:-auto}"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp" "${share[@]}"
+  bash "$tmp" "${share[@]}" "${qr[@]}"
 )
 main "$@"

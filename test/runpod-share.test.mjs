@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
@@ -104,14 +105,25 @@ test('deadlines, disconnects and lost deliveries never silently reassign work',a
   assert.equal(p.list()[0].busy,false);
 });
 
-test('all 15 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
-  assert.equal(shareProfiles.size,15);
+test('README has exactly one combined command per profile matching the GPU page',()=>{
+  const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
+  const listed=readme.split('\n').filter(line=>line.startsWith('curl ') && line.includes('--share'));
+  assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
+});
+
+test('all 11 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
+  assert.equal(shareProfiles.size,11);
+  assert.deepEqual(shareProfiles.get('qwen4'),['มะลิ','chat','vision']);
+  for (const id of ['mali4','mali4u','mali17','mali06']) {
+    assert.throws(()=>shareCommand(id,''));
+    denied(()=>pool().join('a',id),400);
+  }
   for (const [profile,[,...kinds]] of shareProfiles) {
     const {p,join,act}=pool();
     join('a',profile);
     for (const storage of ['','local','network','global']) {
       const cmd=shareCommand(profile,storage);
-      assert.match(cmd,/bootstrap\.sh \| (AICC_CODER=(14|30) )?bash -s -- --share (--(local|network|global) )?[a-z0-9]+$/);
+      assert.match(cmd,/bootstrap\.sh \| (AICC_CODER=(14|30) )?bash -s -- --share --qr (--(local|network|global) )?[a-z0-9]+$/);
       assert.ok(cmd.endsWith(' '+profile.replace(/coder\d+/,'coder')));
       if(storage) assert.ok(cmd.includes('--'+storage+' '));
     }

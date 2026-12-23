@@ -15,6 +15,7 @@ for cmd in nvidia-smi nvcc cmake g++ make python3 sha256sum ss timeout curl git;
   command -v "$cmd" >/dev/null || { echo "ต้องใช้ CUDA development template ที่มี $cmd" >&2; exit 1; }
 done
 [[ "$(uname -m)" == x86_64 ]] || { echo 'ต้องใช้ Linux x86-64' >&2; exit 1; }
+echo "มะลิ · Qwen4 Prompt (qwen4-prompt) • สนทนา เขียนพรอมป์ และอ่านภาพ"
 root="$AICC_LOCAL_ROOT/runpod/qwen4-prompt"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
 mkdir -p "$root/models" "$pids"
@@ -139,6 +140,6 @@ export AICC_QWEN4_VISION=1
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 trap - ERR
 python3 prepare.py --ready
-if [[ "${AICC_SHARE:-0}" == 1 ]]; then exec python3 -u "$AICC_HOME/share_worker.py" qwen4 "$port"; fi
+if [[ "${AICC_SHARE:-0}" == 1 ]]; then exec bash "$AICC_HOME/start-share.sh" qwen4 "$port"; fi
 "$AICC_LOCAL_ROOT/runpod/chat-gateway/venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" chat
 echo "MODEL READY ($model) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"

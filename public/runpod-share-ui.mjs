@@ -5,7 +5,7 @@ export function shareCommand(id,storage) {
   const coder=id.startsWith('coder');
   const choice=coder?'AICC_CODER='+id.slice(5)+' ':'';
   return 'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | '+
-    choice+'bash -s -- --share '+(storage?'--'+storage+' ':'')+(coder?'coder':id);
+    choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+(coder?'coder':id);
 }
 
 async function publicImage(file) {
