@@ -283,49 +283,11 @@ export function buildPreservePrompt(prompt = '', { masked = false } = {}) {
 
 // Only advertise inputs the selected adapter actually forwards.
 export function vaultInputs({kind,slot='reference',provider={},model='',meta={},used=0,draft=false}={}) {
-  provider ||= {};
-  meta ||= {};
-  const bridge = provider.gpuEndpoint || provider.envKey==='RUNPOD_IMAGE_API_KEY' ||
-    isRunPodBase(provider.base || provider.baseUrl) || isLocalQwenModel(model) || isLocalSdModel(model);
-  const types = ['image/jpeg','image/png','image/webp'];
-  let max = STUDIO_LIMITS.maxRefs, maxBytes = STUDIO_LIMITS.maxAdminUploadBytes;
+  // Attachment selection is independent of model capability metadata.
+  const types = ['image/jpeg','image/png','image/webp','video/mp4','video/webm'];
+  const max = slot==='mask' || slot==='face' || slot==='target' ? 1 : STUDIO_LIMITS.maxRefs;
+  const maxBytes = STUDIO_LIMITS.maxAdminUploadBytes;
   let note = '';
-  const modalities = meta.input_modalities || meta.architecture?.input_modalities;
-  const textOnly=meta.supports_image_input===false || (Array.isArray(modalities) && !modalities.includes('image'));
-  if (kind==='chat') {
-    // Unknown model names are not evidence that the model is text-only.
-    // Let the configured API answer for unknown capabilities; never drop attachments.
-    const explicitlyTextOnly = textOnly || meta.vision===false || meta.supports_vision===false ||
-      /^(?:text-only|qwen4-prompt)(?::latest)?$/i.test(model);
-    if (isSwapOnlyType(provider.type) || (!model && !draft)) {
-      max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน';
-    } else if (!model) note='แนบไว้ก่อนได้ เลือกโมเดลก่อนส่ง';
-    else if (!Array.isArray(modalities) && meta.vision!==true && meta.supports_vision!==true && meta.supports_image_input!==true) {
-      note='ยังไม่ทราบความสามารถด้านภาพของโมเดลนี้ ระบบจะส่งภาพให้ API ตรวจสอบ';
-    }
-    maxBytes=(provider.type==='anthropic'?5:12)*1024*1024;
-  } else if (textOnly || /imagen|dall-e-3/i.test(model) || provider.type==='anthropic') {
-    max=0; note='โมเดลนี้ไม่รองรับภาพอ้างอิง';
-  } else if (kind==='swap') {
-    const blocked = swapBridgeError(provider);
-    max = blocked ? 0 : 1;
-    note = blocked;
-    if (isPodHyperSwap(provider)) maxBytes = Math.min(maxBytes, 8 * 1024 * 1024);
-    else if (slot==='target' && provider.type==='facefusion') types.push('video/mp4','video/webm');
-  } else if (kind==='video') {
-    const twoFrames = provider.type==='gemini' && /veo-3[.]1/i.test(model);
-    max=twoFrames ? 2 : 1;
-    note=twoFrames ? 'เลือกเฟรมเริ่มต้นก่อน ตามด้วยเฟรมสุดท้าย · 8 วินาที' : 'ใช้ภาพเดียวเป็นเฟรมเริ่มต้น';
-  } else if (/dall-e-2/i.test(model)) {
-    max=1; maxBytes=4*1024*1024-1;
-    types.splice(0,types.length,'image/png');
-  } else if (slot==='mask') {
-    max=provider.type==='gemini' ? 0 : 1;
-    if (!max) note='โมเดลนี้ไม่รองรับมาสก์';
-  } else if (bridge) max=1;
-  if (kind!=='chat' && bridge) maxBytes=Math.min(maxBytes,STUDIO_LIMITS.maxUploadBytes);
-  const cap=Number(meta.max_images ?? meta.maxImages);
-  if (Number.isSafeInteger(cap) && cap>=0) max=Math.min(max,cap);
   if (max>0 && used>=max) note='แนบครบแล้ว นำไฟล์เดิมออกก่อนเลือกใหม่';
   return {types,maxBytes,max:Math.max(0,max-used),note};
 }
