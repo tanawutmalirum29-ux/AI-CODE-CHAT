@@ -6,6 +6,7 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/local-root.sh"
+source "$SCRIPT_DIR/model-env.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 
 log() { printf '[start] %s\n' "$*"; }
@@ -73,7 +74,6 @@ assert_workspace_path VIDEO_JOB_DIR "$VIDEO_JOB_DIR"
 mkdir -p "$PID_DIR" "$LOG_DIR"
 export HF_HOME XDG_CACHE_HOME="$STORAGE_PATH/.cache" TORCH_HOME="$STORAGE_PATH/.cache/torch"
 export CUDA_CACHE_PATH="$STORAGE_PATH/.cache/cuda" TRITON_CACHE_DIR="$STORAGE_PATH/.cache/triton"
-unset HF_TOKEN HUGGING_FACE_HUB_TOKEN
 exec 8>"$PID_DIR/start.lock"
 flock -n 8 || die "มีคำสั่งเริ่มบริการทำงานอยู่แล้ว"
 
@@ -89,6 +89,7 @@ get_gpu_mem() {
   printf '%s' "$raw"
 }
 
+verify_media_store "$MODE"
 GPU_MEMORY_ROW="$(get_gpu_mem)"
 log "GPU $GPU_INDEX memory (MiB total,free): $GPU_MEMORY_ROW"
 

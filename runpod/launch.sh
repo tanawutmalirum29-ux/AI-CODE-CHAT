@@ -5,6 +5,17 @@ umask 077
 cd "$AICC_HOME"
 export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json"
 profile="$AICC_PROFILE"
+case "$profile" in
+  volume|scan|migrate)
+    if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo "plan only • $profile"; exit 0; fi
+    export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/volume.json"
+    exec python3 -u prepare.py "--$profile" ;;
+  mali4|mali4u|mali17|mali06)
+    export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/mali-install.json"
+    if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 prepare.py --plan; fi
+    exec python3 -u prepare.py --stage ;;
+  coder) export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/coder-install.json" ;;
+esac
 if [[ "$profile" == coder ]]; then exec bash "$AICC_HOME/coder.sh"; fi
 if [[ "$profile" == qwen4 ]]; then exec bash "$AICC_HOME/qwen4-prompt.sh"; fi
 export ENV_FILE="$AICC_HOME/.env"
@@ -37,7 +48,6 @@ port=0
 if [[ "$profile" != wan ]]; then
   port="$(python3 pod_ports.py)"
   export AICC_PUBLIC_PORT="$port"
-  unset RUNPOD_API_KEY
   private="$(python3 pod_ports.py --private)"
   read -r AICC_COMFY_PORT AICC_OLLAMA_PORT <<< "$private"
   export AICC_COMFY_PORT AICC_OLLAMA_PORT
@@ -46,7 +56,8 @@ if [[ "$profile" != wan ]]; then
   if [[ "$profile" =~ ^(image|video|combo|sulphur)$ ]]; then python3 prepare.py --ports; fi
 fi
 python3 -u prepare.py "$port"
-unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
+source "$AICC_HOME/model-env.sh"
 trap 'python3 prepare.py --failed' ERR
 case "$profile" in
   14|32) bash story-bootstrap.sh "${profile}B" ;;

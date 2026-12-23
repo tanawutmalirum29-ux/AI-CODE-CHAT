@@ -90,15 +90,14 @@ python runpod/benchmark/compare.py \
 
 ## เปรียบเทียบการเตรียมไฟล์โมเดล
 
-`storage_io.py` วัดเฉพาะไฟล์ใหญ่ที่สุดของชุดหนึ่ง ใช้ `14`, `32`, `vl`, `image`, `wan` หรือ `hyperswap` สคริปต์ไม่เขียนลง Volume การอ่านบน Global มีค่าคำขอ และ origin ดาวน์โหลดไฟล์เต็มใหม่เพื่อจับเวลา ให้ใช้เฉพาะเมื่ออนุญาตต้นทุนนี้แล้ว
+`storage_io.py` วัดเฉพาะไฟล์ใหญ่ที่สุดของชุดหนึ่ง ใช้ `14`, `32`, `vl`, `image`, `wan` หรือ `hyperswap` สคริปต์ไม่เขียนลง Volume การอ่านบน Global มีค่าคำขอ วัดเวลาต้นทางจากการติดตั้งจริงเมื่อขาดไฟล์เท่านั้น
 
 ```bash
 cd /opt/aicc/runpod/source
-python3 runpod/benchmark/storage_io.py vl --method origin
 python3 runpod/benchmark/storage_io.py vl --method direct --source "$MODEL_FILE"
 python3 runpod/benchmark/storage_io.py vl --method stage --source "$MODEL_FILE"
 ```
 
-กำหนด `MODEL_FILE` เป็นไฟล์ .model ที่ตรงกับ digest ของน้ำหนักหลักใน manifest ใช้ `--local` ระบุพื้นที่ชั่วคราวบนดิสก์ Pod ถ้าเปลี่ยนค่าจาก /opt/aicc โหมด direct อ่านตามลำดับพร้อม SHA-256 ส่วน stage คัดลอกพร้อมตรวจ hash และ sync ลงเครื่อง โหมด origin รวมการตรวจหลังดาวน์โหลดแล้ว แต่ละวิธีควรใช้ Pod เริ่มใหม่ที่ GPU, template และศูนย์ข้อมูลเดียวกัน เก็บค่าอย่างน้อยสามรอบ โดยบันทึกรอบอุ่นแยกเพราะ OS และ host cache มีผล ค่าเหล่านี้ยังไม่รวมเวลาเปิดโมเดลและ inference จึงใช้พิสูจน์ความปลอดภัยของ mmap ไม่ได้
+กำหนด `MODEL_FILE` เป็นไฟล์ .model ที่ตรงกับ digest ของน้ำหนักหลักใน manifest ใช้ `--local` ระบุพื้นที่ชั่วคราวบนดิสก์ Pod ถ้าเปลี่ยนค่าจาก /opt/aicc โหมด direct อ่านตามลำดับพร้อม SHA-256 ส่วน stage คัดลอกพร้อมตรวจ hash และ sync ลงเครื่อง แต่ละวิธีควรใช้ Pod เริ่มใหม่ที่ GPU, template และศูนย์ข้อมูลเดียวกัน เก็บค่าอย่างน้อยสามรอบ โดยบันทึกรอบอุ่นแยกเพราะ OS และ host cache มีผล ค่าเหล่านี้ยังไม่รวมเวลาเปิดโมเดลและ inference จึงใช้พิสูจน์ความปลอดภัยของ mmap ไม่ได้
 
 ใส่ `--rate` เป็นราคา GPU ต่อชั่วโมง, `--disk-gb` เป็นขนาด container disk ที่จัดสรร, `--class-a` และ `--class-b` เป็นจำนวน request จากผลต่างใน Dashboard ของรอบนั้น ไม่ทราบค่าใดให้เว้น โปรแกรมคืน null และไม่เดาค่าบริการ พื้นที่ Global เกินสิทธิ์และค่า Network รายเดือนต้องคิดเพิ่ม สำหรับการจับเวลาติดตั้งทั้งชุดดู seconds ใน `/opt/aicc/runpod/install.json` หลังตรวจบริการ

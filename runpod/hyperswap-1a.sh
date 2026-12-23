@@ -81,6 +81,10 @@ path.chmod(0o600)
 if len(path.read_text().strip()) < 32:
     raise SystemExit("Invalid stored API key")
 PY
+  # FaceFusion 3.10.1 uses curl for provider discovery and missing weights.
+  # Scope offline curl to its inference subprocess, retaining all upstream content checks.
+  mkdir -p "$root/offline"
+  printf '%s\n' 'proto = "-all"' > "$root/offline/.curlrc"
   export HYPERSWAP_HOME="$root"
   cd "$root"
   handoff_api

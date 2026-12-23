@@ -4070,8 +4070,11 @@ function gpuCaptureEdits() {
   }
 }
 function renderInstallation(target, info) {
-  const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'อ่านจากแคช',publish:'เก็บในแคช',ready:'ผ่านการทดสอบตอนติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
-  const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3.5 27B Abliterated',image:'Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a'};
+  const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง Global Volume',ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
+  const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3.5 27B Abliterated',image:'Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a',
+    sulphur:'Sulphur 2',qwen4:'Qwen4 + LoRA + Vision',moderation:'OpenNSFW',
+    'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B',
+    mali4:'มะลิ 4B',mali4u:'มะลิ 4B Uncensored',mali17:'มะลิ 1.7B',mali06:'มะลิ 0.6B'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };
   target.replaceChildren();
@@ -4084,11 +4087,20 @@ function renderInstallation(target, info) {
   }
   if (!info.mode) return;
   const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
-  line('div', mode + (info.mode==='global' ? (info.writable?' · เปิดเขียน':' · อ่านอย่างเดียว') : ' · ไม่ได้ใช้ Global Volume'));
-  if (info.mode!=='ephemeral') line('small', 'แคชที่พบประมาณ '+(info.cacheBytes==null?'ไม่ทราบขนาด':gb(info.cacheBytes))+
-    (info.budget==null?' · ไม่ทราบพื้นที่คงเหลือทั้งบัญชี':' · '+(info.mode==='global'?'เหลือถึงเพดาน 90 GB ':'ว่าง ')+gb(info.budget)));
-  if (info.mode==='global' && info.budget!=null && info.budget<9e9) line('strong','พื้นที่ใกล้เต็มหรือถึงเพดานแล้ว ตรวจยอดทั้งบัญชีก่อนเพิ่มโมเดล');
-  if (info.mode==='global') line('small','Runpod คิดค่าคำขออ่านและเขียนแยกจากพื้นที่ฟรี');
+  const connection = info.connected === false ? 'ตรวจไม่ผ่าน' : info.connected ? 'ตรวจการเชื่อมต่อแล้ว' : '';
+  line('div', [mode,connection,info.volumeId,info.mountPath,
+    info.mode==='global' && info.connected!==false ? (info.writable?'เปิดเขียน':'อ่านอย่างเดียว') : ''].filter(Boolean).join(' · '));
+  if (info.storageError) line('strong',({io:'อ่านหรือเขียนไฟล์ไม่สำเร็จ',disconnected:'จุดเมานต์หลุดหรือเปลี่ยนไป',
+    check:'ตรวจการติดตั้งไม่ผ่าน'})[info.storageError]+' · ดูรายละเอียดใน Terminal');
+  if (info.cacheBytes!=null) line('small','พื้นที่คลังโมเดลที่ตรวจพบ '+gb(info.cacheBytes)+
+    (info.budget==null?'':' · งบพื้นที่ที่เหลือ '+gb(info.budget)));
+  if (info.damaged) line('strong','พบไฟล์เสียหรือไม่ครบ '+info.damaged+' ไฟล์');
+  if (info.mode==='global') line('small','ข้อมูลจากการติดตั้งล่าสุด · Runpod คิดค่าคำขออ่านและเขียนแยกจากพื้นที่ฟรี');
+  for (const [id,row] of Object.entries(info.inventory || {})) {
+    const state = info.verified?.includes(id) ? 'SHA-256 ผ่าน' : row.complete ? 'ครบตามขนาด ยังไม่ตรวจ SHA-256' : 'ไฟล์ไม่ครบ';
+    line('div',names[id]+' · '+gb(row.bytes)+' · '+state);
+  }
+  if (info.reused?.length) line('small','ใช้โมเดลเดิมจาก Global Volume · '+info.reused.map(k=>names[k]).join(' · '));
   if (info.cached?.length) line('small','พบในแคชตามชื่อไฟล์ · '+info.cached.map(k=>names[k]).join(' · '));
   if (info.verified?.length) line('div','ตรวจไฟล์แล้ว · '+info.verified.map(k=>names[k]).join(' · '));
   if (info.gpu) line('small',info.gpu+' · VRAM ว่างก่อนติดตั้ง '+info.vramFree+' / '+info.vram+' MiB · RAM ว่าง '+gb(info.ramFree));

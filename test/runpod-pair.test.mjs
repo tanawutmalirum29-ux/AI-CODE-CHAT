@@ -83,3 +83,14 @@ test('HyperSwap pairing uses the two-image provider and requires consent on infe
   assert.deepEqual(await adapters.run('swap',p,{refs,consent:true}),[Buffer.from('x')]);
   assert.equal(calls,1);
 });
+
+test('Global Volume status exposes bounded names, byte counts and probe results only',async()=>{
+  const {installationStatus}=await import('../runpod-pair.mjs');
+  const state={mode:'global',connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',mountPath:'/models/data',
+    inventory:{qwen4:{bytes:123,complete:true}},reused:['qwen4'],damaged:1};
+  const info=installationStatus({installation:{...state,inventory:{...state.inventory,
+    unknown:{bytes:99},image:{bytes:-1},wan:{bytes:1.2}},reused:['qwen4',key]}});
+  assert.deepEqual(info,{status:'online',...state});
+  assert.deepEqual(installationStatus({installation:{mode:'global',mountPath:'/../../secret',
+    volumeId:key,storageError:token}}),{status:'online',mode:'global'});
+});

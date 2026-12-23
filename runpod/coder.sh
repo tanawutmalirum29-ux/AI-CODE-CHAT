@@ -11,9 +11,12 @@ done
 root="$AICC_LOCAL_ROOT/coder"
 mkdir -p "$root" "$AICC_LOCAL_ROOT/runpod/pids"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
+python3 prepare.py --probe
 bash stop.sh coder
-unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY GITHUB_TOKEN
+unset GITHUB_TOKEN
 python3 -u coder/preflight.py
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
+source "$AICC_HOME/model-env.sh"
 read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/config.json" "$1"; }
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 gpu="$(read_setting gpu)"
@@ -80,6 +83,7 @@ echo "$worker" >"$pids/coder-worker.pid"
 for ((i=0; i<30; i++)); do
   kill -0 "$worker"
   if [[ "$root/online" -nt "$stamp" ]]; then
+    python3 prepare.py --ready
     echo "Worker เชื่อมต่อแล้ว • นักพัฒนา AI • $model • $ctx tokens"
     exit 0
   fi

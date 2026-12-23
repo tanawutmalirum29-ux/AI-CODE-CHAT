@@ -83,7 +83,7 @@ def plan(root, old, new):
             protected.update(shared_blobs(store, tags))
         for asset in assets[name]:
             files.add(storage.checked(root, asset.path))
-    return local_files(root, tags, files - protected)
+    return local_files(root, tags, files - protected - tags)
 
 
 def local_files(root, tags, files):

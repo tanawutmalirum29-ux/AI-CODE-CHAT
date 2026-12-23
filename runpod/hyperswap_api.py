@@ -112,6 +112,7 @@ async def swap(request: Request):
                        "--execution-providers", "cuda", "--video-memory-strategy", strategy]
             # The unmodified upstream CLI must succeed; no fallback that bypasses checks.
             process = await asyncio.create_subprocess_exec(*command, cwd=SOURCE,
+                       env={**os.environ, "CURL_HOME": str(ROOT / "offline")},
                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                        start_new_session=True)
             try:

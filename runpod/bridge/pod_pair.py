@@ -25,6 +25,15 @@ def installation():
         state = json.loads(Path(path).read_text())
         if state["phase"] not in {"ready", "failed", "unverified"}:
             state["seconds"] = max(0, int(time.time() - float(os.environ["AICC_STARTED"])))
+        # Check the kernel mount ID locally. Never issue paid storage reads on health polls.
+        if state.get("connected") and state.get("mountId"):
+            try:
+                live = any(line.split()[0] == str(state["mountId"])
+                           for line in Path("/proc/self/mountinfo").read_text().splitlines())
+            except OSError:
+                live = False
+            if not live:
+                state.update(connected=False, writable=False, storageError="disconnected")
         return {"installation": state}
     except (OSError, ValueError, KeyError):
         return {}

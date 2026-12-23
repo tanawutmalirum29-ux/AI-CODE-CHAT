@@ -10,6 +10,18 @@
 - Ollama ใช้ `/api/show`, `/api/tags`, `/api/ps` และ VRAM ที่ว่างเพื่อประมาณขนาด KV cache ส่วน llama.cpp ใช้ `/props` และ tokenizer เมื่อมีให้ใช้ ค่าของสื่อและ API ที่ไม่มี tokenizer เป็นค่าประมาณ หากไม่มีข้อมูลขีดจำกัด ระบบให้ปลายทางจัดการตามโปรโตคอลของผู้ให้บริการ เว็บอ่าน VRAM ของ API ภายนอกได้เฉพาะเมื่อปลายทางเปิดเผย
 - งาน ComfyUI ตรวจ RAM ดิสก์ VRAM และขนาดเฟรมตามงานจริง FaceFusion ปรับการใช้หน่วยความจำตามสถานะเครื่อง ไม่มีการลดคุณภาพเงียบ ๆ ค่าที่เหมาะสมต้องยืนยันด้วยการรันบนเครื่องปลายทาง
 
+### คลังโมเดล Runpod
+
+ก่อนติดตั้งทุกชุดบน Pod ให้แนบ **Global Volume `limited_lime_tiglon`** ID `cmxxeunli000007kx7du8h9ye` ใน Storage ตอน Deploy ใช้ PyTorch template ที่เก็บซอฟต์แวร์บน container disk ระบบตรวจ ID และ path จาก Runpod API เทียบกับ Linux mount จริง ทดสอบเขียนและอ่านกลับก่อนโหลดโมเดล หากยืนยันไม่ได้ระบบจะหยุด ดู[การตรวจและย้ายโมเดล](#ตรวจและย้ายโมเดลเดิม) ก่อนปิด Pod เดิม
+
+**เริ่มชุดภาพบน Pod ใหม่** เปิด HTTP เช่น 8001 แล้วรันใน Terminal
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
+```
+
+เลือก[ชุดอื่น](#เลือกชุดอัตโนมัติ) ด้วย `AICC_MODEL` เช่น `vl`, `combo`, `coder`, `qwen4`, `video` หรือ `sulphur` ใช้คลังเดียวกันทุกชุด ดาวน์โหลดเฉพาะชุดที่เลือก การติดตั้งซ้ำอาจหยุดงานที่รันอยู่ ส่วนคำสั่งตรวจและย้ายไม่หยุดบริการ
+
 ### อัปเดต RunPod เดิม
 
 รอให้งานเดิมจบแล้วใช้โปรไฟล์ที่ติดตั้งอยู่ ตัวอย่างนี้ใช้ `vl` เปลี่ยนเป็น `14`, `32`, `qwen4`, `coder`, `combo`, `image`, `video`, `sulphur` หรือ `hyperswap` ตามงาน คงตัวเลือก storage และพอร์ตของ Pod เดิม ดูคำสั่งแยกตามโปรไฟล์ด้านล่าง
@@ -91,13 +103,13 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 
 เปิด **ศูนย์ควบคุม → นักพัฒนา AI** ที่ `/admin/developer` ใช้ GitHub ที่เชื่อมไว้ใน AI Code Chat เลือก repository ที่มี commit แรกแล้ว เช่น README หากจะเริ่มโปรเจกต์ใหม่ ให้เลือก **สร้างระบบใหม่** ในสาขาที่ต้องการใช้เป็นฐาน
 
-บน Pod ส่วนตัว Linux x86-64 ที่มี CUDA Toolkit และ `nvcc` เช่น PyTorch แบบ development ใช้คำสั่งเดียว
+บน Pod ส่วนตัว Linux x86-64 ที่แนบ Global Volume และมี CUDA Toolkit และ `nvcc` เช่น PyTorch แบบ development ใช้คำสั่งเดียว
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=coder bash
 ```
 
-เมื่อ Terminal ขอ URL ให้กรอกต้นทาง HTTPS ของเว็บไซต์ แล้วสร้างรหัสครั้งเดียวจาก **เชื่อม RunPod** รหัสมีอายุ 10 นาที หน้าเว็บมีปุ่มคัดลอกคำสั่งพร้อม URL และรุ่นที่เลือก Worker ติดต่อเว็บจากภายใน Pod ไม่ต้องเปิดพอร์ตเพิ่มหรือใช้ Volume
+เมื่อ Terminal ขอ URL ให้กรอกต้นทาง HTTPS ของเว็บไซต์ แล้วสร้างรหัสครั้งเดียวจาก **เชื่อม RunPod** รหัสมีอายุ 10 นาที หน้าเว็บมีปุ่มคัดลอกคำสั่งพร้อม URL และรุ่นที่เลือก Worker ติดต่อเว็บจากภายใน Pod ไม่ต้องเปิดพอร์ตเพิ่ม ต้องแนบ Global Volume เดียวกับชุดอื่น
 
 โปรไฟล์นี้เลือก Qwen3-Coder-30B-A3B-Instruct Q4_K_M หรือ Qwen2.5-Coder-14B-Instruct Q4_K_M ตาม VRAM ว่าง แยกจากชุดแชทและภาพด้านล่าง ระบุราคาจริงของ Pod ก่อนเริ่มงาน การหยุดงานไม่ปิดเครื่องและไม่หยุดการคิดเงินของ RunPod ดู[วิธีใช้งาน ขอบเขต Sandbox และผลทดสอบ](runpod/CODER_TH.md) ก่อนใช้กับโค้ดส่วนตัว
 
@@ -110,7 +122,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **การติดตั้งใหม่มีสิทธิ์ก่อนงานเดิม** หากใช้ Pod เดิมซ้ำ ตัวติดตั้งจะหยุดบริการ AI และงาน GPU ยกเลิกงานภาพและวิดีโอที่ยังไม่เสร็จ และปิดโปรเซสที่ใช้พอร์ตเป้าหมายแม้มีคนเชื่อมต่ออยู่ ตามปกติจะเก็บไฟล์โมเดลและผลงานที่เสร็จแล้วไว้ หากต้องการคืนพื้นที่ดิสก์ด้วย ดู[วิธีเปลี่ยนโมเดลบน Pod เดิม](#เปลี่ยนโมเดลบน-pod-เดิม)
 
 1. ใช้ Pod ส่วนตัวแบบ Runpod PyTorch ที่มี CUDA, Python 3.11–3.12 และ Container Disk เพียงพอ เปิด HTTP สำหรับ AI หนึ่งพอร์ต เช่น `8001` ใช้ได้ทุกชุด แยกจาก Jupyter
-2. ไม่จำเป็นต้องซื้อ Network Volume ถ้าจะเก็บโมเดลข้าม Pod ให้แนบ Global Volume เดิมตอนสร้าง Pod ทุกครั้ง เมื่อพบ Volume ระบบอ่านแคชโดยอัตโนมัติ การอ่านและเขียน Global มีค่าคำขอตั้งแต่ครั้งแรก **ค่าเริ่มต้นไม่เขียนแคชโมเดลลง Volume** ส่วนรูป QR ชั่วคราวจะอยู่ใน `/workspace` หากแชร์พื้นที่นี้ ให้ตั้ง `AICC_WORKSPACE_QR=0` ก่อนติดตั้ง
+2. แนบ Global Volume เดิมทุกครั้ง คิดค่าคำขออ่านเขียนตั้งแต่ครั้งแรก หากแชร์ `/workspace` ให้ตั้ง `AICC_WORKSPACE_QR=0` เพื่อเก็บ QR ไว้บน Pod เท่านั้น
 3. ใช้[คำสั่งติดตั้งแต่ละชุด](#เลือกชุดอัตโนมัติ) เปลี่ยนเฉพาะ `AICC_MODEL` ตัวอย่างเช่นชุดแชทและอ่านภาพ `wut-friend` ใช้คำสั่งนี้
 
 ```bash
@@ -123,17 +135,21 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 | ชุด | HTTP ที่ลองก่อน | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
 |---|---:|---:|---:|
-| Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,755,562 | 25 GB |
-| Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,151,885 | 35 GB |
-| Qwen3.5 27B Abliterated Q4_K_M | 8000 | 17,420,432,772 | 35 GB |
-| Qwen Rapid AIO v23 | 8001 | 28,431,840,023 | 60 GB |
-| ภาพ + VL | 8001 | 45,852,272,795 | 85 GB |
+| Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,756,300 | 25 GB |
+| Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,152,624 | 35 GB |
+| Qwen3.5 27B Abliterated Q4_K_M | 8000 | 17,420,433,664 | 35 GB |
+| Qwen Rapid AIO v23 | 8001 | 28,453,802,942 | 60 GB |
+| ภาพ + VL | 8001 | 45,874,236,606 | 85 GB |
 | HyperSwap 1a และโมเดลประกอบ | 8001 | 1,465,626,690 | 30 GB |
-| ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,576,806,728 | 85 GB |
+| ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,598,769,647 | 85 GB |
+| Qwen4 พร้อม Vision และ LoRA | 8001 | 31,991,638,976 | 64 GB |
+| ภาพ + Sulphur 2 พร้อมเสียง | 8001 | 67,725,420,830 | 120 GB |
 
-ขนาดไฟล์ทุกชุดหลังหัก SHA-256 ที่ซ้ำกันรวม 94,226,772,032 ไบต์ เกินเพดานแคช Global 90 GB จึงควรเลือกเก็บเฉพาะชุดที่ใช้บ่อย ระบบเก็บไฟล์ที่เกินงบไว้ใน Pod เท่านั้น ตัวเลขนี้ ไม่รวม manifest ไฟล์เก่าหรือไฟล์ที่เขียนค้าง ตัวเลขดิสก์เผื่อ runtime และงานบางส่วน ขนาดจริงขึ้นกับ template และผลงานเดิม ตัวติดตั้งตรวจพื้นที่ว่างก่อนดาวน์โหลด
+รวมไฟล์ทั้ง catalog ทุกทางเลือก รวม Coder และมะลิ หลังหัก digest ซ้ำ 199,555,469,672 ไบต์ การติดตั้งตามปกติใช้เฉพาะชุดที่เลือก ตรวจค่าใช้จ่ายก่อนสะสมหลายชุด พื้นที่ฟรี 100 GB แรกรวมทั้งบัญชี ไม่รวมค่าคำขอ [ข้อจำกัดและค่าใช้จ่าย](runpod/IMAGE_QUICKSTART_TH.md) เผื่อ container disk สำหรับ runtime และสำเนาของชุดที่เปิดด้วย
 
 ### เปลี่ยนโมเดลบน Pod เดิม
+
+หากมีโมเดลอยู่ใน Pod เดิม ให้ย้ายและตรวจ SHA-256 ด้วยคำสั่งด้านล่างก่อนสั่งลบสำเนาใน Pod
 
 ใช้ Terminal ใน JupyterLab เลือกคำสั่งเดียวตามที่ต้องการ ไม่ต้องลบ Pod หรือปิด JupyterLab
 
@@ -221,7 +237,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ระหว่างติดตั้ง ข้อความ `Building CUDA object ...` และเปอร์เซ็นต์ที่เพิ่มขึ้นเป็นการคอมไพล์ระบบประมวลผล GPU หลังดาวน์โหลดและตรวจสอบไฟล์โมเดล ไม่ใช่การดาวน์โหลดหลายโมเดล เปอร์เซ็นต์ไม่ใช่เวลาที่เหลือโดยตรง ให้รอจนขึ้น `MODEL READY (qwen4-prompt)` และมี QR สำหรับเชื่อมต่อ หากคอมไพล์ล้มเหลว ให้รันใหม่ใน Pod เดิมด้วยจำนวนงานที่ต่ำลง สคริปต์สามารถใช้ไฟล์โมเดลที่ตรวจสอบแล้วและไดเรกทอรี build เดิมซ้ำได้ โดยไม่จำเป็นต้องเริ่มจาก Pod ใหม่
 
-ดาวน์โหลด GGUF สองส่วนและ Repair LoRA จาก [ต้นทาง](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) (ประมาณ 31.1 GB) ตรวจ SHA-256 และสร้าง llama.cpp CUDA จาก tag b13005 โดยอัตโนมัติ จับคู่ด้วย QR เดิม เลือก `qwen4-prompt` ในแชท พิมพ์คำอธิบายภาษาไทยแล้วรับ Prompt ข้อความพร้อมคัดลอก ไม่สร้างภาพเอง รองรับการวิเคราะห์ภาพด้วย MMProj F16 จาก v6 (899 MB; ตรวจ SHA-256) ไม่โหลด ComfyUI หรือโมเดลเจนภาพ ไม่ต้องมี Network Volume และยังไม่รองรับ Global cache หรือ `AICC_REMOVE` สำหรับชุดนี้ โฟลเดอร์โมเดลอยู่ในดิสก์ Pod (`/opt/aicc/runpod/qwen4-prompt/models`) การ Terminate จะลบไฟล์ใน Pod ตามปกติ ตัวติดตั้งตรวจ inference ข้อความและภาพทดสอบสีแดง/น้ำเงินก่อนออก QR โดยจะแสดง `Qwen4 VISION OK (red/blue image tests)` เมื่อผ่าน หากอัปเดต Pod เดิมใช้คำสั่งเดิมด้านบน ระบบใช้ไฟล์โมเดลและไบนารีที่ตรวจสอบแล้วซ้ำและดาวน์โหลดเฉพาะไฟล์ที่ขาด บริการจะเริ่มใหม่และปรับ Context ตาม VRAM รวม MMProj ไม่รับประกันการวิเคราะห์วิดีโอโดยตรงหรือคุณภาพภาพทุกชนิดจนกว่าจะทดสอบบน RunPod จริง
+ดาวน์โหลด GGUF สองส่วนและ Repair LoRA จาก [ต้นทาง](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) (ประมาณ 31.1 GB) ตรวจ SHA-256 และสร้าง llama.cpp CUDA จาก tag b13005 โดยอัตโนมัติ จับคู่ด้วย QR เดิม เลือก `qwen4-prompt` ในแชท พิมพ์คำอธิบายภาษาไทยแล้วรับ Prompt ข้อความพร้อมคัดลอก ไม่สร้างภาพเอง รองรับการวิเคราะห์ภาพด้วย MMProj F16 จาก v6 (899 MB; ตรวจ SHA-256) ไม่โหลด ComfyUI หรือโมเดลเจนภาพ เก็บทั้ง 4 ไฟล์บน Global Volume ไม่รองรับ `AICC_REMOVE` ร่วมกับการติดตั้งชุดนี้ สำเนาสำหรับรันอยู่ในดิสก์ Pod (`/opt/aicc/runpod/qwen4-prompt/models`) การ Terminate จะลบไฟล์ใน Pod ตามปกติ ตัวติดตั้งตรวจ inference ข้อความและภาพทดสอบสีแดง/น้ำเงินก่อนออก QR โดยจะแสดง `Qwen4 VISION OK (red/blue image tests)` เมื่อผ่าน หากอัปเดต Pod เดิมใช้คำสั่งเดิมด้านบน ระบบใช้ไฟล์โมเดลและไบนารีที่ตรวจสอบแล้วซ้ำและดาวน์โหลดเฉพาะไฟล์ที่ขาด บริการจะเริ่มใหม่และปรับ Context ตาม VRAM รวม MMProj ไม่รับประกันการวิเคราะห์วิดีโอโดยตรงหรือคุณภาพภาพทุกชนิดจนกว่าจะทดสอบบน RunPod จริง
 
 **Qwen Rapid AIO v23 · แนะนำ VRAM 24 GB และ RAM 48 GB**
 
@@ -261,17 +277,29 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ถ้าเจอ `HTTP 400 Failed to load image or audio file` เมื่อเปลี่ยนรูป ให้รีเฟรชเว็บแล้วแนบรูปนั้นอีกครั้ง หรือกด **ทำงานต่อจากจุดที่หยุด** ถ้ายังมีรูปเดิมในประวัติที่เปิดดูได้ หากไฟล์เสียหรือถูกลบ ให้แนบ JPEG หรือ PNG ที่เปิดได้อีกครั้ง ไม่ต้องลบ Pod
 
-### เก็บโมเดลลง Global ครั้งแรก
+### ตรวจและย้ายโมเดลเดิม
 
-ตัวอย่างนี้ใช้เฉพาะเมื่อยืนยันใน Console แล้วว่าพื้นที่อื่นนอกแคชนี้ของ **ทุก Global Volume รวมกันเป็น 0 ไบต์** และยอมรับค่าคำขอ ให้รันบน Pod ผู้เขียนเครื่องเดียว ถ้ามีข้อมูลอื่นให้แทน 0 ด้วยยอดจริงที่ปัดขึ้นเป็นไบต์ หากไม่ทราบให้ใช้คำสั่งอ่านอย่างเดียวด้านบน
+**ตรวจ Volume** รวมทดสอบเขียน อ่านกลับ และตรวจ SHA-256 ของไฟล์ในคลังที่รู้จัก การตรวจเต็มจะอ่านไฟล์ขนาดใหญ่
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=combo AICC_STORAGE=global AICC_WRITER_POD="$RUNPOD_POD_ID" AICC_OTHER_BYTES=0 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --volume
 ```
 
-เพดาน 90 GB เผื่อ 10 GB จากสิทธิ์ฟรี 100 GB ต่อบัญชี ระบบไม่รู้ยอดจริงทั้งบัญชีและมองเห็นไฟล์ใหม่ช้าได้ ตรวจยอดใน Console ก่อนเขียนทุกครั้ง ไม่เปิดการเขียนพร้อมกันหลาย Pod เมื่อต้องการใช้อีกครั้งให้แนบ Volume เดิมแล้วใช้คำสั่งปกติ
+**ค้นหาอย่างเดียว** ใช้ได้แม้ Pod เก่าไม่ได้แนบ Global
 
-ถ้ามี Network Volume เดิมพร้อมไฟล์ภาพ ให้แนบคู่กับ Global ใน Pod สำหรับย้ายโมเดล เลือกชุดภาพในคำสั่งข้างบนด้วย `AICC_MODEL=image` ระบบตรวจไฟล์เดิมบน Network ก่อนดึงจากต้นทาง ใช้เฉพาะโมเดลที่ขนาดและ SHA-256 ตรงกัน และเขียนลง Global เมื่อเปิดสิทธิ์แล้ว [ดูรายละเอียด](runpod/IMAGE_QUICKSTART_TH.md#ย้ายโมเดลจาก-network-ไป-global)
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --scan
+```
+
+**คัดลอกเข้าคลัง** รันใน Pod ที่มองเห็นทั้งต้นฉบับและ Global ระบบไม่โหลดน้ำหนักจากอินเทอร์เน็ตและไม่ลบต้นฉบับ ตรวจขนาดและ SHA-256 จาก catalog เท่านั้น เพิ่ม `AICC_IMPORT_DIRS=/data/models:/other/cache` หลัง `|` ก่อน `bash` สำหรับพาธอื่น
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --migrate
+```
+
+ถ้าต้นฉบับอยู่ใน container disk และ Pod เดิมไม่ได้แนบ Global ให้เก็บ Pod ไว้และคัดลอกไฟล์ที่สแกนพบไปยัง Pod ที่แนบ Global ด้วยช่องทางส่วนตัว เช่น rsync ผ่าน SSH ก่อนรัน migrate การแก้ไขหรือปิด Pod อาจทำให้ไฟล์ใน container disk หายได้ หากต้นฉบับอยู่บน Network Volume ให้แนบทั้งสอง Volume ตอนสร้าง Pod ใหม่ ดู[คู่มือ](runpod/IMAGE_QUICKSTART_TH.md)
+
+หลังติดตั้งให้ตรวจซ้ำบน **Pod ใหม่ที่แนบ Global เดิม** รายชื่อที่ตรวจ SHA-256 ครบและข้อความ `ใช้โมเดลเดิมจาก Global Volume` ยืนยันการนำกลับมาใช้ ตรวจขนาดใน Console ก่อนเลิกใช้ Pod เก่า หากเปิดหลาย Pod พร้อมกัน กำหนด `AICC_WRITER_POD` ให้ตรงกับ ID ของเครื่องผู้เขียนเดียวกันบนทุกเครื่อง
 
 ### จับคู่และตรวจผลงาน
 
@@ -301,11 +329,11 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ## RunPod — Sulphur 2 (LTX 2.3 Uncensored, ทดลอง)
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=sulphur AICC_STORAGE=ephemeral AICC_TEST_INFERENCE=1 bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=sulphur AICC_TEST_INFERENCE=1 bash
 ```
 
 - โมเดลชุมชน [SulphurAI/Sulphur-2-base](https://huggingface.co/SulphurAI/Sulphur-2-base) FP8 mixed + distill LoRA ของผู้พัฒนา + Gemma text encoder (ตรวจขนาดและ SHA-256 ทั้งสามไฟล์; รวม ~39.27 GB ไม่รวมชุดเจนภาพ Qwen เดิมและ runtime)
-- แนะนำ GPU 48 GB ขึ้นไป (80 GB สำหรับเผื่อหน่วยความจำ), RAM 64 GB ขึ้นไป, Container Disk 120 GB, เปิด HTTP 8001; ไม่ต้องมี Network Volume
+- แนะนำ GPU 48 GB ขึ้นไป (80 GB สำหรับเผื่อหน่วยความจำ), RAM 64 GB ขึ้นไป, Container Disk 120 GB, เปิด HTTP 8001 และแนบ Global Volume
 - ใช้ Studio URL/Key/QR เดิม โมเดล `sulphur-2-ltx-2.3` (T2V/I2V พร้อม audio, 1–5 วินาที, 24 fps, ขนาด 640–1280 ปรับลงให้หาร 32 ลงตัว) ผ่าน native ComfyUI graph แบบ single-stage; ยังไม่ใช้ upscaler หรือ prompt enhancer
 - ชุดนี้เป็น **experimental**: ยังไม่ผ่าน GPU test จากผู้พัฒนาเว็บ; คำสั่งเปิด smoke test จริงและจะหยุดเมื่อโมเดลหรือ inference ไม่ผ่าน ไม่รับรองความเข้ากันได้หรือคุณภาพจนทดสอบสำเร็จ ตรวจเงื่อนไข license ของโมเดลก่อนใช้งาน
 - ไม่แทนที่ Wan 2.2; ใช้ `AICC_MODEL=video` สำหรับชุดเดิม

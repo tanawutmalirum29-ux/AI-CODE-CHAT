@@ -9,6 +9,7 @@ import http.client
 import os
 import re
 import shutil
+import stat
 import time
 import urllib.error
 import urllib.request
@@ -45,15 +46,19 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
 
 def check_space(folder, remaining, reserve):
     free = shutil.disk_usage(folder).free
-    print(f"Volume ว่าง {free/GIB:.1f} GiB ต้องใช้ {(remaining+reserve)/GIB:.1f} GiB")
+    print(f"ดิสก์ Pod ว่าง {free/GIB:.1f} GiB ต้องใช้ {(remaining+reserve)/GIB:.1f} GiB")
     if free < remaining + reserve:
         raise RuntimeError("พื้นที่ดิสก์ใน Pod ไม่พอสำหรับไฟล์ที่เหลือและพื้นที่สำรอง")
 
 
 def length(path):
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISREG(info.st_mode):
         raise RuntimeError(f"ไม่เขียนทับ path ที่ไม่ใช่ไฟล์ปกติ {path.name}")
-    return path.stat().st_size if path.exists() else 0
+    return info.st_size
 
 
 def verified(path, progress, asset=None):

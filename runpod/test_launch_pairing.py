@@ -19,7 +19,7 @@ def launch(tmp_path):
     root, home = tmp_path / "pod", tmp_path / "runpod"
     (home / "bridge").mkdir(parents=True)
     (root / "runpod").mkdir(parents=True)
-    for script in ("launch.sh", "vision-chat.sh", "story-bootstrap.sh"):
+    for script in ("launch.sh", "model-env.sh", "vision-chat.sh", "story-bootstrap.sh"):
         shutil.copy(HERE / script, home)
     (home / "manifests").mkdir()
     shutil.copy(HERE / "manifests/vl.json", home / "manifests/vl.json")

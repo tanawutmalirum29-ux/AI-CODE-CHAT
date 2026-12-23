@@ -97,12 +97,12 @@ try {
   await page.route('**/api/studio/gpu/bootstrap', route => {
     assert.deepEqual(route.request().postDataJSON(), expectedPort === 8001
       ? {podId:'testpod123'} : {podId:'testpod123',port:expectedPort});
-    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
+    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',mountPath:'/demo/mount',inventory:{vl:{bytes:6000000000,complete:true}},reused:['vl'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
-  for (const text of ['Global Volume','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  for (const text of ['Global Volume','/demo/mount','ใช้โมเดลเดิม','SHA-256 ผ่าน','6.00 GB','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
   for (const port of [80, 65535, 8001]) {
     expectedPort = port;
     const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));
