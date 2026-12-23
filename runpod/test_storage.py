@@ -836,3 +836,61 @@ def test_attachment_change_during_install_stops_before_transfer(tmp_path, models
     status.write_text(json.dumps({**state, "volumeId": GLOBAL_A}))
     with pytest.raises(RuntimeError, match="Volume"):
         prepare.main("--runtime")
+
+
+def test_mali_global_only_streams_resumes_and_reuses(tmp_path, volume, monkeypatch):
+    import io
+    import urllib.request
+    import cache_mali_global
+    scratch = tmp_path / "ram"
+    scratch.mkdir()
+    active = tmp_path / "active-pod"
+    active.mkdir()
+    status = active / "install.json"
+    status.write_bytes(b"Phukan running")
+    monkeypatch.setenv("AICC_STATUS", str(status))
+    monkeypatch.setenv("AICC_STORAGE", "local")
+    monkeypatch.setenv("AICC_LOCAL_ROOT", str(active))
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+    rows = [Asset(f"model-{i}", len(DATA), hashlib.sha256(DATA[:-1] + bytes([i])).hexdigest(),
+                  f"https://huggingface.co/AtomicChat/mock/{i}") for i in range(4)]
+    monkeypatch.setattr(storage, "catalog", lambda: {"qwen4": rows, "image": [storage.http.image_asset()]})
+    monkeypatch.setattr(cache_mali_global.time, "sleep", lambda _: None)
+    calls = []
+
+    def open_url(self, req, timeout):
+        n = int(req.full_url.rsplit("/", 1)[1])
+        offset = 16 if req.get_header("Range") else 0
+        calls.append((n, offset))
+        content = DATA[:-1] + bytes([n])
+        if not n and not offset:
+            content = content[:16]
+        else:
+            content = content[offset:]
+        reply = io.BytesIO(content)
+        reply.status = 206 if offset else 200
+        reply.headers = {"Content-Range": f"bytes {offset}-{len(DATA)-1}/{len(DATA)}"}
+        return reply
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_url)
+    for _ in range(2):
+        cache_mali_global.cache(scratch)
+        assert os.environ["AICC_STORAGE"] == "local"
+        assert list(active.iterdir()) == [status] and status.read_bytes() == b"Phukan running"
+        assert all(not (scratch / asset.path).exists() for asset in rows)
+        assert len(list(volume.directory.glob("*.model"))) == len(rows)
+        for i, row in enumerate(rows):
+            path = volume.directory / f"{row.sha256}-{row.size}.model"
+            assert path.read_bytes() == DATA[:-1] + bytes([i])
+    assert calls == [(0, 0), (0, 16), (1, 0), (2, 0), (3, 0)]
+
+
+def test_mali_global_only_refuses_network_or_local(tmp_path, monkeypatch):
+    import cache_mali_global
+    monkeypatch.setattr(gv, "attachment", lambda _: {"network": [{"volumeId": "test", "path": "/workspace"}]})
+    monkeypatch.setenv("AICC_STORAGE", "network")
+    monkeypatch.setenv("AICC_STATUS", str(tmp_path / "active"))
+    with pytest.raises(ValueError, match="ไม่ได้แนบ Global Volume"):
+        cache_mali_global.cache(tmp_path)
+    assert not list(tmp_path.iterdir())

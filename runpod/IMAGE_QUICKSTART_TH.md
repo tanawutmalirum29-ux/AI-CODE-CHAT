@@ -120,6 +120,16 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ใช้[ขั้นตอนตรวจและยืนยันลบรุ่นเก่า](../REMOVE_CHAT_GUIDE_TH.md) เมื่อต้องการคืนพื้นที่บนดิสก์ Pod, Network หรือ Global ระบบจะไม่ลบไฟล์เหล่านี้เมื่อเปลี่ยนชุดติดตั้ง คำสั่ง `combo` เก่าใช้ชุด `duo` ซึ่งต้องการ GPU 48 GB ถ้าต้องการเฉพาะภาพเลือก `image`
 
+### เก็บมะลิไว้บน Global Volume ขณะพู่กันทำงาน
+
+เปิด Terminal อีกหน้าต่างใน Pod ที่แนบ Global Volume แล้วเรียกคำสั่งนี้ เมื่อต้องการเก็บเฉพาะน้ำหนักมะลิ 4 ไฟล์ รวม 31,991,638,976 ไบต์ โดยไม่เปิดโมเดลหรือเปลี่ยนบริการบน Pod
+
+```bash
+curl -qfsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/cache_mali_global.py | python3 -IBu -
+```
+
+คำสั่งตรวจ Global ของ Pod กับ RunPod API ก่อนเขียน ถ้าไม่มี Global หรือยืนยันไม่ได้จะหยุด ไฟล์โมเดลส่งตรงไปที่ `aicc-models-v1` บน Global ระบบใช้ RAM สำหรับโค้ดตัวช่วยและสถานะชั่วคราวใน `/dev/shm` ตรวจ SHA-256 โดยอ่านไฟล์กลับ และข้ามไฟล์ที่ตรวจผ่านแล้ว เปิด Terminal นี้ไว้จนเห็นข้อความว่าครบ 4 ไฟล์ การรับส่งข้อมูลและการอ่านกลับอาจมีค่าใช้จ่ายและใช้เครือข่ายร่วมกับงานเดิม
+
 <a id="duo-test"></a>
 
 ### ตรวจการสลับ GPU ของมะลิและพู่กัน
