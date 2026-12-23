@@ -38,7 +38,7 @@ def role_for(profile):
 
 
 async def text_body(request, model):
-    """Coder and Mali use raw llama.cpp locally. Accept only text completions."""
+    """Coder uses raw llama.cpp locally. Accept only text completions."""
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > 4*1024*1024:
@@ -60,7 +60,7 @@ async def text_body(request, model):
 
 def gateway(api, pair, key, challenge, proof):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
-    raw = api.profile.startswith(("mali", "coder"))
+    raw = api.profile.startswith("coder")
     media = pair.role in ("studio", "combo")
     base = f"http://127.0.0.1:{api.port}/v1/"
     bearer = ("Bearer " + key).encode()

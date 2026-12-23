@@ -38,8 +38,7 @@ def test_outbound_share_does_not_need_http_ports_or_kill_other_listeners(monkeyp
 
 def test_keys_are_local_only_and_share_is_explicit(tmp_path, monkeypatch):
     monkeypatch.setattr(share, "__file__", str(tmp_path/"share_worker.py"))
-    monkeypatch.setenv("AICC_AI_HOME", str(tmp_path))
-    for name in ["runpod/chat-gateway/api.key","coder/local.key","runpod/hyperswap/api.key","llama.key",".env"]:
+    for name in ["runpod/chat-gateway/api.key","coder/local.key","runpod/hyperswap/api.key",".env"]:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(("IMAGE_API_KEY=" if name==".env" else "") + LOCAL + "\n")
@@ -54,9 +53,8 @@ def test_keys_are_local_only_and_share_is_explicit(tmp_path, monkeypatch):
         share.main()
     cmd = ["bash", HERE.parent / "ai-server/install.sh", "--share", "--local"]
     env = dict(AICC_PLAN="1", RUNPOD_POD_ID="testpod")
-    assert "plan only" in subprocess.check_output(cmd, env=env, text=True)
-    assert "QR, URL" in subprocess.check_output([*cmd,"--qr"],env=env,text=True)
-    assert subprocess.run([*cmd[:2],"--qr"],env=env).returncode == 2
+    assert subprocess.run(cmd,env={**env,"RUNPOD_POD_ID":""}).returncode == 2
+    assert subprocess.run(cmd,env={**env,"AICC_MALI_VARIANT":"uncensored"}).returncode == 2
     assert subprocess.run(cmd,env={**env,"AICC_UPSTREAM":"https://example.invalid"}).returncode == 2
 
 

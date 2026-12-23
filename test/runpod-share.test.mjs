@@ -111,8 +111,13 @@ test('README has exactly one combined command per profile matching the GPU page'
   assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
 });
 
-test('all 15 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
-  assert.equal(shareProfiles.size,15);
+test('all 11 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
+  assert.equal(shareProfiles.size,11);
+  assert.deepEqual(shareProfiles.get('qwen4'),['มะลิ','chat','vision']);
+  for (const id of ['mali4','mali4u','mali17','mali06']) {
+    assert.throws(()=>shareCommand(id,''));
+    denied(()=>pool().join('a',id),400);
+  }
   for (const [profile,[,...kinds]] of shareProfiles) {
     const {p,join,act}=pool();
     join('a',profile);

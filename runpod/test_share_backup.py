@@ -110,7 +110,7 @@ def test_backup_catalog_can_be_paired_for_every_profile(profile, configured, tmp
     api = share.LocalAPI(profile, 1234, LOCAL)
     types = {"swap":"face_swap", "code":"chat"}
     rows = [{"id":name, "type":types.get(kind,kind)} for kind,name in share.MODELS[profile].items() if kind!="vision"]
-    if profile.startswith(("mali","coder")):
+    if profile.startswith("coder"):
         rows = [{"id":api.model}]
     api.request = Mock(return_value={"data":rows})
     pair = pod_pair.Pairing(POD,configured,backup.role_for(profile),root=tmp_path)
@@ -132,7 +132,7 @@ def test_backup_catalog_can_be_paired_for_every_profile(profile, configured, tmp
 
 
 def test_live_qr_key_and_web_share_are_independent(configured, tmp_path, capsys):
-    with model_service("mali06") as (api,calls):
+    with model_service("coder14") as (api,calls):
         with backup.backup(api,tmp_path) as active:
             assert active
             text = capsys.readouterr().out

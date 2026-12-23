@@ -1,3 +1,4 @@
+import { modelLabel } from './share-profiles.mjs';
 import {gameControls} from './game-controls.mjs';
 import {shotsOf,shotTypes} from './game-story.mjs';
 import {stationPrompt} from './game-station.mjs';
@@ -252,7 +253,7 @@ async function settings() {
     function populate(changed) {
       const p=providers.find(p=>p.id===picker.value);
       const names=[...new Set([p?.model,...(p?.models||[]),...(p?.studioModelMetadata||[]).map(m=>m.id)].filter(Boolean))];
-      $('#list-'+role).innerHTML=names.map(n=>`<option value="${esc(n)}"></option>`).join('');
+      $('#list-'+role).innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(modelLabel(n))}</option>`).join('');
       if(changed) $('[name=m_'+role+']').value=names[0]||'';
     }
     populate(false);picker.onchange=()=>populate(true);

@@ -2,7 +2,7 @@
 
 แชตกับ AI วิเคราะห์ภาพ เขียนโค้ด และสร้างภาพหรือวิดีโอใน Studio เลือกใช้เครื่อง RunPod หรือเชื่อมโมเดลบนเครื่องของคุณ
 
-[คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
+[มะลิ](#mali) · [คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
 
 ## RunPod
 
@@ -13,6 +13,20 @@
 3. ถ้าต้องการใช้โมเดลซ้ำข้ามเครื่อง ให้แนบ Global หรือ Network Volume ตอน Deploy หากจะใช้ดิสก์ Pod โดยตรง ให้เติม `--local` หลัง `--qr` ได้เลย
 
 > **ก่อนรัน** คำสั่ง `--share --qr` อนุญาตให้ [AI Code Chat](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding#gpu) ส่งงาน AI มาที่เครื่องนี้ เจ้าของ Pod รับค่าเช่าและค่าโอนข้อมูล รอให้งานเดิมเสร็จเพราะการติดตั้งอาจหยุดบริการ AI เดิม ถ้าต้องการใช้ส่วนตัว ดู[โหมดส่วนตัว](#private)
+
+<a id="mali"></a>
+
+### มะลิ
+
+**สนทนา เขียนพรอมป์ และวิเคราะห์ภาพด้วย Qwen4 Prompt** ใช้ GPU 48 GB ขึ้นไป เลือก CUDA development ที่มี `nvcc` แนะนำดิสก์ 64 GB
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr qwen4
+```
+
+เลือก **มะลิ** ในหน้า GPU เพื่อส่งงานให้เครื่องที่แชร์ หรือในช่องเลือก AI ของแชตหลังจับคู่ด้วย QR พิมพ์ฉากที่ต้องการเพื่อรับพรอมป์ภาษาอังกฤษพร้อมคัดลอก หรือระบุภาษาที่ต้องการ มะลิช่วยเขียนพรอมป์ ส่วนการสร้างไฟล์ภาพให้เลือกชุดสร้างภาพใน Studio
+
+มะลิใช้ไฟล์ชุดเดียวกับ `qwen4-prompt` ชุดติดตั้งจะตรวจไฟล์เดิมก่อนและดาวน์โหลดเฉพาะส่วนที่ขาด หากเคยใช้มะลิรุ่นเล็กให้เปลี่ยนมาใช้คำสั่งด้านบน [รายละเอียดการเปลี่ยนรุ่น](docs/ai-server-th.md)
 
 ### แชต อ่านภาพ และสร้างภาพใน Pod เดียว
 
@@ -27,7 +41,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 กดชื่อหมวดเพื่อดูคำสั่ง หรือเลือกชุดกับที่เก็บโมเดลในหน้า **GPU และ RunPod → GPU ที่เปิดให้เว็บใช้ร่วมกัน → ติดตั้งและเชื่อมเว็บ พร้อม QR สำรอง** แล้วกด **คัดลอกคำสั่ง**
 
 <details>
-<summary><strong>แชตและวิเคราะห์ภาพ · Qwen3, Qwen3.5, Qwen4</strong></summary>
+<summary><strong>แชตและวิเคราะห์ภาพ · Qwen3, Qwen3.5</strong></summary>
 
 **Qwen3 14B Abliterated · แชต · แนะนำ VRAM 16–24 GB**
 
@@ -45,12 +59,6 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr vl
-```
-
-**Qwen4 Prompt · วิเคราะห์ภาพและเขียนพรอมป์ · CUDA development พร้อม `nvcc` และ GPU 48 GB ขึ้นไป**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr qwen4
 ```
 
 </details>
@@ -97,35 +105,6 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | AICC_CODER=30 bash -s -- --share --qr coder
-```
-
-</details>
-
-<details>
-<summary><strong>มะลิ · เลือกขนาดตามหน่วยความจำ</strong></summary>
-
-**มะลิ 4B Instruct**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr mali4
-```
-
-**มะลิ 4B Uncensored**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr mali4u
-```
-
-**มะลิ 1.7B**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr mali17
-```
-
-**มะลิ 0.6B**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr mali06
 ```
 
 </details>
@@ -205,11 +184,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
 ```
 
-**มะลิบนเครื่องของคุณ** ใช้ [AI Server](docs/ai-server-th.md) บน Linux, WSL2, Mac Apple Silicon หรือ Termux แล้วจับคู่ด้วย QR จากเครื่องนั้น
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/ai-server/install.sh | bash
-```
+**เชื่อม API ที่เปิดอยู่แล้ว** ใช้ [AI Server](docs/ai-server-th.md#upstream) สำหรับ Ollama, llama.cpp หรือ API ที่รองรับ OpenAI บนเครื่องของคุณ แล้วจับคู่ด้วย QR ส่วนตัว
 
 <a id="server"></a>
 
@@ -257,7 +232,7 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 | สำรองข้อมูลรวมคีย์ | `aicc backup` |
 | ถอนบริการ เก็บข้อมูลไว้ | `aicc uninstall` |
 
-[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/android-self-hosted-th.md) · คำสั่ง RunPod ด้านล่างใช้บน GPU แยกจากโทรศัพท์
+[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/android-self-hosted-th.md) · คำสั่ง RunPod ด้านบนใช้บน GPU แยกจากโทรศัพท์
 
 อัปเดต Termux บนเครื่องเดิมด้วย `aicc backup && aicc update && aicc status` เก็บไฟล์ใน `~/.aicc/backups` เป็นความลับเพราะมีคีย์และรหัสผ่าน
 

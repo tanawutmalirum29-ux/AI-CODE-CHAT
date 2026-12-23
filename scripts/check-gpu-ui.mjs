@@ -157,7 +157,13 @@ try {
   await openDetails(page.locator('#sharedGpu'));
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),15);
+  assert.equal(await page.locator('#shareInstall option').count(),11);
+  for (const id of ['shareInstall','shareProfile']) {
+    assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
+    assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);
+  }
+  await page.selectOption('#shareInstall','qwen4');
+  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
   await page.selectOption('#shareInstall','coder30');
   await page.selectOption('#shareStorage','local');
   assert.match(await page.inputValue('#shareCommand'),/\| AICC_CODER=30 bash -s -- --share --qr --local coder$/);

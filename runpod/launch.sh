@@ -10,10 +10,6 @@ case "$profile" in
     if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo "plan only • $profile"; exit 0; fi
     export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/volume.json"
     exec python3 -u prepare.py "--$profile" ;;
-  mali4|mali4u|mali17|mali06)
-    export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/mali-install.json"
-    if [[ "${AICC_PLAN:-0}" == 1 ]]; then exec python3 prepare.py --plan; fi
-    exec python3 -u prepare.py --stage ;;
   coder) export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/coder-install.json" ;;
 esac
 export AICC_PIN_STORAGE=1

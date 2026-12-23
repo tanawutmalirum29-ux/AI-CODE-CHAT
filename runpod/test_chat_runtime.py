@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "bridge"))
 from chat_runtime import fit_context, ollama_limits, validate_media
-from pod_chat import create_app
+from pod_chat import create_app, apply_mali_prompt
 
 SHOW = {"model_info": {"general.architecture": "test", "test.context_length": 131072,
                        "test.block_count": 32, "test.embedding_length": 4096,
@@ -65,6 +65,7 @@ def test_private_gateway_forwards_both_inline_files_without_switch_or_retry(mode
                     "messages": [{"role": "user", "content": parts}], "max_tokens": 65536})
                 assert response.status_code == 422
                 assert len(requests) == 1
+                assert ("มะลิ" in str(requests[0]["messages"])) == (model == "qwen4-prompt")
                 assert requests[0]["model"] == model and requests[0]["messages"][-1]["content"] == parts
                 assert 0 < requests[0]["max_tokens"] < 32768
                 with pytest.raises(ValueError):
@@ -91,3 +92,17 @@ def test_resource_check_compares_actual_frame_count_and_free_memory(tmp_path):
         media_plan(plan, 3840, 2160, frames=241)
     assert exc.value.code == "system_ram_oom"
     assert not media_plan({}, 1280, 720)["release_cache"]
+
+
+@pytest.mark.parametrize("initial", [None,"ตอบภาษาไทย", [{"type":"text","text":"ตอบภาษาไทย"}]])
+def test_mali_uses_one_qwen4_system_message_and_retains_history(initial):
+    history = [{"role":"assistant","content":"Earlier reply"}, {"role":"user","content":"ชื่ออะไร"}]
+    messages = ([{"role":"system","content":initial}] if initial else []) + history
+    apply_mali_prompt(messages)
+    assert messages[1:] == history
+    assert messages[0]["role"] == "system"
+    content = str(messages[0]["content"])
+    if initial:
+        assert "ตอบภาษาไทย" in content
+    for expected in ("มะลิ","Qwen4","image-generation prompt","analyze an image"):
+        assert expected in content

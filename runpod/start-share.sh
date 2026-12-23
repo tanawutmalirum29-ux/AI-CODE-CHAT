@@ -10,7 +10,6 @@ if [[ "${AICC_SHARE:-0}" == 1 && "${AICC_BACKUP:-0}" == 1 ]]; then
   case "$1" in
     14|32|vl|qwen4) env_dir="$root/runpod/chat-gateway/venv" ;;
     hyperswap) env_dir="$root/runpod/hyperswap/venv" ;;
-    mali*) env_dir="$root/venvs/qr"; export AICC_STATUS="$root/runpod/mali-install.json" ;;
     coder*) env_dir="$root/venvs/qr" ;;
     *) env_dir="$root/venvs/bridge" ;;
   esac

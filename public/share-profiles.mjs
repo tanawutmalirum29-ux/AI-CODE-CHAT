@@ -8,15 +8,16 @@ export const shareProfiles = new Map([
   ['video', ['Wan 2.2 + Qwen Rapid', 'video', 'image']],
   ['sulphur', ['Sulphur 2 + Qwen Rapid', 'video', 'image']],
   ['hyperswap', ['HyperSwap 1a', 'swap']],
-  ['qwen4', ['Qwen4 Prompt', 'chat', 'vision']],
+  ['qwen4', ['มะลิ', 'chat', 'vision']],
   ['coder14', ['Qwen2.5 Coder 14B', 'code']],
-  ['coder30', ['Qwen3 Coder 30B', 'code']],
-  ['mali4', ['มะลิ 4B', 'chat']],
-  ['mali4u', ['มะลิ 4B Uncensored', 'chat']],
-  ['mali17', ['มะลิ 1.7B', 'chat']],
-  ['mali06', ['มะลิ 0.6B', 'chat']]
+  ['coder30', ['Qwen3 Coder 30B', 'code']]
 ]);
 export const shareKinds = new Map([
   ['chat','ข้อความ'], ['code','เขียนโค้ด'], ['vision','อ่านภาพ'], ['image','สร้างภาพ'],
   ['video','สร้างวิดีโอ'], ['swap','สลับใบหน้า']
 ]);
+
+// Keep the upstream model ID in request payloads and saved selections.
+export function modelLabel(id) {
+  return id === 'qwen4-prompt' ? shareProfiles.get('qwen4')[0] : id;
+}

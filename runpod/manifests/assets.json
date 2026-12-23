@@ -319,38 +319,6 @@
       "url": "https://files.pythonhosted.org/packages/9f/6c/d86945ffa011d97e149d15cc7f22fb8eea5f79fd15db5f5f22c09b964ec6/opennsfw_onnx-0.1.0-py3-none-any.whl"
     }
   ],
-  "mali4": [
-    {
-      "path": "mali/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
-      "size": 2497281120,
-      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
-      "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-    }
-  ],
-  "mali17": [
-    {
-      "path": "mali/models/Qwen3-1.7B-Q4_K_M.gguf",
-      "size": 1107409472,
-      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-      "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
-    }
-  ],
-  "mali06": [
-    {
-      "path": "mali/models/Qwen3-0.6B-Q4_K_M.gguf",
-      "size": 396705472,
-      "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
-      "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf"
-    }
-  ],
-  "mali4u": [
-    {
-      "path": "mali/models/Qwen3-4B-Instruct-2507-Uncensored-Q4_K_M.gguf",
-      "size": 2497279584,
-      "sha256": "954dc8a5887c85aa8863a0ab6aa923ebfe13f8288e479612fc46cfd51ea0a477",
-      "url": "https://huggingface.co/hletrd/Qwen3-4B-Instruct-2507-Uncensored-GGUF/resolve/c71234df6937efb597c75635eaaf0d5c5efa17e5/Qwen3-4B-Instruct-2507-Uncensored-Q4_K_M.gguf"
-    }
-  ],
   "ff-blendswap_256": [
     {
       "path": "models/blendswap_256.hash",

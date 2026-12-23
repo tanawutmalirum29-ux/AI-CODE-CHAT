@@ -1,20 +1,15 @@
 # AI Server สำหรับ AI Code Chat
 
-ใช้ [คำสั่งติดตั้งและอัปเดต](../README.md) บนเครื่องที่มีสิทธิ์ใช้งาน หากรันจาก checkout ที่มี Node.js 22+ แล้ว ใช้ `npm ci --prefix ai-server --ignore-scripts && node ai-server/bootstrap.mjs` ในราก repository สร้าง QR ใหม่ด้วย `node ai-server/server.mjs --renew` ในสภาพแวดล้อมเดียวกัน
+## มะลิบน RunPod
 
-## ชื่อผู้ช่วยและรุ่นของมะลิ
+ใช้[คำสั่งมะลิใน README](../README.md#mali) เพื่อติดตั้ง Qwen4 Prompt เปิดรับงานจากเว็บ และเตรียม QR, URL กับ API Key สำรอง ระบบใช้รหัส `qwen4-prompt` เหมือนเดิม หน้าเว็บแสดงชื่อ **มะลิ** รองรับทั้งสนทนา เขียนพรอมป์จากคำบรรยาย และวิเคราะห์ภาพ
 
-AI Server ที่ติดตั้งจาก `main` ส่งชื่อมะลิพร้อมคำสั่งระบบของเว็บทุกครั้งที่ใช้ llama.cpp ที่ตัวติดตั้งเปิดให้ เปลี่ยนชื่อได้ด้วย `AICC_AI_NAME` ประวัติที่บันทึกไว้ยังอยู่ครบ การเชื่อม API ภายนอกจะคงคำสั่งระบบเดิม
+- หากมีไฟล์ Qwen4 ที่ตรวจผ่านแล้ว มะลิใช้ไฟล์ชุดเดียวกัน [ดูขนาดและการตรวจ GPU](../runpod/IMAGE_QUICKSTART_TH.md#qwen4-prompt)
+- เลิกใช้มะลิรุ่นเล็กทั้งสี่รุ่นแล้ว คำสั่งที่ระบุรุ่นเดิมจะหยุดก่อนดาวน์โหลด รันคำสั่งใหม่บน GPU 48 GB ขึ้นไป หยุดโปรแกรมเก่าบนเครื่องเดิมแยกต่างหากหากยังเปิดอยู่
+- ถ้าเคยจับคู่ AI Server รุ่นเดิม ให้สแกน QR ของ Pod ใหม่เพื่อใช้ช่องแชตปกติ ตรวจชื่อ **มะลิ** ในช่องเลือก AI การเปลี่ยนรุ่นเก็บประวัติแชตและไฟล์เดิมไว้ ผู้ดูแลยังลบการเชื่อมต่อเดิมได้ในหน้าจัดการคีย์
+- คำสั่ง `ai-server/install.sh` บน RunPod ที่ไม่มี `AICC_UPSTREAM` ส่งต่อให้ตัวติดตั้ง Qwen4 ส่วนตัว เพิ่ม `--share --qr` เพื่อเปิดทั้งสองช่องทาง ไม่ต้องติดตั้ง Node.js เพิ่มบน Pod
 
-ค่าเริ่มต้นใช้ Qwen3 รุ่นมาตรฐานตามทรัพยากร หากต้องการ [Qwen3-4B-Instruct-2507-Uncensored ของ hletrd](https://huggingface.co/hletrd/Qwen3-4B-Instruct-2507-Uncensored-GGUF) ให้หยุด AI Server เดิมเมื่อไม่มีงานค้าง แล้วรันบนเครื่องโมเดลในบัญชีเดิม
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/ai-server/install.sh | AICC_MALI_VARIANT=uncensored bash
-```
-
-ต้องมี RAM ว่าง 5 GiB และพื้นที่เพิ่มประมาณ 2.9 GB รุ่นนี้เป็นโมเดลดัดแปลงโดยชุมชน อาจตอบเนื้อหาที่ละเอียดอ่อนหรือผิดพลาดได้ เมื่อโหลดสำเร็จตัวติดตั้งจะจำรุ่นใน `AICC_AI_HOME/mali-variant` เพื่อใช้ครั้งต่อไป หากต้องการกลับรุ่นมาตรฐานให้หยุดโปรแกรมแล้วรัน `AICC_MALI_VARIANT=standard ~/.aicc-ai/aicc-ai`
-
-เว็บ Android และ Cloudflare รุ่น 1.64.0 ใช้คู่เดิมได้ เปิด **จัดการ API และโมเดล** รอให้แสดง Online แล้วกลับหน้าแชตเพื่ออัปเดตชื่อในตัวเลือก ระหว่างรอ แท็บเดิมที่ยังส่งชื่อ Qwen3-4B-Instruct-2507 ไปยังเครื่องที่เปลี่ยนแล้วจะใช้รุ่น Uncensored ได้ทันที
+<a id="upstream"></a>
 
 ## เชื่อมโมเดลเดิม
 
@@ -30,12 +25,11 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 | --- | --- |
 | `AICC_SITE` | จำกัดการจับคู่ให้เหลือหนึ่ง HTTPS origin เช่น `https://chat.example.com` ตามปกติอนุญาตสองโดเมนเดิมของเว็บหลักและ Android ใช้ `http://127.0.0.1:PORT` สำหรับทดสอบในเครื่องเท่านั้น |
 | `AICC_AI_HOME` | ตำแหน่งสถานะส่วนตัว ปกติคือ `~/.aicc-ai` ใช้คนละโฟลเดอร์สำหรับเครื่องอิสระ ห้ามแชร์ระหว่างผู้ใช้ |
-| `AICC_AI_PORT` | พอร์ต API บน 127.0.0.1 ค่าเริ่มต้น 3000 ส่วน llama.cpp ที่ติดตั้งอัตโนมัติใช้ 19190 |
+| `AICC_AI_PORT` | พอร์ต API บน 127.0.0.1 ค่าเริ่มต้น 3000 |
 | `AICC_AI_NAME` | ชื่อที่ปรากฏในรายการ AI ต่อท้ายด้วยรหัสเครื่องแบบย่อ |
 | `AICC_CHAT_MODEL` | จำกัดโมเดลตาม ID จากรายการ API เหมาะกับเซิร์ฟเวอร์ที่มีโมเดลหลายประเภท |
-| `AICC_LLAMA_SERVER` | ตำแหน่งโปรแกรม llama-server ถ้ามี build สำหรับ GPU ของเครื่องอยู่แล้ว |
 
-ตัวติดตั้งประเมิน RAM ว่างขั้นต่ำ 5, 2.5 และ 1.2 GiB ตามลำดับ ขนาดโมเดลประมาณ 2.50, 1.11 และ 0.40 GB ตรวจ NVIDIA ผ่าน nvidia-smi เลือกไฟล์ CUDA บน Linux x64 เมื่อมี VRAM และ CUDA 12 runtime ตามเงื่อนไข ใช้ Metal บน Apple Silicon หรือ CPU เมื่อไม่มีตัวเร่งที่รองรับ ใช้แพ็กเกจ llama-cpp บน Termux ระบบไม่สร้าง Pod และไม่ซื้อบริการใด ๆ
+ถ้ารันจาก checkout ที่มี Node.js 22+ ใช้ `npm ci --prefix ai-server --ignore-scripts && AICC_UPSTREAM=http://127.0.0.1:11434/v1 node ai-server/server.mjs` ในรากโปรเจกต์ สร้าง QR ใหม่ด้วย `node ai-server/server.mjs --renew` บนเครื่องเดิม
 
 ## สิทธิ์และการเชื่อมต่อ
 

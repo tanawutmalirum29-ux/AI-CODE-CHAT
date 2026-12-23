@@ -11,6 +11,7 @@ export function watchAI(getProviders,onChange) {
         el.textContent = text;
         el.classList.toggle('ok',ok);
       };
+      if (p.retiredMali) { show('เลิกใช้แล้ว · เลือกมะลิ Qwen4 Prompt บน RunPod'); continue; }
       if (!p.hasKey) { show('ตัดการเชื่อมต่อแล้ว'); continue; }
       if (!navigator.onLine) { show('Offline'); continue; }
       if (!['Online','Offline'].includes(el.textContent)) show('กำลังตรวจ…');

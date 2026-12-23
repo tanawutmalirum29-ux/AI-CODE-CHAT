@@ -6,7 +6,7 @@ import { fileGames, pgGames, gameSchema } from './game-store.mjs';
 import express from 'express';
 import { createSharePool, registerShareWorker, registerShareAdmin } from './runpod-share.mjs';
 import { createAIQueue, workerQueue, workerHandler } from './ai-queue.mjs';
-import { pairAI, aiCatalog, resolveAI, revokeAI } from './ai-pair.mjs';
+import { pairAI, aiCatalog, resolveAI, revokeAI, retiredMali } from './ai-pair.mjs';
 import { pairRunPod, installationStatus } from './runpod-pair.mjs';
 import { isWorker, workerSharePool, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginThrottle, studioStorage, usingStudioR2, MediaStorageError } from './worker-runtime.mjs';
 import crypto from 'node:crypto';
@@ -682,6 +682,7 @@ const loadSettings = async login => {
 };
 const publicSettings = st => ({ ...st, github: publicGithubSettings(st, runtimeEnv, { localRunEnabled, isWorker }), providers: (st.providers || []).map(({ apiKey, ...p }) => ({
   ...p,
+  ...(retiredMali(p) ? {retiredMali:true} : {}),
   hasKey: !!apiKey,
   hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && runtimeEnv[p.envKey]),
   keyTail: apiKey && !p.pairedAI ? String(apiKey).slice(-4) : ''

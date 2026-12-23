@@ -30,10 +30,6 @@ MODELS = {
     "hyperswap": {"swap": SWAP},
     "coder14": {"code": "qwen25-coder-14b"},
     "coder30": {"code": "qwen3-coder-30b"},
-    "mali4": {"chat": "Qwen3-4B-Instruct-2507"},
-    "mali4u": {"chat": "Qwen3-4B-Instruct-2507-Uncensored"},
-    "mali17": {"chat": "Qwen3-1.7B"},
-    "mali06": {"chat": "Qwen3-0.6B"},
 }
 UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
@@ -62,8 +58,6 @@ def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1
 def local_key(root, profile):
     if profile.startswith("coder"):
         path = root / "coder/local.key"
-    elif profile.startswith("mali"):
-        path = Path(os.environ["AICC_AI_HOME"]) / "llama.key"
     elif profile == "hyperswap":
         path = root / "runpod/hyperswap/api.key"
     elif "image" in MODELS[profile]:
@@ -269,8 +263,7 @@ def main():
     profile, port = sys.argv[1], int(sys.argv[2])
     root = Path(os.environ["AICC_LOCAL_ROOT"])
     api = LocalAPI(profile, port, local_key(root, profile))
-    # The terminal sends INT to the process group and the Mali launcher can
-    # also forward TERM. Do not interrupt leave() or QR cleanup a second time.
+    # Repeated shutdown signals must not interrupt leave() or QR cleanup.
     stopping = False
     def stop(*_):
         nonlocal stopping

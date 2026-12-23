@@ -15,6 +15,7 @@ for cmd in nvidia-smi nvcc cmake g++ make python3 sha256sum ss timeout curl git;
   command -v "$cmd" >/dev/null || { echo "ต้องใช้ CUDA development template ที่มี $cmd" >&2; exit 1; }
 done
 [[ "$(uname -m)" == x86_64 ]] || { echo 'ต้องใช้ Linux x86-64' >&2; exit 1; }
+echo "มะลิ · Qwen4 Prompt (qwen4-prompt) • สนทนา เขียนพรอมป์ และอ่านภาพ"
 root="$AICC_LOCAL_ROOT/runpod/qwen4-prompt"
 pids="$AICC_LOCAL_ROOT/runpod/pids"
 mkdir -p "$root/models" "$pids"

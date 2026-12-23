@@ -72,7 +72,9 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
   if (index<0 && providers.length>=200) problem(409,'จำนวนการเชื่อมต่อเต็มแล้ว');
   const old = providers[index], id = old?.id || randomUUID();
   const name = {hyperswap:'RunPod HyperSwap',chat:'RunPod Chat',combo:'RunPod Studio + Chat',studio:'RunPod Studio'}[role];
-  const rec = {...old, id, name: old?.name || name+' · '+port, type, baseUrl,
+  const label = role==='chat' && find('chat')==='qwen4-prompt' ? 'มะลิ' : name;
+  const generated = ['RunPod Chat','มะลิ'].some(title=>old?.name===title+' · '+port);
+  const rec = {...old, id, name: old?.name && !generated ? old.name : label+' · '+port, type, baseUrl,
     model: swap ? find('face_swap') : chat ? find('chat') : find('image') || find('video'), models:models.map(m=>m.id),
     apiKey:key,envKey:'',gpuPort:port,gpuEndpoint:media,chatOnly:!media && !swap,pairedRunPod:true,
     studioModelsFetchedAt: Date.now(),studioModelMetadata:models};
@@ -87,7 +89,7 @@ export function installationStatus(info) {
   const state = info.status === 'installing' ? info : info.installation || {};
   const out = { status: info.status === 'installing' ? 'installing' : 'online' };
   const known = ['14','32','vl','image','wan','hyperswap','sulphur','qwen4','moderation',
-    'qwen25-coder-14b','qwen3-coder-30b','mali4','mali4u','mali17','mali06'];
+    'qwen25-coder-14b','qwen3-coder-30b'];
   for (const name of ['common','alphaface_256','blendswap_256','ghost_1_256','ghost_2_256','ghost_3_256',
     'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',
     'inswapper_128_fp16','simswap_256','simswap_unofficial_512','uniface_256','crossface_simswap',

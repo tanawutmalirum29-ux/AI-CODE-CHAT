@@ -984,6 +984,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
+import { modelLabel } from '/share-profiles.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
@@ -1610,6 +1611,7 @@ function kobModelGroup(model) {
   return 'coding';
 }
 function modelChoicesForProvider(p, models = null) {
+  if (p?.retiredMali) return [];
   const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(Boolean))];
   if (!isKobProvider(p)) return all;
   const ranked = rankKobClientModels([...(p?.recommendedModels || []), ...all]);
@@ -1628,7 +1630,7 @@ async function loadModels() {
     if (provider.id !== providers[+$('#pSel').value]?.id || provider.baseUrl !== formProvider().baseUrl || provider.type !== $('#pType').value) return;
     const providerDraft = { baseUrl: $('#pUrl').value, model: $('#pModel').value.trim(), models: j.models, recommendedModels: j.recommendedModels || [] };
     const suggested = isKobForm() ? (j.recommendedModels?.length ? j.recommendedModels : modelChoicesForProvider(providerDraft, j.models)) : j.models;
-    $('#mList').innerHTML = suggested.map(m => `<option value="${esc(m)}" label="${isKobForm() ? (isKobFlagshipModel(m) ? 'โมเดลเรือธง' : 'โมเดลโค้ด / เหตุผล') : ''}">`).join('');
+    $('#mList').innerHTML = suggested.map(m => `<option value="${esc(m)}" label="${isKobForm() ? (isKobFlagshipModel(m) ? 'โมเดลเรือธง' : 'โมเดลโค้ด / เหตุผล') : modelLabel(m) !== m ? esc(modelLabel(m)) : ''}">`).join('');
     modelCatalog = { models: j.models, recommendedModels: (j.recommendedModels || []).slice(0, 10) };
     $('#mStat').textContent = isKobForm()
       ? `เชื่อมต่อได้ · พบ ${j.models.length} โมเดล · แนะนำ ${suggested.length} รุ่น: Claude Opus/Sonnet, GPT Sol/Terra/Luna, DeepSeek V4 Pro และ GLM 5.2 (พิมพ์ Model ID อื่นเองได้)`
@@ -1701,7 +1703,7 @@ function drawCfg() {
   $('#cfgList').innerHTML = cards.map(p => `<div class="kc ${p.id === current ? 'cur' : ''}" data-id="${esc(p.id)}">
     <div class="kc-copy"><div class="t"><b>${esc(p.name)}</b>${p.id === current ? '<span class="pill">ใช้อยู่</span>' : ''}</div>
     <small>${p.pairedAI ? 'AI Server · <span data-ai-status="'+esc(p.id)+'"></span>' : esc(p.type)+' · '+esc(hostOf(p))}</small>
-    <small>โมเดล: ${esc(p.model || '(ยังไม่เลือก)')}</small>
+    <small>โมเดล: ${esc(modelLabel(p.model) || '(ยังไม่เลือก)')}</small>
     <small>${deletingProviders.has(p.id) ? 'กำลังลบคีย์…' : p.hasKey ? 'คีย์บันทึกแล้ว <b>…' + esc(p.keyTail || '••••') + '</b>' : (p.hasEnvKey ? 'ใช้คีย์จากเซิร์ฟเวอร์' : p.envKey ? 'ตัวแปรเซิร์ฟเวอร์ · ' + esc(p.envKey) : 'ยังไม่มีคีย์')}</small>
     <small class="st" role="status"></small></div>
     <div class="kc-tools" ${deletingProviders.has(p.id) ? 'inert' : ''}><button class="g" data-a="edit">แก้ไข</button><button class="g" data-a="test">ทดสอบ</button><button class="g" data-a="use">เลือกใช้</button>
@@ -1716,11 +1718,11 @@ function filterProviders() {
   let total = 0;
   document.querySelectorAll('#cfgList .kc').forEach((card,i) => {
     const p = cards[i], configured = !!(p.hasKey || p.hasEnvKey);
-    card.hidden = ![p.name,p.type,p.model,hostOf(p)].join(' ').toLowerCase().includes(query)
+    card.hidden = ![p.name,p.type,p.model,modelLabel(p.model),hostOf(p)].join(' ').toLowerCase().includes(query)
       || (filter !== 'all' && configured !== (filter === 'configured'));
     if (!card.hidden) total++;
     const use = card.querySelector('[data-a="use"]');
-    use.disabled = p.id === providers[cur]?.id;
+    use.disabled = !!p.retiredMali || p.id === providers[cur]?.id;
     use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
     if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
   });
@@ -2390,6 +2392,7 @@ function setProjectControlsBusy(busy) { for (const id of projectControls) { cons
 async function send() {
   if (ctl) { ctl.abort(); return; }
   if (activeJob()) return toast('ใช้ปุ่มควบคุมงานด้านบน หรือเปิดแชทใหม่เพื่อทำงานอื่น');
+  if (providers[cur]?.retiredMali) return toast('มะลิรุ่นเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
@@ -3087,7 +3090,7 @@ function badge() {
   });
   sel.innerHTML = eligible.map(({ p, i, models: ms }) => {
     const label = p.name + (isKobProvider(p) ? ' · โมเดลแนะนำ' : '');
-    const renderOptions = list => list.map(m => { const rate = m && p.modelRates?.[m] != null ? ` · ${p.modelRates[m]} เครดิต/ครั้ง` : ''; return `<option value="${i}|${esc(m)}">${esc((m || '(ยังไม่เลือกโมเดล)') + rate)}</option>`; }).join('');
+    const renderOptions = list => list.map(m => { const rate = m && p.modelRates?.[m] != null ? ` · ${p.modelRates[m]} เครดิต/ครั้ง` : ''; return `<option value="${i}|${esc(m)}">${esc((modelLabel(m) || '(ยังไม่เลือกโมเดล)') + rate)}</option>`; }).join('');
     if (isKobProvider(p)) {
       const flagship = ms.filter(m => kobModelGroup(m) === 'flagship'), specialist = ms.filter(m => kobModelGroup(m) === 'coding'), fast = ms.filter(m => kobModelGroup(m) === 'fast');
       return (flagship.length ? `<optgroup label="${esc(label + ' · รุ่นเรือธง')}">${renderOptions(flagship)}</optgroup>` : '')
@@ -3099,6 +3102,12 @@ function badge() {
   const selected = eligible.find(({ i }) => i === cur);
   if (selected) sel.value = `${cur}|${selected.p.model || selected.models[0] || ''}`;
   else if (!eligible.length) sel.value = 'none';
+  else if (providers[cur]?.retiredMali) {
+    const placeholder = new Option('เลือก AI ใหม่', 'none', true, true);
+    placeholder.disabled = true;
+    sel.prepend(placeholder);
+    sel.value = 'none';
+  }
 }
 $('#qModel').onchange = e => {
   const v = e.target.value;
@@ -3106,7 +3115,7 @@ $('#qModel').onchange = e => {
   if (v === 'add') { badge(); openCfg(); return; }
   const k = v.indexOf('|'), i = +v.slice(0, k), m = v.slice(k + 1);
   if (!providers[i]) return;
-  cur = i; providers[i].model = m; saveSettings(true); toast('ใช้ ' + providers[i].name + ' · ' + m + ' (จำไว้แล้ว)');
+  cur = i; providers[i].model = m; saveSettings(true); toast('ใช้ ' + (m === 'qwen4-prompt' ? modelLabel(m) : providers[i].name + ' · ' + m) + ' (จำไว้แล้ว)');
 };
 const syncEmpty = () => $('main').classList.toggle('empty', !$('#log').children.length);
 new MutationObserver(syncEmpty).observe($('#log'), { childList: true }); syncEmpty();
@@ -3212,7 +3221,7 @@ function stDatalist() {
     return `<option value="${esc(id)}" label="${labels[kind] || 'อื่นๆ'}"></option>`;
   }).join('');
   $('#stModelCatalog').innerHTML = `<option value="">รายการโมเดลทั้งหมด (${entries.length})</option>` + groups.map(k => grouped[k].length
-    ? `<optgroup label="${labels[k]} · ${grouped[k].length}">${[...new Set(grouped[k])].map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join('')}</optgroup>` : '').join('');
+    ? `<optgroup label="${labels[k]} · ${grouped[k].length}">${[...new Set(grouped[k])].map(id => `<option value="${esc(id)}">${esc(modelLabel(id))}</option>`).join('')}</optgroup>` : '').join('');
   return mediaModelsOf(st.kind, entries, overrides);
 }
 function stModelMetadata(model = $('#stModel').value.trim()) {
@@ -4129,9 +4138,8 @@ function renderInstallation(target, info) {
   const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
   const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง '+(mode || 'Volume'),ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
   const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3.5 27B Abliterated',image:'Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a',
-    sulphur:'Sulphur 2',qwen4:'Qwen4 + LoRA + Vision',moderation:'OpenNSFW',
-    'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B',
-    mali4:'มะลิ 4B',mali4u:'มะลิ 4B Uncensored',mali17:'มะลิ 1.7B',mali06:'มะลิ 0.6B'};
+    sulphur:'Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
+    'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };
   target.replaceChildren();
@@ -4221,7 +4229,7 @@ const checkAI=watchAI(()=>providers,badge);
 function gpuDraw() {
   $('#aiPaired').innerHTML=providerCards().filter(p=>p.pairedAI).map(p=>
     `<div class="gpu-row"><strong>${esc(p.name)}</strong><span data-ai-status="${esc(p.id)}"></span>
-     <small>${esc(p.model)}</small><a href="#providers">จัดการการเชื่อมต่อ</a></div>`).join('');
+     <small>${esc(modelLabel(p.model))}</small><a href="#providers">จัดการการเชื่อมต่อ</a></div>`).join('');
   checkAI();
   $('#gpuPaired').innerHTML=providers.filter(p=>(p.chatOnly || p.type==='facefusion') && isRunPodBase(p.baseUrl)).map(p=>
     `<div data-paired-url="${esc(p.baseUrl)}"><strong>${esc(p.name)}</strong><div data-install role="status"></div></div>`).join('');
@@ -4343,7 +4351,7 @@ $('#gpuPair').onclick=async()=>{
       delete st.models[result.id];
     }
     gpuDraw(); drawProviders(); badge(); stDrawProviders();
-    $('#gpuMsg').textContent='เชื่อมต่อแล้ว · '+result.model;
+    $('#gpuMsg').textContent='เชื่อมต่อแล้ว · '+modelLabel(result.model);
   });
 };
 $('#gpuAdd').onclick = () => { gpuCaptureEdits(); gpuDrafts.push({ draftKey: `draft-${++gpuDraftCounter}`, name: '', baseUrl: '', gpuPort: 8001 }); gpuDraw(); };

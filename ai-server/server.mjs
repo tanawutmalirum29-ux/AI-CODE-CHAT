@@ -12,10 +12,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Agent, EnvHttpProxyAgent } from 'undici';
 import ipaddr from 'ipaddr.js';
 import QRCode from 'qrcode';
-import { bundledChat } from './mali.mjs';
 
 process.umask(0o077);
 const env = process.env;
+if (!env.AICC_UPSTREAM && !process.argv.includes('--renew'))
+  throw Error('กำหนด AICC_UPSTREAM สำหรับ AI Server ส่วนตัว หรือใช้คำสั่ง qwen4 ในหน้า RunPod เพื่อติดตั้งมะลิ');
 const root = resolve(env.AICC_AI_HOME || homedir()+'/.aicc-ai');
 mkdirSync(root,{recursive:true,mode:0o700});
 const port = Number(env.AICC_AI_PORT || 3000);
@@ -62,10 +63,10 @@ const sitesActive = new Map(existsSync(stateFile)
   ? Object.entries(JSON.parse(readFileSync(stateFile,'utf8'))).filter(([site,key])=>sites.includes(site) && /^[\w-]{43}$/.test(key)) : []);
 const polls = new Map();
 const saveSites = () => put('sites.json',JSON.stringify(Object.fromEntries(sitesActive)));
-const upstream = endpoint(env.AICC_UPSTREAM || 'http://127.0.0.1:19190/v1');
-const upstreamKey = env.AICC_UPSTREAM ? (env.AICC_UPSTREAM_KEY || '') : readFileSync(root+'/llama.key','utf8').trim();
+const upstream = env.AICC_UPSTREAM && endpoint(env.AICC_UPSTREAM);
+const upstreamKey = env.AICC_UPSTREAM_KEY || '';
 const upstreamHeaders = upstreamKey ? auth(upstreamKey) : {};
-const name = env.AICC_AI_NAME || (env.AICC_UPSTREAM ? 'AI Server' : 'มะลิ');
+const name = env.AICC_AI_NAME || 'AI Server';
 const file = root+'/AICC2.png';
 let offer, timer;
 function invalidate() {
@@ -102,13 +103,6 @@ async function models() {
     return [entry];
   }).slice(0,200);
   if (!data.length) throw Error('ไม่พบโมเดลแชท');
-  if (!env.AICC_UPSTREAM) {
-    try {
-      const props=await send('http://127.0.0.1:19190/props',{headers:upstreamHeaders,signal:AbortSignal.timeout(2000)});
-      const runtime=(await props.json()).default_generation_settings?.n_ctx;
-      if (props.ok && Number.isSafeInteger(runtime) && runtime>0) data[0].runtime_context_length=runtime;
-    } catch { /* Older llama-server builds may not expose /props. */ }
-  }
   return {object:'list',data};
 }
 
@@ -153,7 +147,7 @@ async function serve(req,res) {
   const body = JSON.parse(Buffer.concat(chunks));
   if (!Array.isArray(body.messages) || !body.messages.length) return json(400,{error:'Invalid messages'});
   const catalog = (await models()).data;
-  const {model,messages} = env.AICC_UPSTREAM ? body : bundledChat(body,catalog,name);
+  const {model,messages} = body;
   if (!catalog.some(row=>row.id===model))
     return json(400,{error:'Unknown chat model or invalid messages'});
   // Never proxy arbitrary extensions (web hooks, remote URLs, file loaders)
