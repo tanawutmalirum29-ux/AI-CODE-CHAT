@@ -61,10 +61,19 @@ class MaliServer:
         self.pid_file.unlink(missing_ok=True)
         self.child = None
 
-    async def sleep(self):
+    async def sleep(self, *, keep_media=False):
         # An interrupted release must be verified again on the next job.
         if self.baseline:
             self.gpu.state(MODEL, "UNLOADING")
+        # A measured PID lets us drop only llama while leaving a known
+        # compatible image graph warm. With hidden PIDs, reclaim both.
+        if keep_media and self.shared and self.alive and self.baseline:
+            from gpu_control import process_memory
+            allocated = (await asyncio.to_thread(process_memory)).get(self.child.pid)
+            if allocated and allocated >= MALI_FREE_MIB * .5:
+                before = await self.memory()
+                self.baseline = before + allocated
+                self.shared = False
         await self.stop()
         if self.shared:
             await self.release_comfy()
@@ -85,7 +94,9 @@ class MaliServer:
         previous = getattr(self.comfy, "_active_model_id", None)
         if previous:
             self.gpu.state(previous, "UNLOADING")
-        await self.comfy.free_memory(wait=True)
+        if not getattr(self.comfy, "_verified_empty", False):
+            await self.comfy.free_memory(wait=True)
+        self.gpu.metrics.update(residency="released", loadedMiB=None, offloadedMiB=None)
         if previous:
             self.gpu.state(previous, "IDLE")
 
@@ -103,7 +114,16 @@ class MaliServer:
             queue = await self.comfy.queue_state()
             if queue.get("queue_running") != [] or queue.get("queue_pending") != []:
                 raise BridgeError(503, "gpu_busy", "คิว ComfyUI ยังไม่ว่าง จึงยังไม่ปลุกมะลิ")
-            await self.release_comfy()
+            # Reverse handoff on a large card. Only reuse an observed
+            # footprint for this exact context. No blind two-model startup.
+            footprint = self.gpu.metrics.get("maliFootprintMiB")
+            if (getattr(self.comfy, "_loaded_model_id", None) and footprint
+                    and os.getenv("AICC_GPU_MODE") != "serial" and not self.gpu.metrics.get("serialPaint")
+                    and self.gpu.metrics.get("footprintContext") == self.context
+                    and await self.memory() >= max(footprint, MALI_FREE_MIB) + 8192):
+                self.shared = True
+            else:
+                await self.release_comfy()
         self.gpu.state(MODEL, "WAITING_FOR_VRAM")
         deadline = time.monotonic() + 20
         while (free := await self.memory()) < MALI_FREE_MIB:
@@ -137,6 +157,12 @@ class MaliServer:
                             summary = log_summary(self.logfile)
                             if summary.get("gpuLayers", 0) < summary.get("totalLayers", 0):
                                 raise BridgeError(503, "incomplete_offload", "โหลด Layer ลง GPU ไม่ครบ")
+                            if self.comfy:
+                                after = await self.memory()
+                                if after < 1024:
+                                    raise BridgeError(503, "gpu_busy", "VRAM ไม่พอหลังโหลดมะลิ")
+                                if free - after >= MALI_FREE_MIB * .5:
+                                    self.gpu.metrics.update(maliFootprintMiB=round(free-after), footprintContext=self.context)
                             self.gpu.metrics.update(summary, context=self.context, loadSeconds=round(time.monotonic()-started, 3),
                                                     switchSeconds=round(time.monotonic()-switch, 3))
                             self.gpu.state(MODEL, "READY", self.child.pid)

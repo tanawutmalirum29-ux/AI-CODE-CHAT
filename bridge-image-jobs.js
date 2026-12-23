@@ -1,5 +1,6 @@
 // Our authenticated GPU Bridge protocol only. Generic providers never enter this path.
 import crypto from 'node:crypto';
+import {paintFields} from './public/paint-settings.mjs';
 import { MEDIA_EXT, isLocalQwenModel, normalizeCustomSize, openaiImageSize } from './public/studio-utils.mjs';
 
 export const BRIDGE_IMAGE_PROTOCOL = 'ai-code-chat.image-jobs.v1';
@@ -69,7 +70,7 @@ export function createBridgeImageClient(http, { pollMs } = {}) {
       ...(g.negative ? { negative_prompt: g.negative } : {}), ...(g.steps ? { steps: g.steps } : {}),
       ...(g.cfg !== undefined ? { cfg_scale: g.cfg } : {}), ...(g.seed !== undefined ? { seed: g.seed } : {})
     };
-    const body = { model: provider.model, prompt: options.prompt, memory_mode: provider.memoryMode || 'auto', allow_vae_tiling: provider.allowVaeTiling === true, ...(options.single ? { n: 1 } : options.n > 1 ? { n: options.n } : {}), ...(size ? { size } : {}), ...extra };
+    const body = { model: provider.model, prompt: options.prompt, ...paintFields(provider), memory_mode: provider.memoryMode || 'auto', allow_vae_tiling: provider.allowVaeTiling === true, ...(options.single ? { n: 1 } : options.n > 1 ? { n: options.n } : {}), ...(size ? { size } : {}), ...extra };
     if (options.refs.length && g.denoise && !qwen) body.strength = g.denoise;
     return body;
   }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
 import time
 import uuid
@@ -15,6 +16,8 @@ from errors import BridgeError
 from imaging import auto_size, composite_inpaint, load_upload, parse_size, prepare_init_image, prepare_mask
 from models_config import ModelSpec
 from params import SEED_MAX, ImageRequest
+from paint_policy import (PAINTER, add_residency_nodes, batch_allowed, pair_decode,
+                          plan_paint, record_result)
 from settings import Settings
 from workflows import build_workflow
 from output_cleanup import cleanup_output
@@ -32,6 +35,9 @@ class ImageService:
         self.models = models
         self.mali = None
         self.gpu = GPUManager()
+        self.profile_storage = os.getenv("AICC_PAINT_PROFILE_DIR") or settings.job_dir
+        self.paint_nodes = None
+        self.latent_pair = None
         # slot pool: ใช้ชื่อไฟล์อัปโหลดตาม slot เพื่อให้ไฟล์ใน input/ ของ ComfyUI ไม่งอกไม่จำกัด
         self._slots: asyncio.Queue[int] = asyncio.Queue()
         for i in range(settings.concurrency):
@@ -107,7 +113,7 @@ class ImageService:
         try:
             while True:
                 queue = await self.comfy.queue_state()
-                if not (queue.get("queue_running") or queue.get("queue_pending")):
+                if queue.get("queue_running") == [] and queue.get("queue_pending") == []:
                     return slot
                 if time.monotonic() >= deadline:
                     raise BridgeError(504, "timeout", "GPU ยังมีงานเดิมอยู่; ไม่โหลดโมเดลซ้อน")
@@ -220,14 +226,19 @@ class ImageService:
             ready = asyncio.Event()
             watcher = asyncio.create_task(self.comfy.watch_events(context.record["submission_client_id"], context.on_event, ready))
             refs = await self.comfy.wait_for_result(pid, max(0, context.deadline - time.monotonic()), context=context)
-            data = await self._download(refs[0], context)
+            expected = 2 if context.workflow.get("93", {}).get("class_type") == "LatentBatch" else 1
+            if len(refs) != expected:
+                raise BridgeError(502, "image_count_mismatch", "จำนวนภาพไม่ตรงกับงานที่ส่งไป")
+            images = [await self._download(ref, context) for ref in refs]
             if req.mask:
+                data = images[0]
                 _, size, _, _, img, mask = self.validate_request(req)
                 fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
                 scale = min(fitted.width / img.width, fitted.height / img.height)
-                data = composite_inpaint(data, img, mask, self.s.mask_blur / max(scale, 1e-6))
-            context.save_output(context.record["image_index"], data, None)
-            cleanup_output(refs[0])
+                images[0] = composite_inpaint(data, img, mask, self.s.mask_blur / max(scale, 1e-6))
+            context.save_outputs(context.record["image_index"], images, None)
+            for ref in refs:
+                cleanup_output(ref)
             self.comfy.note_model_completed(context.record["model"])
             context.metric(recovered_executor=True, per_image_seconds_measurement="recovered image duration unavailable")
             pid = None
@@ -299,6 +310,36 @@ class ImageService:
                 node_schemas[node] = await self.comfy.object_info(node)
         return node_schemas
 
+    async def _paint_capabilities(self, spec, req):
+        if spec.id != PAINTER or spec.family != "qwen":
+            return False
+        async def has(name, expected, outputs):
+            try:
+                schema = (await self.comfy.object_info(name)).get(name, {})
+                fields = schema.get("input", {}).get("required", {})
+                return (set(fields) == set(expected) and all(fields[k][0] == v for k, v in expected.items())
+                        and schema.get("output") == outputs)
+            except (BridgeError, AttributeError, TypeError, IndexError, KeyError):
+                return False
+        if self.paint_nodes is None:
+            base = {"model": "MODEL", "clip": "CLIP", "vae": "VAE"}
+            self.paint_nodes = (await has("AICCPaintReport", {**base, "images": "IMAGE", "ticket": "STRING"}, ["IMAGE"])
+                                and await has("AICCPaintLoad", {**base, "headroom_mib": "INT"}, list(base.values())))
+        if req.n > 1 and self.latent_pair is None and req.performance_mode in ("maximum_speed", "cost_efficient"):
+            self.latent_pair = await has("LatentBatch", {"samples1": "LATENT", "samples2": "LATENT"}, ["LATENT"])
+        return self.paint_nodes
+
+    async def _paint_plan(self, resources, spec, req, size, attempt=0):
+        mode = None if req.memory_mode == "auto" else req.memory_mode
+        plan = await asyncio.to_thread(resources.plan, spec, mode, attempt)
+        media_plan(plan, *size, outputs=req.n)
+        warm = getattr(self.comfy, "_loaded_model_id", None) == spec.id
+        policy = await asyncio.to_thread(plan_paint, plan, req, size, self.profile_storage, warm)
+        if attempt:
+            policy.update(serial=True, preload=False, retrySafe=True)
+        plan["paint"] = policy
+        return plan
+
     @managed_job
     async def generate(self, req: ImageRequest, *, context=None) -> list[bytes]:
         if context and context.record.get("submission_started"):
@@ -313,6 +354,7 @@ class ImageService:
                 "sampler": spec.sampler, "scheduler": spec.scheduler, "batch_size": 1,
                 "width": size[0], "height": size[1], "weight_precision": "unchanged"})
         output_id = context.id if context else uuid.uuid4().hex
+        paint_nodes = False
         if not req.mali_turn:
             node_schemas = await self._workflow_schemas(spec, req)
 
@@ -340,6 +382,7 @@ class ImageService:
                     context.update(started_at=time.time())
                 context.metric(queue_seconds=max(0, context.record["started_at"] - context.record["created_at"]))
                 deadline = context.deadline
+            self.gpu.metrics["serialPaint"] = req.performance_mode in ("low_vram", "maximum_quality", "stability")
             if req.mali:
                 if not self.mali or not context:
                     raise BridgeError(503, "duo_required", "เปิดชุดมะลิ + พู่กัน (duo) ก่อนสร้างภาพ")
@@ -368,17 +411,30 @@ class ImageService:
                 self.gpu.metrics["queueSeconds"] = context.record["metrics"]["queue_seconds"]
             media_start = time.monotonic()
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
-            plan = await asyncio.to_thread(resources.plan, spec,
-                                           None if req.memory_mode == "auto" else req.memory_mode)
-            media_plan(plan, *size, outputs=req.n)
+            plan = await self._paint_plan(resources, spec, req, size)
+            if context:
+                paint_nodes = await self._paint_capabilities(spec, req)
             # Only the pre-handoff sample can determine if co-residency is safe.
             recovering = bool(context and context.record.get("submission_started"))
             cold, free = await self.gpu.prepare_media(self, spec, plan, size, recovering)
-            if free:
-                plan = await asyncio.to_thread(resources.plan, spec,
-                                               None if req.memory_mode == "auto" else req.memory_mode)
-                media_plan(plan, *size, outputs=req.n)
+            if free or cold or self.gpu.parallel:
+                plan = await self._paint_plan(resources, spec, req, size)
+            policy = plan["paint"]
+            # When both models are active the chat may allocate more KV.
+            # Leave ComfyUI in its native dynamic mode until the next exclusive job.
+            if self.gpu.parallel:
+                policy["preload"] = False
+            if req.performance_mode == "custom" and (plan["resources"].get("gpu", {}).get("memoryFreeMiB") or 0) < policy["reserveMiB"]:
+                raise BridgeError(503, "gpu_busy", "VRAM ที่ว่างต่ำกว่าค่าสำรองที่กำหนด")
+            self.gpu.metrics.update(paintTier=policy["tier"], paintMode=policy["mode"],
+                                    reserveMiB=policy["reserveMiB"], tuned=policy["tuned"])
             media_start = time.monotonic()
+            if context:
+                context.profiler.sample(plan["resources"])
+                context.metric(paint_mode=policy["mode"], paint_tier=policy["tier"],
+                               hardware_profile=policy["key"], reserve_mib=policy["reserveMiB"],
+                               preload_requested=bool(paint_nodes and policy["preload"]),
+                               paint_nodes=paint_nodes, decode_batch=1, oom_count=0)
             if context:
                 context.metric(memory_profile=plan.get("profile"), memory_mode=plan.get("mode"),
                                resource_warnings=plan.get("warnings", []),
@@ -405,16 +461,31 @@ class ImageService:
             seed0 = req.seed if req.seed is not None else random.SystemRandom().randrange(SEED_MAX + 1)
             out = []
             first = len(context.record.get("outputs") or []) if context else 0
-            for i in range(first, req.n):
+            i = first
+            while i < req.n:
+                if i > first:
+                    plan = await self._paint_plan(resources, spec, req, size)
+                    policy = plan["paint"]
+                    if self.gpu.parallel:
+                        policy["preload"] = False
                 image_start = time.monotonic()
                 attempt = context.record.get("attempt", 0) if recovering else 0
                 while True:
+                    attempt_start = time.monotonic()
                     wf = build_workflow(
                         req.kind, spec, prompt=req.prompt, negative=req.negative_prompt,
                         seed=(seed0 + i) % (SEED_MAX + 1), steps=req.steps or spec.steps,
                         cfg=req.cfg_scale or spec.cfg_scale, size=size, strength=req.strength,
                         image_name=image_name, mask_name=mask_name, node_schemas=node_schemas,
                         **({"memory_options": {"vae_tiling": True, "tile_size": 512}} if req.allow_vae_tiling else {}))
+                    group = 1
+                    if context and paint_nodes:
+                        add_residency_nodes(wf, policy, f"{output_id}_{i}")
+                    if (context and self.latent_pair and spec.id == PAINTER and not req.mask and not self.gpu.parallel
+                            and not req.allow_vae_tiling and not attempt and batch_allowed(
+                                policy, plan["resources"].get("gpu", {}).get("memoryFreeMiB"), req.n - i)):
+                        group = 2
+                        pair_decode(wf, (seed0 + i + 1) % (SEED_MAX + 1))
                     for output_node in wf.values():
                         if output_node.get("class_type") == "PreviewImage":
                             output_node["class_type"] = "SaveImage"
@@ -471,20 +542,32 @@ class ImageService:
                         refs = await self.comfy.wait_for_result(pid, remaining if context else min(self.s.comfy_timeout, remaining), context=context)
                         if context:
                             context.stage("saving")
-                        generated = await self._download(refs[0], context)
+                        if len(refs) != group:
+                            raise BridgeError(502, "image_count_mismatch", "จำนวนภาพไม่ตรงกับงานที่ส่งไป")
+                        post_started = time.monotonic()
+                        images = [await self._download(ref, context) for ref in refs]
+                        generated = images[0]
                         if req.mask and img is not None and mask_img is not None:
                             fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
                             scale = min(fitted.width / img.width, fitted.height / img.height)
                             generated = composite_inpaint(generated, img, mask_img, self.s.mask_blur / max(scale, 1e-6))
                         if context:
-                            context.save_output(i, generated, time.monotonic() - image_start)
+                            images[0] = generated
+                            context.save_outputs(i, images, time.monotonic() - image_start)
+                            context.metric(postprocess_seconds=context.record["metrics"].get("postprocess_seconds", 0)
+                                           + time.monotonic() - post_started)
                         else:
                             out.append(generated)
-                        cleanup_output(refs[0])
+                        for ref in refs:
+                            cleanup_output(ref)
+                        i += group
                         self.comfy.note_model_completed(spec.id)
                         pid = None
                         break
                     except BridgeError as exc:
+                        if context and exc.code == "cuda_oom":
+                            context.metric(oom_count=context.record["metrics"]["oom_count"] + 1)
+                            await asyncio.to_thread(record_result, self.profile_storage, policy, None, True)
                         if context and exc.code == "cuda_oom" and attempt < self.s.job_oom_retries:
                             settled = await self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout) if pid else True
                             if not settled:
@@ -496,10 +579,12 @@ class ImageService:
                                 else:
                                     await self.comfy.free_memory(wait=True)
                             attempt += 1
-                            plan = await asyncio.to_thread(context.resources.plan, spec,
-                                                         None if req.memory_mode == "auto" else req.memory_mode, attempt)
-                            context.metric(oom_retries=attempt, recommended_memory_profile=plan.get("profile"),
-                                           oom_recovery="released model cache; quality and runtime CLI unchanged")
+                            plan = await self._paint_plan(resources, spec, req, size, attempt)
+                            policy = plan["paint"]
+                            m = context.record["metrics"]
+                            context.metric(oom_retries=m["oom_retries"] + 1, recommended_memory_profile=plan.get("profile"),
+                                           retry_overhead_seconds=m.get("retry_overhead_seconds", 0) + time.monotonic() - attempt_start,
+                                           oom_recovery="exclusive GPU, native partial loading, single decode; sampling unchanged")
                             context.update(attempt=attempt, prompt_id=None, submission_started=False)
                             pid = None
                             if plan.get("blockers"):
@@ -514,11 +599,15 @@ class ImageService:
                             watcher = None
             if context:
                 context.metric(processing_seconds=time.monotonic() - gpu_start, generation_seconds=time.monotonic() - media_start)
+                if not self.gpu.parallel:
+                    await asyncio.to_thread(record_result, self.profile_storage, policy, resources.peak_vram_bytes)
             self.gpu.state(spec.id, "READY")
             if not recovering:
                 self.gpu.metrics["imageSeconds"] = round(time.monotonic() - media_start, 3)
             return out
         except BaseException as exc:
+            if context and media_start is not None and not uncertain_submission and not context.shutting_down:
+                context.metric(generation_seconds=time.monotonic() - media_start)
             if media_start is None:
                 if req.mali and not isinstance(exc, asyncio.CancelledError):
                     self.gpu.error("qwen4-prompt", exc)

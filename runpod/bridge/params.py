@@ -31,6 +31,8 @@ class ImageRequest:
     mali_turn: bool = False
     mali_mode: str = "auto"
     review: bool = True
+    performance_mode: str = "auto"
+    reserve_gib: float = 0.0
 
     @property
     def kind(self) -> str:
@@ -98,6 +100,13 @@ def parse_request(fields: Mapping[str, Any], s: Settings) -> ImageRequest:
         req.seed = _number(fields["seed"], "seed", 0, SEED_MAX, True)
     if not _missing(fields.get("strength")):
         req.strength = _number(fields["strength"], "strength", 0.05, 1, False)
+    if not _missing(fields.get("performance_mode")):
+        from paint_policy import MODES
+        if fields["performance_mode"] not in MODES:
+            raise BridgeError(400, "invalid_parameter", "performance_mode ไม่ถูกต้อง")
+        req.performance_mode = fields["performance_mode"]
+    if req.performance_mode == "custom":
+        req.reserve_gib = _number(fields.get("reserve_gib", 3), "reserve_gib", .5, 16, False)
     if not _missing(fields.get("memory_mode")):
         mode = fields["memory_mode"]
         if mode not in ("auto", "maximum_compatibility", "balanced", "maximum_performance"):

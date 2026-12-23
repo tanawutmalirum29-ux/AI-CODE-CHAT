@@ -186,7 +186,7 @@ function prepare(g,j,provider) {
   } else Object.assign(j.params,{negative:plan.negative,denoise:plan.denoise,steps:plan.steps,cfg:plan.cfg});
   if (plan.model && plan.model!==provider.model) throw Error('โมเดลในแผนไม่ตรงกับเครื่องที่กำหนด');
   if (j.prompt.length>8000) throw Error('พรอมป์รวมข้อมูลความต่อเนื่องยาวเกิน 8,000 ตัวอักษร');
-  j.settings={memoryMode:provider.memoryMode,allowVaeTiling:provider.allowVaeTiling,maxPixels:provider.maxPixels};
+  j.settings={memoryMode:provider.memoryMode,performanceMode:provider.performanceMode,reserveGiB:provider.reserveGiB,allowVaeTiling:provider.allowVaeTiling,maxPixels:provider.maxPixels};
 }
 const allowed=(g,j)=>!g.paused && g.permissions[j.kind] && (g.mode==='auto'||(g.mode==='review'&&j.approved));
 const machineOf=p=>digest(new URL(p.base).origin);

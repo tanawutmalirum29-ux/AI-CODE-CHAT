@@ -942,7 +942,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
         provider: { id: providerInput.id || '', name: providerInput.name || '', type: p.type, baseUrl: p.base, envKey: providerInput.envKey || '' },
         settingsLogin: publicMode ? (access.settingsLogin || login) : login,
         moderationProviderId: moderationInput?.id || '', nsfwAllowed: !!nsfwAllowed,
-        memoryMode: p.memoryMode || 'auto', allowVaeTiling: p.allowVaeTiling === true };
+        memoryMode: p.memoryMode || 'auto', performanceMode: p.performanceMode, reserveGiB: p.reserveGiB, allowVaeTiling: p.allowVaeTiling === true };
     }
     if (publicMode && !adminBypass) {
       item.isPublic = true;
@@ -1175,7 +1175,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           const p = resolveProvider({ ...input, model: item.model }, settings.providers || []);
           if (p.base !== job.base || !p.key) throw new StudioError('ตั้งค่า Endpoint และ Key ของ GPU เดิมก่อนติดตามงานต่อ', 503);
           await assertPublic(p.base, allowPrivate);
-          keysSeen.add(p.key); p.memoryMode = job.memoryMode || 'auto'; p.allowVaeTiling = job.allowVaeTiling === true;
+          keysSeen.add(p.key); p.memoryMode = job.memoryMode || 'auto'; p.performanceMode = job.performanceMode; p.reserveGiB = job.reserveGiB; p.allowVaeTiling = job.allowVaeTiling === true;
           const moderationInput = (settings.providers || []).find(provider => provider.id === job.moderationProviderId) || input;
           const moderationProvider = item.isPublic && !item.nsfwRestricted ? resolveProvider({ ...moderationInput, model: moderationInput.model || item.model }, settings.providers || []) : null;
           // Once the Bridge has acknowledged a job it owns the inputs. Poll,

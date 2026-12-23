@@ -33,6 +33,7 @@ import { retiredModel, visibleProvider } from './public/share-profiles.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
+import { paintSettings } from './public/paint-settings.mjs';
 import { registerMaliPaint } from './mali-paint.mjs';
 import { registerStudioRoutes } from './studio.js';
 import { registerGameStudio, GAME_TOOLS } from './game-studio.mjs';
@@ -1454,6 +1455,7 @@ app.put('/api/settings', async (req, res) => {
         return row;
       });
       const studioMemoryMode = ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(p.studioMemoryMode ?? o?.studioMemoryMode) ? (p.studioMemoryMode ?? o.studioMemoryMode) : 'auto';
+      const paint = paintSettings(p.studioPerformanceMode ?? o?.studioPerformanceMode, p.studioReserveGiB ?? o?.studioReserveGiB);
       const studioAllowVaeTiling = (p.studioAllowVaeTiling ?? o?.studioAllowVaeTiling) === true;
       const studioTimeoutMs = Math.max(60000, Math.min(Number(p.studioTimeoutMs ?? o?.studioTimeoutMs) || 1200000, 7200000));
       const studioMaxPixels = Math.max(262144, Math.min(Number(p.studioMaxPixels ?? o?.studioMaxPixels) || 16777216, 67108864));
@@ -1465,7 +1467,7 @@ app.put('/api/settings', async (req, res) => {
       const rawMaxTokens = Number(p.maxTokens ?? o?.maxTokens ?? (isNvidiaBase(baseUrl) ? NVIDIA_DEFAULT_MAX_TOKENS : 65536));
       const maxTokens = Number.isSafeInteger(rawMaxTokens) && rawMaxTokens > 0 ? rawMaxTokens : 65536;
       const chatOnly = !!(p.chatOnly || o?.chatOnly);
-      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, autoTokens:p.autoTokens ?? o?.autoTokens ?? (maxTokens===65536 || !p.maxTokens), envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
+      return { id: String(p.id || crypto.randomUUID()).slice(0, 40), name: String(p.name || o?.name || '').slice(0, 60), type: kindOf(p), baseUrl, model: String(p.model ?? (same ? o.model : '') ?? '').slice(0, 160), maxTokens, autoTokens:p.autoTokens ?? o?.autoTokens ?? (maxTokens===65536 || !p.maxTokens), envKey: String(p.envKey || '').slice(0, 80), models: (Array.isArray(p.models) ? p.models : (o?.models || [])).map(m => String(m).slice(0, 160)), recommendedModels: (Array.isArray(p.recommendedModels) ? p.recommendedModels : (o?.recommendedModels || [])).slice(0, 12).map(m => String(m).slice(0, 160)), modelRates, creditBudget: 0, apiKey: String(p.apiKey || '').trim() || (same ? o.apiKey || '' : ''), pairedRunPod: !!(same && o.pairedRunPod), gpuEndpoint: !chatOnly && !!(p.gpuEndpoint || o?.gpuEndpoint || legacyRunPod), chatOnly, gpuPort: Math.max(1, Math.min(Number(p.gpuPort || o?.gpuPort || detectedPort) || 8001, 65535)), studioModelKinds: modelKinds, studioModelMetadata, studioMemoryMode, studioPerformanceMode: paint.performanceMode, studioReserveGiB: paint.reserveGiB, studioAllowVaeTiling, studioTimeoutMs, studioMaxPixels, studioStepsMax, studioCfgMax, studioSecondsMax, studioModelsFetchedAt: Number(p.studioModelsFetchedAt ?? (same ? o.studioModelsFetchedAt : 0)) || 0 };
     });
     // A settings save from another open tab must not silently disconnect a server.
     for (const record of old.values()) {
@@ -2175,6 +2177,7 @@ function resolveProvider(p = {}, saved = []) {
     limits:modelLimits(savedRecord?.studioModelMetadata?.find(m=>m.id===model)),
     gpuEndpoint: savedRecord?.gpuEndpoint === true || isRunPodBase(base),
     memoryMode: ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance'].includes(savedRecord?.studioMemoryMode) ? savedRecord.studioMemoryMode : 'auto',
+    ...paintSettings(savedRecord?.studioPerformanceMode, savedRecord?.studioReserveGiB),
     allowVaeTiling: savedRecord?.studioAllowVaeTiling === true,
     timeoutMs: Math.max(60000, Math.min(Number(savedRecord?.studioTimeoutMs) || 1200000, 7200000)),
     maxPixels: Math.max(262144, Math.min(Number(savedRecord?.studioMaxPixels) || 16777216, 67108864)),
