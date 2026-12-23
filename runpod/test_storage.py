@@ -103,7 +103,7 @@ def test_mount_detection(tmp_path, monkeypatch):
             gv.select(local, spec, table, {})
     table[glob] = gv.Mount(2, "fuse", "unknown", False)
     assert gv.select(local, spec, table, {}).networks == (workspace,)
-    for env in [{"AICC_VOLUME": str(workspace)}, {"AICC_STORAGE": "ephemeral"}, {"AICC_STORAGE": "network"}]:
+    for env in [{"AICC_VOLUME": str(workspace)}, {"AICC_STORAGE": "network"}]:
         with pytest.raises(ValueError):
             gv.select(local, spec, table, env)
     for invalid in ({}, {"global": []}, {"global": [{"volumeId": "wrong", "path": str(glob)}]}):
@@ -274,7 +274,13 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                           ("sulphur","install"),("qwen4","install"),("mali4","install")]:
         output = subprocess.check_output(["bash"], input=(HERE / (script+".sh")).read_bytes(),
                                          env={**env,"AICC_MODEL":model if script=="install" else "video"})
-        assert f"{model} global {gv.VOLUME_ID} ".encode() in output and b"MODEL READY" not in output
+        assert f"{model} ephemeral ".encode() in output and b"MODEL READY" not in output
+    env.pop("AICC_STORAGE")
+    for args, expectation in [([], "image auto"), (["--local"], "image ephemeral"),
+                              (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
+                              (["--global"], "image global " + gv.VOLUME_ID), (["main", "vl"], "vl auto")]:
+        output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
+        assert expectation.encode() in output and b"plan only" in output
 
 
 @pytest.mark.parametrize("ignore_range", [True, False])
@@ -518,3 +524,132 @@ def test_standalone_facefusion_variants_and_offline_gate(tmp_path, monkeypatch):
         env = worker.inference_env("ghost_1_256", tmp_path)
         assert env["CURL_HOME"] == str(tmp_path) and "RUNPOD_API_KEY" not in env
     assert calls == ["ff-ghost_1_256"] * 2
+
+
+@pytest.mark.parametrize("spec", [{}, {"network": [], "global": []}, {"persistent": {"path": "/data", "size": 20}}])
+def test_auto_without_attached_volumes_reuses_single_copy(tmp_path, models, monkeypatch, spec, capsys):
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("RUNPOD_API_KEY", "pod-key")
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: json.dumps({"id": "testpod", "mounts": spec}))
+    monkeypatch.setattr(gv, "mounts", lambda: {})
+    root = tmp_path / "pod"
+    root.mkdir()
+    backend = gv.connect(root)
+    assert "ดิสก์ชั่วคราว" in capsys.readouterr().out
+    first = run(root, backend)
+    assert first.report.state["mode"] == "ephemeral"
+    assert first.report.state["connected"] is False and "volumeId" not in first.report.state
+    assert first.report.state["inventory"]["one"] == {"complete": True, "bytes": len(DATA)+2}
+    assert first.report.state["reused"] == []
+    again = run(root, gv.connect(root))
+    assert again.report.state["reused"] == ["one"] and len(models) == 2
+    assert not list(root.rglob("*.model")) and not (root / gv.DIRECTORY).exists()
+    gv.check_runtime(root, again.report.state)
+    with pytest.raises(ValueError):
+        gv.connect(root, maintenance=True)
+    with pytest.raises(ValueError):
+        first.audit(migrate=True)
+    monkeypatch.setenv("AICC_STORAGE", "global")
+    with pytest.raises(RuntimeError):
+        gv.check_runtime(root, again.report.state)
+    with pytest.raises(ValueError):
+        gv.connect(root)
+
+
+def test_explicit_local_runs_without_key_and_detects_corruption(tmp_path, models, monkeypatch):
+    import prepare
+    root = tmp_path / "pod"
+    root.mkdir()
+    status = root / "runpod/install.json"
+    for k,v in dict(AICC_STATUS=str(status), AICC_LOCAL_ROOT=str(root), AICC_PROFILE="one",
+                    AICC_STORAGE="local", RUNPOD_POD_ID="testpod", AICC_PIN_STORAGE="1").items():
+        monkeypatch.setenv(k,v)
+    for k in ["RUNPOD_API_KEY", "AICC_RUNPOD_READ_KEY"]:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: pytest.fail("unexpected API call"))
+    monkeypatch.setattr(storage, "check_capacity", lambda *_: None)
+    prepare.main("--probe")
+    prepare.main("--stage")
+    prepare.main("--runtime")
+    prepare.main("--ready")
+    assert json.loads(status.read_text())["phase"] == "ready"
+    f = root / "models/a"
+    f.write_bytes(b"x"*f.stat().st_size)
+    prepare.main("--stage")
+    assert len(models) == 4 and f.read_bytes() == DATA+b"/a"
+    monkeypatch.setenv("AICC_PROFILE", "two")
+    with pytest.raises(RuntimeError):
+        prepare.main("--runtime")
+    with pytest.raises(ValueError):
+        prepare.main("--migrate")
+    assert len(models) == 4
+
+
+def test_network_only_and_migration_to_global(tmp_path, models, volume, monkeypatch):
+    old = volume.path
+    table = gv.mounts()
+    table[old] = gv.Mount(volume.mount.number, "nfs4", "fixture", False)
+    network = {"volumeId":"net_123","path":str(old)}
+    spec = {"network":[network]}
+    monkeypatch.setattr(gv.pod_ports, "request", lambda *_: json.dumps({"id":"testpod","mounts":spec}))
+    backend = gv.connect(tmp_path / "one")
+    assert backend.mode == "network"
+    first = run(tmp_path / "one",backend)
+    assert first.report.state["volumeId"] == "net_123" and first.report.state["connected"]
+    reused = run(tmp_path / "two",gv.connect(tmp_path / "two"))
+    assert len(models) == 2 and reused.report.state["reused"] == ["one"]
+    gv.check_runtime(tmp_path / "two", reused.report.state)
+    with pytest.raises(ValueError):
+        gv.connect(tmp_path / "one", maintenance=True)
+    monkeypatch.setenv("AICC_STORAGE", "network")
+    assert gv.connect(tmp_path / "one", maintenance=True).mode == "network"
+    monkeypatch.setenv("AICC_STORAGE", "auto")
+    spec["network"].append({"path":"/unmounted","volumeId":"other"})
+    with pytest.raises(ValueError, match="AICC_VOLUME"):
+        gv.connect(tmp_path / "one")
+    monkeypatch.setenv("AICC_VOLUME", str(old))
+    assert gv.connect(tmp_path / "one").volume_id == "net_123"
+    monkeypatch.delenv("AICC_VOLUME")
+    spec["network"].pop()
+    new = tmp_path / "global"
+    new.mkdir()
+    spec["global"] = [{"volumeId":gv.VOLUME_ID,"path":str(new)}]
+    with pytest.raises(ValueError):
+        gv.connect(tmp_path / "three")
+    table[new] = volume.mount
+    chosen = gv.connect(tmp_path / "three")
+    assert chosen.mode == "global"
+    migrated = run(tmp_path / "three", chosen)
+    assert len(models) == 2 and migrated.used == len(DATA)+2
+    assert len(list(backend.directory.glob("*.model"))) == 1
+
+
+def test_no_automatic_downgrade_during_install(tmp_path, models, volume, monkeypatch):
+    import prepare
+    root = tmp_path / "pod"
+    root.mkdir()
+    for k,v in dict(AICC_LOCAL_ROOT=str(root),AICC_PROFILE="one",AICC_STATUS=str(root/"install.json"),
+                    AICC_PIN_STORAGE="1").items():
+        monkeypatch.setenv(k,v)
+    prepare.main("--probe")
+    gv.mounts().clear()
+    monkeypatch.setattr(gv.pod_ports,"request",lambda *_: json.dumps({"id":"testpod","mounts":{}}))
+    with pytest.raises(RuntimeError,match="เปลี่ยนระหว่างติดตั้ง"):
+        prepare.main("--stage")
+    assert not models and not list(root.rglob("*.part"))
+
+
+def test_auto_rejects_ambiguous_or_unhealthy_attachments(tmp_path, volume, monkeypatch):
+    root = tmp_path/"pod"
+    for spec in ({"global":None},{"network":[{}]},{"external":[{}]},{"unexpected":[]},
+                 {"network":[{"path":str(volume.path),"volumeId":"net_123"}]}):
+        with pytest.raises(ValueError):
+            gv.select(root,spec,{}, {})
+    for hint in ({"RUNPOD_VOLUME_ID":"net_123"},{"AICC_VOLUME":"/custom"},{"AICC_WRITER_POD":"other"}):
+        with pytest.raises(ValueError):
+            gv.select(root,{}, {},hint)
+    with pytest.raises(ValueError):
+        gv.select(root,{},gv.mounts(),{})
+    monkeypatch.setattr(gv.pod_ports,"request",lambda *_: (_ for _ in ()).throw(RuntimeError("HTTP 403")))
+    with pytest.raises(RuntimeError,match="HTTP 403"):
+        gv.connect(root)
