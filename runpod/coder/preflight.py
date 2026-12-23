@@ -36,7 +36,7 @@ def prepare():
     print(f"{gpu} · VRAM {free}/{total} MiB · {name} · context {ctx}")
     subprocess.run([sys.executable, str(storage.HERE / "prepare.py"), "--stage"],
                    env={**os.environ, "AICC_PROFILE": name}, check=True)
-    target = root.parent / PROFILES[name].path
+    target = storage.model_path(root.parent, PROFILES[name])
     (root/"config.json").write_text(json.dumps(dict(model=name,context=ctx,gpu=gpu,
         compute=compute.replace(".",""),file=str(target))))
 

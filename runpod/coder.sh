@@ -53,9 +53,9 @@ if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version
   cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
   cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+  printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi
 "$build/bin/llama-server" --version >/dev/null
-runtime_save llama-coder "$build/bin" "$recipe"
 port=18175
 if [[ ",${AICC_BACKUP_PORTS:-}," == *,18175,* ]]; then port="$(python3 "$AICC_HOME/pod_ports.py")"; fi
 python3 "$AICC_HOME/port_cleanup.py" "$port"
@@ -75,6 +75,9 @@ for ((i=0; i<300; i++)); do
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
 [[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
+if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
+  runtime_save llama-coder "$build/bin" "$recipe"
+fi
 # Volunteers only expose text inference. Never start the GitHub agent, tools or command runner.
 if [[ "${AICC_SHARE:-0}" == 1 ]]; then
   case "$model" in

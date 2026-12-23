@@ -66,7 +66,7 @@ source "$SCRIPT_DIR/venv-path.sh" prepare
 log "Python environments: $VENV_DIR"
 mkdir -p "$VENV_DIR" "$STORAGE_PATH/logs" "$STORAGE_PATH/runpod/pids" "$HF_HOME"
 remote=https://github.com/Comfy-Org/ComfyUI.git
-source "$AICC_HOME/runtime-cache.sh"
+source "$SCRIPT_DIR/runtime-cache.sh"
 if [[ ! -d "$COMFYUI_PATH/.git" ]]; then runtime_restore comfy-code "$COMFYUI_PATH" "$COMFYUI_SHA" checkout "$PYTHON_BIN" || true; fi
 if [[ ! -d "$COMFYUI_PATH/.git" ]]; then
   # Stage the clone so an interrupted fetch can never leave a half-installed tree.

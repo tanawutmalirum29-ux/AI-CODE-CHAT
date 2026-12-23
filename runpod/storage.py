@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import qwen_download as http
+import model_receipts
+import global_volume as gv
 from global_volume import LABELS, binding, mounts
 from model_sources import Sources, folders
 
@@ -60,6 +62,46 @@ def selection(profile):
             "image": ["image", "moderation"],
             "video": ["image", "moderation", "wan"],
             "sulphur": ["image", "moderation", "sulphur"]}.get(profile, [profile])
+
+
+DIRECT_GROUPS = {"qwen4", "qwen3-coder-30b", "qwen25-coder-14b"}
+
+
+def direct_enabled(volume):
+    return volume.mode == "global" and os.getenv("AICC_DIRECT_MODELS") == "1"
+
+
+def alias_path(root, asset):
+    relative = Path(asset.path)
+    parent = checked(root, Path("runpod/model-links") / relative.parent)
+    return parent / relative.name
+
+
+def model_path(root, asset):
+    """Return the verified replica, or the selected read-only GGUF alias."""
+    status = os.getenv("AICC_STATUS")
+    if not status or not Path(status).is_file():
+        return checked(root, asset.path)
+    state = json.loads(Path(status).read_text())
+    record = state.get("directModels", {}).get(asset.path)
+    if record is None:
+        return checked(root, asset.path)
+    gv.check_runtime(root, state)
+    if state["mode"] != "global":
+        raise RuntimeError("direct model requires the verified Global mount")
+    name = record.get("object", "")
+    match = NAME.fullmatch(name)
+    if not match or match[1] != asset.sha256 or int(match[2]) != asset.size:
+        raise ValueError("invalid direct model object")
+    mount = Path(state["mountPath"])
+    volume = gv.Volume(mount, gv.mounts()[mount], state["volumeId"])
+    source = volume.directory / name
+    if model_receipts.metadata(volume, source, asset) != record:
+        raise RuntimeError("direct model changed; rerun installer to verify SHA-256")
+    alias = alias_path(root, asset)
+    if not alias.is_symlink() or alias.resolve() != source:
+        raise RuntimeError("direct model alias changed; rerun installer")
+    return alias
 
 
 def checked(root, relative):
@@ -133,6 +175,8 @@ class Store:
         self.listed = set()
         self.valid = set()
         self.bad = set()
+        self.direct = direct_enabled(volume)
+        self.direct_models = {}
         self.writer = self.standalone or os.getenv("AICC_WRITER_POD", "") in ("", os.getenv("RUNPOD_POD_ID"))
         self.limit = None
         if not self.standalone and "AICC_MAX_BYTES" in os.environ:
@@ -268,6 +312,64 @@ class Store:
     def receipt_path(self, asset):
         return checked(self.local, f"runpod/verified/{asset.sha256}.json")
 
+    def local_receipt_path(self, asset):
+        key = hashlib.sha256(asset.path.encode()).hexdigest()
+        return checked(self.local, f"runpod/verified/local-{key}.json")
+
+    def verified_local(self, target, asset):
+        info = model_receipts.local_metadata(target, asset)
+        receipt = self.local_receipt_path(asset)
+        if info and os.getenv("AICC_VERIFY_FULL") != "1":
+            try:
+                if json.loads(receipt.read_text()) == info:
+                    print("[model] local metadata HIT", asset.path)
+                    return True
+            except (OSError, ValueError):
+                pass
+        if not http.verified(target, self.progress, asset):
+            return False
+        if info != model_receipts.local_metadata(target, asset):
+            raise RuntimeError("model changed during verification")
+        if info:
+            atomic(receipt, info)
+        return True
+
+    def ensure_direct(self, asset, token):
+        # Preserve all existing files. Direct reads are experimental, only
+        # for GGUF consumers that accept the original shard filenames.
+        self.volume.check()
+        self.refresh(asset)
+        for source in self.index.get(asset.sha256, []).copy():
+            before = model_receipts.metadata(self.volume, source, asset)
+            if not model_receipts.valid(self.volume, before):
+                if not http.verified(source, self.progress, asset):
+                    self.bad.add(source)
+                    continue
+                if model_receipts.metadata(self.volume, source, asset) != before:
+                    raise RuntimeError("model changed during verification")
+                if self.writer:
+                    model_receipts.save(self.volume, before)
+            else:
+                print("[model] Global verification receipt HIT", source.name)
+            alias = alias_path(self.local, asset)
+            alias.parent.mkdir(parents=True, exist_ok=True)
+            if alias.exists() and not alias.is_symlink():
+                raise ValueError("model alias would overwrite a local file")
+            temp = alias.with_name(".link-" + secrets.token_hex(16))
+            try:
+                temp.symlink_to(source)
+                temp.replace(alias)
+            finally:
+                temp.unlink(missing_ok=True)
+            self.direct_models[asset.path] = before
+            self.valid.add(asset.sha256)
+            self.report.update(directModels=dict(self.direct_models))
+            print("[model] direct Global read (no Pod replica)", asset.path)
+            return "global+direct"
+        # Missing or corrupt object: retain the ordinary verified import/
+        # download-and-publish workflow. Do not silently trust a partial file.
+        return self.ensure(asset, token)
+
     def existing(self, asset, target=None, *, verified_local=False):
         self.volume.check()
         self.refresh(asset)
@@ -276,7 +378,7 @@ class Store:
             # Only use a previous readback on the same Pod, after hashing the local replica.
             # A new Pod, metadata change, audit or migration always reads the actual object.
             receipt = self.receipt_path(asset)
-            if verified_local and receipt.is_file():
+            if verified_local and os.getenv("AICC_VERIFY_FULL") != "1" and receipt.is_file():
                 try:
                     if json.loads(receipt.read_text()) == self.receipt(source):
                         print(f"สำเนา Pod ผ่าน SHA-256 และ metadata ตรงกับผลตรวจ {self.label} ครั้งก่อน")
@@ -284,8 +386,13 @@ class Store:
                         return True
                 except (ValueError, FileNotFoundError):
                     pass
+            before = model_receipts.metadata(self.volume, source, asset)
             if self.restore(source, asset, target):
+                if model_receipts.metadata(self.volume, source, asset) != before:
+                    raise RuntimeError("model changed during verification")
                 atomic(receipt, self.receipt(source))
+                if self.writer:
+                    model_receipts.save(self.volume, before)
                 self.valid.add(asset.sha256)
                 return True
             print(self.label, "SHA-256 ไม่ผ่าน เก็บต้นฉบับไว้", source.name)
@@ -326,6 +433,7 @@ class Store:
             raise OSError(f"{self.label} อ่านกลับแล้ว SHA-256 หรือขนาดไม่ตรง เก็บต้นฉบับไว้")
         self.record(path)
         atomic(self.receipt_path(asset), self.receipt(path))
+        model_receipts.save(self.volume, model_receipts.metadata(self.volume, path, asset))
         self.valid.add(asset.sha256)
         print(self.label, "เขียนและตรวจ SHA-256 แล้ว", path.name)
 
@@ -335,7 +443,7 @@ class Store:
         progress = self.progress
         with model_lock(asset.sha256):
             self.volume.check()
-            local = http.verified(target, progress, asset)
+            local = self.verified_local(target, asset)
             if self.standalone:
                 if local:
                     self.valid.add(asset.sha256)
@@ -394,10 +502,12 @@ class Store:
             raise RuntimeError("พบไฟล์เสียหรือไม่ครบ ตรวจรายการด้านบน ไม่มีการลบไฟล์")
 
 
-def check_capacity(local, models, groups, reserve, *, reclaim=0):
+def check_capacity(local, models, groups, reserve, *, reclaim=0, direct_digests=()):
     unique = {a.sha256: a for group in models for a in groups[group]}
     need = 0
     for asset in unique.values():
+        if asset.sha256 in direct_digests:
+            continue
         path = checked(local, asset.path)
         if http.length(path) != asset.size:
             partial = http.length(path.with_name(path.name + ".part"))
@@ -414,7 +524,9 @@ def check_capacity(local, models, groups, reserve, *, reclaim=0):
 def prepare(store, profile, reserve, token=""):
     groups, report = store.groups, store.report
     models = selection(profile)
-    check_capacity(store.local, models, groups, reserve)
+    direct_digests = {a.sha256 for group in models if group in DIRECT_GROUPS for a in groups[group]
+                      if store.direct and store.index.get(a.sha256)}
+    check_capacity(store.local, models, groups, reserve, direct_digests=direct_digests)
     seen = {}
     completed, reused = [], []
     for group in models:
@@ -431,8 +543,13 @@ def prepare(store, profile, reserve, token=""):
                 if not dest.exists():
                     os.link(source_path, dest)
             else:
-                source = store.ensure(asset, token if asset.url.startswith("https://huggingface.co/") else "")
-                seen[asset.sha256] = (store.local / asset.path, source)
+                ensure = store.ensure_direct if store.direct and group in DIRECT_GROUPS else store.ensure
+                source = ensure(asset, token if asset.url.startswith("https://huggingface.co/") else "")
+                if source != "global+direct":
+                    seen[asset.sha256] = (store.local / asset.path, source)
+                    info = model_receipts.local_metadata(store.local / asset.path, asset)
+                    if info:
+                        atomic(store.local_receipt_path(asset), info)
             hits &= source.split("+")[0] == store.volume.mode
             print(f"{group} {asset.path} {asset.size} bytes {source} {time.monotonic()-start:.3f}s")
         store.volume.check()

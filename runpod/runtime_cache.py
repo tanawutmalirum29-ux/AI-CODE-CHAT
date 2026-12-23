@@ -239,6 +239,7 @@ def restore(local, volume, component, relative, recipe, checkout=False):
         return False
     key = digest(canonical(fingerprint(local, component, relative, recipe)))
     start = time.monotonic()
+    rejected = local / "tmp" / ("runtime-reject-" + key)
     try:
         with cache_directory(volume) as fd:
             for record in receipts(fd, key):
@@ -253,6 +254,7 @@ def restore(local, volume, component, relative, recipe, checkout=False):
                     print(f"[runtime] HIT {component} read={size} bytes seconds={time.monotonic()-start:.2f} key={key}", flush=True)
                     return True
                 except (OSError, ValueError, tarfile.TarError) as exc:
+                    rejected.touch()
                     print(f"[runtime] rejected {component}: {type(exc).__name__}", flush=True)
     except FileNotFoundError:
         pass
@@ -268,8 +270,9 @@ def save(local, volume, component, relative, recipe, checkout=False):
     key = digest(canonical(fingerprint(local, component, relative, recipe)))
     target = target_path(local, relative)
     start = time.monotonic()
+    rejected = local / "tmp" / ("runtime-reject-" + key)
     with cache_directory(volume, create=True) as fd:
-        if os.environ.get("AICC_RUNTIME_CACHE") != "refresh" and next(receipts(fd, key), None):
+        if os.environ.get("AICC_RUNTIME_CACHE") != "refresh" and not rejected.exists() and next(receipts(fd, key), None):
             return
         # A random generation never overwrites another Pod's object. The
         # receipt is a commit marker, not a distributed lock.
@@ -285,6 +288,7 @@ def save(local, volume, component, relative, recipe, checkout=False):
             volume.check_live()
             with open_write(fd, stem + ".json") as fp:
                 fp.write(canonical(dict(key=key, archive=name, size=size, sha256=sha)))
+        rejected.unlink(missing_ok=True)
         print(f"[runtime] SAVED {component} write={size} bytes seconds={time.monotonic()-start:.2f} key={key}", flush=True)
 
 

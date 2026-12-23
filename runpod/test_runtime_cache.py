@@ -76,7 +76,7 @@ def test_writer_pin_and_existing_model_untouched(mounted, monkeypatch):
     (local / "bin/server").write_bytes(b"binary")
     monkeypatch.setenv("AICC_RUNTIME_WRITER_POD", "another-pod")
     rc.save(local, volume, "llama", "bin", "v1")
-    assert not list((volume.path / rc.DIRECTORY).iterdir())
+    assert not (volume.path / rc.DIRECTORY).exists()
     assert model.read_bytes() == b"old weights"
 
 
@@ -89,3 +89,42 @@ def test_venv_interpreter_symlink(mounted):
     shutil.rmtree(venv)
     assert rc.restore(local, volume, "venv", "venv", "v1")
     assert (venv / "python").resolve() == Path(sys.executable).resolve()
+
+
+def test_direct_gguf_receipt_and_mutation(mounted, monkeypatch):
+    import storage
+    import model_receipts
+    from qwen_download import Asset
+
+    local, volume = mounted
+    content = b"pinned weights"
+    sha = hashlib.sha256(content).hexdigest()
+    asset = Asset("models/qwen-00001-of-00002.gguf", len(content), sha, "https://example.test/model")
+    groups = {"qwen4": [asset]}
+    source = volume.directory / f"{sha}-{len(content)}.model"
+    source.write_bytes(content)
+    os.utime(source, ns=(1234567891234567890, 1234567891234567890))
+    monkeypatch.setenv("AICC_DIRECT_MODELS", "1")
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("AICC_STATUS", str(local / "status.json"))
+    monkeypatch.setattr(storage.http, "GIB", 1)
+    monkeypatch.setattr(storage.http, "download", lambda *_: pytest.fail("unexpected download"))
+    first = storage.Store(local, volume, storage.Report(local), groups)
+    storage.prepare(first, "qwen4", 0)
+    alias = storage.model_path(local, asset)
+    assert alias.is_symlink() and alias.read_bytes() == content
+    assert not (local / asset.path).exists()
+    assert model_receipts.valid(volume, model_receipts.metadata(volume, source, asset))
+    second = local.parent / "new-pod"
+    second.mkdir()
+    monkeypatch.setenv("AICC_STATUS", str(second / "status.json"))
+    original = storage.http.verified
+    monkeypatch.setattr(storage.http, "verified", lambda *_: pytest.fail("unnecessary full hash"))
+    store = storage.Store(second, volume, storage.Report(second), groups)
+    storage.prepare(store, "qwen4", 0)
+    assert storage.model_path(second, asset).resolve() == source
+    monkeypatch.setattr(storage.http, "verified", original)
+    os.utime(source, ns=(1234567891234567891, 1234567891234567891))
+    assert not model_receipts.valid(volume, model_receipts.metadata(volume, source, asset))
+    with pytest.raises(RuntimeError, match="changed"):
+        storage.model_path(second, asset)
