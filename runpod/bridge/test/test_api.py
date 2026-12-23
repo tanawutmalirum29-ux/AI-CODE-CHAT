@@ -187,8 +187,11 @@ class ApiTests(unittest.TestCase):
         r = self.client.post("/v1/images/edits", headers=AUTH, data=base, files=[("image", ("a.png", png(), "image/png")), ("mask", ("m.png", b.getvalue(), "image/png"))])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("11", list(self.fake.prompts.values())[-1])   # ใช้ workflow inpaint
+        submitted = len(self.fake.prompts)
         r = self.client.post("/v1/images/edits", headers=AUTH, data=base, files=[("image[]", ("a.png", png(), "image/png")), ("image[]", ("b.png", png(), "image/png"))])
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["error"]["code"], "unsupported_input_count")
+        self.assertEqual(len(self.fake.prompts), submitted)
 
     def test_edits_errors(self):
         data = {"model": "test-sdxl", "prompt": "x", "size": "64x64"}

@@ -226,6 +226,17 @@ def model_resource_info(spec, model_roots=None) -> dict:
                             Path(os.environ.get("COMFYUI_PATH", "/workspace/ComfyUI")) / "models" / "checkpoints"]
     result = {"id": mid, "family": getattr(spec, "family", None), "format": Path(name).suffix.lstrip(".") or None,
               "sizeBytes": None, "weightDtypes": [], "found": False}
+    if getattr(spec, "diffusion_model", None):
+        from types import SimpleNamespace
+        components = []
+        for directory, filename in (("diffusion_models", spec.diffusion_model),
+                                    ("text_encoders", spec.text_encoder), ("vae", spec.vae)):
+            parts = [Path(root).parent / directory for root in roots]
+            components.append(model_resource_info(SimpleNamespace(checkpoint=filename), parts))
+        result.update(family="video", found=all(c["found"] for c in components),
+                      sizeBytes=sum(c["sizeBytes"] or 0 for c in components) or None,
+                      weightDtypes=sorted({t for c in components for t in c["weightDtypes"]}))
+        return result
     if not name or ".." in Path(name).parts or Path(name).is_absolute() or "\\" in name or ":" in name:
         return result
     for root in roots:
@@ -393,6 +404,24 @@ print(json.dumps(data))
         return data if isinstance(data, dict) else {"cudaAvailable": False, "errorCode": "invalid_torch_probe"}
     except Exception as exc:
         return {"cudaAvailable": False, "errorCode": type(exc).__name__}
+
+
+def media_plan(plan, width, height, frames=1, outputs=1):
+    """Account for decoded frames without assuming all weights must fit on GPU."""
+    from errors import BridgeError
+    sample = plan.get("resources", {})
+    ram = _number(sample.get("ram", {}).get("availableBytes"))
+    disk = _number(sample.get("disk", {}).get("freeBytes"))
+    vram = _number(sample.get("gpu", {}).get("memoryFreeMiB"))
+    decoded = width * height * frames * 3  # packed RGB, lower bound
+    blockers = plan.get("blockers", [])
+    if "system_ram_pressure" in blockers or (ram is not None and ram < decoded + plan.get("ram_reserve_bytes", 0)):
+        raise BridgeError(507, "system_ram_oom", "RAM ไม่พอสำหรับเฟรมและพื้นที่สำรอง")
+    # Image outputs are produced serially. Video is encoded before saving.
+    if "disk_space_low" in blockers or (disk is not None and disk < width * height * outputs * 3):
+        raise BridgeError(507, "disk_full", "พื้นที่เก็บผลลัพธ์ไม่พอ")
+    return {"decoded_bytes": decoded, "free_vram_mib": vram,
+            "release_cache": vram is not None and vram * MIB < decoded + plan.get("reserve_vram_gib", 0) * GIB}
 
 
 class ResourceManager:

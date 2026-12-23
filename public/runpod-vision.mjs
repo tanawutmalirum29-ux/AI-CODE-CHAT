@@ -14,19 +14,11 @@ export function savedAttachments(index, runs, view) {
 }
 
 async function sourceBlob(image, saved, signal) {
-  if (image.data) {
-    if (!/^image\/(?:jpeg|png|webp)$/i.test(image.mime)) throw missing();
-    const raw = atob(image.data);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    return new Blob([bytes], {type: image.mime});
-  }
-  const vault = image.vaultId || saved?.vaultId;
-  const id = vault || saved?.mediaId;
+  const id = saved?.mediaId;
   if (typeof id !== 'string' || !uuid.test(id)) throw missing();
-  const path = vault ? '/api/studio/vault/' + id + '/file' : '/api/studio/media/' + id;
+  const path = '/api/studio/media/' + id;
   const response = await fetch(path, { signal, mode:'same-origin', redirect:'error', cache:'no-store' });
-  if (response.status !== 200 || !/^image\/(?:jpeg|png|webp)\b/i.test(response.headers.get('content-type') || '') ||
+  if (response.status !== 200 || !/^(?:image\/(?:jpeg|png|webp)|video\/(?:mp4|webm))\b/i.test(response.headers.get('content-type') || '') ||
       Number(response.headers.get('content-length')) > STUDIO_LIMITS.maxUploadBytes) {
     await response.body?.cancel();
     throw missing();
@@ -64,23 +56,49 @@ async function visionCopy(blob, count, signal) {
 }
 
 export async function visionMessages(provider, history, index, runs, view, signal) {
-  if (!isRunPodBase(provider?.baseUrl) || !/^wut-friend(?::latest)?$/.test(provider.model)) return history;
+  const jpegCopy = isRunPodBase(provider?.baseUrl) && /^wut-friend(?::latest)?$/.test(provider.model);
+  // Send only this turn's explicitly selected inputs. Keep the history intact for resume.
+  const messages = history.map((m,i)=>i!==index && m.images?.length ? {...m,images:[]} : m);
   const original = history[index];
-  if (original?.role !== 'user' || !original.images?.length) return history;
+  if (!original) return history;
+  if (original.role !== 'user' || !original.images?.length) return messages;
   const images = [], saved = savedAttachments(index, runs, view);
   if (original.images.length > STUDIO_LIMITS.maxRefs) throw new Error('แนบได้สูงสุด 8 ภาพต่อข้อความ');
   for (const [i, image] of original.images.entries()) {
     try {
       signal?.throwIfAborted();
       const ref = saved.length === original.images.length ? saved[i] : null;
-      const blob = await sourceBlob(image, ref, signal);
-      images.push(await visionCopy(blob, original.images.length, signal));
+      const vaultId=image.vaultId || (!image.data && ref?.vaultId);
+      if (vaultId) {
+        if (!uuid.test(vaultId)) throw missing();
+        images.push({...image,vaultId});
+        continue;
+      }
+      let media=image;
+      if (!media.data) {
+        const blob = await sourceBlob(image,ref,signal);
+        const data = await new Promise((resolve,reject)=>{
+          const reader = new FileReader();
+          reader.onload = ()=>resolve(reader.result.split(',')[1]);
+          reader.onerror = ()=>reject(missing());
+          reader.readAsDataURL(blob);
+        });
+        media={...image,data,mime:blob.type};
+      }
+      // Optional JPEG compatibility copy. Always forward the original if browser decoding fails.
+      if (jpegCopy && media.mime?.startsWith('image/')) {
+        try {
+          const raw=atob(media.data);
+          const blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:media.mime});
+          media=await visionCopy(blob,original.images.length,signal);
+        } catch { signal?.throwIfAborted(); }
+      }
+      images.push(media);
     } catch (error) {
       if (error.name === 'AbortError') throw error;
-      throw new Error('ภาพที่ ' + (i + 1) + ' อ่านไม่ได้ กรุณาแนบรูปใหม่เป็น JPEG หรือ PNG ระบบยังไม่ได้ส่งคำขอไปที่โมเดล');
+      throw new Error('ไฟล์ที่ ' + (i + 1) + ' อ่านไม่ได้ กรุณาแนบไฟล์อีกครั้ง ระบบยังไม่ได้ส่งคำขอไปที่โมเดล');
     }
   }
-  const messages = history.slice();
   messages[index] = { ...original, images };
   return messages;
 }

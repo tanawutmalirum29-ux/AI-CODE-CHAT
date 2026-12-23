@@ -1,3 +1,4 @@
+import { modelLimits } from './context-budget.mjs';
 import { randomUUID } from 'node:crypto';
 
 function problem(status,message) {
@@ -48,7 +49,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
     const kind = row.kind || row.type;
     if (role === 'hyperswap') return kind === 'face_swap' && id === 'hyperswap_1a_256' ? [{id,kind}] : [];
     if (!['image','video','chat'].includes(kind)) return [];
-    const meta = {id,kind};
+    const meta = {id,kind,...modelLimits(row)};
     if (row.vision===true || row.capabilities?.includes?.('vision')) meta.vision=true;
     if (Number.isFinite(row.max_seconds)) meta.max_seconds = Math.min(600,row.max_seconds);
     if (row.defaults) {

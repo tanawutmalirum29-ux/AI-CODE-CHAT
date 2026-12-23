@@ -38,7 +38,6 @@ download() {
     return
   fi
   echo "Downloading $file"
-  rm -f -- "$dest"
   curl -fL --retry 3 --connect-timeout 30 -o "$dest.part" "$repo/$revision/$file"
   printf '%s  %s\n' "$digest" "$dest.part" | sha256sum -c -
   mv -f -- "$dest.part" "$dest"
@@ -70,9 +69,12 @@ if [[ ! -d "$src/.git" ]]; then
   git clone --depth=1 --branch b13005 https://github.com/ggml-org/llama.cpp.git "$src"
 fi
 [[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
-cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
-  -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
-cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+# The build directory is scoped to the verified llama.cpp revision and CUDA architecture.
+if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
+  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+    -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
+  cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+fi
 export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt
 local_port="$AICC_OLLAMA_PORT"
@@ -107,9 +109,10 @@ print(f"Qwen4 text inference OK; context={context} tokens")
 PY
 }
 selected=0
-for context in auto 32768 16384 8192 4096; do
-  args=(--fit on --fit-target 2048 --fit-ctx 4096)
-  if [[ "$context" != auto ]]; then args=(--fit off --ctx-size "$context"); fi
+for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
+  target="${context#reserve}"
+  if [[ "$context" == auto ]]; then target=2048; fi
+  args=(--fit on --fit-target "$target" --fit-ctx 4096)
   echo "Qwen4: testing context $context (VRAM fitting)"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
     --model "$root/models/$first" --lora "$root/models/$lora" --alias "$model" --n-gpu-layers all "${args[@]}" \

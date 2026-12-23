@@ -20,6 +20,7 @@ from params import SEED_MAX, ImageRequest
 from settings import Settings
 from workflows import build_workflow
 from output_cleanup import cleanup_output
+from resource_manager import ResourceManager, media_plan
 
 log = logging.getLogger("bridge.service")
 
@@ -192,6 +193,10 @@ class ImageService:
         spec = self._resolve(req.model)
         init_png = mask_png = None
         img = mask_img = None
+        if len(req.images) > 1:
+            # This is the final ComfyUI API. A single LoadImage workflow cannot
+            # process a second reference. Never report success with a partial input.
+            raise BridgeError(422, "unsupported_input_count", "ComfyUI workflow นี้ใช้ภาพเดียว ได้รับหลายไฟล์และไม่ได้เริ่มงาน")
         if req.images:
             img = load_upload(req.images[0], self.s, "image")
             size = parse_size(req.size, self.s, default=None) or auto_size(img.size, self.s)
@@ -350,18 +355,19 @@ class ImageService:
                 context.metric(queue_seconds=max(0, context.record["started_at"] - context.record["created_at"]))
                 deadline = context.deadline
                 context.stage("loading_model")
-                plan = await asyncio.to_thread(context.resources.plan, spec,
-                                             None if req.memory_mode == "auto" else req.memory_mode)
+            resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
+            plan = await asyncio.to_thread(resources.plan, spec,
+                                           None if req.memory_mode == "auto" else req.memory_mode)
+            workload = media_plan(plan, *size, outputs=req.n)
+            if context:
                 context.metric(memory_profile=plan.get("profile"), memory_mode=plan.get("mode"),
                                resource_warnings=plan.get("warnings", []),
                                memory_active_profile=plan.get("active_profile"), memory_active_mode=plan.get("active_mode"),
                                memory_restart_required=plan.get("restart_required", False))
-                if "system_ram_pressure" in plan.get("blockers", []):
-                    raise BridgeError(507, "system_ram_oom", "RAM ที่เหลือจริงต่ำกว่าพื้นที่สำรอง; ปิดโปรแกรมอื่นก่อน offload โมเดล")
-                if "disk_space_low" in plan.get("blockers", []):
-                    raise BridgeError(507, "disk_full", "พื้นที่ SSD ต่ำกว่าพื้นที่สำรอง")
             # Never free/reload an executor model while reattaching a running job.
             recovering = bool(context and context.record.get("submission_started"))
+            if workload["release_cache"] and not recovering and self.s.concurrency == 1:
+                await self.comfy.free_memory(wait=True)
             cold = False if recovering else await self.comfy.activate_model(spec.id)
             if context:
                 context.metric(cold_start=None if recovering else cold, cache_state="unknown_after_restart" if recovering else ("cold" if cold is True else "warm" if cold is False else "unknown"))

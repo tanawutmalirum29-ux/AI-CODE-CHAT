@@ -100,6 +100,19 @@ export async function prepareImage(file, maxBytes, progress = () => {}) {
   throw new Error('อ่านชนิดภาพไม่ได้ รองรับ PNG, JPG, WebP และ HEIC/HEIF');
 }
 
+export const isVideoFile = file => /^video\//i.test(file.type) || /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
+
+export async function prepareMedia(file, maxBytes, progress) {
+  if (!isVideoFile(file)) return prepareImage(file,maxBytes,progress);
+  if (!file.size || file.size>maxBytes) throw new Error('วิดีโอต้องมีขนาดไม่เกิน '+Math.floor(maxBytes/MiB)+' MiB');
+  const head=String.fromCharCode(...new Uint8Array(await file.slice(0,16).arrayBuffer()));
+  const mime=head.startsWith('\x1a\x45\xdf\xa3') ? 'video/webm'
+    : head.slice(4,8)==='ftyp' && !/^(heic|heix|hevc|hevx|mif1|msf1|avif|avis|qt  )/.test(head.slice(8)) ? 'video/mp4' : '';
+  if (!mime || (file.type && file.type!=='application/octet-stream' && file.type!==mime))
+    throw new Error('ตรวจสอบชนิดวิดีโอไม่ได้ รองรับ MP4 และ WebM');
+  return file.slice(0,file.size,mime);
+}
+
 export function imageName(file, blob) {
   return blob.type === 'image/jpeg' ? file.name.replace(/\.(heic|heif)$/i,'.jpg') : file.name;
 }

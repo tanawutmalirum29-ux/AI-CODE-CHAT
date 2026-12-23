@@ -26,7 +26,7 @@ try{
  for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
   const response=await call(route);
   assert.equal(response.status,200,route);
-  assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'));
+  assert.equal(await response.text(),await readFile(new URL('../.worker-assets/'+file,import.meta.url),'utf8'));
  }
  for(const [route,options] of [['/api/me',{}],['/api/settings',{}],['/api/auth/admin/login',{method:'POST',headers:{'content-type':'application/json',origin:base},body:JSON.stringify({password:'test'})}]]){
   const response=await call(route,options);

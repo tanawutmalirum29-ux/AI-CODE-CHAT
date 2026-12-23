@@ -24,7 +24,7 @@ main() (
   mkdir -p "$root/tmp"
   temp="$(mktemp -d)"
   trap 'rm -rf -- "$temp"' EXIT
-  cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$temp/"
+  cp "$AICC_HOME/hyperswap_api.py" "$AICC_HOME/bridge/pod_pair.py" "$AICC_HOME/bridge/resource_manager.py" "$temp/"
   source "$AICC_HOME/monitor.sh"
   port="$AICC_PUBLIC_PORT"
   monitor_install "$port"
@@ -67,7 +67,7 @@ main() (
     grep -q hyperswap_1a_256 "$temp/help"
   )
   echo "[4/5] Start private API with local random key"
-  install -m 600 "$temp/hyperswap_api.py" "$temp/pod_pair.py" "$root/"
+  install -m 600 "$temp/hyperswap_api.py" "$temp/pod_pair.py" "$temp/resource_manager.py" "$root/"
   python - "$root" <<'PY'
 import secrets, sys
 from pathlib import Path

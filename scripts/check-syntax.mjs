@@ -23,7 +23,7 @@ try {
 } catch {
   // Expected: the application must not be nested one level below the deployment root.
 }
-const ignored = new Set(['.git', 'node_modules', 'coverage', 'dist']);
+const ignored = new Set(['.git', 'node_modules', 'coverage', 'dist', '.worker-assets']);
 const sourceFiles = [];
 
 async function walk(directory) {

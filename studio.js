@@ -8,9 +8,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
 import {
-  STUDIO_LIMITS, MEDIA_EXT, sniffMedia, vaultInputs, normalizeAspect, normalizeSeconds, normalizeCustomSize,
+  STUDIO_LIMITS, MEDIA_EXT, sniffMedia, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
-  SWAP_PROFILES, swapProfileFor, isPodHyperSwap, swapBridgeError, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
+  SWAP_PROFILES, swapProfileFor, isPodHyperSwap, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
 } from './public/studio-utils.mjs';
 import {
   PUBLIC_CREDIT_POLICY, publicEntitlements, reservePublicCredits, bindPublicOutputs,
@@ -19,8 +19,7 @@ import {
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EXT_MIME = Object.fromEntries(Object.entries(MEDIA_EXT).map(([m, e]) => [e, m]));
-const REF_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const SWAP_TARGET_MIMES = new Set([...REF_MIMES, 'video/mp4', 'video/webm']);
+const MEDIA_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clip = (s, n) => String(s ?? '').slice(0, n);
 
@@ -80,6 +79,8 @@ export function createHttp({ fetchImpl = fetch, assertPublic, allowPrivate = fal
 }
 
 // ---------- Provider adapters ----------
+const allRefs = o => o.mask ? [...o.refs, o.mask] : o.refs;
+const inlineReference = ref => ({bytesBase64Encoded:ref.buffer.toString('base64'),mimeType:ref.mime});
 const refName = ref => 'reference.' + MEDIA_EXT[ref.mime];
 const dataUrl = ref => `data:${ref.mime};base64,${ref.buffer.toString('base64')}`;
 const parseDataUrl = value => {
@@ -101,8 +102,22 @@ export function createAdapters(http, { pollMs } = {}) {
     return out;
   }
   // รูปแบบ OpenRouter/Gateway: chat/completions + modalities
+  async function anthropicMedia(p,o,kind) {
+    const content = allRefs(o).map(ref=>({
+      type:ref.mime.startsWith('video/')?'video':'image',
+      source:{type:'base64',media_type:ref.mime,data:ref.buffer.toString('base64')}
+    }));
+    content.push({type:'text',text:kind==='swap'?buildSwapPrompt(o.note):o.prompt});
+    const res=await jsonPost(p.base+'/v1/messages',{'x-api-key':p.key,'anthropic-version':'2023-06-01'},
+      {model:p.model,max_tokens:p.maxTokens,messages:[{role:'user',content}]},{what:'Studio',timeoutMs:300000});
+    const response=await res.json();
+    return (response.content||[]).filter(part=>part.source?.type==='base64').map(part=>Buffer.from(part.source.data,'base64'));
+  }
   async function openaiChatImage(p, o) {
-    const content = [{ type: 'text', text: o.prompt }, ...o.refs.map(r => ({ type: 'image_url', image_url: { url: dataUrl(r) } }))];
+    const content = [{ type: 'text', text: o.prompt }, ...allRefs(o).map(r => {
+      const type = r.mime.startsWith('video/') ? 'video_url' : 'image_url';
+      return {type, [type]:{url:dataUrl(r)}};
+    })];
     const body = { model: p.model, modalities: ['image', 'text'], messages: [{ role: 'user', content }] };
     const res = await jsonPost(p.base + '/chat/completions', { authorization: 'Bearer ' + p.key }, body, { what: 'เจนภาพ (chat)', timeoutMs: 300_000 });
     const j = await res.json();
@@ -158,7 +173,7 @@ export function createAdapters(http, { pollMs } = {}) {
     for (const [key, value] of Object.entries({ steps: params.steps, cfg_scale: params.cfg, seed: params.seed, negative_prompt: params.negative })) {
       if (value !== undefined && value !== null && value !== '') fd.set(key, String(value));
     }
-    if (o.refs[0]) fd.set('input_reference', new Blob([o.refs[0].buffer], { type: o.refs[0].mime }), refName(o.refs[0]));
+    for (const ref of o.refs) fd.append('input_reference',new Blob([ref.buffer],{type:ref.mime}),refName(ref));
     const createdResponse = await request(p.base + '/videos', { method: 'POST', headers, body: fd }, { what: 'ส่งงานวิดีโอ', timeoutMs });
     const readDirectVideo = async (j, response = null) => {
       if (response) {
@@ -242,12 +257,19 @@ export function createAdapters(http, { pollMs } = {}) {
     const headers = { 'x-goog-api-key': p.key };
     if (/imagen/i.test(p.model)) {
       const params = { sampleCount: o.n, ...(o.aspect !== 'auto' ? { aspectRatio: o.aspect } : {}) };
-      const res = await jsonPost(`${p.base}/models/${gModel(p.model)}:predict`, headers, { instances: [{ prompt: o.prompt }], parameters: params }, { what: 'เจนภาพ (Imagen)', timeoutMs: 300_000 });
+      const instance = { prompt:o.prompt };
+      if (o.refs.length) {
+        instance.referenceImages = allRefs(o).map((ref,i)=>({
+          referenceType:ref===o.mask?'REFERENCE_TYPE_MASK':'REFERENCE_TYPE_RAW',
+          referenceId:i+1,referenceImage:inlineReference(ref)
+        }));
+      }
+      const res = await jsonPost(`${p.base}/models/${gModel(p.model)}:predict`, headers, { instances: [instance], parameters: params }, { what: 'เจนภาพ (Imagen)', timeoutMs: 300_000 });
       const j = await res.json();
       return (j?.predictions || []).map(x => x?.bytesBase64Encoded).filter(Boolean).map(b => Buffer.from(b, 'base64'));
     }
     const one = async () => {
-      const parts = [{ text: o.prompt }, ...o.refs.map(r => ({ inlineData: { mimeType: r.mime, data: r.buffer.toString('base64') } }))];
+      const parts = [{ text: o.prompt }, ...allRefs(o).map(r => ({ inlineData: { mimeType: r.mime, data: r.buffer.toString('base64') } }))];
       const generationConfig = { responseModalities: ['TEXT', 'IMAGE'], ...(o.aspect !== 'auto' ? { imageConfig: { aspectRatio: o.aspect } } : {}) };
       const res = await jsonPost(`${p.base}/models/${gModel(p.model)}:generateContent`, headers, { contents: [{ role: 'user', parts }], generationConfig }, { what: 'เจนภาพ (Gemini)', timeoutMs: 300_000 });
       const j = await res.json(), out = [];
@@ -267,13 +289,16 @@ export function createAdapters(http, { pollMs } = {}) {
   async function geminiVideo(p, o, progress) {
     const headers = { 'x-goog-api-key': p.key };
     const instance = { prompt: o.prompt };
-    if (o.refs[0]) instance.image = { bytesBase64Encoded: o.refs[0].buffer.toString('base64'), mimeType: o.refs[0].mime };
+    if (o.refs[0]) instance[o.refs[0].mime.startsWith('video/')?'video':'image'] = inlineReference(o.refs[0]);
     const seconds = Number(o.params?.seconds || o.seconds) || 0;
     const parameters = { aspectRatio: geminiVideoAspect(o.aspect), ...(seconds ? { durationSeconds: seconds } : {}) };
-    if (o.refs[1] && /veo-3[.]1/i.test(p.model)) {
-      instance.lastFrame = {bytesBase64Encoded:o.refs[1].buffer.toString('base64'),mimeType:o.refs[1].mime};
-      parameters.durationSeconds = 8;
+    if (o.refs[1]) {
+      instance.lastFrame = inlineReference(o.refs[1]);
+      if (/veo-3[.]1/i.test(p.model)) parameters.durationSeconds = 8;
     }
+    if (o.refs.length>2) instance.referenceImages = o.refs.slice(2).map(ref=>({
+      image:inlineReference(ref),referenceType:'asset'
+    }));
     const op = await (await jsonPost(`${p.base}/models/${gModel(p.model)}:predictLongRunning`, headers, { instances: [instance], parameters }, { what: 'ส่งงานวิดีโอ (Veo)', timeoutMs: 180_000 })).json();
     if (!op?.name) throw new StudioError('Provider ไม่ส่งชื่อ operation กลับมา', 502);
     const deadline = Date.now() + 20 * 60_000;
@@ -370,15 +395,10 @@ export function createAdapters(http, { pollMs } = {}) {
   // ----- FaceFusion Cloud GPU: ส่งไฟล์ไป Worker ที่รัน FaceFusion headless บน GPU -----
   async function faceFusionSwap(p, o, progress) {
     const [face, target] = o.refs;
-    if (!REF_MIMES.has(face.mime)) throw new StudioError('FaceFusion ต้องใช้ภาพต้นทาง PNG, JPG หรือ WebP', 400);
-    if (!SWAP_TARGET_MIMES.has(target.mime)) throw new StudioError('ภาพเป้าหมายต้องเป็น PNG, JPG, WebP, MP4 หรือ WebM', 400);
     const model = String(p.model || '').trim();
     if (!/^[a-z0-9_]+$/i.test(model)) throw new StudioError('ชื่อ FaceFusion model ไม่ถูกต้อง', 400);
     if (isPodHyperSwap(p)) {
-      if ([face, target].some(ref => ref.buffer?.length > 8 * 1024 * 1024))
-        throw new StudioError('HyperSwap รองรับภาพขนาดไม่เกิน 8 MiB ต่อไฟล์', 400);
-      if (o.consent !== true || model !== 'hyperswap_1a_256' || !REF_MIMES.has(target.mime))
-        throw new StudioError('HyperSwap ต้องใช้ภาพสองใบและยืนยันสิทธิ์ใช้ใบหน้า', 400);
+      if (o.consent !== true) throw new StudioError('ต้องยืนยันสิทธิ์ใช้ใบหน้า',400);
       const result = await request(p.base + '/images/face-swap', {
         method:'POST', headers:{Authorization:'Bearer '+p.key,'Content-Type':'application/json'},
         body:JSON.stringify({consent:o.consent, model, source_image:dataUrl(face), target_image:dataUrl(target)})
@@ -389,7 +409,7 @@ export function createAdapters(http, { pollMs } = {}) {
     }
     const extOf = mime => ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' })[mime];
     const form = new FormData();
-    form.set('source_face', new Blob([face.buffer], { type: face.mime }), `source.${extOf(face.mime)}`);
+    form.set('source_face', face.file ? await fs.openAsBlob(face.file,{type:face.mime}) : new Blob([face.buffer], { type: face.mime }), `source.${extOf(face.mime)}`);
     form.set('target_media', target.file ? await fs.openAsBlob(target.file,{type:target.mime}) : new Blob([target.buffer], { type: target.mime }), `target.${extOf(target.mime)}`);
     form.set('face_swapper_model', model);
     form.set('face_selector_mode', 'reference');
@@ -413,10 +433,9 @@ export function createAdapters(http, { pollMs } = {}) {
 
   return {
     async run(kind, p, o, progress = () => {}) {
+      if (p.type === 'anthropic' && o.refs.length) return anthropicMedia(p,o,kind);
       if (p.type === 'anthropic') throw new StudioError('Anthropic (Claude) ไม่มี API เจนภาพ/วิดีโอ — เลือก Provider แบบ OpenAI-compatible หรือ Gemini', 400);
       if (kind === 'swap') {
-        const incompatibility = swapBridgeError(p);
-        if (incompatibility) throw new StudioError(incompatibility, 400);
         if (p.type === 'facefusion') return faceFusionSwap(p, o, progress);
         if (p.type === 'replicate') return replicateSwap(p, o, progress);
         if (p.type === 'fal') return falSwap(p, o, progress);
@@ -745,17 +764,17 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     })();
   }
 
-  async function loadRefs(entry, ids, allowedMimes = REF_MIMES, { allowExpired = false, metadataOnly = false } = {}) {
+  async function loadRefs(entry, ids, allowedMimes = MEDIA_MIMES, { allowExpired = false, metadataOnly = false, streamVideo = false } = {}) {
     const refs = [];
     for (const id of ids) {
       if (!ID_RE.test(id)) throw new StudioError('รหัสภาพอ้างอิงไม่ถูกต้อง', 400);
       const m = store.findMedia(entry, id);
-      if (!m || (!allowExpired && m.isPublic && m.expiresAt && m.expiresAt <= Date.now()) || !allowedMimes.has(m.mime)) throw new StudioError('ไม่พบภาพอ้างอิงหรือชนิดไฟล์นี้ใช้กับ Provider ที่เลือกไม่ได้ — อัปโหลดใหม่', 404);
+      if (!m || (!allowExpired && m.isPublic && m.expiresAt && m.expiresAt <= Date.now()) || !allowedMimes.has(m.mime)) throw new StudioError('ไม่พบภาพอ้างอิงหรือวิดีโอ หรือชนิดไฟล์ไม่ถูกต้อง กรุณาอัปโหลดใหม่', 404);
       const file=store.mediaFile(entry,id,m.mime);
       if (metadataOnly) { refs.push({id, mime:m.mime, file}); continue; }
-      // FaceFusion is the only adapter that accepts a video target. Stream it
-      // from disk on Node rather than duplicating a large input in memory.
-      if (!isWorker && m.mime.startsWith('video/') && typeof fs.openAsBlob==='function') refs.push({ id, mime:m.mime, file });
+      // Multipart FaceFusion can stream a large video. Other transports need actual bytes.
+      if (streamVideo && !isWorker && m.mime.startsWith('video/') && typeof fs.openAsBlob==='function')
+        refs.push({ id, mime:m.mime, file });
       else {
         const buffer = await readMediaBytes(file);
         if (!buffer) throw new StudioError('ไม่พบไฟล์ภาพอ้างอิงในคลัง',404);
@@ -852,13 +871,8 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     }
     const p = resolveProvider({ ...providerInput, model }, settings.providers || []);
     await assertPublic(p.base, allowPrivate);
-    if (p.type === 'anthropic') throw new StudioError('Anthropic (Claude) ไม่มี API เจนภาพ/วิดีโอ — เลือก Provider แบบ OpenAI-compatible หรือ Gemini', 400);
+    if (p.type === 'anthropic' && !(b.refIds?.length || b.faceId)) throw new StudioError('Anthropic (Claude) ไม่มี API เจนภาพ/วิดีโอ — เลือก Provider แบบ OpenAI-compatible หรือ Gemini', 400);
     if (kind !== 'swap' && isSwapOnlyType(p.type)) throw new StudioError('Provider นี้ใช้ได้เฉพาะโหมดสลับหน้าใน Studio', 400);
-    if (kind === 'swap') {
-      const savedProvider = (settings.providers || []).find(v => v.id === providerInput.id);
-      const incompatibility = swapBridgeError({ ...p, gpuEndpoint: savedProvider?.gpuEndpoint === true, envKey: savedProvider?.envKey || providerInput.envKey });
-      if (incompatibility) throw new StudioError(incompatibility, 400);
-    }
     if (p.key) keysSeen.add(p.key); // รองรับ OpenAI-compatible endpoint แบบ local ที่ไม่บังคับ Auth
     if (store.load(login).state.items.filter(item => item.status === 'running').length >= STUDIO_LIMITS.maxRunningPerUser) throw new StudioError(`มีงานกำลังรันครบ ${STUDIO_LIMITS.maxRunningPerUser} งาน — รอให้เสร็จก่อน`, 429);
 
@@ -872,25 +886,13 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       if (faceId === targetId) throw new StudioError('ใบหน้าต้นทางกับภาพเป้าหมายต้องเป็นคนละภาพ', 400);
       refIds = [faceId, targetId];
     } else {
-      const requestedRefs = [...new Set((Array.isArray(b.refIds) ? b.refIds : []).map(String))];
-      if (publicMode && !adminBypass && requestedRefs.length > 1) throw new StudioError('แนบภาพอ้างอิงได้ครั้งละ 1 ภาพ', 400);
-      refIds = requestedRefs
-        .slice(0, publicMode && !adminBypass ? 1 : STUDIO_LIMITS.maxRefs);
+      if (b.refIds!=null && !Array.isArray(b.refIds)) throw new StudioError('รายการไฟล์ไม่ถูกต้อง',400);
+      refIds = (b.refIds || []).map(String);
+      if (publicMode && !adminBypass && refIds.length>1) throw new StudioError('แนบภาพอ้างอิงได้ครั้งละ 1 ภาพ',400);
+      if (refIds.length>STUDIO_LIMITS.maxRefs) throw new StudioError('จำนวนไฟล์อ้างอิงเกินกำหนด',400);
     }
-    // Re-check the selected provider at submit time. A switch after picking must
-    // not silently discard a second frame or send an unsupported reference.
-    if (!publicMode && kind !== 'swap') {
-      const saved=(settings.providers||[]).find(v=>v.id===providerInput.id);
-      const policy={kind,model,provider:{...p,envKey:saved?.envKey,gpuEndpoint:saved?.gpuEndpoint},meta:saved?.studioModelMetadata?.find(m=>m.id===model)};
-      const refsPolicy=vaultInputs(policy);
-      const imports=entry.state.uploads.filter(u=>u.vaultSource && refIds.includes(u.id));
-      if (imports.length && refIds.length>refsPolicy.max) throw new StudioError(refsPolicy.note || 'มีภาพอ้างอิงเกินที่โมเดลรองรับ',400);
-      if (imports.some(u=>!refsPolicy.types.includes(u.mime))) throw new StudioError('ไฟล์ไม่รองรับในโมเดลที่เลือก',415);
-      if (imports.some(u=>u.size>refsPolicy.maxBytes)) throw new StudioError('ไฟล์มีขนาดเกินที่โมเดลรองรับ',413);
-      if (b.maskId && entry.state.uploads.some(u=>u.vaultSource && u.id===b.maskId) && !vaultInputs({...policy,slot:'mask'}).max) {
-        throw new StudioError('โมเดลนี้ไม่รองรับมาสก์',400);
-      }
-    }
+    if ((kind!=='image' && b.maskId) || (kind==='swap' && b.refIds?.length))
+      throw new StudioError('มีไฟล์แนบอยู่นอกช่องของงานนี้ โปรดตรวจสอบก่อนส่ง',400);
     if (publicMode && !adminBypass && !nsfwAllowed && refIds.some(id => store.findMedia(entry,id)?.nsfwRestricted))
       throw new StudioError('ภาพนี้ต้องใช้สิทธิ์ผู้ใหญ่ที่ยังใช้งานได้',403);
     // Only a private, saved RunPod endpoint may receive a browser upload.
@@ -899,9 +901,9 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
       refIds.length <= 1 && p.key && !providerInput.apiKey && p.type === 'openai' &&
       /^https:\/\/[a-z0-9-]+\.proxy\.runpod\.net\/v1$/.test(p.base) &&
       settings.providers?.some(row => row.id && row.id === providerInput.id && row.baseUrl?.replace(/\/+$/, '') === p.base);
-    const refs = kind === 'swap'
-      ? [...await loadRefs(entry, [refIds[0]]), ...await loadRefs(entry, [refIds[1]], publicMode && !adminBypass ? REF_MIMES : p.type === 'facefusion' && !isPodHyperSwap(p) ? SWAP_TARGET_MIMES : REF_MIMES)]
-      : await loadRefs(entry, refIds, new Set([...REF_MIMES, ...SWAP_TARGET_MIMES]), {metadataOnly:!!direct});
+    const refs = await loadRefs(entry, refIds, MEDIA_MIMES, {
+      metadataOnly:!!direct, streamVideo:kind==='swap' && p.type==='facefusion' && !isPodHyperSwap(p)
+    });
     const n = kind === 'image' ? Math.max(1, Math.min(Number(b.n) | 0 || 1, STUDIO_LIMITS.maxImagesPerRequest)) : 1;
     const aspect = normalizeAspect(b.aspect);
     const params = kind !== 'swap' ? normalizeGenParams(b, { maxPixels: p.maxPixels, stepsMax: p.stepsMax, cfgMax: p.cfgMax, secondsMax: Math.min(Number(b.maxSeconds) || p.secondsMax || 180, p.secondsMax || 600) }) : {};
@@ -917,7 +919,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     let mask = null;
     if (kind === 'image' && b.maskId) {
       if (!refs.length) throw new StudioError('Inpainting ต้องแนบภาพต้นฉบับอย่างน้อย 1 ภาพพร้อมมาสก์', 400);
-      mask = (await loadRefs(entry, [String(b.maskId)], REF_MIMES, {metadataOnly:!!direct}))[0];
+      mask = (await loadRefs(entry, [String(b.maskId)], MEDIA_MIMES, {metadataOnly:!!direct}))[0];
       if (b.fictionalAdultOnly !== true) {
         throw new StudioError('Inpainting รองรับเฉพาะตัวละครสมมติที่เป็นผู้ใหญ่ และต้องยืนยันก่อนส่งงาน', 400);
       }
@@ -1037,8 +1039,8 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           // Read the originals only if this invocation actually needs to
           // submit via the server, including fallback to a legacy adapter.
           const hydrate = access.deferredInputs ? async () => {
-            options.refs = await loadRefs(entry, item.refIds || [], REF_MIMES, {allowExpired:true});
-            options.mask = item.maskId ? (await loadRefs(entry, [item.maskId], REF_MIMES, {allowExpired:true}))[0] : null;
+            options.refs = await loadRefs(entry, item.refIds || [], MEDIA_MIMES, {allowExpired:true});
+            options.mask = item.maskId ? (await loadRefs(entry, [item.maskId], MEDIA_MIMES, {allowExpired:true}))[0] : null;
           } : null;
           buffers = await bridgeImages.run(p, options, {
             state: item.bridgeJob, pollOnce: isWorker && !item.mangaJob,
@@ -1179,8 +1181,8 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
           // Once the Bridge has acknowledged a job it owns the inputs. Poll,
           // cancel and collect by ID even when an old input is unavailable.
           const deferredInputs = job.protocol === BRIDGE_IMAGE_PROTOCOL && !!(job.id || job.submissionStartedAt);
-          const refs = deferredInputs ? [] : await loadRefs(entry, item.refIds || [], REF_MIMES, { allowExpired: true });
-          const mask = !deferredInputs && item.maskId ? (await loadRefs(entry, [item.maskId], REF_MIMES, { allowExpired: true }))[0] : null;
+          const refs = deferredInputs ? [] : await loadRefs(entry, item.refIds || [], MEDIA_MIMES, { allowExpired: true });
+          const mask = !deferredInputs && item.maskId ? (await loadRefs(entry, [item.maskId], MEDIA_MIMES, { allowExpired: true }))[0] : null;
           const options = { prompt: item.preserve ? buildPreservePrompt(item.prompt, { masked: !!item.maskId }) : item.prompt, note: item.note, n: item.n, aspect: item.aspect, seconds: item.seconds, refs, params: item.params || {}, mask };
           if (isWorker && !item.isPublic && !item.mangaJob && !await isolateStudioTask(login,entry,store,{item})) return;
           const execution=executeItem(login, entry, item, p, options, { moderationProvider, nsfwAllowed: item.nsfwRestricted, deferredInputs });
@@ -1298,7 +1300,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     return media(login,id);
   }
 
-  const vault = createVault({store, media:openMedia, fetchImpl, service:imageVaultService, imageVaultToken, imageVaultUrl, ID_RE, REF_MIMES, SWAP_TARGET_MIMES});
+  const vault = createVault({store, media:openMedia, fetchImpl, service:imageVaultService, imageVaultToken, imageVaultUrl, ID_RE, MEDIA_MIMES});
   async function archiveFromGallery(login,id,album,signal,progress) {
     if (isWorker && ID_RE.test(id) && !await isolateStudioTask(login,store.load(login),store,{archiveId:id}))
       throw new StudioError('กำลังบันทึกไฟล์นี้อยู่แล้ว',409);

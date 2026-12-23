@@ -2,6 +2,7 @@
 import asyncio
 from pod_pair import register_pairing, installation
 import base64
+from resource_manager import collect_resources, MIB
 import hmac
 import io
 import json
@@ -74,6 +75,7 @@ def save_image(value, path):
             if getattr(image, "is_animated", False):
                 raise ValueError()
             ImageOps.exif_transpose(image).convert("RGB").save(path, "PNG")
+            return image.width * image.height
     except (ValueError, OSError, Image.DecompressionBombError):
         raise HTTPException(400, "Invalid or oversized image")
 
@@ -92,15 +94,22 @@ async def swap(request: Request):
         with tempfile.TemporaryDirectory(prefix="swap-", dir=ROOT / "tmp") as directory:
             path = Path(directory)
             source, target, output = (path / name for name in ("source.png", "target.png", "result.png"))
-            save_image(data.get("source_image"), source)
-            save_image(data.get("target_image"), target)
+            pixels = save_image(data.get("source_image"), source)
+            pixels += save_image(data.get("target_image"), target)
+            sample = await asyncio.to_thread(collect_resources, path)
+            free = sample["gpu"].get("memoryFreeMiB")
+            ram, disk = sample["ram"].get("availableBytes"), sample["disk"].get("freeBytes")
+            workspace = pixels * 3 * 4  # RGB float buffers
+            if (ram is not None and ram < workspace) or (disk is not None and disk < pixels * 3):
+                raise HTTPException(507, "Insufficient swap workspace for these images")
+            strategy = "strict" if free is None or free * MIB < workspace + 4096 * MIB else "moderate"
             command = [sys.executable, str(SOURCE / "facefusion.py"), "headless-run",
                        "--source-paths", str(source), "--target-path", str(target),
                        "--output-path", str(output), "--jobs-path", str(path / "jobs"),
                        "--temp-path", str(path / "temp"),
                        "--processors", "face_swapper", "--face-swapper-model", MODEL,
                        "--face-swapper-pixel-boost", "512x512", "--face-selector-mode", "one",
-                       "--execution-providers", "cuda"]
+                       "--execution-providers", "cuda", "--video-memory-strategy", strategy]
             # The unmodified upstream CLI must succeed; no fallback that bypasses checks.
             process = await asyncio.create_subprocess_exec(*command, cwd=SOURCE,
                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,

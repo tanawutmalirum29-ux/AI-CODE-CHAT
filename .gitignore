@@ -44,3 +44,4 @@ runpod/bridge/config/models.json
 /ai-server/sites.json
 /ai-server/*.gguf
 /ai-server/AICC2.png
+/.worker-assets/

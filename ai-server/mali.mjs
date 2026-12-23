@@ -10,10 +10,8 @@ export const uncensored = {
 };
 
 export function bundledChat({model,messages}, catalog, name) {
-  // An open Android tab continues to send the last model ID until /api/models
-  // refreshes the provider. Never substitute a standard model for Uncensored.
-  const current = catalog[0]?.id;
-  if (catalog.length === 1 && current === uncensored.id && model === standardId) model = current;
+  // A stale selection must be refreshed by the user. The gateway checks the ID.
+  const current = model;
 
   const identity = 'คุณเป็นผู้ช่วย AI ชื่อ “'+name+'” ใน AI Code Chat ใช้ชื่อนี้ในการแนะนำตัวและเมื่อผู้ใช้ถามชื่อ '
     + 'แม้ในประวัติแชตก่อนหน้านี้คุณเคยตอบชื่ออื่น หากผู้ใช้ถามแค่ชื่อ ให้ตอบสั้น ๆ เพียงประโยคเดียว ชื่อโมเดลพื้นฐานคือ '+current
@@ -26,4 +24,23 @@ export function bundledChat({model,messages}, catalog, name) {
     ? [...first.content,{type:'text',text:'\n\n'+identity}]
     : [first.content,identity].filter(Boolean).join('\n\n');
   return {model,messages:[{...first,content},...messages.slice(1)]};
+}
+
+// Read scalar UINT32 metadata from the bounded header of a hash-verified Qwen GGUF.
+// The CPU backend shares RAM with the OS and cannot use GPU-only --fit.
+export function cpuContext(header, weights, available) {
+  const field = key => {
+    const label='qwen3.'+key;
+    const i=header.indexOf(label), end=i+label.length;
+    if (i<8 || end+8>header.length || header.readBigUInt64LE(i-8)!==BigInt(label.length) ||
+        header.readUInt32LE(end)!==4) return 0;
+    return header.readUInt32LE(end+4);
+  };
+  const native=field('context_length'), layers=field('block_count'), kvHeads=field('attention.head_count_kv');
+  const dim=field('embedding_length')/field('attention.head_count');
+  const kvBytes=2*layers*kvHeads*((field('attention.key_length') || dim)+(field('attention.value_length') || dim));
+  if (!native || !kvBytes || !Number.isFinite(kvBytes)) return;
+  const room=available-weights-Math.max(512*1024**2,available/8);
+  const fitted=Math.min(native,Math.floor(room/kvBytes/256)*256);
+  return fitted>0 ? fitted : undefined;
 }

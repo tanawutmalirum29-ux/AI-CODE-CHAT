@@ -10,8 +10,10 @@
   ],
   "compatibility_date": "2026-12-03",
   "services": [{ "binding": "IMAGE_VAULT", "service": "image-save", "entrypoint": "StudioVault" }],
+  "keep_vars": true,
+  "version_metadata": { "binding": "WORKER_VERSION" },
   "assets": {
-    "directory": "./public",
+    "directory": "./.worker-assets",
     "binding": "ASSETS",
     "run_worker_first": true,
     "html_handling": "none",

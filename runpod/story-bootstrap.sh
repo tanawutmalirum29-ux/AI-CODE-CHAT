@@ -24,7 +24,7 @@ export OLLAMA_HOST="127.0.0.1:$port"
 export OLLAMA_KEEP_ALIVE=10m
 export OLLAMA_NUM_PARALLEL=1
 export OLLAMA_MAX_LOADED_MODELS=1
-export OLLAMA_CONTEXT_LENGTH=8192
+unset OLLAMA_CONTEXT_LENGTH
 for cmd in python3 ss curl nvidia-smi; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 1; }
 done
@@ -36,8 +36,8 @@ if ! command -v ollama >/dev/null; then
   bash "$root/install-ollama.sh" 9>&-
 fi
 nvidia-smi
-start_ollama "$root"
 model="hf.co/mradermacher/Qwen3-${size}-abliterated-GGUF:Q4_K_M"
+start_ollama "$root" "$model"
 if [[ "${AICC_TEST_INFERENCE:-0}" == 1 ]]; then
   python3 "$AICC_HOME/verify_ollama.py" "$port" "$model"
 fi

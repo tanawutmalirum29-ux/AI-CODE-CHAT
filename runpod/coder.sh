@@ -15,7 +15,7 @@ bash stop.sh coder
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY GITHUB_TOKEN
 python3 -u coder/preflight.py
 read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/config.json" "$1"; }
-ctx="$(read_setting context)"
+unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 gpu="$(read_setting gpu)"
 model="$(read_setting model)"
 arch="$(read_setting compute)"
@@ -39,9 +39,12 @@ if [[ ! -d "$src/.git" ]]; then
 fi
 [[ "$(git -C "$src" rev-parse HEAD)" == 60199339bcff9092dd7273d371b52308c85a92de ]] || exit 1
 build="$root/build-b11000-$arch"
-cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
-  -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
-cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+# The build directory is scoped to the verified llama.cpp revision and CUDA architecture.
+if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
+  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+    -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
+  cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+fi
 port=18175
 if ss -ltnH "sport = :$port" | grep -q .; then echo "พอร์ตภายใน $port ไม่ว่าง"; exit 1; fi
 export CUDA_VISIBLE_DEVICES=0
@@ -49,7 +52,7 @@ export AICC_CODER_KEY_FILE="$root/local.key"
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_FILE"
 trap 'bash stop.sh coder' ERR
 nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja --parallel 1 --api-key-file "$AICC_CODER_KEY_FILE" --cors-origins localhost \
-  --model "$file" --alias "$model" --ctx-size "$ctx" --n-gpu-layers 999 \
+  --model "$file" --alias "$model" --fit on --fit-target 1024 --fit-ctx 4096 \
   >"$root/llama.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" >"$pids/coder-model.pid"
@@ -58,6 +61,8 @@ for ((i=0; i<300; i++)); do
   if curl -fs --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then break; fi
   sleep 2
 done
+ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
+[[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
 options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
 python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
 site="${AICC_SITE:-}"

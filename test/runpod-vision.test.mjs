@@ -22,10 +22,11 @@ test('missing data and malformed attachment IDs fail locally without fetching ar
   t.mock.method(globalThis,'fetch',()=>{throw new Error('unexpected fetch');});
   const messages = [{role:'user',images:[{mime:'image/jpeg',payloadStored:false}]}];
   const bad = [{r:'u',attachments:[{mediaId:'../../private'}]},{r:'a',runId:'old'}];
-  await assert.rejects(visionMessages(provider,messages,0,runs,bad),/ภาพที่ 1/);
+  await assert.rejects(visionMessages(provider,messages,0,runs,bad),/ไฟล์ที่ 1/);
   assert.equal(fetch.mock.callCount(),0);
   for (const other of [{...provider,model:'other'},{...provider,baseUrl:'https://example.org'}]) {
-    assert.equal(await visionMessages(other,messages,0,runs,bad),messages);
+    await assert.rejects(visionMessages(other,messages,0,runs,bad),/ไฟล์ที่ 1/);
+    assert.equal(fetch.mock.callCount(),0);
   }
   assert.equal(await visionMessages(provider,messages,1,runs,bad),messages);
   await assert.rejects(visionMessages(provider,messages,0,runs,bad,AbortSignal.abort()),{name:'AbortError'});

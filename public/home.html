@@ -108,7 +108,7 @@
         <div id="referenceUpload" class="hidden" style="margin-top:13px">
           <div class="upload-card"><div class="upload-title">แนบภาพอ้างอิง (ไม่บังคับ)</div>
             <label class="upload-control" id="referencePreview" for="referenceFile"><span class="empty-upload">แตะเพื่อเลือกภาพอ้างอิง</span></label>
-            <input class="file-input" id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif">
+            <input class="file-input" id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px">
               <div class="helper" id="referenceStatus" role="status">ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ</div>
               <button id="removeReference" type="button" class="download hidden">เอาภาพออก</button>
@@ -133,8 +133,8 @@
         <div id="swapFields" class="hidden">
           <div id="swapNotice" role="status" class="helper" hidden></div>
           <div class="upload-grid">
-            <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="faceStatus" role="status">PNG, JPG หรือ WebP</div></div>
-            <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"><div class="helper" id="targetStatus" role="status">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
+            <div class="upload-card"><div class="upload-title">ใช้ใบหน้าจากภาพไหน</div><label class="upload-control" id="facePreview" for="faceFile"><span class="empty-upload">แตะเพื่อเลือกภาพใบหน้า</span></label><input class="file-input" id="faceFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm"><div class="helper" id="faceStatus" role="status">PNG, JPG, WebP, MP4 หรือ WebM</div></div>
+            <div class="upload-card"><div class="upload-title">ใส่ใบหน้าลงในภาพไหน</div><label class="upload-control" id="targetPreview" for="targetFile"><span class="empty-upload">แตะเพื่อเลือกภาพเป้าหมาย</span></label><input class="file-input" id="targetFile" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm"><div class="helper" id="targetStatus" role="status">เลือกภาพที่ต้องการนำใบหน้าไปใส่</div></div>
           </div>
           <label class="field-label" for="swapPrompt">คำสั่งเพิ่มเติม (ไม่บังคับ)</label>
           <textarea id="swapPrompt" class="prompt" style="min-height:82px" maxlength="500" placeholder="เช่น ปรับแสงและสีให้เข้ากับภาพ"></textarea>
@@ -465,7 +465,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     $('homeCostMini').textContent = $('cost').textContent;
     const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id)+(state.uploads.reference?.others?.length || 0);
     $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ '+attached : 'แนบภาพและตั้งค่า';
-    for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || (!state.admin && state.submitting) || (slot !== 'reference' && !!swapReason);
+    for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || (!state.admin && state.submitting);
     $('generate').disabled = uploadsBusy() || uploadFailed() || !authorized || !configured || queueFull() || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
       : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
@@ -683,12 +683,10 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     const revision = galleryRevision;
     let me;
     if (state.admin) {
-      const {swapBridgeError} = await import('/studio-utils.mjs');
       const modeRows = Object.fromEntries(['image', 'video', 'swap'].map(kind => {
         const mode = state.adminConfig?.modes?.[kind] || {};
         const provider = state.adminProviders.find(item => item.id === mode.providerId);
-        const reason = kind === 'swap' && provider ? swapBridgeError(provider) : '';
-        return [kind, { reason, enabled: !reason && !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
+        return [kind, { enabled: !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
       }));
       me = { admin: true, config: { enabled: Object.values(modeRows).some(mode => mode.enabled), modes: modeRows }, credits: { available: Infinity, limit: '∞' }, entitlements: {} };
     } else if (followingJob && state.me) {
@@ -736,7 +734,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       const empty = document.createElement('span'); empty.className = 'empty-upload';
       empty.textContent = slot === 'face' ? 'แตะเพื่อเลือกภาพใบหน้า' : slot === 'target' ? 'แตะเพื่อเลือกภาพเป้าหมาย' : 'แตะเพื่อเลือกภาพอ้างอิง';
       preview.append(empty);
-      status.textContent = slot === 'face' ? 'PNG, JPG หรือ WebP'
+      status.textContent = slot === 'face' ? 'PNG, JPG, WebP, MP4 หรือ WebM'
         : slot === 'target' ? 'เลือกภาพที่ต้องการนำใบหน้าไปใส่'
         : 'ใช้ภาพเป็นแนวทางหรือภาพต้นฉบับ';
     }
@@ -765,7 +763,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       const refs=[data,...data.others];
       const strip=document.createElement('div'); strip.className='iv-refs';
       refs.forEach((r,i)=>{
-        const remove=document.createElement('button'),img=document.createElement('img'),x=document.createElement('span');
+        const remove=document.createElement('button'),img=document.createElement(r.mime?.startsWith('video/')?'video':'img'),x=document.createElement('span');
         remove.type='button';remove.title='นำภาพที่ '+(i+1)+' ออก';img.alt=remove.title;img.src=localThumbnail(r.id) || r.preview;x.textContent=(i+1)+' ×';
         remove.append(img,x);remove.onclick=()=>useReferences(refs.filter((_,n)=>n!==i));strip.append(remove);
       });
@@ -790,16 +788,14 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     renderUpload(slot,pending);
     updateControls();
     try {
-      const {prepareImage,imageName,uploadMedia} = await uploadHelpers;
-      const {STUDIO_LIMITS,vaultInputs} = await import('/studio-utils.mjs');
-      const provider = homeProvider(state.mode), model = state.adminConfig?.modes?.[state.mode]?.model;
-      const meta = provider?.studioModelMetadata?.find(m=>m.id===model);
-      const max = admin && slot==='reference' ? Math.max(1,vaultInputs({kind:state.mode,provider,model,meta}).max) : 1;
+      const {prepareMedia,imageName,uploadMedia} = await uploadHelpers;
+      const {STUDIO_LIMITS} = await import('/studio-utils.mjs');
+      const max = admin && slot==='reference' ? STUDIO_LIMITS.maxRefs : 1;
       if (files.length>max) throw new Error('โหมดนี้รับภาพได้สูงสุด ' + max + ' ภาพต่อครั้ง');
       const nsfwAllowed = !admin && slot==='reference' && $('nsfw').checked;
       for (const [index,file] of files.entries()) {
         const report = text => progress((index+1)+'/'+files.length+' · '+text);
-        const blob = await prepareImage(file, STUDIO_LIMITS.maxUploadBytes, report);
+        const blob = await prepareMedia(file, admin ? STUDIO_LIMITS.maxAdminUploadBytes : STUDIO_LIMITS.maxUploadBytes, report);
         if (uploads[slot]!==pending) return;
         const row = await uploadMedia(blob,{name:imageName(file,blob),slot,isPublic:!admin,nsfwAllowed,progress:report});
         saved.push({...row,preview:studioPath('/media/'+encodeURIComponent(row.id))});

@@ -23,7 +23,7 @@ class ImageRequest:
     cfg_scale: float | None = None
     seed: int | None = None
     strength: float | None = None
-    images: list[bytes] = field(default_factory=list)   # ภาพอ้างอิง (เฉพาะ /edits) — ใช้ภาพแรกเท่านั้น
+    images: list[bytes] = field(default_factory=list)   # ภาพอ้างอิง (เฉพาะ /edits)
     mask: bytes | None = None
     memory_mode: str = "auto"
     allow_vae_tiling: bool = False

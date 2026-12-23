@@ -221,7 +221,7 @@
       const options=context(slot);
       if (!options) return;
       // Settings saves replace provider objects. Snapshot the destination by value,
-      // then validate the actual files against the latest model capabilities.
+      // then recheck slot capacity and file security limits after each transfer.
       const destinationKey=({threadId,kind,provider})=>JSON.stringify([
         threadId,kind,provider?.id,provider?.type,provider?.baseUrl || provider?.base || ''
       ]);
@@ -256,7 +256,7 @@
       $('.iv-head small').textContent=label[slot]+' · '+space.textContent;
       $('.iv-head button').onclick=$('.iv-foot button').onclick=()=>d.close();
       function count() {
-        $('.iv-foot span').textContent='เลือก '+selected.size+' / '+(policy?.max||0);
+        $('.iv-foot span').textContent=policy?.max ? 'เลือก '+selected.size+' / '+policy.max : policy?.note || 'กำลังโหลด…';
         confirm.disabled=busy || !selected.size;
       }
       function problem(row,limits=policy) {
@@ -480,10 +480,10 @@
           reason='แชท โหมด หรือผู้ให้บริการเปลี่ยนแล้ว กรุณาเปิดคลังในแชทที่ต้องการ';
         } else if (options.model!==current.model &&
             (options.modelSelection===undefined || current.modelSelection!==options.modelSelection)) {
-          reason='เลือกโมเดลใหม่แล้ว กรุณาเปิดคลังอีกครั้งเพื่อตรวจไฟล์ที่รองรับ';
+          reason='เลือกโมเดลใหม่แล้ว กรุณาเปิดคลังอีกครั้งเพื่อยืนยันปลายทาง';
         } else {
           const latest=policyFor(current);
-          if (!latest.max) reason=latest.note || 'โมเดลนี้ไม่รองรับไฟล์ที่เลือก';
+          if (!latest.max) reason=latest.note || 'แนบไฟล์ครบแล้ว';
           else if (rows.length>latest.max) reason='ตอนนี้แนบเพิ่มได้สูงสุด '+latest.max+' ไฟล์';
           else reason=rows.map(row=>problem(row,latest)).find(Boolean);
         }
@@ -543,7 +543,7 @@
       more.hidden=confirm.disabled=true;
       import('/studio-utils.mjs').then(({vaultInputs})=>{
         if (!d.open) return;
-        policyFor=target=>vaultInputs({...target,slot,draft:true});
+        policyFor=target=>vaultInputs({slot,used:target.used});
         policy=policyFor(options); count(); changeTab(tab,true);
       }).catch(e=>errorMessage(e,()=>{d.close();open(slot);}));
       void refresh().then(()=>{ $('.iv-head small').textContent=label[slot]+' · '+space.textContent; });

@@ -94,9 +94,21 @@ async function models() {
     if (typeof id !== 'string' || !/^[\w./:+@-]{1,160}$/.test(id) || upstreamKey && id.includes(upstreamKey) ||
       row.kind && row.kind !== 'chat' || /(?:embedding|rerank|whisper|dall-e|^tts-|moderation)/i.test(id) ||
       env.AICC_CHAT_MODEL && id !== env.AICC_CHAT_MODEL) return [];
-    return [{id,object:'model',kind:'chat',owned_by:'aicc'}];
+    const entry = {id,object:'model',kind:'chat',owned_by:'aicc'};
+    for (const key of ['context_length','runtime_context_length','max_output_tokens','max_input_tokens','context_window']) {
+      const n=row[key] ?? (key==='context_length' ? row.meta?.n_ctx_train : null);
+      if (Number.isSafeInteger(n) && n>0) entry[key]=n;
+    }
+    return [entry];
   }).slice(0,200);
   if (!data.length) throw Error('ไม่พบโมเดลแชท');
+  if (!env.AICC_UPSTREAM) {
+    try {
+      const props=await send('http://127.0.0.1:19190/props',{headers:upstreamHeaders,signal:AbortSignal.timeout(2000)});
+      const runtime=(await props.json()).default_generation_settings?.n_ctx;
+      if (props.ok && Number.isSafeInteger(runtime) && runtime>0) data[0].runtime_context_length=runtime;
+    } catch { /* Older llama-server builds may not expose /props. */ }
+  }
   return {object:'list',data};
 }
 
@@ -153,7 +165,8 @@ async function serve(req,res) {
     if (typeof message?.content === 'string' || message?.content == null) continue;
     if (!Array.isArray(message.content) || message.content.some(p=>
       !(p?.type==='text' && typeof p.text==='string' ||
-        p?.type==='image_url' && /^data:image\/(png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(p.image_url?.url))))
+        p?.type==='image_url' && /^data:image\/(png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(p.image_url?.url) ||
+        p?.type==='video_url' && /^data:video\/(mp4|webm);base64,[a-z\d+/=]+$/i.test(p.video_url?.url))))
       return json(400,{error:'Remote media disabled'});
   }
   const ac = new AbortController();

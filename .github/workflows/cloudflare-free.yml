@@ -55,7 +55,8 @@ jobs:
         env:
           IMAGE_VAULT_WORKER_FILE: ${{ github.workspace }}/.ci/image-save/src/index.js
 
-  production-deploy:
+  production-verification:
+    timeout-minutes: 12
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: free-worker
     runs-on: ubuntu-latest
@@ -71,15 +72,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Deploy production Worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
-          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
-          npx --yes wrangler@4.172.1 deploy --keep-vars
-      - name: Verify production Vault policy
-        run: |
-          curl -fsSL --retry 5 "https://ai-code-chat.tanawutmalirum29.workers.dev/studio-utils.mjs?rev=$GITHUB_SHA" -o /tmp/live-studio-utils.mjs
-          node --input-type=module -e 'import {vaultInputs} from "file:///tmp/live-studio-utils.mjs"; const p=vaultInputs({kind:"chat",model:"qwen4-prompt",meta:{vision:false}}); if (!(p.max>0 && p.types.includes("video/mp4"))) process.exit(1);'
+      # Cloudflare Workers Builds deploys main. Do not race it with another upload.
+      - run: node scripts/prepare-cloudflare.mjs
+      - name: Verify production Worker revision and actual asset bytes
+        run: node scripts/verify-production.mjs

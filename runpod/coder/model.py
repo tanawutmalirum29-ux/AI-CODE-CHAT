@@ -34,6 +34,7 @@ class LocalModel:
     def __init__(self, model, port, context):
         self.model, self.port, self.context = model, port, context
         self.connection = None
+        self._budget_cache = (None, None)
         self.headers={"Content-Type":"application/json"}
         if key_file:=os.getenv("AICC_CODER_KEY_FILE"):
             self.headers["Authorization"]="Bearer "+Path(key_file).read_text().strip()
@@ -85,15 +86,25 @@ class LocalModel:
         return {"messages":messages,"response_format":{"type":"json_schema",
                 "json_schema":{"name":"action","strict":True,"schema":{"oneOf":choices}}}}
 
-    def fits(self,messages,tools):
-        payload=self.payload(messages,tools)
+    def remaining(self,payload):
+        key=json.dumps(payload,ensure_ascii=False)
+        if key==self._budget_cache[0]:
+            return self._budget_cache[1]
         text=self.request("/apply-template",{k:v for k,v in payload.items() if k!="response_format"})["prompt"]
         count=len(self.request("/tokenize",{"content":text,"parse_special":True})["tokens"])
-        return count+min(3072,self.context//3)+96<self.context
+        self._budget_cache=(key,self.context-count-96)
+        return self._budget_cache[1]
 
-    def complete(self,messages,tools,cancel,max_tokens=3072):
-        body={"model":self.model,**self.payload(messages,tools),
-              "temperature":0.1,"max_tokens":min(max_tokens,self.context//3),
+    def fits(self,messages,tools):
+        return self.remaining(self.payload(messages,tools))>min(3072,self.context//3)
+
+    def complete(self,messages,tools,cancel,max_tokens=None):
+        payload=self.payload(messages,tools)
+        remaining=self.remaining(payload)
+        if remaining<1:
+            raise ValueError("No room for model output")
+        body={"model":self.model,**payload,
+              "temperature":0.1,"max_tokens":min(max_tokens or remaining,remaining),
               "stream":True,"stream_options":{"include_usage":True}}
         conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=180)
         self.connection=conn

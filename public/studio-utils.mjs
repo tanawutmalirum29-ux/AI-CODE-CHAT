@@ -36,16 +36,6 @@ export function isPodHyperSwap(provider) {
     /^https:\/\/[a-z0-9-]+-\d+\.proxy\.runpod\.net\/v1\/?$/i.test(provider.base || provider.baseUrl || '');
 }
 
-// The bundled image bridge consumes only one input image. Do not silently
-// submit two-image identity edits to an endpoint with unverified support.
-export function swapBridgeError(provider = {}) {
-  const base = provider.base || provider.baseUrl;
-  if (provider.type === 'openai' && (isRunPodBase(base) || provider.envKey === 'RUNPOD_IMAGE_API_KEY' || provider.gpuEndpoint === true)) {
-    return 'GPU Image Bridge รุ่นนี้อ่านเฉพาะภาพแรก จึงใช้ภาพเป้าหมายสลับหน้าไม่ได้ เลือก FaceFusion หรือบริการสลับหน้าที่รับภาพสองใบ';
-  }
-  return '';
-}
-
 // RunPod Bridge routes are mounted beneath /v1 even when an admin pasted only
 // the public pod root. Preserve already-qualified/custom base paths.
 export function moderationEndpointFor(base) {
@@ -281,11 +271,10 @@ export function buildPreservePrompt(prompt = '', { masked = false } = {}) {
   ].filter(Boolean).join(' ');
 }
 
-// Only advertise inputs the selected adapter actually forwards.
-export function vaultInputs({kind,slot='reference',provider={},model='',meta={},used=0,draft=false}={}) {
-  // Attachment selection is independent of model capability metadata.
+// File and slot limits are independent of the provider's model catalog.
+export function vaultInputs({slot='reference',used=0}={}) {
   const types = ['image/jpeg','image/png','image/webp','video/mp4','video/webm'];
-  const max = slot==='mask' || slot==='face' || slot==='target' ? 1 : STUDIO_LIMITS.maxRefs;
+  const max = ['mask','face','target'].includes(slot) ? 1 : STUDIO_LIMITS.maxRefs;
   const maxBytes = STUDIO_LIMITS.maxAdminUploadBytes;
   let note = '';
   if (max>0 && used>=max) note='แนบครบแล้ว นำไฟล์เดิมออกก่อนเลือกใหม่';

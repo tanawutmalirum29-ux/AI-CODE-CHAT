@@ -25,12 +25,7 @@ def main(action):
     if action in ("--ready", "--unverified", "--failed"):
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
         storage.Report(root, **state).update(phase=action[2:])
-        if action == "--ready" and profile in ("vl", "combo"):
-            import remove_model
-            try:
-                remove_model.retire_vision(root)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                print(f"ข้ามการลบไฟล์แชทภาพรุ่นเก่า ตรวจสอบไฟล์ใน Pod ก่อนลบเอง — {exc}")
+        # Keep cached model files unless the operator explicitly requests removal.
         return
     reclaim = 0
     if env.get("AICC_REMOVE") and action in ("--plan", "--check", "--remove"):

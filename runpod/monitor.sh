@@ -19,6 +19,18 @@ start_ollama() {
   for i in {1..60}; do
     kill -0 "$pid" 2>/dev/null || break
     if curl -q --noproxy '*' -fs --connect-timeout 1 --max-time 2 "http://$OLLAMA_HOST/api/tags" >/dev/null; then
+      if [[ -n "${2:-}" ]]; then
+        local fitted
+        fitted="$(python3 "$AICC_HOME/bridge/chat_runtime.py" "${OLLAMA_HOST##*:}" "$2")"
+        if [[ "$fitted" =~ ^[1-9][0-9]*$ && "$fitted" != "${OLLAMA_CONTEXT_LENGTH:-}" ]]; then
+          # Restart only the temporary daemon we just launched, before serving traffic.
+          kill -TERM "$pid"
+          wait "$pid" || true
+          export OLLAMA_CONTEXT_LENGTH="$fitted"
+          start_ollama "$root"
+          return
+        fi
+      fi
       echo "Ollama พร้อมแล้ว"
       return 0
     fi

@@ -28,8 +28,8 @@ export function parseUpload(body, isPublic) {
     throw new UploadError('รหัสอัปโหลดไม่ถูกต้อง', 400, 'UPLOAD_ID');
   }
   const imageLimit = isPublic ? STUDIO_LIMITS.maxUploadBytes : STUDIO_LIMITS.maxAdminUploadBytes;
-  const videoSlot = !isPublic && slot === 'target';
-  const limit = videoSlot ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
+  const videoSlot = ['chat','reference','face','target','mask'].includes(slot);
+  const limit = videoSlot && !isPublic ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
   const tooLarge = max => new UploadError('ไฟล์ใหญ่เกิน ' + max / 1048576 + ' MiB', 413, 'UPLOAD_TOO_LARGE');
   let bytes = data, declared = body.mime;
   if (!Buffer.isBuffer(data)) {
