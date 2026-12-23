@@ -100,18 +100,25 @@ def main(action):
         return
     models = storage.selection(profile)
     gpu, ram = gpu_info(), memory_info()
-    if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
-        raise RuntimeError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
-    if profile == "duo" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 32 * 1024**3):
-        raise RuntimeError("มะลิ + พู่กัน ต้องมี GPU 48 GB และ RAM ว่าง 32 GiB ขึ้นไป")
-    if profile == "sulphur" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 48 * 1024**3):
-        raise RuntimeError("Sulphur ทดลองต้องมี GPU 48 GB และ RAM ว่าง 48 GiB ขึ้นไป")
-    print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")
+    try:
+        if profile == "duo":
+            if action == "--check":
+                image_install.duo_memory(gpu, ram, before_stop=True)
+        else:
+            if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
+                raise image_install.HardwareError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
+            if profile == "sulphur" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 48 * 1024**3):
+                raise image_install.HardwareError("Sulphur ทดลองต้องมี GPU 48 GB และ RAM ว่าง 48 GiB ขึ้นไป")
+            print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")
+        if action != "--check" and "image" in models:
+            image_install.preflight(gpu, ram)
+    except image_install.HardwareError:
+        # The volume probe succeeded. Do not tell the operator to change storage.
+        report.update(phase="failed")
+        raise
     if action == "--check":
         storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
         return
-    if "image" in models:
-        image_install.preflight()
     report.state.update(gpu=gpu["name"], vram=gpu["memoryTotalMiB"],
                         vramFree=gpu["memoryFreeMiB"], ramFree=ram["availableBytes"])
     price = float(env.get("GPU_HOURLY_RATE") or 0)
@@ -130,6 +137,8 @@ def main(action):
 if __name__ == "__main__":
     try:
         main(sys.argv[1])
+    except image_install.HardwareError as exc:
+        sys.exit(f"ติดตั้งไม่ผ่าน — {exc}")
     except (OSError, RuntimeError, ValueError) as exc:
         if "AICC_STATUS" in os.environ:
             path = Path(os.environ["AICC_STATUS"])

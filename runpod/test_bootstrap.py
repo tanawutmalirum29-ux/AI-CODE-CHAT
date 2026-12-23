@@ -240,3 +240,71 @@ def test_proxy_rejection_shows_http_status(monkeypatch):
     monkeypatch.setattr(install, "ready", forbidden)
     with pytest.raises(RuntimeError, match="HTTP 403"):
         install.check_proxy("https://example.invalid")
+
+
+def test_duo_a40_checks_capacity_before_takeover_and_free_memory_after(tmp_path, monkeypatch, capsys):
+    import contextlib
+    import json
+    import prepare
+
+    monkeypatch.syspath_prepend(str(HERE / "bridge"))
+    import resource_manager
+
+    status = tmp_path / "install.json"
+    monkeypatch.setenv("AICC_PROFILE", "duo")
+    monkeypatch.setenv("AICC_LOCAL_ROOT", str(tmp_path))
+    monkeypatch.setenv("AICC_STATUS", str(status))
+    monkeypatch.setenv("AICC_PIN_STORAGE", "1")
+    monkeypatch.setattr(prepare.storage, "mounts", lambda: {})
+    binding = {"mode": "global", "connected": True, "volumeId": "fixture"}
+    monkeypatch.setattr(prepare.global_volume, "connect", lambda *a, **kw: binding)
+    monkeypatch.setattr(prepare.global_volume, "binding", lambda volume: volume)
+    calls = []
+    monkeypatch.setattr(prepare.storage, "check_capacity", lambda *a, **kw: calls.append("disk"))
+    monkeypatch.setattr(prepare.storage, "Store", lambda *a: object())
+    monkeypatch.setattr(prepare.storage, "prepare", lambda *a: calls.append("stage"))
+    monkeypatch.setattr(install.Progress, "serve", lambda self: contextlib.nullcontext())
+    monkeypatch.setattr(install, "BRIDGE_PORT", 0)
+    monkeypatch.setattr(resource_manager, "probe_torch", lambda *_: dict(cudaKernelReady=True,
+                        fp8StorageAvailable=True, computeCapability=(8, 6), version="stub", cudaVersion="stub"))
+    gpu = dict(name="NVIDIA A40", available=True, memoryTotalMiB=46068, memoryFreeMiB=18*1024)
+    ram = dict(totalBytes=int(46.57 * install.GIB), availableBytes=int(11.85 * install.GIB))
+    monkeypatch.setattr(prepare, "gpu_info", lambda: gpu.copy())
+    monkeypatch.setattr(prepare, "memory_info", lambda: ram.copy())
+    # The old Phukan process still holds 27 GiB on the GPU.
+    prepare.main("--check")
+    assert calls == ["disk"]
+    with pytest.raises(install.HardwareError, match="VRAM ว่าง 18.00"):
+        prepare.main("42000")
+    failure = json.loads(status.read_text())
+    assert failure["connected"] and failure["phase"] == "failed" and "storageError" not in failure
+    assert calls == ["disk"]
+    gpu["memoryFreeMiB"] = 45490
+    prepare.main("42000")
+    assert calls == ["disk", "stage"]
+    assert json.loads(status.read_text())["ramFree"] == ram["availableBytes"]
+    output = capsys.readouterr().out
+    assert "46068 MiB" in output and "11.85 GiB" in output
+
+    # The second check in image_install must use the same policy.
+    monkeypatch.setattr(resource_manager, "gpu_info", lambda _: gpu)
+    monkeypatch.setattr(resource_manager, "memory_info", lambda: ram)
+    install.preflight()
+    monkeypatch.setenv("AICC_PROFILE", "image")
+    monkeypatch.setattr(install, "running", lambda _: False)
+    with pytest.raises(install.HardwareError, match="24 GiB"):
+        install.preflight()
+
+
+def test_duo_does_not_count_busy_vram_as_host_ram():
+    gpu = dict(name="NVIDIA A40", memoryTotalMiB=46068, memoryFreeMiB=34*1024)
+    ram = dict(totalBytes=32*install.GIB, availableBytes=8*install.GIB)
+    install.duo_memory(gpu, ram)
+    for before in (True, False):
+        with pytest.raises(install.HardwareError, match="45000 MiB"):
+            install.duo_memory(dict(gpu, memoryTotalMiB=24000), ram, before_stop=before)
+        with pytest.raises(install.HardwareError, match="RAM รวม"):
+            install.duo_memory(gpu, dict(ram, totalBytes=16*install.GIB), before_stop=before)
+    for free in (None, 0, 8*install.GIB - 1):
+        with pytest.raises(install.HardwareError, match="RAM ว่าง"):
+            install.duo_memory(gpu, dict(ram, availableBytes=free))

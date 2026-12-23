@@ -24,6 +24,7 @@ from typing import Any
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
+MALI_FREE_MIB = 34 * 1024  # llama.cpp fits all layers on the GPU after ComfyUI unloads.
 MODES = ("auto", "maximum_compatibility", "balanced", "maximum_performance")
 PROFILE_NAMES = ("experimental", "ultra_low_memory", "low_memory", "balanced_low_memory",
                  "balanced", "performance", "high_performance")
