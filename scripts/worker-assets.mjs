@@ -33,3 +33,26 @@ export async function prepareAssets() {
   await writeFile(new URL('build.json',directory), JSON.stringify({sha,assets}));
   console.log('Worker asset revision',sha);
 }
+
+// During a rollout the manifest can reach an edge before the rest of the files.
+// Require one complete, consistent pass. A stale response invalidates the whole pass.
+export async function readDeployedAssets(routes, expected, worker, get, pause) {
+  for (let attempt = 1; ; attempt++) {
+    const verified = [];
+    for (const [route, file] of routes) {
+      const response = await get(route);
+      const version = response.headers.get('x-worker-version');
+      const content = await response.text();
+      const hash = digest(content);
+      if (version !== worker || hash !== expected[file]) {
+        const mismatch = `${route} returned Worker ${version}, SHA-256 ${hash}, expected ${worker}, ${expected[file]}`;
+        if (attempt >= 4) throw new Error(mismatch);
+        console.warn('Waiting for consistent production assets.', mismatch);
+        await pause(10000);
+        break;
+      }
+      verified.push([route, file, content]);
+    }
+    if (verified.length === routes.length) return verified;
+  }
+}

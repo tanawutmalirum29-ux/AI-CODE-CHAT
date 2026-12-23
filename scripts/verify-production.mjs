@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {digest,directory} from './worker-assets.mjs';
+import {digest,directory,readDeployedAssets} from './worker-assets.mjs';
 const origin = 'https://ai-code-chat.tanawutmalirum29.workers.dev';
 const expected = JSON.parse(await readFile(new URL('build.json',directory)));
 const sha = process.env.GITHUB_SHA || expected.sha;
@@ -18,6 +18,7 @@ for (let attempt=0; attempt<48; attempt++) {
     const response = await get('/build.json?rev='+sha+'&attempt='+attempt);
     const actual = await response.json();
     assert.equal(actual.sha,sha);
+    assert.deepEqual(actual.assets,expected.assets);
     deployed=response.headers.get('x-worker-version');
     assert.ok(deployed);
     break;
@@ -27,11 +28,13 @@ for (let attempt=0; attempt<48; attempt++) {
     await sleep(10000);
   }
 }
+const chatFiles = ['chat-render-utils.mjs','coding-workspace.css'];
+const routes = [['/','home.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],
+    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
+const verified = await readDeployedAssets(routes,expected.assets,deployed,get,sleep);
 console.log('Production Worker',deployed,'commit',sha);
-for (const [route,file] of [['/','home.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],
-    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs'].map(file=>['/'+file+'?v='+sha,file])]) {
-  const content=await (await get(route)).text();
-  assert.equal(digest(content),expected.assets[file],route);
+for (const [route,file,content] of verified) {
+  if (file==='index.html') for (const name of chatFiles) assert.ok(content.includes('/'+name+'?v='+sha));
   if (file.endsWith('.html')) assert.ok(content.includes('/vault-picker.js?v='+sha));
   if (file==='vault-picker.js') assert.ok(content.includes('/studio-utils.mjs?v='+sha));
   console.log(route,digest(content));
