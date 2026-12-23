@@ -15,7 +15,7 @@ import { loadSessionSecret } from './runtime-secrets.js';
 import { passwordMatches, SHARED_LOGIN } from './password-auth.js';
 import { workspace } from './local-workspace.js';
 import { isPrivateHost, assertPublic, prepHistory, compactAgentHistory, messageChars, shouldRetry, dropKey, dropAllKeys, dropProvider, normalizeProviderCreditSettings } from './guards.js';
-import { createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE } from './agent-runtime.js';
+import { createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE, CHAT_BLOCK_NOTE } from './agent-runtime.js';
 import { createDataCrypto, redactSensitiveText } from './data-crypto.js';
 import { prepareExportedVersion } from './project-vault-utils.js';
 import { mergeAgentProgressMirror } from './project-memory-utils.js';
@@ -3059,7 +3059,7 @@ app.post('/api/chat', async (req, res) => {
         if (ac.signal.aborted) throw Object.assign(new Error('งานถูกหยุดแล้ว ระบบจึงไม่เขียนไฟล์ต่อ'), { name: 'AbortError' });
       } : null
     };
-    const buildSystem = async () => (system || '')
+    const buildSystem = async () => (system || '') + CHAT_BLOCK_NOTE
       + (mode === 'off' ? '' : game ? '\n'+game.context : github ? GITHUB_AGENT_NOTE : agentNote())
       + (projectContext ? projectContext.text : '')
       + (github ? `\n[Selected GitHub repository]\n${JSON.stringify({ repository: github.repository, branch: github.branch, defaultBranch: githubRepository.default_branch, permissions: githubRepository.permissions, runtime: isWorker ? 'Cloudflare Worker: no local shell; use GitHub Actions for execution and inspect actual run/job results' : 'GitHub API workspace: use GitHub Actions for remote execution. Local shell tools apply only to a separately selected local ZIP workspace.' })}` : '')
@@ -3181,7 +3181,7 @@ const agentServices = {
     return {
       token, overflow: contextOverflow,
       model: async (input, target, messages, id, signal, progress) => {
-        const system = input.system + GITHUB_AGENT_NOTE + '\n[Selected GitHub repository]\n' +
+        const system = input.system + CHAT_BLOCK_NOTE + GITHUB_AGENT_NOTE + '\n[Selected GitHub repository]\n' +
           JSON.stringify({ ...target, runtime: (host ? 'Self-hosted Node' : 'Cloudflare Worker') + ': no local shell. Use GitHub Actions and inspect actual results.' }) +
           autonomy() + MODEL_AUTONOMY_NOTE +
           '\nUse immutable commit SHA refs for groups of file reads. Stay within the current task budget. Report unresolved checks explicitly.';

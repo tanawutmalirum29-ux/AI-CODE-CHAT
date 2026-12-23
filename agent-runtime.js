@@ -10,6 +10,9 @@ export const snapshotRequestMeter = meter => ({
 });
 
 
+// This is a display hint, independent of saved user prompts and tool protocols.
+export const CHAT_BLOCK_NOTE = '\n\n[Chat display] When a non-code passage is useful to copy separately, choose or invent a short title in the reply language. Start its Markdown fence with ```text title="Scene Lock" (replace Scene Lock with your title), put only the copyable content on the following lines and close with ```. Use normal language tags for code. Respect any requested output format.';
+
 // Give the model the full tool catalog and let it decide the workflow.
 // This note intentionally contains no mandatory batching, call-count, or step order.
 export const MODEL_AUTONOMY_NOTE = `

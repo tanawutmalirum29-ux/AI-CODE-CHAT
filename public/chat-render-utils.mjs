@@ -37,7 +37,46 @@ const ruleRegex = family => {
 
 export function languageLabel(lang) {
   const key = String(lang || '').toLowerCase();
-  return LABEL[key] || (key ? key.toUpperCase() : 'Code');
+  return Object.hasOwn(LABEL, key) ? LABEL[key] : (key ? key.toUpperCase() : 'โค้ด');
+}
+
+// Only split a known language from a filename. Other fence captions may be
+// arbitrary phrases (including spaces and non-Latin scripts) chosen by the model.
+const otherLanguages = new Set('c c++ cpp c# cs csharp go golang rust rs java kotlin kt swift dart ruby rb php lua r scala perl powershell ps1 cmd bat dockerfile toml ini graphql markdown patch matlab tex latex mermaid groovy zig vue svelte solidity'.split(' '));
+const textKinds = new Set(['text', 'txt', 'plaintext', 'plain', 'prompt']);
+function caption(value) {
+  return value.replace(/^title\s*[:=]\s*/i, '').replace(/^(["'])(.*)\1$/, '$2').trim();
+}
+
+function nearbyTitle(before, code) {
+  // Consider only the adjacent line in this segment, never another block or turn.
+  const last = before.trimEnd().split('\n').pop().trim();
+  const heading = last.length <= 160 && /^#{1,6}\s+(.+?)\s*#*$|^\*\*(.+?)\*\*[:：]?$|^(.{1,80})[:：]$/.exec(last);
+  const prefix = /^\s*([\p{L}\p{M}][\p{L}\p{M}\d _-]{0,55})[:：](?=\s|$)/u.exec(code)?.[1]?.trim();
+  if (/^negative(?: prompt)?$/i.test(prefix)) return 'Negative Prompt';
+  if (/^scene lock$/i.test(prefix)) return 'Scene Lock';
+  if (heading) {
+    const title = (heading[1] || heading[2] || heading[3]).replace(/\*\*|`/g, '').replace(/[:：]$/, '').trim();
+    if (title && title.length <= 140) return title;
+  }
+  return prefix || '';
+}
+
+export function fenceDisplay(info = '', before = '', code = '') {
+  const raw = info.trim();
+  const [, token = '', rest = ''] = /^([^\s:]+)(?:[\s:]+(.*))?$/.exec(raw) || [];
+  const key = token.toLowerCase();
+  const prose = textKinds.has(key);
+  if (!prose && (Object.hasOwn(ALIAS, key) || Object.hasOwn(LABEL, key) || otherLanguages.has(key))) {
+    return { lang: token, title: caption(rest) };
+  }
+  const explicit = caption(prose || key === 'code' ? rest : raw);
+  // Keep the monospace layout for recognizable source without a language tag.
+  if ((!raw || key === 'code') && /^\s*(?:[{\[]\s*["'{\]]|#!|<[/!\w]|(?:const|let|var|def|class|function|import|export|INSERT INTO|CREATE TABLE|SELECT .+ FROM)\s|(?:npm|git|curl|pip|sudo)\s)/i.test(code)) {
+    return { lang: '', title: '' };
+  }
+  const title = explicit || nearbyTitle(before, code) || (key === 'prompt' ? 'Prompt' : 'ข้อความ');
+  return { lang: '', title, prose: true };
 }
 
 /** Wrap a token so no <span> crosses a newline (lets us number lines safely). */
@@ -54,7 +93,7 @@ export function highlightToLines(code, lang = '') {
       return cls ? `<span class="tk-${cls}">${escHtml(line)}</span>` : escHtml(line);
     }).join('\n');
   } else {
-    const family = ALIAS[key];
+    const family = Object.hasOwn(ALIAS, key) ? ALIAS[key] : null;
     if (!family || source.length > 40000) html = escHtml(source);
     else {
       const re = ruleRegex(family), names = LANGS[family].map(([name]) => name);
@@ -75,16 +114,19 @@ export function highlightToLines(code, lang = '') {
   return html.split('\n');
 }
 
-/** Full code block: header (language, line count, actions) + numbered, highlighted lines. */
-export function codeBlockHtml({ code, lang = '', title = '', live = false, index = -1, maxCollapsedLines = 40 }) {
-  const lines = highlightToLines(code, lang);
-  const count = lines.length;
+/** Fenced content shares the same actions. Only source code needs line numbers and highlighting. */
+export function codeBlockHtml({ code, lang = '', title = '', prose = false, live = false, index = -1, maxCollapsedLines = 40 }) {
+  const lines = prose ? null : highlightToLines(code, lang);
+  const count = prose ? code.replace(/\n$/, '').split('\n').length : lines.length;
   const long = !live && count > maxCollapsedLines;
-  const numbered = count > 1;
-  const body = lines.map(line => `<span class="cl">${line || ' '}</span>`).join('');
-  const actions = live ? '' : `<button class="g" data-a="copy" data-i="${index}" title="คัดลอกโค้ด">คัดลอก</button><button data-a="save" data-i="${index}" title="บันทึกลง workspace">บันทึกลง workspace</button>`;
-  const label = title ? `<b class="code-title">${escHtml(title)}</b><em>${escHtml(languageLabel(lang))}</em>` : `<b class="code-title">${escHtml(languageLabel(lang))}</b>`;
-  return `<div class="code${long ? ' long collapsed' : ''}${numbered ? ' numbered' : ''}"><div class="bar"><span>${label}<small>${count} บรรทัด</small></span>${actions}</div><pre><code>${body}</code></pre>${long ? `<button class="code-more" data-a="toggle-code">แสดงโค้ดทั้งหมด (${count} บรรทัด)</button>` : ''}</div>`;
+  const body = prose ? escHtml(code) : lines.map(line => `<span class="cl">${line || ' '}</span>`).join('');
+  const name = escHtml(title || languageLabel(lang));
+  const copy = live && (!prose || !code) ? '' : `<button class="g" data-a="${live ? 'copy-live' : 'copy'}"${live ? '' : ` data-i="${index}"`} aria-label="คัดลอก ${name}">คัดลอก</button>`;
+  const save = live ? '' : `<button data-a="save" data-i="${index}" title="บันทึกลง workspace">บันทึกลง workspace</button>`;
+  const badge = title && lang ? `<em>${escHtml(languageLabel(lang))}</em>` : '';
+  const style = prose ? ' text-block' : count > 1 ? ' numbered' : '';
+  const more = long ? `<button class="code-more" data-a="toggle-code">แสดง${prose ? 'ข้อความ' : 'โค้ด'}ทั้งหมด (${count} บรรทัด)</button>` : '';
+  return `<div class="code${long ? ' long collapsed' : ''}${style}"><div class="bar"><span><b class="code-title">${name}</b>${badge}<small>${count} บรรทัด</small></span>${copy}${save}</div><pre><code>${body}</code></pre>${more}</div>`;
 }
 
 /* ---------- Markdown (chat subset) ---------- */

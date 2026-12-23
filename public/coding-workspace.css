@@ -86,6 +86,17 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 .code, .tool-group, .tool-group.single, .tool-file-change, .tool-diff { background: #111311; border-color: var(--border); }
 .code .bar, .code-more, .tool-group > summary, .tool-file-head, .tool-call-action, .md th { background: var(--raised); color: var(--ink); }
 .code .bar em { border-color: var(--border); }
+.code.text-block { background: var(--surface); }
+.code.text-block .bar { flex-wrap: wrap; }
+.code.text-block .bar > span { flex: 1 1 130px; align-items: center; }
+.code.text-block .code-title {
+  color: var(--ink); font-family: inherit; font-size: 13px; line-height: 1.5;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.code.text-block pre { padding: 12px 14px; font: inherit; line-height: 1.7; }
+.code.text-block code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .code.text-block .bar small { display: none; } }
+@media (pointer: coarse) { .code.text-block .bar button { min-height: 40px; } }
 .code.collapsed::after { background: linear-gradient(transparent,#111311); }
 .code .cl:hover, .tool-row:hover { background: var(--surface); }
 .tool-spin { border-color: var(--border); border-top-color: var(--lime); }

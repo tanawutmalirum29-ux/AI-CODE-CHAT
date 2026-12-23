@@ -924,7 +924,7 @@ import { createGithubWorkspace } from "/github-workspace.mjs";
 import { checkVideo } from "/game-video.mjs";
 import { normalizeAgentMode, getAgentModeUi } from "/mode-utils.mjs";
 import { appendAssistantDelta, classifyToolActivity, explainProviderFailure, finishToolActivities, formatActivityDuration, getActivitySilenceSeconds, isActivityActive, isTerminalRequestFailure, recoverOpenRunStatus, toolDisplayState } from "/activity-utils.mjs";
-import { blockCopyButtonHtml, codeBlockHtml, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
+import { blockCopyButtonHtml, codeBlockHtml, fenceDisplay, formatToolDuration, highlightToLines, markdownToHtml, summarizeToolGroup, toolMeta } from "/chat-render-utils.mjs";
 import { settlePendingRequests, createTransportFailure } from "/run-safety-utils.mjs";
 import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, cropMoveRect, cropFitAspect, cropDefaultRect } from "/studio-image-utils.mjs";
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
@@ -1909,21 +1909,21 @@ const openAttr = (key, fallback) => isOpen(key, fallback) ? ' open' : '';
 const langOfPath = p => (String(p || '').match(/\.(\w+)$/) || [])[1] || '';
 function render(t, live) {
   let out = '', last = 0;
-  t.replace(/```([^\n`]*)\n([\s\S]*?)```|<<<(FILE|EDIT):[ \t]*([^\n>]+?)[ \t]*>>>\n?([\s\S]*?)(?:<<<END>>>|$)/g, (m, info, fence, kind, path, body, i) => {
-    out += fmt(t.slice(last, i)); last = i + m.length;
+  t.replace(/```([^\n`]*)\n([\s\S]*?)(?:```|$)|<<<(FILE|EDIT):[ \t]*([^\n>]+?)[ \t]*>>>\n?([\s\S]*?)(?:<<<END>>>|$)/g, (m, info, fence, kind, path, body, i) => {
+    const before = t.slice(last, i);
+    out += fmt(before); last = i + m.length;
     const code = fence ?? body ?? '';
     if (!live) blocks.push(code);
     const index = blocks.length - 1;
     if (kind) {
       out += codeBlockHtml({ code, lang: kind === 'EDIT' ? '' : langOfPath(path), title: `${kind === 'EDIT' ? 'แก้ไข' : 'เขียนไฟล์'} · ${path}`, live, index });
     } else {
-      const parsed = /^([\w+-]*)[ \t:]*(.*)$/.exec(String(info || '').trim()) || [];
-      out += codeBlockHtml({ code, lang: parsed[1] || '', title: parsed[2] || '', live, index });
+      out += codeBlockHtml({ code, ...fenceDisplay(info, before, code), live, index });
     }
   });
   return out + fmt(t.slice(last));
 }
-const renderLive = t => render((t.match(/```/g) || []).length % 2 ? t + '\n```' : t, true);
+const renderLive = t => render(t, true);
 const toolDiffHtml = change => {
   const kind = change.kind === 'added' ? 'เพิ่มไฟล์' : change.kind === 'deleted' ? 'ลบไฟล์' : 'แก้ไขไฟล์';
   const kindClass = change.kind === 'added' ? 'added' : change.kind === 'deleted' ? 'deleted' : 'modified';
@@ -2145,11 +2145,12 @@ $('#log').onclick = async e => {
   if (b.dataset.a === 'resume') { $('#msg').value = 'ต่อ'; send(); return; }
   if (b.dataset.a === 'toggle-code') {
     const box = b.closest('.code'), collapsed = box.classList.toggle('collapsed');
-    b.textContent = collapsed ? `แสดงโค้ดทั้งหมด (${box.querySelectorAll('.cl').length} บรรทัด)` : 'ย่อโค้ด';
+    b.dataset.expandLabel ||= b.textContent;
+    b.textContent = collapsed ? b.dataset.expandLabel : box.classList.contains('text-block') ? 'ย่อข้อความ' : 'ย่อโค้ด';
     return;
   }
-  const code = blocks[+b.dataset.i];
-  if (b.dataset.a === 'copy') { try { await copyChatText(code || ''); b.textContent = 'คัดลอกแล้ว ✓'; setTimeout(() => { if (b.isConnected) b.textContent = 'คัดลอก'; }, 1600); } catch { toast('คัดลอกไม่สำเร็จ'); } return; }
+  const code = b.dataset.a === 'copy-live' ? b.closest('.text-block').querySelector('pre > code').textContent : blocks[+b.dataset.i];
+  if (b.dataset.a === 'copy' || b.dataset.a === 'copy-live') { try { await copyChatText(code || ''); b.textContent = 'คัดลอกแล้ว ✓'; setTimeout(() => { if (b.isConnected) b.textContent = 'คัดลอก'; }, 1600); } catch { toast('คัดลอกไม่สำเร็จ'); } return; }
   if (b.dataset.a === 'save') {
     if (githubWorkspace.source === 'github') return toast('ส่งคำสั่งให้ AI บันทึกไฟล์ลง Repository ที่เลือกผ่านเครื่องมือ GitHub');
     if (!selectedProjectId) return toast('อัปโหลด ZIP หรือเลือกโปรเจกต์ก่อน');
@@ -2459,7 +2460,7 @@ async function send() {
   const paint = () => {
     tm = 0;
     // Keep the pressed button in place until a tap on a streaming response completes.
-    if (wait.querySelector('.block-copy:active')) { sched(); return; }
+    if (wait.querySelector('.block-copy:active, [data-a="copy-live"]:active')) { sched(); return; }
     const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
     const scrolls = new Map();
     for (const el of wait.querySelectorAll('.tool-output pre,.tool-diff')) {
