@@ -21,7 +21,7 @@ from params import SEED_MAX
 from resource_manager import ResourceManager
 
 log = logging.getLogger("bridge.jobs")
-STAGES = frozenset({"queued", "expanding", "releasing", "reviewing", "loading_model", "encoding", "processing", "decoding", "saving", *TERMINAL})
+STAGES = frozenset({"queued", "planning", "expanding", "releasing", "reviewing", "loading_model", "encoding", "processing", "decoding", "saving", *TERMINAL})
 
 
 class JobExecution:
@@ -244,11 +244,14 @@ class ImageJobs:
         result = {key: record.get(key) for key in (
             "id", "status", "stage", "progress", "created_at", "updated_at", "started_at", "completed_at",
             "model", "error", "metrics", "quality", "cancel_requested", "reconnecting", "progress_scope", "step", "total_steps")}
-        if record["status"] == "completed" and record.get("expanded"):
+        if record["status"] == "completed" and record.get("reply"):
+            result["reply"] = record["reply"]
+        elif record["status"] == "completed" and record.get("expanded"):
             result.update(expanded=record["expanded"], report=record.get("report"),
                           reviewWarning=record.get("reviewWarning"))
         result.update(object="image.job", elapsed_seconds=round(max(0, (record.get("completed_at") or now) - record["created_at"]), 3),
-                      result_available=record["status"] == "completed", image_count=len(record.get("outputs") or []))
+                      result_available=record["status"] == "completed" and bool(record.get("outputs")),
+                      image_count=len(record.get("outputs") or []))
         return result
 
     def get(self, job_id, owner):
@@ -355,7 +358,8 @@ class ImageJobs:
         try:
             slot = await self.service.acquire_gpu_slot(context.deadline)
             try:
-                report = await self.service.mali.review(req.prompt, path)
+                report = await self.service.mali.review(req.prompt, path, context.record.get("call_id"),
+                                                        context.record.get("expanded"), req.images[0] if req.images else None)
             finally:
                 self.service.release_gpu_slot(slot)
         except Exception as exc:
@@ -374,10 +378,10 @@ class ImageJobs:
                 if time.time() - record["created_at"] > self.s.job_queue_timeout:
                     raise BridgeError(504, "queue_timeout", "งานรอคิวนานเกินเวลาที่กำหนด")
             req = self.store.request(record["id"])
-            # A restart after save_output must only retry the missing visual review.
-            if not req.mali or not record.get("outputs"):
+            # A saved reply is terminal. A saved image can only need its visual review.
+            if not req.mali or not (record.get("outputs") or record.get("reply")):
                 await self.service.generate(req, context=context)
-            if req.mali and not context.record.get("report"):
+            if req.mali and context.record.get("outputs") and not context.record.get("report"):
                 await self._review(context, req)
             context.update(status="completed", stage="completed", progress=100, completed_at=time.time(), prompt_id=None)
         except asyncio.CancelledError:

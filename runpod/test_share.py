@@ -115,6 +115,53 @@ def test_every_profile_checks_the_local_catalog_and_runs_only_fixed_inference(pr
                     assert body["messages"][0]["content"][1]["image_url"]["url"] == JPEG
 
 
+@pytest.mark.parametrize("text_only", [False, True])
+def test_mali_turn_preserves_job_and_skips_content_for_text(monkeypatch, text_only):
+    monkeypatch.setattr(share.time, "sleep", lambda _: None)
+    api = share.LocalAPI("duo", 8001, LOCAL)
+    job, local_id = str(uuid.uuid4()), str(uuid.uuid4())
+    result = {"reply": "ขอรายละเอียดเพิ่มค่ะ"} if text_only else {"expanded": "a bird", "report": "นก"}
+    api.request = Mock(side_effect=[
+        {"id": local_id, "status": "queued"},
+        {"id": local_id, "status": "completed", "image_count": int(not text_only), **result}, b"image"])
+    task = {"kind": "image", "id": job, "prompt": "นก", "maliTurn": True, "tools": ["ignore"]}
+    header, image = api.infer(task).split(b"\n", 1)
+    assert json.loads(header) == result and image == (b"" if text_only else b"image")
+    first = api.request.call_args_list[0]
+    assert first.args == ("/images/jobs/mali/turn", {"model": share.IMAGE, "prompt": "นก", "size": "1024x1024"})
+    assert first.kwargs == {"job_key": "share-" + job}
+    assert api.request.call_count == (2 if text_only else 3)
+
+
+def test_mali_turn_forwards_exactly_one_reference_as_a_file():
+    api = share.LocalAPI("duo", 8001, LOCAL)
+    task = {"kind": "image", "id": str(uuid.uuid4()), "prompt": "แก้ภาพ", "maliTurn": True,
+            "useReference": True, "images": [JPEG]}
+    api.request = Mock(return_value={"id": str(uuid.uuid4()), "status": "completed", "image_count": 0, "reply": "ถาม"})
+    for change in ({"images": []}, {"images": [JPEG, JPEG]}, {"images": ["file:///tmp/ref"]},
+                   {"maliTurn": False}, {"useReference": False}):
+        with pytest.raises(ValueError):
+            api.infer({**task, **change})
+    api.request.assert_not_called()
+    api.infer(task)
+    path, data = api.request.call_args.args
+    assert path == "/images/jobs/mali/turn"
+    assert api.request.call_args.kwargs["mime"].startswith("multipart/form-data; boundary=")
+    assert b'name="image"; filename="reference.jpg"' in data
+    assert b'name="size"\r\n\r\nauto\r\n' in data and "แก้ภาพ".encode() in data
+    assert b"\r\n\r\n\xff\xd8\xff\xd9\r\n" in data
+
+
+def test_mali_turn_registration_needs_bridge_support():
+    api = Mock(profile="duo")
+    for supported in (False, True):
+        api.check.return_value = [{"id": "qwen4-prompt", "capabilities": ["mali_turn"] if supported else []}]
+        session = share.Session(api)
+        session.send = Mock(side_effect=[{"action":"joined","id":str(uuid.uuid4())}, {"action":"stop"}, {}])
+        session.run()
+        assert session.send.call_args_list[0].kwargs.get("maliTurn", False) is supported
+
+
 def test_rejects_external_inputs_and_unknown_commands():
     for profile, task in [
         ("hyperswap",dict(kind="swap",images=[JPEG,JPEG],prompt="")),

@@ -222,7 +222,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         data = [*(await svc.list_models()), *(await video_svc.available_models())]
         if duo:
             data.append({"id": MODEL, "type": "chat", "object": "model", "owned_by": "llama.cpp",
-                         "vision": True, "capabilities": ["chat", "vision", "mali_paint"]})
+                         "vision": True, "capabilities": ["chat", "vision", "mali_paint", "mali_turn"]})
         return {"object": "list", "data": data}
 
     async def chat_completions(request: Request):
@@ -358,9 +358,11 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
 
     @app.post("/v1/images/jobs")
     @app.post("/v1/images/jobs/mali")
+    @app.post("/v1/images/jobs/mali/turn")
     @app.post("/v1/images/jobs/edits")
     async def image_submit(request: Request):
         owner = job_owner(request)
+        turn = request.url.path.endswith("/mali/turn")
         if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
             req = await parse_edit(request)
         else:
@@ -373,13 +375,18 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                 raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON")
             if not isinstance(body, dict):
                 raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON object")
+            if turn and {"image", "images", "image[]", "mask", "useReference"} & body.keys():
+                raise BridgeError(415, "unsupported_media_type", "ส่งภาพอ้างอิงเป็นไฟล์ image ผ่าน multipart/form-data")
             req = parse_request(body, s)
-        if request.url.path.endswith("/mali"):
+        if request.url.path.endswith(("/mali", "/mali/turn")):
             if not duo:
                 raise BridgeError(409, "duo_required", "กรุณาติดตั้งชุดมะลิ + พู่กัน (duo)")
-            if req.kind != "txt2img" or req.n != 1 or req.model not in (None, PAINTER):
-                raise BridgeError(400, "invalid_request", "รองรับการสร้างภาพเดียวจากข้อความด้วยพู่กัน")
+            if (req.n != 1 or req.model not in (None, PAINTER) or req.mask is not None
+                    or len(req.images) > (1 if turn else 0)):
+                raise BridgeError(400, "invalid_request", "พู่กันสร้างครั้งละหนึ่งภาพ แนบภาพอ้างอิงได้หนึ่งภาพในโหมดแชท")
             req.model, req.mali = PAINTER, True
+            # A chat turn may end with text. Existing image-only callers still get an image.
+            req.mali_turn = turn
         result = await image_jobs.submit(req, owner, request.headers.get("idempotency-key", ""))
         return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store", "Location": "/v1/images/jobs/" + result["id"], "Retry-After": "2"})
 

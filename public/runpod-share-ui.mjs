@@ -8,7 +8,7 @@ export function shareCommand(id,storage) {
     choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+(coder?'coder':id);
 }
 
-async function publicImage(file) {
+export async function publicImage(file) {
   if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size>8*1024*1024)
     throw Error('เลือกภาพ JPG, PNG หรือ WebP ไม่เกิน 8 MB ต่อภาพ');
   // Only send new pixels, not filenames or original EXIF / GPS metadata.

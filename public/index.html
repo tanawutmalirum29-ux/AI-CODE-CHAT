@@ -665,9 +665,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="in">
     <div id="workspaceTarget"></div>
     <div id="paintPanel" hidden>
-      <div><strong>มะลิ + พู่กัน</strong><small>ขยายคำสั่ง → สร้างภาพ → ตรวจภาพและรายงาน</small></div>
+      <div><strong>มะลิ + พู่กัน</strong><small>คุยกับมะลิหรือบอกให้วาด เมื่อภาพเสร็จมะลิจะส่งให้ในแชทนี้</small></div>
       <select id="paintSource" aria-label="เลือก Pod สำหรับสร้างภาพ"></select>
-      <small>ใช้เฉพาะข้อความนี้ · ภาพสี่เหลี่ยม 1024 × 1024 · บันทึกใน Studio</small>
+      <small id="paintHint" role="status">แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ</small>
     </div>
     <a id="gameQueueLink" hidden style="font-size:12px;color:var(--lime);overflow-wrap:anywhere"></a>
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
@@ -1912,8 +1912,12 @@ $('#saveSys').onclick = async () => {
   finally { $('#saveSys').disabled = false; }
 };
 // ---- แนบไฟล์ ----
-$('#attach').onclick = () => stVault.source('chat',$('#file'));
+$('#attach').onclick = () => {
+  if(painting() && images.length) return toast('นำภาพเดิมออกก่อนเลือกภาพใหม่');
+  stVault.source('chat',$('#file'));
+};
 let readingAttachments = false;
+let paintFileError = false;
 $('#file').onchange = async e => {
   const chosen = [...e.target.files];
   e.target.value = '';
@@ -1923,6 +1927,8 @@ $('#file').onchange = async e => {
   try {
     for (const f of chosen) {
       try {
+        if (painting() && (images.length || chosen.length!==1 || !isImageFile(f) || isVideoFile(f)))
+          throw Error('กรุณาเลือกภาพอ้างอิงหนึ่งภาพ');
         if (isImageFile(f) || isVideoFile(f)) {
           if (images.length>=STUDIO_LIMITS.maxRefs) throw new Error("แนบไฟล์สื่อครบแล้ว");
           const blob = await prepareMedia(f, STUDIO_LIMITS.maxUploadBytes, text => { $('#fileProgress').textContent=text; });
@@ -1947,16 +1953,36 @@ $('#file').onchange = async e => {
           files.push({name:f.name,text});
         }
         chips();
-      } catch (error) { toast(f.name+' · '+error.message); }
+      } catch (error) {
+        if (painting() && chatId===current && !images.length) { paintFileError=true; chips(); }
+        toast(f.name+' · '+error.message);
+      }
     }
   } finally { readingAttachments=false; $('#fileProgress').textContent=''; }
 };
 function chips() {
   const host=$('#chips');
   host.replaceChildren();
+  if(images.length) paintFileError=false;
+  if(painting()) {
+    $('#paintHint').textContent=images.length ? 'มะลิจะดูภาพที่แนบ และพู่กันจะใช้ภาพนี้เป็นต้นฉบับ' :
+      'แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ';
+    if(paintFileError) {
+      const discard=document.createElement('button');
+      discard.type='button'; discard.className='g'; discard.textContent='ยกเลิกภาพแนบ';
+      discard.onclick=()=>{paintFileError=false;chips();};
+      host.append('อ่านภาพไม่สำเร็จ กรุณาแนบใหม่ ',discard);
+    }
+  }
   for (const list of [files,images]) for (const file of list) {
     const chip=document.createElement('b'), remove=document.createElement('button');
     chip.textContent=(list===files?'ไฟล์ · ':file.mime?.startsWith('video/')?'วิดีโอ · ':'รูป · ')+file.name;
+    if(painting() && list===images) {
+      const preview=new Image();
+      preview.alt='ภาพอ้างอิง';
+      preview.src=file.vaultId ? '/api/studio/vault/'+file.vaultId+'/thumbnail' : 'data:'+file.mime+';base64,'+file.data;
+      chip.prepend(preview);
+    }
     remove.type='button'; remove.className='chip-remove';
     remove.setAttribute('aria-label','นำ '+file.name+' ออก');
     remove.onclick=()=>{const index=list.indexOf(file); if(index>=0) list.splice(index,1); chips();};
@@ -2397,11 +2423,15 @@ let ctl = null;
 const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 $('#paintToggle').hidden=!stArchiveAdmin;
+function invalidPaintFiles() {
+  return files.length || images.length>1 || (images.length && !/^image\/(jpeg|png|webp)$/.test(images[0].mime));
+}
 $('#paintToggle').onclick=()=>{
   if(ctl) return;
-  if($('#paintPanel').hidden && (readingAttachments || files.length || images.length))
-    return toast('เอาไฟล์แนบออกก่อนเปิดโหมดสร้างภาพ');
+  if(readingAttachments) return toast('รอให้เตรียมภาพเสร็จก่อน');
+  if($('#paintPanel').hidden && invalidPaintFiles()) return toast('โหมดภาพรองรับภาพอ้างอิงครั้งละ 1 ภาพ');
   setPaintMode($('#paintPanel').hidden,providers,providers[cur]);
+  chips();
   $('#msg').focus();
 };
 const painting=()=>!$('#paintPanel').hidden;
@@ -2409,10 +2439,14 @@ const painting=()=>!$('#paintPanel').hidden;
 async function paintTurn(existing,node) {
   if(ctl || activeJob()) return toast('รอให้งานปัจจุบันเสร็จก่อน');
   const prompt=$('#msg').value.trim(), source=$('#paintSource').value;
+  const reference=images[0], current=chatId;
   if(!existing) {
-    if(!prompt || prompt.length>6000) return toast('พิมพ์คำบรรยายภาพไม่เกิน 6,000 ตัวอักษร');
-    if(files.length || images.length || readingAttachments) return toast('โหมดนี้ใช้ข้อความเท่านั้น กรุณาเอาไฟล์แนบออก');
-    if(!source && !await askConfirm('ส่งเฉพาะคำบรรยายนี้ให้ Pod ที่แชร์จากภายนอกเพื่อสร้างภาพและรายงาน เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้มะลิ'})) return;
+    if(!prompt || prompt.length>6000) return toast('พิมพ์ข้อความถึงมะลิไม่เกิน 6,000 ตัวอักษร');
+    if(readingAttachments) return toast('รอให้เตรียมภาพเสร็จก่อน');
+    if(paintFileError || invalidPaintFiles()) return toast('ตรวจภาพแนบอีกครั้ง โหมดนี้รองรับภาพอ้างอิง 1 ภาพ');
+    const sharedInput=reference?'ข้อความนี้และภาพอ้างอิง 1 ภาพ (สำเนา JPEG ย่อด้านยาวไม่เกิน 1,280 พิกเซล)':'เฉพาะข้อความนี้';
+    if(!source && !await askConfirm('ส่ง'+sharedInput+' ให้มะลิและพู่กันบน Pod ที่แชร์จากภายนอก เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้มะลิ'})) return;
+    if(chatId!==current || images[0]!==reference || invalidPaintFiles() || readingAttachments || paintFileError) return;
   }
   if(ctl || activeJob()) return;
   const controller=new AbortController();
@@ -2424,14 +2458,21 @@ async function paintTurn(existing,node) {
   let paint=existing;
   try {
     if(!paint) {
-      paint=await submitPaint(api,source,prompt);
-      const user={r:'u',text:prompt,at:Date.now(),chips:'สร้างภาพ · มะลิ + พู่กัน'};
+      paint=await submitPaint(api,source,prompt,reference);
+      const user={r:'u',text:prompt,at:Date.now(),chips:'โหมดภาพ · มะลิ + พู่กัน'};
+      if(reference) {
+        user.chips+=' · ใช้ภาพอ้างอิง 1 ภาพ';
+        const {vaultId,mediaId,mime}=reference;
+        user.attachments=[vaultId ? {vaultId,mime} : mediaId ? {mediaId,mime} : {paintInput:paint.id,mime}];
+        if(images[0]===reference) { images.shift(); chips(); }
+      }
       renderUserMessage(user);
       view.push(user,{r:'a',paint});
       // Keep volunteered output out of subsequent agent messages.
-      history.push({role:'user',text:'[สร้างภาพ] '+prompt},{role:'assistant',text:'[งานภาพแยกจากงานโค้ด ดูผลในแชท]'});
+      history.push({role:'user',text:'[โหมดภาพ] '+prompt},{role:'assistant',text:'[ดูคำตอบของมะลิในแชทโหมดภาพ]'});
       if($('#msg').value.trim()===prompt) { $('#msg').value=''; $('#msg').style.height=''; }
       node=add('assistant','');
+      renderPaint(node,paint,null,true);
       await persist(false);
     }
     button.disabled=false;
@@ -2447,10 +2488,14 @@ async function paintTurn(existing,node) {
     ctl=null;
     setProjectControlsBusy(false);
     button.disabled=false;
-    button.textContent=painting()?'สร้างภาพ':'ส่ง';
+    button.textContent=painting()?'ส่งให้มะลิ':'ส่ง';
     button.classList.remove('stop');
     if(paint) {
       renderPaint(node,paint,p=>paintTurn(p,node));
+      const result=node.querySelector('.paint-card img');
+      if(result && !result.complete) result.onload=()=>{
+        if(node.isConnected && !node.nextElementSibling) $('#log').scrollTop=1e9;
+      };
       $('#log').scrollTop=1e9;
       await persist();
     }
@@ -2917,6 +2962,8 @@ function renderUserMessage(v) {
   const text = v.text ?? '';
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   const links = (Array.isArray(v.attachments) ? v.attachments : []).slice(0,32).map((row,index)=>{
+    const local=row?.paintInput && uuid.test(row.paintInput) && localPreview('duo-input-'+row.paintInput);
+    if(local) return '<img src="'+esc(local)+'" width="80" height="80" style="object-fit:contain;border-radius:8px" alt="ภาพอ้างอิง">';
     const isVault = typeof row?.vaultId === 'string' && uuid.test(row.vaultId);
     const id = isVault ? row.vaultId : row?.mediaId;
     if (typeof id !== 'string' || !uuid.test(id)) return '';
@@ -4525,7 +4572,7 @@ const stVault = window.VaultPicker.create({button:$('#stVaultOpen'),space:$('#st
   if (!slot) return {slot:st.kind==='swap'?'swap':'reference'};
   if (slot==='chat') {
     const provider=providers[cur] || {}, model=provider.model;
-    return {kind:'chat',threadId:chatId,provider,model,used:images.length,onUse(rows){
+    return {kind:painting()?'paint':'chat',threadId:chatId,provider,model,used:images.length,onUse(rows){
       for (const {name,mime,vaultId,sizeBytes} of rows) {
         if (!images.some(img=>img.vaultId===vaultId)) images.push({name,mime,vaultId,sizeBytes});
       }

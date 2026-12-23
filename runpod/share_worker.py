@@ -54,6 +54,18 @@ def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1
             return raw
 
 
+def multipart(fields, image=None):
+    boundary = secrets.token_hex(24)
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+             for k, v in fields.items()]
+    if image is not None:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="reference.jpg"\r\n'
+                     'Content-Type: image/jpeg\r\n\r\n'.encode())
+        parts.extend([image, b"\r\n"])
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), "multipart/form-data; boundary=" + boundary
+
+
 def local_key(root, profile):
     if profile.startswith("coder"):
         path = root / "coder/local.key"
@@ -97,11 +109,9 @@ class LocalAPI:
         return rows
 
     def video(self, prompt, model):
-        boundary = secrets.token_hex(24)
         fields = {"model": model, "prompt": prompt, "seconds": "2", "size": "640x640"}
-        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k,v in fields.items()]
-        data = ("".join(parts) + f"--{boundary}--\r\n").encode()
-        response = self.request("/videos", data, mime="multipart/form-data; boundary=" + boundary, timeout=90)
+        data, mime = multipart(fields)
+        response = self.request("/videos", data, mime=mime, timeout=90)
         if not UUID.fullmatch(response["id"]):
             raise ValueError("invalid video id")
         path = "/videos/" + response["id"]
@@ -113,12 +123,18 @@ class LocalAPI:
             response = self.request(path)
         return self.request(path + "/content", raw=True, timeout=60)
 
-    def paint(self, prompt, job):
+    def paint(self, prompt, job, turn=False, reference=None):
         if not UUID.fullmatch(job):
             raise ValueError("invalid job identifier")
         self.stage = "queued"
-        response = self.request("/images/jobs/mali", {"model": IMAGE, "prompt": prompt, "size": "1024x1024"},
-                                job_key="share-" + job)
+        route = "/images/jobs/mali/turn" if turn else "/images/jobs/mali"
+        fields = {"model": IMAGE, "prompt": prompt, "size": "1024x1024"}
+        if reference is not None:
+            fields["size"] = "auto"
+            data, mime = multipart(fields, base64.b64decode(reference.split(",", 1)[1], validate=True))
+            response = self.request(route, data, mime=mime, job_key="share-" + job)
+        else:
+            response = self.request(route, fields, job_key="share-" + job)
         if not UUID.fullmatch(response["id"]):
             raise ValueError("invalid image id")
         path = "/images/jobs/" + response["id"]
@@ -129,19 +145,23 @@ class LocalAPI:
             self.stage = response.get("stage")
             time.sleep(2)
             response = self.request(path)
-        # One upload binds this job's text and image; render text only as plain text.
-        meta = {k: response.get(k) for k in ("expanded", "report")}
+        # An answer without a tool call has only a header, never an image download.
+        text_only = turn and response.get("image_count") == 0
+        meta = {"reply": response["reply"]} if text_only else {k: response.get(k) for k in ("expanded", "report")}
         header = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode()
         if len(header) > 32768:
             raise ValueError("image report too large")
-        return header + b"\n" + self.request(path + "/content/0", raw=True, timeout=60)
+        return header + b"\n" + (b"" if text_only else self.request(path + "/content/0", raw=True, timeout=60))
 
     def infer(self, task):
         kind = task["kind"]
         model = MODELS[self.profile][kind]
         images = task.get("images", [])
         prompt = task["prompt"]
-        count = {"vision": 1, "swap": 2}.get(kind, 0)
+        turn, reference = task.get("maliTurn") is True, task.get("useReference") is True
+        if (turn and (kind != "image" or self.profile != "duo")) or (reference and not turn):
+            raise ValueError("invalid image turn")
+        count = 1 if reference else {"vision": 1, "swap": 2}.get(kind, 0)
         if (not isinstance(prompt, str) or len(prompt) > 6000 or not isinstance(images, list) or len(images) != count
                 or not all(isinstance(x, str) and len(x) <= 1400000 and
                            re.fullmatch(r"data:image/jpeg;base64,/9j/[a-zA-Z0-9+/]*={0,2}", x) for x in images)):
@@ -157,7 +177,7 @@ class LocalAPI:
             return self.video(prompt, model)
         if kind == "image":
             if self.profile == "duo":
-                return self.paint(prompt, task["id"])
+                return self.paint(prompt, task["id"], turn, images[0] if reference else None)
             reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
         elif kind == "swap" and task.get("faceConsent") is True:
             reply = self.request("/images/face-swap", {"model":model,"consent":True,"source_image":images[0],
@@ -243,9 +263,12 @@ class Session:
         try:
             while not self.stopped:
                 try:
-                    self.api.check()
+                    models = self.api.check()
                     if not joined:
-                        reply = self.send("join", profile=self.api.profile, consent=True)
+                        features = {}
+                        if self.api.profile == "duo" and any("mali_turn" in m.get("capabilities", []) for m in models):
+                            features["maliTurn"] = True
+                        reply = self.send("join", profile=self.api.profile, consent=True, **features)
                         if reply.get("action") != "joined" or not UUID.fullmatch(reply["id"]):
                             raise ValueError("unexpected reply")
                         joined = True

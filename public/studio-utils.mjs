@@ -272,10 +272,11 @@ export function buildPreservePrompt(prompt = '', { masked = false } = {}) {
 }
 
 // File and slot limits are independent of the provider's model catalog.
-export function vaultInputs({slot='reference',used=0}={}) {
-  const types = ['image/jpeg','image/png','image/webp','video/mp4','video/webm'];
-  const max = ['mask','face','target'].includes(slot) ? 1 : STUDIO_LIMITS.maxRefs;
-  const maxBytes = STUDIO_LIMITS.maxAdminUploadBytes;
+export function vaultInputs({slot='reference',used=0,paint=false}={}) {
+  const types = ['image/jpeg','image/png','image/webp'];
+  if(!paint) types.push('video/mp4','video/webm');
+  const max = paint || ['mask','face','target'].includes(slot) ? 1 : STUDIO_LIMITS.maxRefs;
+  const maxBytes = paint ? STUDIO_LIMITS.maxUploadBytes : STUDIO_LIMITS.maxAdminUploadBytes;
   let note = '';
   if (max>0 && used>=max) note='แนบครบแล้ว นำไฟล์เดิมออกก่อนเลือกใหม่';
   return {types,maxBytes,max:Math.max(0,max-used),note};

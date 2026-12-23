@@ -37,6 +37,8 @@ bash /opt/aicc/runpod/source/runpod/update-bridge.sh
 | POST | `/v1/images/direct/progress` | สิทธิ์ติดตาม + Origin | ส่งสถานะและสิทธิ์อ่าน PNG เมื่องานเสร็จ |
 | POST | `/v1/images/direct/content/{index}` | สิทธิ์อ่านภาพ + Origin | รับ PNG ของงานเดียว |
 | POST | `/v1/images/jobs` | Bearer + Idempotency-Key | JSON generation หรือ multipart edit/inpaint; บันทึกงานแล้วคืน ID |
+| POST | `/v1/images/jobs/mali` | Bearer + Idempotency-Key | ชุด `duo` สำหรับสั่งวาดหนึ่งภาพพร้อมตรวจภาพ |
+| POST | `/v1/images/jobs/mali/turn` | Bearer + Idempotency-Key | แชทชุด `duo` ส่ง `prompt` เป็น JSON หรือส่ง multipart พร้อมไฟล์ `image` หนึ่งภาพ |
 | GET | `/v1/images/jobs/by-key/{key}` | Bearer + owner | กู้ ID จากคำขอที่ขาดการเชื่อมต่อ |
 | GET | `/v1/images/jobs/{id}` | Bearer + owner | สถานะ/ขั้นตอน/เวลาจริง; poll ด้วย HTTP สั้น |
 | GET | `/v1/images/jobs/{id}/result` | Bearer + owner | OpenAI-compatible `data[].b64_json` จากไฟล์ที่บันทึกแล้ว |
@@ -85,6 +87,15 @@ bash /opt/aicc/runpod/source/runpod/update-bridge.sh
 | `IMAGE_MASK_BLUR` | 4 | รัศมีเบลอขอบมาสก์ (พิกเซล) |
 
 `IMAGE_REQUEST_TIMEOUT` / `IMAGE_COMFY_TIMEOUT` ใช้กับ API ภาพ synchronous เดิม ไม่ใช่อายุ Async Image Job ซึ่งใช้ queue/load/processing/no-progress/network/download budgets แยกกันและค่าเริ่มต้นสูงสุด 4 ชั่วโมง ดูตารางใน [คู่มือ Async](../ASYNC_IMAGE_JOBS_TH.md) และ `.env.example` สำหรับค่าที่ปรับได้ ใช้ `IMAGE_JOB_DIR` / `VIDEO_JOB_DIR` บนดิสก์ใน Pod ห้ามวางคิวบน Global Volume ตรวจว่าผลงานถึงเว็บก่อน Terminate และรักษา `DATA_DIR` และ `SESSION_SECRET` ของ Studio เดิมเพื่อให้กู้ ownership/job history ได้
+
+## แชทโหมดภาพ
+
+ตรวจ `mali_turn` ใน `capabilities` ของ `qwen4-prompt` จาก `GET /v1/models` แล้วส่ง `{"prompt":"วาดแมวส้มในสวน","size":"1024x1024"}` ไปยัง `POST /v1/images/jobs/mali/turn` เก็บ ID จาก HTTP 202 และอ่านสถานะที่ `GET /v1/images/jobs/{id}` ด้วยเจ้าของงานเดิม
+
+- สำหรับงานแก้ภาพ ส่ง `multipart/form-data` พร้อม `prompt`, `size=auto` และไฟล์ `image` หนึ่งภาพไปที่ URL เดียวกัน ไม่รองรับมาสก์และหลายภาพ ไฟล์เป็นส่วนหนึ่งของการตรวจ Idempotency-Key หากภาพหายหรืออ่านไม่ได้ระบบจะหยุดงาน
+- ระหว่าง `planning` มะลิดูภาพแนบและเลือกว่าจะตอบหรือเรียก `generate_image` โดยระบุได้เฉพาะพรอมป์ Bridge ผูกภาพกับงานและส่งพิกเซลให้ `TextEncodeQwenImageEditPlus` ผ่าน `LoadImage` โดยตรง ระบบบันทึกคำสั่งก่อนพักมะลิ เมื่อพู่กันบันทึกภาพแล้วจึงปลุกมะลิและส่งภาพย่อของต้นฉบับและผลให้ดูในขั้น `reviewing`
+- เมื่อ `status` เป็น `completed` และมี `reply` ให้แสดงข้อความนั้นโดยตรง จำนวนภาพเป็นศูนย์และ `result_available` เป็น `false`
+- เมื่อมีภาพ ให้รับ PNG จาก `GET /v1/images/jobs/{id}/content/0` แสดงพร้อม `report` และดูพรอมป์ได้ใน `expanded` ถ้าการตรวจภาพล้มเหลวจะมี `reviewWarning` และยังรับภาพเดิมได้
 
 ## config/models.json
 ```json
