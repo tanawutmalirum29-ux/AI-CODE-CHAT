@@ -432,6 +432,7 @@ def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeyp
     store.audit(migrate=True)
     assert len(store.valid) == len(payloads)
     shutil.rmtree(original)
+    monkeypatch.setattr(storage, "catalog", lambda: groups)
     for profile in [*groups, "combo", "duo", "video"]:
         pod = tmp_path / profile
         pod.mkdir()
@@ -439,6 +440,10 @@ def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeyp
         storage.prepare(store, profile, 0)
         assert store.report.state["reused"] == storage.selection(profile)
         for name in storage.selection(profile):
+            if name == "qwen4" and profile in ("combo", "duo"):
+                assert [p.read_bytes() for p in storage.mali_paths(pod)] == [payloads[a.sha256] for a in groups[name]]
+                assert not any((pod / a.path).exists() for a in groups[name])
+                continue
             for a in groups[name]:
                 assert (pod / a.path).read_bytes() == payloads[a.sha256]
     assert len(list(volume.directory.iterdir())) == len(payloads)
