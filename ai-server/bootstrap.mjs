@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { standardId, uncensored } from './mali.mjs';
+import { open } from 'node:fs/promises';
+import { standardId, uncensored, cpuContext } from './mali.mjs';
 
 process.umask(0o077);
 const root = resolve(process.env.AICC_AI_HOME || homedir()+'/.aicc-ai');
@@ -82,7 +83,17 @@ async function launch() {
   const key = root+'/llama.key';
   if (!existsSync(key)) writeFileSync(key,randomBytes(32).toString('hex')+'\n',{mode:0o600,flag:'wx'});
   const args=['--host','127.0.0.1','--port','19190','--no-webui','--api-key-file',key,
-    '--alias',id,'-m',root+'/'+file,'-t',String(threads),'-np','1','--jinja','-c',memory>=5*GiB?'12288':'4096'];
+    '--alias',id,'-m',root+'/'+file,'-t',String(threads),'-np','1','--jinja'];
+  if ((apple || vram) && probe(bin,['--help']).includes('--fit-target')) {
+    args.push('--fit','on','--fit-target','1024');
+  } else {
+    const handle=await open(root+'/'+file,'r');
+    try {
+      const {buffer,bytesRead}=await handle.read(Buffer.alloc(1024*1024),0,1024*1024,0);
+      const context=cpuContext(buffer.subarray(0,bytesRead),model[1],Math.min(freemem(),process.availableMemory?.() || Infinity));
+      if (context) args.push('-c',String(context));
+    } finally { await handle.close(); }
+  }
   if (!id.includes('Instruct')) args.push('--reasoning','off');
   console.log('กำลังเปิด',id);
   const child = spawn(bin,args,{stdio:'inherit'});
