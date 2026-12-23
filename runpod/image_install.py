@@ -204,25 +204,64 @@ def check_ports():
             port_cleanup.ensure_free(port)
 
 
-def preflight():
+class HardwareError(RuntimeError):
+    """A hardware check failed after the storage connection was verified."""
+
+
+def duo_memory(gpu, ram, *, before_stop=False):
+    from bridge.resource_manager import MALI_FREE_MIB
+
+    # A RunPod A40 sold as 48 GB reports about 46,068 MiB. Capacity is
+    # independent of the previous ComfyUI worker's live allocations.
+    total, system = gpu.get("memoryTotalMiB"), ram.get("totalBytes")
+    if not total or not system:
+        raise HardwareError("อ่านขนาด VRAM หรือ RAM ของ Pod ไม่ได้")
+    if total < 45000:
+        raise HardwareError(f"มะลิ + พู่กัน ตรวจพบ VRAM {total:.0f} MiB ต้องมีอย่างน้อย 45000 MiB")
+    if system < 32 * GIB:
+        raise HardwareError(f"มะลิ + พู่กัน พบ RAM รวม {system/GIB:.2f} GiB ต้องมี RAM รวม 32 GiB")
+    if before_stop:
+        print(f"มะลิ + พู่กัน • {gpu['name']} VRAM {total:.0f} MiB • RAM รวม {system/GIB:.2f} GiB "
+              "ตรวจหน่วยความจำว่างอีกครั้งหลังหยุดบริการเดิม")
+        return
+    # Only one model runs at a time. The vision and text inference checks
+    # still have to pass, and the live Bridge checks pressure on each job.
+    free, available = gpu.get("memoryFreeMiB"), ram.get("availableBytes")
+    if free is None or available is None:
+        raise HardwareError("อ่าน VRAM หรือ RAM ว่างหลังหยุดบริการเดิมไม่ได้")
+    if free < MALI_FREE_MIB:
+        raise HardwareError(f"VRAM ว่าง {free/1024:.2f} GiB ต้องว่างอย่างน้อย {MALI_FREE_MIB/1024:g} GiB "
+                            "ก่อนเปิดมะลิ ตรวจโปรเซสที่ยังใช้ GPU ด้วย nvidia-smi")
+    if available < 8 * GIB:
+        raise HardwareError(f"RAM ว่าง {available/GIB:.2f} จาก {system/GIB:.2f} GiB "
+                            "ต้องว่างอย่างน้อย 8 GiB หลังหยุดบริการเดิม")
+    print(f"มะลิ + พู่กัน • VRAM ว่าง {free/1024:.2f} GiB • RAM ว่าง {available/GIB:.2f} GiB "
+          "สลับโมเดลบน GPU ทีละตัว")
+
+
+def preflight(gpu=None, ram=None):
     if not (3, 11) <= sys.version_info[:2] <= (3, 12):
-        raise RuntimeError("เลือก RunPod PyTorch template ที่ใช้ Python 3.11–3.12")
+        raise HardwareError("เลือก RunPod PyTorch template ที่ใช้ Python 3.11–3.12")
     sys.path.insert(0, str(HERE / "bridge"))
     from resource_manager import gpu_info, memory_info, probe_torch
     index = os.environ.get("GPU_INDEX", "0")
-    gpu = gpu_info(index)
-    ram = memory_info()
+    if gpu is None:
+        gpu = gpu_info(index)
+    if ram is None:
+        ram = memory_info()
     torch = probe_torch(sys.executable, index)
     if not gpu.get("available") or not torch.get("cudaKernelReady") or not torch.get("fp8StorageAvailable"):
-        raise RuntimeError("ตรวจ NVIDIA GPU / CUDA kernel / PyTorch FP8 ไม่ผ่าน ตรวจ driver และ PyTorch template")
+        raise HardwareError("ตรวจ NVIDIA GPU / CUDA kernel / PyTorch FP8 ไม่ผ่าน ตรวจ driver และ PyTorch template")
     print(f"Python {sys.version.split()[0]} torch {torch['version']} CUDA {torch['cudaVersion']} "
           f"{gpu['name']} VRAM {gpu['memoryTotalMiB']} MiB (ว่าง {gpu['memoryFreeMiB']} MiB)")
     if gpu["memoryTotalMiB"] is None or gpu["memoryFreeMiB"] is None:
-        raise RuntimeError("nvidia-smi ไม่รายงานปริมาณ VRAM")
+        raise HardwareError("nvidia-smi ไม่รายงานปริมาณ VRAM")
     if gpu["memoryTotalMiB"] < 15000 or torch["computeCapability"][0] < 8:
-        raise RuntimeError("โปรไฟล์นี้กำหนด NVIDIA Ampere ขึ้นไป VRAM ระดับ 16 GB ขึ้นไป")
-    if not running("comfyui") and (gpu["memoryFreeMiB"] < 12000 or (ram["availableBytes"] or 0) < 24 * GIB):
-        raise RuntimeError("ก่อนเปิด ComfyUI ต้องมี VRAM ว่าง 12000 MiB และ RAM ว่าง 24 GiB")
+        raise HardwareError("โปรไฟล์นี้กำหนด NVIDIA Ampere ขึ้นไป VRAM ระดับ 16 GB ขึ้นไป")
+    if os.environ.get("AICC_PROFILE") == "duo":
+        duo_memory(gpu, ram)
+    elif not running("comfyui") and (gpu["memoryFreeMiB"] < 12000 or (ram["availableBytes"] or 0) < 24 * GIB):
+        raise HardwareError("ก่อนเปิด ComfyUI ต้องมี VRAM ว่าง 12000 MiB และ RAM ว่าง 24 GiB")
     return f"{sys.executable} {sys.version} {torch['version']} {torch['cudaVersion']} {index}"
 
 

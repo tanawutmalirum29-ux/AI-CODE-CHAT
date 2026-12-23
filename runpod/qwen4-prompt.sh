@@ -23,7 +23,7 @@ mkdir -p "$root/models" "$pids"
 # Require a single suitably sized GPU; let llama.cpp fit the context to available VRAM.
 read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
-(( vram >= 45000 )) || { echo 'แนะนำ GPU 48 GB ขึ้นไป' >&2; exit 1; }
+(( vram >= 45000 )) || { echo "มะลิพบ VRAM $vram MiB ต้องมีอย่างน้อย 45000 MiB" >&2; exit 1; }
 if [[ "${1:-}" != --duo ]]; then
   python3 prepare.py --probe
   # Keep the same one-service-per-Pod behavior and reuse the existing authenticated gateway.
@@ -50,7 +50,12 @@ fi
 if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
   cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
-  cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+  jobs="${AICC_BUILD_JOBS:-3}"
+  if [[ "${1:-}" == --duo && -z "${AICC_BUILD_JOBS:-}" ]]; then
+    # Limit simultaneous nvcc processes on a Pod with little free host RAM.
+    jobs="$(python3 -c 'from bridge.resource_manager import memory_info, GIB; print(max(1, min(3, (memory_info()["availableBytes"] or 0) // (8 * GIB))))')"
+  fi
+  cmake --build "$build" --target llama-server -j "$jobs"
 fi
 export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt

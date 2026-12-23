@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 
 from errors import BridgeError
 from imaging import flatten_rgb
-from resource_manager import gpu_info
+from resource_manager import MALI_FREE_MIB, gpu_info
 
 MODEL = "qwen4-prompt"
 PAINTER = "qwen-rapid-aio-nsfw-v23"
@@ -146,7 +146,7 @@ class Mali:
             raise BridgeError(503, "gpu_busy", "คิว ComfyUI ยังไม่ว่าง จึงยังไม่ปลุกมะลิ")
         await self.comfy.free_memory(wait=True)
         free = await self.memory()
-        if free < 34 * 1024:
+        if free < MALI_FREE_MIB:
             raise BridgeError(503, "gpu_busy", "VRAM ว่างไม่พอสำหรับมะลิ ตรวจ nvidia-smi และคิว ComfyUI")
         from port_cleanup import ensure_free
         await asyncio.to_thread(ensure_free, self.port)
