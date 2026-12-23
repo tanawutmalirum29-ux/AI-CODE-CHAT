@@ -118,9 +118,12 @@ for(const malformed of [false,true]) test('startup keeps old connections and cha
   assert.equal(body.providers[1].retiredModel,true);
   assert.equal(body.cleanup.removedEmptyProviders,2);
   assert.equal(body.cleanup.removedQwenProviders,0);
-  const persisted=await f.disk();
-  assert.deepEqual(persisted.settings.providers,f.settings.providers.slice(0,2));
-  assert.deepEqual(persisted.chats.shared['mixed-chat'],f.chat);
+  // FileStore batches settings writes for 500 ms. Check the saved file after that write.
+  await t.waitFor(async()=>{
+    const persisted=await f.disk();
+    assert.deepEqual(persisted.settings.providers,f.settings.providers.slice(0,2));
+    assert.deepEqual(persisted.chats.shared['mixed-chat'],f.chat);
+  },{interval:50,timeout:3000});
 });
 
 test('model refresh queries the saved RunPod endpoint with the server-stored key', { timeout: 20000 }, async t => {
