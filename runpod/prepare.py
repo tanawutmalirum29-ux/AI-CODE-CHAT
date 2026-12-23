@@ -117,7 +117,7 @@ def main(action):
         report.update(phase="failed")
         raise
     if action == "--check":
-        storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
+        storage.check_capacity(root, models, assets, reserve * 1024**3, report.state["mode"], reclaim=reclaim)
         return
     report.state.update(gpu=gpu["name"], vram=gpu["memoryTotalMiB"],
                         vramFree=gpu["memoryFreeMiB"], ramFree=ram["availableBytes"])

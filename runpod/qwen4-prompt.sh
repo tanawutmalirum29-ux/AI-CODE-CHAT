@@ -37,7 +37,7 @@ if [[ "${1:-}" != --duo ]]; then
   unset RUNPOD_API_KEY AICC_RUNPOD_READ_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
   source "$AICC_HOME/model-env.sh"
 fi
-mapfile -t files < <(python3 -c 'import storage; print(*(a.path for a in storage.catalog()["qwen4"]), sep="\n")')
+mapfile -t files < <(python3 -c 'import os, storage; from pathlib import Path; print(*storage.mali_paths(Path(os.environ["AICC_LOCAL_ROOT"])), sep="\n")')
 [[ "${#files[@]}" == 4 ]] || exit 1
 first="${files[0]}" lora="${files[2]}" mmproj="${files[3]}"
 src="$root/llama-b13005"
@@ -121,7 +121,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   echo "Qwen4: testing context $context (VRAM fitting)"
   python3 "$AICC_HOME/port_cleanup.py" "$local_port"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-    --model "$AICC_LOCAL_ROOT/$first" --lora "$AICC_LOCAL_ROOT/$lora" --mmproj "$AICC_LOCAL_ROOT/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
+    --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
     >"$root/llama-$context.log" 2>&1 </dev/null &
   pid=$!
   echo "$pid" > "$pids/qwen4-model.pid"

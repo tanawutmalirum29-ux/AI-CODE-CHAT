@@ -75,7 +75,7 @@ async def user_input(prompt, reference):
 
 class Mali:
     def __init__(self, comfy, settings):
-        from storage import catalog
+        from storage import catalog, mali_paths
         if settings.concurrency != 1 or os.environ.get("GPU_INDEX", "0") != "0":
             raise RuntimeError("duo requires one GPU slot on device 0")
         self.comfy = comfy
@@ -87,9 +87,10 @@ class Mali:
             raise RuntimeError("Run the duo installer to test Qwen4 first")
         binary = self.home / f"build-b13005-{arch}/bin/llama-server"
         assets = catalog()["qwen4"]
-        if not os.access(binary, os.X_OK) or any((self.root / a.path).stat().st_size != a.size for a in assets):
+        paths = mali_paths(self.root)
+        if not os.access(binary, os.X_OK) or any(p.stat().st_size != a.size for p, a in zip(paths, assets)):
             raise RuntimeError("Run the duo installer to restore the verified Qwen4 files")
-        first, _, lora, projector = [str(self.root / a.path) for a in assets]
+        first, _, lora, projector = map(str, paths)
         self.port = settings.ollama_port
         self.base = f"http://127.0.0.1:{self.port}"
         self.command = [str(binary), "--host", "127.0.0.1", "--port", str(settings.ollama_port),

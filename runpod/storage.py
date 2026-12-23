@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import qwen_download as http
+import global_volume
 from global_volume import LABELS, binding, mounts
 from model_sources import Sources, folders
 
@@ -113,6 +114,14 @@ class Report:
         percent = int(100 * position / self.size)
         self.update(phase=phase, percent=percent, bytesPerSecond=speed)
         print(f"{self.state['model']} {phase} {percent}% {speed/1e6:.1f} MB/s", flush=True)
+
+
+def object_receipt(volume_id, mount_id, path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("ไฟล์บน Volume ไม่ปลอดภัย")
+    return [volume_id, os.environ.get("RUNPOD_POD_ID"), mount_id, path.name,
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
 class Store:
@@ -259,11 +268,7 @@ class Store:
                 stage.unlink(missing_ok=True)
 
     def receipt(self, path):
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("ไฟล์บน Volume ไม่ปลอดภัย")
-        return [self.volume.volume_id, os.environ.get("RUNPOD_POD_ID"), self.volume.mount.number, path.name,
-                info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+        return object_receipt(self.volume.volume_id, self.volume.mount.number, path)
 
     def receipt_path(self, asset):
         return checked(self.local, f"runpod/verified/{asset.sha256}.json")
@@ -367,6 +372,17 @@ class Store:
                 self.publish(asset, target)
             return source
 
+    def global_mali(self, asset):
+        """Verify in place or stream directly to the pinned Global mount."""
+        from cache_mali_global import RemoteWeights
+        with model_lock(asset.sha256):
+            if self.existing(asset):
+                return "global"
+            self.require_write(asset)
+            old = self.sources.find(asset)
+            self.publish(asset, old or RemoteWeights(asset, http))
+            return "import" if old else "origin"
+
     def audit(self, migrate=False):
         if self.standalone:
             raise ValueError("ต้องระบุ Volume เพื่อตรวจหรือย้าย")
@@ -394,8 +410,14 @@ class Store:
             raise RuntimeError("พบไฟล์เสียหรือไม่ครบ ตรวจรายการด้านบน ไม่มีการลบไฟล์")
 
 
-def check_capacity(local, models, groups, reserve, *, reclaim=0):
+def check_capacity(local, models, groups, reserve, mode=None, *, reclaim=0):
+    direct = mode == "global" and "qwen4" in models and "image" in models
     unique = {a.sha256: a for group in models for a in groups[group]}
+    total = sum(a.size for a in unique.values())
+    if direct:
+        for asset in groups["qwen4"]:
+            unique.pop(asset.sha256, None)
+        print("มะลิอ่านจาก Global โดยตรง ไม่คัดลอกโมเดลลงดิสก์ Pod")
     need = 0
     for asset in unique.values():
         path = checked(local, asset.path)
@@ -406,15 +428,50 @@ def check_capacity(local, models, groups, reserve, *, reclaim=0):
                 state = json.loads(ranges.read_text())
                 partial = asset.size - sum(b-p for p,b in zip(state["offsets"], state["bounds"][1:]))
             need += asset.size - (partial if partial <= asset.size else 0)
-    print(f"เลือก {models} รวม {sum(a.size for a in unique.values())} bytes ก่อนหักไฟล์เดิม")
+    print(f"เลือก {models} รวม {total} bytes ก่อนหักไฟล์เดิม")
+    print(f"ไฟล์ที่ต้องเพิ่มบน Pod {need/1024**3:.1f} GiB • สำรอง {reserve/1024**3:.1f} GiB")
     # Only the first preflight credits removable bytes. prepare() checks actual free space again.
     http.check_space(local, max(0, need + reserve - reclaim), 0)
+    return direct
+
+
+def mali_paths(local):
+    """Keep GGUF shard names adjacent for llama.cpp without links inside the store."""
+    assets = catalog()["qwen4"]
+    status = Path(os.environ.get("AICC_STATUS", local / "runpod/install.json"))
+    state = json.loads(status.read_text()) if status.exists() else {}
+    if not state.get("globalMali"):
+        return [checked(local, a.path) for a in assets]
+    if state.get("mode") != "global" or "qwen4" not in state.get("verified", []):
+        raise RuntimeError("ยังไม่ได้ตรวจมะลิบน Global")
+    global_volume.check_runtime(local, state)
+    directory = Path(state["mountPath"]) / global_volume.DIRECTORY
+    links = checked(local, "runpod/qwen4-prompt/global-links")
+    links.mkdir(parents=True, exist_ok=True)
+    result = []
+    for asset in assets:
+        receipt = json.loads(checked(local, f"runpod/verified/{asset.sha256}.json").read_text())
+        name = receipt[3]
+        match = NAME.fullmatch(name)
+        if not match or match[1] != asset.sha256 or int(match[2]) != asset.size:
+            raise RuntimeError("ชื่อไฟล์มะลิบน Global ไม่ตรงกับรายการ")
+        target = checked(directory, name)
+        if receipt != object_receipt(state["volumeId"], state["mountId"], target):
+            raise RuntimeError("ไฟล์มะลิบน Global เปลี่ยนหลังตรวจ SHA-256")
+        link = links / Path(asset.path).name
+        if link.is_symlink() and link.readlink() != target:
+            link.unlink()
+        if not link.is_symlink():
+            link.symlink_to(target)
+        result.append(link)
+    return result
 
 
 def prepare(store, profile, reserve, token=""):
     groups, report = store.groups, store.report
     models = selection(profile)
-    check_capacity(store.local, models, groups, reserve)
+    direct = check_capacity(store.local, models, groups, reserve, store.volume.mode)
+    report.state["globalMali"] = bool(direct)
     seen = {}
     completed, reused = [], []
     for group in models:
@@ -422,7 +479,9 @@ def prepare(store, profile, reserve, token=""):
         for asset in groups[group]:
             store.begin(asset, group)
             start = time.monotonic()
-            if asset.sha256 in seen:
+            if direct and group == "qwen4":
+                source = store.global_mali(asset)
+            elif asset.sha256 in seen:
                 source_path, source = seen[asset.sha256]
                 dest = checked(store.local, asset.path)
                 dest.parent.mkdir(parents=True, exist_ok=True)

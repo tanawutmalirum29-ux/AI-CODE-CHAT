@@ -923,3 +923,70 @@ def test_second_terminal_releases_installer_lock_only_for_running_share(tmp_path
     finally:
         first.terminate()
         first.wait()
+
+
+def test_duo_global_disk_with_phukan_already_installed(tmp_path, monkeypatch, capsys):
+    import prepare
+    gib = 1024**3
+    groups = storage.catalog()
+    root = tmp_path / "pod"
+    root.mkdir()
+    for group in ("image", "moderation"):
+        for asset in groups[group]:
+            path = root / asset.path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("wb") as f:
+                f.truncate(asset.size)
+    from types import SimpleNamespace
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=int(20.5*gib)))
+    monkeypatch.setenv("AICC_LOCAL_ROOT", str(root))
+    monkeypatch.setenv("AICC_PROFILE", "duo")
+    monkeypatch.setattr(prepare, "gpu_info", lambda: dict(name="A40", memoryTotalMiB=46068))
+    monkeypatch.setattr(prepare, "memory_info", lambda: dict(totalBytes=int(46.57*gib)))
+    monkeypatch.setattr(gv, "connect", lambda *a, **kw: SimpleNamespace(
+        mode="global", path=tmp_path / "mount", mount=SimpleNamespace(number=1), volume_id=GLOBAL_A))
+    prepare.main("--check")
+    assert "ว่าง 20.5 GiB ต้องใช้ 18.0 GiB" in capsys.readouterr().out
+    for mode in ("ephemeral", "network"):
+        with pytest.raises(RuntimeError, match="พื้นที่ดิสก์"):
+            storage.check_capacity(root, storage.selection("duo"), groups, 18*gib, mode)
+        assert "ต้องใช้ 47.8 GiB" in capsys.readouterr().out
+    (root / groups["image"][0].path).unlink()
+    with pytest.raises(RuntimeError, match="พื้นที่ดิสก์"):
+        prepare.main("--check")
+
+
+def test_duo_global_reads_shards_and_streams_only_missing_weights(tmp_path, volume, monkeypatch):
+    import cache_mali_global
+    import io
+    root = tmp_path / "pod"
+    root.mkdir()
+    names = [Path(a.path).name for a in storage.catalog()["qwen4"]]
+    data = [DATA + bytes([i]) for i in range(6)]
+    rows = [Asset(f"models/{name}", len(blob), hashlib.sha256(blob).hexdigest(), "https://test.invalid")
+            for name, blob in zip(names + ["image", "safety"], data)]
+    groups = {"qwen4": rows[:4], "image": [rows[4]], "moderation": [rows[5]]}
+    monkeypatch.setattr(storage, "catalog", lambda: groups)
+    (root / "models").mkdir()
+    for i in (4, 5):
+        (root / rows[i].path).write_bytes(data[i])
+    calls = []
+    def download(asset, http):
+        calls.append(asset)
+        assert asset == rows[3]
+        return type("Source", (), {"open": lambda self, mode: io.BytesIO(data[3])})()
+    monkeypatch.setattr(cache_mali_global, "RemoteWeights", download)
+    monkeypatch.setattr(storage.http, "download", lambda *_: pytest.fail("no local download"))
+    store = storage.Store(root, volume, storage.Report(root))
+    for i in range(3):
+        store.canonical(rows[i]).write_bytes(data[i])
+    for _ in range(2):
+        storage.prepare(store, "duo", 0)
+        paths = storage.mali_paths(root)
+        assert [p.name for p in paths] == names
+        assert all(p.is_symlink() and p.resolve().parent == volume.directory for p in paths)
+        assert [p.read_bytes() for p in paths] == data[:4]
+        assert not any((root / a.path).exists() for a in rows[:4])
+        assert store.report.state["verified"] == storage.selection("duo")
+        store = storage.Store(root, volume, storage.Report(root))
+    assert calls == [rows[3]]
