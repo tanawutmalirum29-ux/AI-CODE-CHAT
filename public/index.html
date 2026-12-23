@@ -990,7 +990,7 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
-import { modelLabel } from '/share-profiles.mjs';
+import { modelLabel, retiredModel } from '/share-profiles.mjs';
 import { setPaintMode, submitPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
@@ -1619,7 +1619,7 @@ function kobModelGroup(model) {
 }
 function modelChoicesForProvider(p, models = null) {
   if (p?.retiredMali) return [];
-  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(Boolean))];
+  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(m=>m && !retiredModel(m)))];
   if (!isKobProvider(p)) return all;
   const ranked = rankKobClientModels([...(p?.recommendedModels || []), ...all]);
   if (p?.model && !ranked.includes(p.model)) return [p.model, ...ranked];
@@ -1729,7 +1729,7 @@ function filterProviders() {
       || (filter !== 'all' && configured !== (filter === 'configured'));
     if (!card.hidden) total++;
     const use = card.querySelector('[data-a="use"]');
-    use.disabled = !!p.retiredMali || p.id === providers[cur]?.id;
+    use.disabled = !!p.retiredMali || !!(p.retiredModel && !p.model) || p.id === providers[cur]?.id;
     use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
     if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
   });
@@ -2460,7 +2460,7 @@ async function send() {
   if (ctl) { ctl.abort(); return; }
   if (activeJob()) return toast('ใช้ปุ่มควบคุมงานด้านบน หรือเปิดแชทใหม่เพื่อทำงานอื่น');
   if (painting()) return paintTurn();
-  if (providers[cur]?.retiredMali) return toast('มะลิรุ่นเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
+  if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) return toast('โมเดลเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
@@ -3173,10 +3173,10 @@ function badge() {
     }
     return `<optgroup label="${esc(label)}">${renderOptions(ms)}</optgroup>`;
   }).join('') + (eligible.length ? '' : '<option value="none" disabled>ยังไม่มี AI แชทที่เชื่อมต่อ</option>') + '<option value="add">＋ เพิ่ม/จัดการคีย์…</option>';
-  const selected = eligible.find(({ i }) => i === cur);
+  const selected = eligible.find(({ i,p }) => i === cur && !(p.retiredModel && !p.model));
   if (selected) sel.value = `${cur}|${selected.p.model || selected.models[0] || ''}`;
   else if (!eligible.length) sel.value = 'none';
-  else if (providers[cur]?.retiredMali) {
+  else if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) {
     const placeholder = new Option('เลือก AI ใหม่', 'none', true, true);
     placeholder.disabled = true;
     sel.prepend(placeholder);
@@ -4211,8 +4211,8 @@ function gpuCaptureEdits() {
 function renderInstallation(target, info) {
   const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
   const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง '+(mode || 'Volume'),ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
-  const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3.5 27B Abliterated',duo:'มะลิ + พู่กัน',image:'พู่กัน · Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a',
-    sulphur:'Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
+  const names = {duo:'มะลิ + พู่กัน',image:'พู่กัน · Qwen Rapid v23',wan:'Video AI · Wan 2.2',hyperswap:'พู่กัน · HyperSwap 1a',
+    sulphur:'Video AI · Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
     'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };

@@ -26,7 +26,7 @@ import { buildHistoryArchive } from './history-export.mjs';
 import { getAppVersionInfo } from './app-version.js';
 import { isSafeRunId } from './public/run-safety-utils.mjs';
 import { sseData } from './provider-stream.mjs';
-import { prepareRunPodChat } from './runpod-chat.mjs';
+import { retiredModel, visibleProvider } from './public/share-profiles.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
@@ -682,7 +682,7 @@ const loadSettings = async login => {
   }
 };
 const publicSettings = st => ({ ...st, github: publicGithubSettings(st, runtimeEnv, { localRunEnabled, isWorker }), providers: (st.providers || []).map(({ apiKey, ...p }) => ({
-  ...p,
+  ...visibleProvider(p,retiredMali(p)),
   ...(retiredMali(p) ? {retiredMali:true} : {}),
   hasKey: !!apiKey,
   hasEnvKey: !!(p.envKey && ENV_OK.has(p.envKey) && runtimeEnv[p.envKey]),
@@ -1390,46 +1390,17 @@ app.post('/api/providers/reconcile', async (req, res) => {
   try {
     const st = await loadSettings(req.login);
     const providers = Array.isArray(st.providers) ? st.providers : [];
-    const retired = providers.filter(isRunpodQwenChatProvider);
+    // Reconciliation is not a request to erase old chats or their connection credentials.
     const empty = providers.filter(isEmptyUnconfiguredProvider);
-    const removeIds = new Set([...retired, ...empty].map(provider => provider.id));
-    let purgePlans = null, qwenHistory = null, cleanupWarning = '';
-
-    if (retired.length) {
-      const chats = await store.listChatsFull(req.login);
-      const plans = chats.map(chat => ({ chat, plan: planRunpodQwenTurnPurge(chat) }));
-      const skipped = plans.filter(item => item.plan.skipped);
-      if (skipped.length) {
-        cleanupWarning = `เก็บ RunPod Qwen Chat ไว้ชั่วคราว เพราะมีประวัติ ${skipped.length} แชทที่แยกรอบได้ไม่ปลอดภัย`;
-        for (const provider of retired) removeIds.delete(provider.id);
-      } else {
-        purgePlans = plans;
-        let updatedChats = 0, deletedChats = 0, deletedTurns = 0, deletedRuns = 0;
-        for (const { plan } of plans) {
-          if (!plan.changed) continue;
-          deletedTurns += plan.removedTurns;
-          deletedRuns += plan.removedRuns;
-          if (plan.chat) updatedChats++;
-          else deletedChats++;
-        }
-        qwenHistory = { updatedChats, deletedChats, deletedTurns, deletedRuns };
-      }
-    }
-
+    const removeIds = new Set(empty.map(provider => provider.id));
     const currentId = providers[Math.max(0, Number(st.cur) || 0)]?.id;
     const nextProviders = providers.filter(provider => !removeIds.has(provider.id));
     const cur = currentId ? Math.max(0, nextProviders.findIndex(provider => provider.id === currentId)) : 0;
     const nx = { ...st, providers: nextProviders, cur };
-    if (purgePlans) nx.qwenChatRetired = true;
-    const changed = removeIds.size > 0 || !!purgePlans;
-    if (changed) {
-      if (purgePlans) await store.applyChatPurge(req.login, purgePlans, seal(JSON.stringify(nx)));
-      else await store.putSettings(req.login, seal(JSON.stringify(nx)));
-    }
+    if (removeIds.size) await store.putSettings(req.login, seal(JSON.stringify(nx)));
     res.set('Cache-Control', 'private, no-store').json({
       ...publicSettings(nx),
-      cleanup: { removedEmptyProviders: empty.filter(provider => removeIds.has(provider.id)).length, removedQwenProviders: retired.filter(provider => removeIds.has(provider.id)).length, qwenHistory },
-      ...(cleanupWarning ? { cleanupWarning } : {})
+      cleanup: { removedEmptyProviders: empty.length, removedQwenProviders: 0, qwenHistory: null }
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -1443,6 +1414,7 @@ app.put('/api/settings', async (req, res) => {
     }
     const providers = (Array.isArray(b.providers) ? b.providers : []).slice(0, 200).map(p => {
       const o = old.get(p.id), same = o && kindOf(o) === kindOf(p) && baseOf(o) === baseOf(p); // ไม่เอา key เดิมไปผูกกับโฮสต์ใหม่
+      if(same && p.retiredModel && !p.model && !p.apiKey && (retiredModel(o.model) || retiredMali(o))) return o;
       if (o?.pairedAI) {
         if (!same || p.apiKey || p.envKey || isRunpodQwenChatProvider(p))
           throw Error('แก้ไขปลายทางหรือคีย์ของ AI Server ไม่ได้');
@@ -2087,6 +2059,7 @@ const ENV_OK = new Set([...CAND.map(c => c.env), 'TOGETHER_API_KEY', 'FIREWORKS_
 const ALLOW_PRIVATE = runtimeEnv.ALLOW_PRIVATE_URLS === '1'; // เปิดเมื่อจะต่อ Ollama / เซิร์ฟเวอร์ในเครือข่ายเดียวกัน
 
 function resolveProvider(p = {}, saved = []) {
+  if(retiredModel(p.model)) throw Object.assign(Error('โมเดลแชทนี้เลิกใช้แล้ว กรุณาเลือกมะลิ'),{status:410});
   const paired = saved.find(item => item.pairedAI && item.id === p.id);
   if (paired) return resolveAI(p,paired);
   const savedEnvironmentProvider = saved.find(provider => provider.id === p.id && provider.envKey === 'RUNPOD_IMAGE_API_KEY');
@@ -2311,6 +2284,9 @@ function providerStreamError(payload) {
 }
 
 async function listModelCatalog(p, signal) {
+  return (await discoverModels(p,signal)).filter(m=>!retiredModel(m.id));
+}
+async function discoverModels(p, signal) {
   if (p.aiKey) return aiCatalog(aiDispatch,p.aiKey);
   const fetchJson = async (url, headers = {}) => {
     let r, j;
@@ -2436,7 +2412,6 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     messages: toOpenAI(system, messages, p.model)
   };
   if (tools) body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
-  const guard = prepareRunPodChat(p, body, tools);
   const r = p.aiKey
     ? await aiDispatch('submit','Bearer '+p.aiKey,{kind:'chat',payload:body},signal)
     : await fetchProvider(p.base + '/chat/completions', {
@@ -2461,11 +2436,8 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
       if (!reasoningSignaled) { reasoningSignaled = true; send({ streamed: true, activity: 'reasoning' }); }
     }
     if (delta.content) {
-      const visible = guard ? guard.push(delta.content) : delta.content;
-      if (visible) { text += visible; send({ t: visible }); }
-      // Breaking the SSE iterator cancels its reader. Finish normally so the
-      // agent never retries or requests a continuation of the same loop.
-      if (guard?.stopped) { terminal = true; break; }
+      text += delta.content;
+      send({ t: delta.content });
     }
     if (delta.tool_calls?.length) send({ streamed: true, toolDelta: true });
     for (const tc of delta.tool_calls || []) {
@@ -2484,10 +2456,7 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
     error.code = 'ERR_INCOMPLETE_STREAM'; error.phase = 'stream_eof';
     throw error;
   }
-  const tail = guard?.finish();
-  if (tail) { text += tail; send({ t: tail }); }
-  if (guard?.stopped) send({ repetitionStopped: true });
-  return { text, reasoningContent, toolCalls: calls.filter(Boolean).map(parseTC), truncated: !guard?.stopped && fin === 'length', usage: u };
+  return { text, reasoningContent, toolCalls: calls.filter(Boolean).map(parseTC), truncated: fin === 'length', usage: u };
 }
 
 const hintFor = m =>
@@ -2589,7 +2558,7 @@ app.post('/api/runpod/pair', async (req,res) => {
 app.post('/api/models', async (req, res) => {
   try {
     const settings = await loadSettings(req.login);
-    const rp = resolveProvider(req.body.provider, settings.providers || []);
+    const rp = resolveProvider({...req.body.provider,model:retiredModel(req.body.provider?.model)?'':req.body.provider?.model}, settings.providers || []);
     if (!rp.aiKey) await assertPublic(rp.base, ALLOW_PRIVATE);
     const modelDetails = await listModelCatalog(rp);
     const models = modelDetails.map(m => m.id);

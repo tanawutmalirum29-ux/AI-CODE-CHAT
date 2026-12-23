@@ -291,7 +291,7 @@ PY
   if (( SERVICE_STARTED )); then STARTED_THIS_RUN+=(comfyui); fi
   wait_http comfyui "http://127.0.0.1:$COMFYUI_PORT/system_stats" any-200 90
 
-  if [[ "${RUNPOD_COMBO:-0}" == 1 || "${AICC_PROFILE:-}" == duo ]]; then IMAGE_CONCURRENCY=1; fi
+  if [[ "${AICC_PROFILE:-}" == duo ]]; then IMAGE_CONCURRENCY=1; fi
   # Secret goes through the process environment (prefix assignment), never argv: `env KEY=...`
   # would expose it in `ps` and /proc/<pid>/cmdline.
   bridge_host=0.0.0.0

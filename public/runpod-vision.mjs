@@ -1,4 +1,4 @@
-import { isRunPodBase, STUDIO_LIMITS } from './studio-utils.mjs';
+import { STUDIO_LIMITS } from './studio-utils.mjs';
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const missing = () => new Error('เปิดภาพเดิมไม่ได้ กรุณาแนบภาพอีกครั้ง ระบบยังไม่ได้ส่งคำขอไปที่โมเดล');
@@ -26,37 +26,7 @@ async function sourceBlob(image, saved, signal) {
   return response.blob();
 }
 
-// Decode before the request, then send a baseline sRGB JPEG without the source
-// container, EXIF or colour profile. Keep the original upload and history intact.
-async function visionCopy(blob, count, signal) {
-  if (!blob.size || blob.size > STUDIO_LIMITS.maxUploadBytes) throw missing();
-  const img = new Image(), canvas = document.createElement('canvas');
-  const url = URL.createObjectURL(blob);
-  try {
-    img.src = url;
-    await img.decode();
-    signal?.throwIfAborted();
-    const w = img.naturalWidth, h = img.naturalHeight;
-    if (!w || !h) throw missing();
-    const scale = Math.min(1, 2560 / Math.max(w,h), Math.sqrt(4194304 / (w * h * count)));
-    canvas.width = Math.max(1, Math.round(w * scale));
-    canvas.height = Math.max(1, Math.round(h * scale));
-    const ctx = canvas.getContext('2d', {colorSpace:'srgb'});
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const encoded = canvas.toDataURL('image/jpeg', 0.94);
-    if (!encoded.startsWith('data:image/jpeg;base64,/9j/')) throw missing();
-    return {mime:'image/jpeg', data:encoded.slice(encoded.indexOf(',') + 1)};
-  } finally {
-    URL.revokeObjectURL(url);
-    canvas.width = canvas.height = 1;
-  }
-}
-
 export async function visionMessages(provider, history, index, runs, view, signal) {
-  const jpegCopy = isRunPodBase(provider?.baseUrl) && /^wut-friend(?::latest)?$/.test(provider.model);
   // Send only this turn's explicitly selected inputs. Keep the history intact for resume.
   const messages = history.map((m,i)=>i!==index && m.images?.length ? {...m,images:[]} : m);
   const original = history[index];
@@ -84,14 +54,6 @@ export async function visionMessages(provider, history, index, runs, view, signa
           reader.readAsDataURL(blob);
         });
         media={...image,data,mime:blob.type};
-      }
-      // Optional JPEG compatibility copy. Always forward the original if browser decoding fails.
-      if (jpegCopy && media.mime?.startsWith('image/')) {
-        try {
-          const raw=atob(media.data);
-          const blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:media.mime});
-          media=await visionCopy(blob,original.images.length,signal);
-        } catch { signal?.throwIfAborted(); }
       }
       images.push(media);
     } catch (error) {

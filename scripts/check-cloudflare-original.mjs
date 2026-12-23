@@ -60,7 +60,7 @@ try{
  assert.equal((await call('/api/runpod/share')).status,401);
  {
    const peer=shareWorkerFixture(base);
-   const joined=await peer('join',{profile:'14',consent:true});
+   const joined=await peer('join',{profile:'qwen4',consent:true});
    const list=await jsonCall('/api/runpod/share','GET',undefined,cookie);
    assert.equal(list.workers[0].id,joined.id);
    const waiting=peer('poll');

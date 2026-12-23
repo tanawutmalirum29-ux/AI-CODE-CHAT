@@ -24,7 +24,8 @@ main() (
   if (( $# > 2 )); then echo 'ระบุชุด AI ครั้งละชุด' >&2; exit 2; fi
   if [[ -n "$storage" ]]; then export AICC_STORAGE="$storage"; fi
   case "${1:-}" in
-    --volume|--scan|--migrate) export AICC_MODEL="${1#--}" AICC_REF=main ;;
+    --volume|--scan|--migrate|--clean-retired) export AICC_MODEL="${1#--}" AICC_REF=main ;;
+    14|14B|32|32B|vl|mali4|mali4u|mali17|mali06) echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 หรือ duo' >&2; exit 2 ;;
     --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
     *)
       if [[ ( -n "$storage" || ${#share[@]} == 1 ) && $# -lt 2 ]]; then

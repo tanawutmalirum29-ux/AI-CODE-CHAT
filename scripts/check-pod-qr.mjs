@@ -31,7 +31,7 @@ def service(port,role):
     async def models(request:Request):
         if request.headers.get('authorization')!='Bearer '+key:
             raise HTTPException(401)
-        return {'data':[{'id':'qwen4-prompt' if port==8000 else 'wut-friend','type':'chat','vision':True}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
+        return {'data':[{'id':'qwen4-prompt','type':'chat','vision':True}] if role=='chat' else [{'id':'qwen-image','kind':'image'}]}
     main.mount('/'+str(port),app)
 service(8001,'studio')
 service(8000,'chat')
@@ -155,7 +155,7 @@ try {
   await page.goto('/admin/coding');
   await page.waitForFunction(()=>document.querySelector('#qModel option:checked')?.textContent==='มะลิ');
   assert.match(await page.inputValue('#qModel'),/\|qwen4-prompt$/);
-  assert.equal(await page.locator('#qModel option[value$="|wut-friend"]').textContent(),'wut-friend');
+  assert.equal(await page.locator('#qModel option[value$="|qwen4-prompt"]').count(),2);
   if (await page.inputValue('#aMode')==='local') await page.click('#modeToggle');
   const photos=await page.evaluate(()=>{
     const canvas=document.createElement('canvas');
@@ -176,8 +176,7 @@ try {
   const originals=modelBodies[0].messages.at(-1).content.slice(1);
   assert.deepEqual(originals.map(part=>part.image_url.url.split(';')[0]), ['data:image/webp','data:image/png','data:image/jpeg']);
   console.log('Mali selected, API used qwen4-prompt and received all three original formats');
-  // The other Pod uses the existing wut-friend JPEG compatibility conversion.
-  const other=await page.locator('#qModel option[value$="|wut-friend"]').getAttribute('value');
+  const other=await page.locator('#qModel option[value$="|qwen4-prompt"]:not(:checked)').getAttribute('value');
   await page.selectOption('#qModel',other);
   await page.setInputFiles('#file',photos.map((photo,i)=>({
     name:'other.'+['webp','png','jpg'][i],mimeType:'image/'+['webp','png','jpeg'][i],buffer:Buffer.from(photo,'base64')
@@ -187,17 +186,8 @@ try {
   await page.click('#send');
   await page.waitForFunction(()=>document.getElementById('log').textContent.includes('fixture-image-ok-2'));
   assert.equal(modelBodies.length,2);
-  assert.equal(modelBodies[1].model,'wut-friend');
-  const parts=modelBodies[1].messages.at(-1).content.slice(1);
-  assert.equal(parts.length,3);
-  for(const part of parts) {
-    assert.match(part.image_url.url,/^data:image\/jpeg;base64,\/9j\//);
-    const dims=await page.evaluate(async src=>{
-      const image=new Image(); image.src=src; await image.decode();
-      return [image.naturalWidth,image.naturalHeight];
-    },part.image_url.url);
-    assert(dims[0]<=2560 && Math.abs(dims[0]/dims[1]-3000/1600)<0.01);
-  }
+  assert.equal(modelBodies[1].model,'qwen4-prompt');
+  assert.deepEqual(modelBodies[1].messages.at(-1).content.slice(1),originals);
   console.log('Vision passed WebP, PNG and JPEG in one RunPod request');
   assert.deepEqual(errors,[]);
 } finally {

@@ -1,0 +1,148 @@
+{
+  "14": [
+    {
+      "path": "runpod/story/models/blobs/sha256-6031c63420f00172a3111fcc14427a1057ba71e35d5ee5406e5f82e98d2cbad9",
+      "size": 549,
+      "sha256": "6031c63420f00172a3111fcc14427a1057ba71e35d5ee5406e5f82e98d2cbad9"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-b36d0edb573c2562d8e45e839aa8e3f2c559640b42bf4eb5d2a562d2e3fa9401",
+      "size": 9001753408,
+      "sha256": "b36d0edb573c2562d8e45e839aa8e3f2c559640b42bf4eb5d2a562d2e3fa9401"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9",
+      "size": 1506,
+      "sha256": "2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-4a6ce91d86a89da52cb2e933cd34c731b4106ba641fd123f44e7e18e199e5ab8",
+      "size": 99,
+      "sha256": "4a6ce91d86a89da52cb2e933cd34c731b4106ba641fd123f44e7e18e199e5ab8"
+    },
+    {
+      "path": "runpod/story/models/manifests/hf.co/mradermacher/Qwen3-14B-abliterated-GGUF/Q4_K_M",
+      "size": 738,
+      "sha256": "2fdd573432ad1f6aa404e7c69017bf0c4af701315e8efdfcacdf2250bb45cc29"
+    }
+  ],
+  "32": [
+    {
+      "path": "runpod/story/models/blobs/sha256-808f9498e440dfdbd51b4b0a5f7137f2cd2d14f9ec02444bec2700cd6d7abc76",
+      "size": 552,
+      "sha256": "808f9498e440dfdbd51b4b0a5f7137f2cd2d14f9ec02444bec2700cd6d7abc76"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-399e200c23c9e9c94026acdc9034f00298e59c9164abd95ebff0532fc8c8349e",
+      "size": 19762149728,
+      "sha256": "399e200c23c9e9c94026acdc9034f00298e59c9164abd95ebff0532fc8c8349e"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9",
+      "size": 1506,
+      "sha256": "2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9"
+    },
+    {
+      "path": "runpod/story/models/blobs/sha256-4a6ce91d86a89da52cb2e933cd34c731b4106ba641fd123f44e7e18e199e5ab8",
+      "size": 99,
+      "sha256": "4a6ce91d86a89da52cb2e933cd34c731b4106ba641fd123f44e7e18e199e5ab8"
+    },
+    {
+      "path": "runpod/story/models/manifests/hf.co/mradermacher/Qwen3-32B-abliterated-GGUF/Q4_K_M",
+      "size": 739,
+      "sha256": "0049519a7cf2963c6b77a96b28a168c9f68bca2630776bba97635562b341aa3e"
+    }
+  ],
+  "vl": [
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-ab6ef9d94f6e7e0312b8845a03c9ad35183e5c9404013e7b49d72ed728e590ec",
+      "size": 530,
+      "sha256": "ab6ef9d94f6e7e0312b8845a03c9ad35183e5c9404013e7b49d72ed728e590ec"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-10aa4f639021bf57bee8f43057539343d6d62c79ee0b67c1f24f2c07cea81795",
+      "size": 17420420832,
+      "sha256": "10aa4f639021bf57bee8f43057539343d6d62c79ee0b67c1f24f2c07cea81795"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+      "size": 13,
+      "sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+      "size": 11355,
+      "sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2",
+      "size": 42,
+      "sha256": "f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2"
+    },
+    {
+      "path": "runpod/vision-friend/models/manifests/registry.ollama.ai/huihui_ai/qwen3.5-abliterated/27b",
+      "size": 892,
+      "sha256": "76e90c43390970e35b3df9ef9300ab4acc575ca2c8c8a283c4142543aa6749a7"
+    }
+  ],
+  "vl8": [
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b",
+      "size": 625,
+      "sha256": "a7883af4485ad6b6819d7bc6c708fa93666b8dcdf3ffd0cb5e5f23846d51cc9b"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9",
+      "size": 6140387328,
+      "sha256": "0ad33f4e726b2ab806cc68f97990fe6bfc24e018bf2a6e96aae5f3928a6843b9"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+      "size": 13,
+      "sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+      "size": 11355,
+      "sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+    },
+    {
+      "path": "runpod/vision-friend/models/blobs/sha256-f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2",
+      "size": 42,
+      "sha256": "f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2"
+    },
+    {
+      "path": "runpod/vision-friend/models/manifests/registry.ollama.ai/huihui_ai/qwen3-vl-abliterated/8b-instruct",
+      "size": 1046,
+      "sha256": "43ee646189f92c3d58a57524d1260f73fa2265cdab7fc3800fffc4549b348cf7"
+    }
+  ],
+  "mali4": [
+    {
+      "path": "mali/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "size": 2497281120,
+      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    }
+  ],
+  "mali17": [
+    {
+      "path": "mali/models/Qwen3-1.7B-Q4_K_M.gguf",
+      "size": 1107409472,
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    }
+  ],
+  "mali06": [
+    {
+      "path": "mali/models/Qwen3-0.6B-Q4_K_M.gguf",
+      "size": 396705472,
+      "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+    }
+  ],
+  "mali4u": [
+    {
+      "path": "mali/models/Qwen3-4B-Instruct-2507-Uncensored-Q4_K_M.gguf",
+      "size": 2497279584,
+      "sha256": "954dc8a5887c85aa8863a0ab6aa923ebfe13f8288e479612fc46cfd51ea0a477"
+    }
+  ]
+}

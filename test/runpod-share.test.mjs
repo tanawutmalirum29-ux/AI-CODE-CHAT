@@ -14,20 +14,20 @@ function pool() {
   let time=100;
   const p=createSharePool({now:()=>time,longPoll:60});
   const act=(key,action,params={})=>p.worker(key,'fixture',{action,...params});
-  const join=(key,profile='14')=>act(key,'join',{profile,consent:true});
+  const join=(key,profile='qwen4')=>act(key,'join',{profile,consent:true});
   return {p,join,act,tick:ms=>time+=ms};
 }
 
 test('only explicitly shared input is routed to matching profiles, with no provider options',async()=>{
   const {p,join,act}=pool();
-  denied(()=>act('a','join',{profile:'14'}),400);
+  denied(()=>act('a','join',{profile:'qwen4'}),400);
   denied(()=>join('a','evil'),400);
   const peer=join('a');
   assert.deepEqual(join('a'),peer);
-  denied(()=>join('a','32'),409);
+  denied(()=>join('a','duo'),409);
   denied(()=>p.submit({...prompt,allowExternal:false}),400);
   denied(()=>p.submit({...prompt,prompt:' '}),400);
-  denied(()=>p.submit({...prompt,profile:'32'}),409);
+  denied(()=>p.submit({...prompt,profile:'duo'}),409);
   denied(()=>p.submit({...prompt,kind:'image'}),409);
   denied(()=>p.submit({...prompt,kind:'vision',images:['file:///etc/hosts']}),400);
   denied(()=>p.submit({...prompt,kind:'swap',images:[jpeg,jpeg]}),400);
@@ -52,7 +52,7 @@ test('only explicitly shared input is routed to matching profiles, with no provi
 
 test('concurrent polls get one job per worker, take turns and wake on revoke',async()=>{
   const {p,join,act}=pool();
-  const a=join('a','combo'),b=join('b','combo');
+  const a=join('a','duo'),b=join('b','duo');
   const first=act('a','poll'),second=act('b','poll');
   denied(()=>act('a','poll'),409);
   assert.equal(p.submit(prompt).peer,a.id);
@@ -111,10 +111,10 @@ test('README has exactly one combined command per profile matching the GPU page'
   assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
 });
 
-test('all 12 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
-  assert.equal(shareProfiles.size,12);
+test('all 8 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
+  assert.equal(shareProfiles.size,8);
   assert.deepEqual(shareProfiles.get('qwen4'),['มะลิ','chat','vision']);
-  for (const id of ['mali4','mali4u','mali17','mali06']) {
+  for (const id of ['14','32','vl','combo','mali4','mali4u','mali17','mali06']) {
     assert.throws(()=>shareCommand(id,''));
     denied(()=>pool().join('a',id),400);
   }
@@ -158,7 +158,7 @@ test('HTTP rejects browser registration, unknown credentials, excessive joins an
   const url='http://127.0.0.1:'+server.address().port+'/api/runpod/share';
   const headers={authorization:'Bearer '+'X'.repeat(43),'content-type':'application/json'};
   const call=async (h={},action='join')=>(await fetch(url+'/worker',{method:'POST',headers:{...headers,...h},
-    body:JSON.stringify({action,profile:'14',consent:true})})).status;
+    body:JSON.stringify({action,profile:'qwen4',consent:true})})).status;
   assert.equal(await call({cookie:'sid=x'}),401);
   assert.equal(await call({origin:'https://example.com'}),401);
   assert.equal(await call({authorization:'Bearer short'}),401);
@@ -173,7 +173,7 @@ test('HTTP rejects browser registration, unknown credentials, excessive joins an
 test('upload limits check ownership and separate text from media before reading a body',async()=>{
   const {p,join,act}=pool(), uploads=[];
   for(const key of ['a','b','c','d']) {
-    join(key,'combo');
+    join(key,'duo');
     const kind=key==='b'?'image':'chat';
     const {id}=p.submit({...prompt,kind});
     await act(key,'poll');

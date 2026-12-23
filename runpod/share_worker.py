@@ -19,13 +19,9 @@ IMAGE = "qwen-rapid-aio-nsfw-v23"
 SWAP = "hyperswap_1a_256"
 # Model names, paths and inference options are selected locally. No remote URLs, tools or file access.
 MODELS = {
-    "14": {"chat": "hf.co/mradermacher/Qwen3-14B-abliterated-GGUF:Q4_K_M"},
-    "32": {"chat": "hf.co/mradermacher/Qwen3-32B-abliterated-GGUF:Q4_K_M"},
-    "vl": {"chat": "wut-friend", "vision": "wut-friend"},
     "qwen4": {"chat": "qwen4-prompt", "vision": "qwen4-prompt"},
     "image": {"image": IMAGE},
     "duo": {"chat": "qwen4-prompt", "vision": "qwen4-prompt", "image": IMAGE},
-    "combo": {"chat": "wut-friend", "vision": "wut-friend", "image": IMAGE},
     "video": {"image": IMAGE, "video": "wan-2.2-ti2v-5b"},
     "sulphur": {"image": IMAGE, "video": "sulphur-2-ltx-2.3"},
     "hyperswap": {"swap": SWAP},

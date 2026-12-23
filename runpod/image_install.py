@@ -308,8 +308,8 @@ def main():
         ready(proxy, key)
         bases.append(proxy)
     duo = os.environ.get("AICC_PROFILE") == "duo"
-    if duo or os.environ.get("RUNPOD_COMBO") == "1":
-        chat = "qwen4-prompt" if duo else "wut-friend"
+    if duo:
+        chat = "qwen4-prompt"
         for base in bases:
             catalog = get(base + "/v1/models", key)
             if not {chat, MODEL}.issubset({m["id"] for m in catalog.get("data", [])}):

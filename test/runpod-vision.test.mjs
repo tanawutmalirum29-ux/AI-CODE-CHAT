@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { savedAttachments, visionMessages } from '../public/runpod-vision.mjs';
 import { explainProviderFailure } from '../public/activity-utils.mjs';
 
-const provider = {baseUrl:'https://testpod42-8001.proxy.runpod.net/v1',model:'wut-friend'};
+const provider = {baseUrl:'https://testpod42-8001.proxy.runpod.net/v1',model:'qwen4-prompt'};
 const id = '12345678-aaaa-bbbb-cccc-123456789012';
 const runs = [{id:'old',userMessageIndex:0},{id:'failed',userMessageIndex:2},{id:'resume',userMessageIndex:2,resumedFromRunId:'failed'}];
 const view = [

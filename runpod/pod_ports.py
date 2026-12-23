@@ -57,12 +57,11 @@ def candidates(env):
     pod = env["RUNPOD_POD_ID"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,55}", pod):
         raise ValueError("RUNPOD_POD_ID ไม่ถูกต้อง")
-    legacy = {"14": "STORY_PORT", "32": "STORY_PORT", "vl": "VISION_PORT",
-              "image": "IMAGE_PORT", "video": "IMAGE_PORT", "sulphur": "IMAGE_PORT", "combo": "IMAGE_PORT", "duo": "IMAGE_PORT"}
+    legacy = {"image": "IMAGE_PORT", "video": "IMAGE_PORT", "sulphur": "IMAGE_PORT", "duo": "IMAGE_PORT"}
     selected = env.get("AICC_PORT") or env.get("AICC_PUBLIC_PORT") or env.get(legacy.get(profile, ""))
     if selected:
         return [port_number(selected)]
-    preferred = [8000, 8001] if profile in ("14", "32", "vl") else [8001, 8000]
+    preferred = [8001, 8000]
     if env.get("AICC_HTTP_PORTS"):
         ports = [port_number(p.strip()) for p in env["AICC_HTTP_PORTS"].split(",")]
     else:

@@ -1,4 +1,4 @@
-"""Expose only authenticated OpenAI model listing and streaming chat for local Ollama."""
+"""Expose only authenticated OpenAI model listing and streaming chat for the local Qwen4 runtime."""
 import asyncio
 import os
 import hmac
@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from chat_runtime import validate_media, ollama_runtime, budget_ollama, estimate_prompt, gpu_memory
+from chat_runtime import validate_media, estimate_prompt, gpu_memory
 from pod_pair import register_pairing, installation
 
 
@@ -75,12 +75,11 @@ async def qwen_output_budget(client, base, body):
 
 
 def create_app(port, upstream, model, key):
+    if model != "qwen4-prompt":
+        raise ValueError("Only the registered Mali model is available")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_pairing(app, port, "chat", key)
     base = f"http://127.0.0.1:{upstream}"
-    configured = int(os.environ.get("OLLAMA_CONTEXT_LENGTH") or 0)
-    llama = os.environ.get("AICC_CHAT_RUNTIME", "llama.cpp" if model == "qwen4-prompt" else "ollama") == "llama.cpp"
-
     def auth(request):
         if not hmac.compare_digest(request.headers.get("authorization", "").encode(),
                                    ("Bearer " + key).encode()):
@@ -101,16 +100,13 @@ def create_app(port, upstream, model, key):
             native = (row.get("meta") or {}).get("n_ctx_train") or row.get("context_length")
             limits = {"context_length": native} if type(native) is int and native > 0 else {}
             try:
-                if llama:
-                    limits["runtime_context_length"] = await qwen_context(client, base)
-                else:
-                    limits.update(await ollama_runtime(client, base, model, configured))
+                limits["runtime_context_length"] = await qwen_context(client, base)
             except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
                 pass
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": model == "wut-friend" or (model == "qwen4-prompt" and os.environ.get("AICC_QWEN4_VISION") == "1"), "owned_by": "llama.cpp" if llama else "ollama",
+                "vision": os.environ.get("AICC_QWEN4_VISION") == "1", "owned_by": "llama.cpp",
                 "gpu": await asyncio.to_thread(gpu_memory), **limits}]}
 
     @app.post("/v1/chat/completions")
@@ -127,33 +123,27 @@ def create_app(port, upstream, model, key):
             raise HTTPException(400, "Bad JSON")
         if not isinstance(body, dict) or body.get("model") != model or not isinstance(body.get("messages"), list) or not body["messages"]:
             raise HTTPException(400, "Invalid model or messages")
-        if model == "wut-friend" and not body.get("tools"):
-            body.setdefault("reasoning_effort", "none")
         try:
             validate_media(body["messages"])
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        if model == "qwen4-prompt":
-            apply_mali_prompt(body["messages"])
-            body.setdefault("temperature", 0.4)
+        apply_mali_prompt(body["messages"])
+        body.setdefault("temperature", 0.4)
         client = httpx.AsyncClient(timeout=600, trust_env=False)
         try:
-            if llama:
-                try:
-                    if any(isinstance(m.get("content"), list) for m in body["messages"]):
-                        # Template endpoints can reject media before inference.
-                        # Never let an estimate prevent the actual API request.
-                        remaining = await qwen_context(client, base) - estimate_prompt(body) - 16
-                        if remaining > 0:
-                            body["max_tokens"] = min(remaining, body.get("max_tokens") or body.get("max_completion_tokens") or remaining)
-                            body.pop("max_completion_tokens", None)
-                    else:
-                        body["max_tokens"] = await qwen_output_budget(client, base, body)
+            try:
+                if any(isinstance(m.get("content"), list) for m in body["messages"]):
+                    # Template endpoints can reject media before inference.
+                    # Never let an estimate prevent the actual API request.
+                    remaining = await qwen_context(client, base) - estimate_prompt(body) - 16
+                    if remaining > 0:
+                        body["max_tokens"] = min(remaining, body.get("max_tokens") or body.get("max_completion_tokens") or remaining)
                         body.pop("max_completion_tokens", None)
-                except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                    pass
-            else:
-                await budget_ollama(client, base, body, configured)
+                else:
+                    body["max_tokens"] = await qwen_output_budget(client, base, body)
+                    body.pop("max_completion_tokens", None)
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                pass
             req = client.build_request("POST", f"http://127.0.0.1:{upstream}/v1/chat/completions", json=body)
             reply = await client.send(req, stream=True)
         except BaseException:

@@ -137,15 +137,20 @@ class Mali:
             raise
 
     async def chat(self, body):
-        from pod_chat import qwen_output_budget
+        from pod_chat import qwen_output_budget, qwen_context, estimate_prompt
         async with httpx.AsyncClient(timeout=600, trust_env=False) as client:
             await self.wake(client)
-            if not any(isinstance(m.get("content"), list) for m in body["messages"]):
-                try:
+            try:
+                if any(isinstance(m.get("content"), list) for m in body["messages"]):
+                    remaining = await qwen_context(client, self.base) - estimate_prompt(body) - 16
+                    if remaining > 0:
+                        body["max_tokens"] = min(remaining, body.get("max_tokens") or body.get("max_completion_tokens") or remaining)
+                        body.pop("max_completion_tokens", None)
+                else:
                     body["max_tokens"] = await qwen_output_budget(client, self.base, body)
                     body.pop("max_completion_tokens", None)
-                except (httpx.HTTPError, TypeError, KeyError, ValueError):
-                    pass  # let llama.cpp validate when template endpoints are unavailable
+            except (httpx.HTTPError, TypeError, KeyError, ValueError):
+                pass  # let llama.cpp validate when template endpoints are unavailable
             return await client.post(self.base + "/v1/chat/completions", json=body)
 
     async def answer(self, system, content, limit):

@@ -18,12 +18,12 @@ for (const [role,port] of [['studio',8001],['combo',8001],['chat',8000],['chat',
       }
       assert.equal(path,url+'/models');
       assert.equal(opts.headers.authorization,'Bearer '+key);
-      return Response.json({data:[{id:'wut-friend',type:'chat'},{id:'picture',kind:'image'},{id:'film',kind:'video'}]});
+      return Response.json({data:[{id:'qwen4-prompt',type:'chat'},{id:'picture',kind:'image'},{id:'film',kind:'video'}]});
     }};
     const data=await pairRunPod(code,deps);
     assert.equal(data.port,port);
     assert.equal(data.role,role);
-    assert.equal(data.model,role==='studio'?'picture':'wut-friend');
+    assert.equal(data.model,role==='studio'?'picture':'qwen4-prompt');
     assert.equal(JSON.stringify(data).includes(key),false);
     assert.equal(JSON.stringify(data).includes(token),false);
     await pairRunPod(code,deps);

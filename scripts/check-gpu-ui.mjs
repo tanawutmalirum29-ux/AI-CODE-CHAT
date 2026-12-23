@@ -153,11 +153,11 @@ try {
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
   const providerBeforeShare=await readProvider();
   const worker=shareWorkerFixture(base);
-  const peer=await worker('join',{profile:'combo',consent:true});
+  const peer=await worker('join',{profile:'duo',consent:true});
   await openDetails(page.locator('#sharedGpu'));
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),12);
+  assert.equal(await page.locator('#shareInstall option').count(),8);
   for (const id of ['shareInstall','shareProfile']) {
     assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
     assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);

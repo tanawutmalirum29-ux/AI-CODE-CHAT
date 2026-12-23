@@ -241,18 +241,16 @@ def test_legacy_network_and_v1(tmp_path, volume, models):
     assert not models and len(list(volume.directory.iterdir())) == 1
 
 
-def test_catalog_matches_ollama_and_deduplicates():
+def test_catalog_retains_mali_vision_repair_and_coders():
     catalog = storage.catalog()
-    for name in ("14", "32", "vl"):
-        native = json.loads((HERE / f"manifests/{name}.json").read_text())["manifest"]
-        assert {(item["digest"][7:], item["size"]) for item in [native["config"], *native["layers"]]} == {
-            (item.sha256, item.size) for item in catalog[name] if not item.url.startswith("manifest:")}
+    assert not {"14","32","vl","combo","mali4","mali06","mali17","mali4u"}.intersection(catalog)
+    assert storage.selection("combo")==storage.selection("duo")==["qwen4","image","moderation"]
     sizes = {a.sha256:a.size for group in catalog.values() for a in group}
     assert {"qwen4", "qwen3-coder-30b", "qwen25-coder-14b", "moderation", "sulphur"} <= set(catalog)
     assert len(catalog["qwen4"]) == 4
-    assert sum(a.size for a in catalog["vl"][:-1]) == 17_420_432_772
-    for asset in catalog["vl"][:-1]:
-        assert asset.url == f"https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:{asset.sha256}"
+    assert sum(a.size for a in catalog["qwen4"]) == 31_991_638_976
+    assert "Repair-LoRA" in catalog["qwen4"][2].path and "mmproj-" in catalog["qwen4"][3].path
+    assert all("AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" in asset.url for asset in catalog["qwen4"])
     assert sum(sizes.values()) < sum(a.size for group in catalog.values() for a in group)
 
 
@@ -270,9 +268,8 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                FIXTURE=str(repo), PATH=f"{tmp_path}:{os.environ['PATH']}",
                GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{repo}.insteadOf",
                GIT_CONFIG_VALUE_0="https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git")
-    for model, script in [("14","qwen3-14b-abliterated"),("32","qwen3-32b-abliterated"),
-                          ("vl","qwen3-vl-8b-abliterated"),("image","bootstrap"),("combo","install-image-and-vl"),
-                          ("hyperswap","hyperswap-1a"),("wan","install-wan-video-model"),("video","install"),
+    for model, script in [("image","bootstrap"),("duo","install-image-and-vl"),
+        ("hyperswap","hyperswap-1a"),("wan","install-wan-video-model"),("video","install"),
                           ("sulphur","install"),("qwen4","install")]:
         output = subprocess.check_output(["bash"], input=(HERE / (script+".sh")).read_bytes(),
                                          env={**env,"AICC_MODEL":model if script=="install" else "video"})
@@ -280,13 +277,12 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
     # Named installers and bootstrap must explicitly request sharing on each invocation.
     env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
     for model, script, args in [
-        ("14","qwen3-14b-abliterated",[]),("32","qwen3-32b-abliterated",[]),
-        ("vl","qwen3-vl-8b-abliterated",[]),("combo","install-image-and-vl",[]),
+        ("duo","install-image-and-vl",[]),
         ("hyperswap","hyperswap-1a",[]),("video","install-wan-video-model",[]),
-        ("image","bootstrap",[]),("image","image_quickstart",[]),("32","story-bootstrap",["32B"]),
+        ("image","bootstrap",[]),("image","image_quickstart",[]),
         ("video","install",["video"]),("qwen4","install",["qwen4"]),
         *((profile,"bootstrap",["--local",profile]) for profile in
-          ["image","14","32","vl","qwen4","duo","combo","video","sulphur","coder","hyperswap"])]:
+          ["image","qwen4","duo","video","sulphur","coder","hyperswap"])]:
         output = subprocess.check_output(["bash","-s","--",*args,"--share"],
                                          input=(HERE / (script+".sh")).read_bytes(),env=env).decode()
         assert "--share • "+model+" •" in output and "เจ้าของ Pod" in output
@@ -303,7 +299,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         assert "qwen4 ephemeral 31991638976 bytes (plan only)" in output
         assert ("--share • qwen4" in output) == ("--share" in flags)
         assert ("QR, URL" in output) == ("--qr" in flags)
-    for old in ("mali4", "mali4u", "mali17", "mali06"):
+    for old in ("14","32","vl","mali4", "mali4u", "mali17", "mali06"):
         assert old not in storage.catalog()
         blocked = subprocess.run(["bash", HERE/"bootstrap.sh", "--share","--qr",old],env=env,
                                  capture_output=True,text=True)
@@ -311,13 +307,13 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
     for script in ["bootstrap.sh", "install.sh"]:
         blocked = subprocess.run(["bash","-s","--","--qr","combo"],input=(HERE/script).read_bytes(),env=env)
         assert blocked.returncode == 2
-    for flag in ["--volume","--scan","--migrate","--unknown"]:
+    for flag in ["--volume","--scan","--migrate","--clean-retired","--unknown"]:
         blocked = subprocess.run(["bash","-s","--","--share",flag],input=(HERE/"bootstrap.sh").read_bytes(),env=env)
         assert blocked.returncode == 2
     env.pop("AICC_STORAGE")
     for args, expectation in [([], "image auto"), (["--local"], "image ephemeral"),
                               (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
-                              (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "vl"], "vl auto")]:
+                              (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "combo"], "duo auto")]:
         output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
         assert expectation.encode() in output and b"plan only" in output and b"--share" not in output and b"API Key" not in output
 
@@ -424,8 +420,7 @@ def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeyp
     original = tmp_path / "pod"
     for group, rows in groups.items():
         for i, asset in enumerate(rows):
-            content = (storage.native(group)[1] if asset.url.startswith("manifest:")
-                       else ("fixture:" + asset.sha256).encode())
+            content = ("fixture:" + asset.sha256).encode()
             path = original / asset.path
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
