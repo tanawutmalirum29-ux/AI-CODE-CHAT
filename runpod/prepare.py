@@ -67,6 +67,10 @@ def main(action):
                 not set(storage.selection(profile)).issubset(state.get("verified", []))):
             raise RuntimeError("ไม่พบ Global Volume และผลตรวจไฟล์ของชุดนี้ เรียก install.sh ใหม่")
         return
+    if action == "--stage" and profile.startswith("ff-"):
+        if profile not in assets:
+            raise ValueError("ไม่มี FaceFusion รุ่นนี้ใน catalog")
+        root.mkdir(mode=0o700, exist_ok=True)
     volume = global_volume.connect(root)
     if action == "--probe":
         return

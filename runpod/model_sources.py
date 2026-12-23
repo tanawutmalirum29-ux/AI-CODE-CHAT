@@ -20,6 +20,7 @@ def folders(local, networks=()):
                        "facefusion/.assets/models", DIRECTORY):
             yield base / suffix
     yield Path("/usr/share/ollama/.ollama/models")
+    yield Path("/facefusion/.assets/models")
     for key in ("AICC_IMPORT_DIRS", "AICC_ORIGINAL_CACHES", "OLLAMA_MODELS", "HF_HOME",
                 "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "MODELSCOPE_CACHE",
                 "TORCH_HOME", "AICC_AI_HOME"):

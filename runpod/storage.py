@@ -35,6 +35,12 @@ def catalog():
     for group in ("14", "32", "vl"):
         path, content = native(group)
         data[group].append(http.Asset(path, len(content), hashlib.sha256(content).hexdigest(), "manifest:" + group))
+    # Standalone FaceFusion uses .assets as its local replica root. Its shared
+    # detector and safety weights use the very same objects as the managed API.
+    for a in data["hyperswap"]:
+        name = Path(a.path).name
+        key = "ff-hyperswap_1a_256" if name.startswith("hyperswap_1a_256.") else "ff-common"
+        data.setdefault(key, []).append(http.Asset("models/" + name, a.size, a.sha256, a.url))
     paths = {}
     for assets in data.values():
         for a in assets:
@@ -48,6 +54,12 @@ def catalog():
 
 
 def selection(profile):
+    if profile.startswith("ff-") and profile != "ff-common" and not profile.startswith("ff-crossface_"):
+        shared = ["ff-common"]
+        for family in ("ghost", "hififace", "simswap"):
+            if profile.startswith("ff-" + family + "_"):
+                shared.append("ff-crossface_" + family)
+        return [*shared, profile]
     return {"combo": ["vl", "image", "moderation"], "image": ["image", "moderation"],
             "video": ["image", "moderation", "wan"],
             "sulphur": ["image", "moderation", "sulphur"]}.get(profile, [profile])

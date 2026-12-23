@@ -4098,7 +4098,7 @@ function renderInstallation(target, info) {
   if (info.mode==='global') line('small','ข้อมูลจากการติดตั้งล่าสุด · Runpod คิดค่าคำขออ่านและเขียนแยกจากพื้นที่ฟรี');
   for (const [id,row] of Object.entries(info.inventory || {})) {
     const state = info.verified?.includes(id) ? 'SHA-256 ผ่าน' : row.complete ? 'ครบตามขนาด ยังไม่ตรวจ SHA-256' : 'ไฟล์ไม่ครบ';
-    line('div',names[id]+' · '+gb(row.bytes)+' · '+state);
+    line('div',(names[id] || id.replace(/^ff-/, 'FaceFusion '))+' · '+gb(row.bytes)+' · '+state);
   }
   if (info.reused?.length) line('small','ใช้โมเดลเดิมจาก Global Volume · '+info.reused.map(k=>names[k]).join(' · '));
   if (info.cached?.length) line('small','พบในแคชตามชื่อไฟล์ · '+info.cached.map(k=>names[k]).join(' · '));

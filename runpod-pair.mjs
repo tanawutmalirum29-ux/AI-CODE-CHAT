@@ -88,6 +88,10 @@ export function installationStatus(info) {
   const out = { status: info.status === 'installing' ? 'installing' : 'online' };
   const known = ['14','32','vl','image','wan','hyperswap','sulphur','qwen4','moderation',
     'qwen25-coder-14b','qwen3-coder-30b','mali4','mali4u','mali17','mali06'];
+  for (const name of ['common','alphaface_256','blendswap_256','ghost_1_256','ghost_2_256','ghost_3_256',
+    'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',
+    'inswapper_128_fp16','simswap_256','simswap_unofficial_512','uniface_256','crossface_simswap',
+    'crossface_ghost','crossface_hififace']) known.push('ff-'+name);
   if (state.mode === 'global') {
     if (state.volumeId === 'cmxxeunli000007kx7du8h9ye') out.volumeId = state.volumeId;
     if (typeof state.mountPath === 'string' && /^\/[a-zA-Z0-9_ ./-]{1,160}$/.test(state.mountPath)
