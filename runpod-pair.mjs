@@ -86,7 +86,28 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
 export function installationStatus(info) {
   const state = info.status === 'installing' ? info : info.installation || {};
   const out = { status: info.status === 'installing' ? 'installing' : 'online' };
-  const known = ['14','32','vl','image','wan','hyperswap'];
+  const known = ['14','32','vl','image','wan','hyperswap','sulphur','qwen4','moderation',
+    'qwen25-coder-14b','qwen3-coder-30b','mali4','mali4u','mali17','mali06'];
+  for (const name of ['common','alphaface_256','blendswap_256','ghost_1_256','ghost_2_256','ghost_3_256',
+    'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',
+    'inswapper_128_fp16','simswap_256','simswap_unofficial_512','uniface_256','crossface_simswap',
+    'crossface_ghost','crossface_hififace']) known.push('ff-'+name);
+  if (state.mode === 'global') {
+    if (state.volumeId === 'cmxxeunli000007kx7du8h9ye') out.volumeId = state.volumeId;
+    if (typeof state.mountPath === 'string' && /^\/[a-zA-Z0-9_ ./-]{1,160}$/.test(state.mountPath)
+        && !state.mountPath.includes('..')) out.mountPath = state.mountPath;
+    if (typeof state.connected === 'boolean') out.connected = state.connected;
+    if (['io','check','disconnected'].includes(state.storageError)) out.storageError = state.storageError;
+    if (Array.isArray(state.reused)) out.reused = known.filter(k=>state.reused.includes(k));
+    if (state.inventory && typeof state.inventory === 'object') {
+      out.inventory = {};
+      for (const k of known) {
+        const row = state.inventory[k];
+        if (Number.isSafeInteger(row?.bytes) && row.bytes > 0)
+          out.inventory[k] = {bytes:row.bytes,complete:row.complete===true};
+      }
+    }
+  }
   if (['global','ephemeral','network'].includes(state.mode)) out.mode = state.mode;
   if (['setup','verify','download','restore','publish','ready','failed','unverified'].includes(state.phase))
     out.phase = state.phase;
@@ -95,7 +116,7 @@ export function installationStatus(info) {
   if (Array.isArray(state.verified)) out.verified = known.filter(k=>state.verified.includes(k));
   if (typeof state.writable === 'boolean') out.writable = state.writable;
   if (typeof state.gpu === 'string' && /^[\w .()+-]{1,80}$/.test(state.gpu)) out.gpu = state.gpu;
-  for (const key of ['cacheBytes','localFree','budget','vram','vramFree','ramFree','seconds','percent','bytesPerSecond','gpuRate']) {
+  for (const key of ['cacheBytes','damaged','localFree','budget','vram','vramFree','ramFree','seconds','percent','bytesPerSecond','gpuRate']) {
     if (Number.isFinite(state[key]) && state[key]>=0 && state[key]<=Number.MAX_SAFE_INTEGER) out[key]=state[key];
   }
   if (out.percent != null) out.percent = Math.min(100,Math.floor(out.percent));

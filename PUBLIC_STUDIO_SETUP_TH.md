@@ -43,16 +43,12 @@
 
 ## RunPod: เพิ่ม Wan 2.2 วิดีโอ (ทำครั้งเดียว)
 
-นำไฟล์ `runpod/` ใหม่ไปไว้ในตำแหน่งโปรเจกต์เดิมใต้ `/workspace` โดยเก็บ `runpod/.env` และ config โมเดลเดิมไว้; URL และ `IMAGE_API_KEY` ใช้ค่าเดิมได้. Bridge/ComfyUI ทำงานใน process ชุดเดียวสำหรับภาพและวิดีโอ ไม่ต้องสลับโหมดหรือหยุดบริการเอง.
+แนบ [Global Volume](runpod/IMAGE_QUICKSTART_TH.md) และเผื่อ Container Disk 85 GB สำหรับภาพและ Wan รอให้งานที่ค้างจบก่อนติดตั้งใหม่
 
-ตรวจว่า Network Volume `/workspace` มีพื้นที่ว่างอย่างน้อย 18 GiB แล้วดาวน์โหลด Wan weights แบบสั่งเอง:
 ```bash
-bash runpod/install-wan-video-model.sh
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=video bash
 ```
-ขั้นนี้ใช้พื้นที่จัดเก็บ/เครือข่ายของ Pod; ไม่ได้เริ่ม Pod ให้เอง. จากนั้นอัปเดต Bridge:
-```bash
-bash runpod/update-bridge.sh
-```
+
 `start.sh all`, `start.sh image` และ `start.sh video` เริ่มบริการชุดเดียวกัน; Bridge รับงานเข้า GPU slot เดียวและ unload โมเดลเดิมก่อนสลับ image↔video. Pod ต้องคงทำงานเพื่อรับงาน จึงมีค่าใช้จ่ายตามเวลาที่ Pod เปิดอยู่; ระบบนี้ไม่สั่งหยุด Pod อัตโนมัติ.
 
 หลัง Bridge รายงาน Wan ใน `/v1/models` ให้เข้า `/admin` กดดึงโมเดล แล้วเลือก Wan 2.2 สำหรับโหมดวิดีโอ. โมเดลนี้รองรับคลิปไม่เกิน 5 วินาทีในรุ่นนี้; ตัวกรองความปลอดภัยเดิมของเว็บยังทำงานต่อ.

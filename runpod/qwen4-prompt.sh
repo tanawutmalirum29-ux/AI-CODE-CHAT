@@ -4,12 +4,11 @@ set -Eeuo pipefail
 umask 077
 cd "$AICC_HOME"
 if [[ -n "${AICC_REMOVE:-}" ]]; then
-  echo 'ชุด qwen4 ใช้ดิสก์ใน Pod แยกต่างหาก ไม่รองรับ AICC_REMOVE ร่วมกัน' >&2
+  echo 'ชุด qwen4 ไม่รองรับ AICC_REMOVE ร่วมกัน' >&2
   exit 2
 fi
 if [[ "${AICC_PLAN:-0}" == 1 ]]; then
-  echo 'Qwen4 Prompt: v6 AD-IQ3_S (2 shards) + Repair LoRA; CUDA dev, 48 GB VRAM, 64 GB disk; local disk only'
-  exit 0
+  exec python3 prepare.py --plan
 fi
 [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || { echo 'ไม่พบ RUNPOD_POD_ID' >&2; exit 1; }
 for cmd in nvidia-smi nvcc cmake g++ make python3 sha256sum ss timeout curl git; do
@@ -24,47 +23,20 @@ mkdir -p "$root/models" "$pids"
 read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
 (( vram >= 45000 )) || { echo 'แนะนำ GPU 48 GB ขึ้นไป' >&2; exit 1; }
-prefix=Qwen4-35B-A3B-Uncensored
-first="$prefix-AD-IQ3_S-00001-of-00002.gguf"
-second="$prefix-AD-IQ3_S-00002-of-00002.gguf"
-lora="$prefix-Repair-LoRA.gguf"
-mmproj=mmproj-Qwen4-35B-A3B-F16.gguf
-repo=https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve
-# Check actual SHA256 before reusing a completed file. Download to a partial file.
-download() {
-  local file="$1" revision="$2" digest="$3" dest="$root/models/$1"
-  [[ ! -L "$dest" && ! -L "$dest.part" ]] || exit 1
-  if [[ -f "$dest" ]] && printf '%s  %s\n' "$digest" "$dest" | sha256sum -c --status; then
-    echo "Verified cache: $file"
-    return
-  fi
-  echo "Downloading $file"
-  curl -fL --retry 3 --connect-timeout 30 -o "$dest.part" "$repo/$revision/$file"
-  printf '%s  %s\n' "$digest" "$dest.part" | sha256sum -c -
-  mv -f -- "$dest.part" "$dest"
-}
+python3 prepare.py --probe
 # Keep the same one-service-per-Pod behavior and reuse the existing authenticated gateway.
 python3 "$AICC_HOME/chat-takeover.py"
 bash "$AICC_HOME/stop.sh" all
 port="$(python3 "$AICC_HOME/pod_ports.py")"
 export AICC_PUBLIC_PORT="$port"
-unset RUNPOD_API_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
 read -r AICC_COMFY_PORT AICC_OLLAMA_PORT < <(python3 "$AICC_HOME/pod_ports.py" --private)
 export AICC_COMFY_PORT AICC_OLLAMA_PORT
-rm -f -- "$AICC_STATUS"
-# Reserve 36 GB for the weights, plus 12 GB for the build and runtime.
-free="$(df -PB1 "$root" | awk 'END {print $4}')"
-cached=0
-for name in "$first" "$second" "$lora" "$mmproj"; do
-  if [[ -f "$root/models/$name" && ! -L "$root/models/$name" ]]; then
-    cached=$((cached + $(stat -c %s "$root/models/$name")))
-  fi
-done
-(( free + cached >= 49000000000 )) || { echo 'พื้นที่ดิสก์ไม่พอ (แนะนำ Container Disk 64 GB)' >&2; exit 1; }
-download "$first" v6 62aff77b4b3e26b23c6e1e50c3e9eb6f185585a4b9d5f2361789377de966d0dc
-download "$second" v6 49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089
-download "$lora" main 3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae
-download "$mmproj" v6 2cbab98319622627295d8bc182e79e504e5417c868633119fe1c0037561f1855
+python3 -u prepare.py "$port"
+unset RUNPOD_API_KEY AICC_RUNPOD_READ_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
+source "$AICC_HOME/model-env.sh"
+mapfile -t files < <(python3 -c 'import storage; print(*(a.path for a in storage.catalog()["qwen4"]), sep="\n")')
+[[ "${#files[@]}" == 4 ]] || exit 1
+first="${files[0]}" lora="${files[2]}" mmproj="${files[3]}"
 src="$root/llama-b13005"
 build="$root/build-b13005-$arch"
 if [[ ! -d "$src/.git" ]]; then
@@ -140,7 +112,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   args=(--fit on --fit-target "$target" --fit-ctx 4096)
   echo "Qwen4: testing context $context (VRAM fitting)"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-    --model "$root/models/$first" --lora "$root/models/$lora" --mmproj "$root/models/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
+    --model "$AICC_LOCAL_ROOT/$first" --lora "$AICC_LOCAL_ROOT/$lora" --mmproj "$AICC_LOCAL_ROOT/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
     >"$root/llama-$context.log" 2>&1 </dev/null &
   pid=$!
   echo "$pid" > "$pids/qwen4-model.pid"
@@ -167,4 +139,5 @@ export AICC_QWEN4_VISION=1
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 "$AICC_LOCAL_ROOT/runpod/chat-gateway/venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" chat
 trap - ERR
+python3 prepare.py --ready
 echo "MODEL READY ($model) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"

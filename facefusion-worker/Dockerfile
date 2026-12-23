@@ -17,6 +17,13 @@ RUN git clone --depth 1 --branch ${FACEFUSION_VERSION} https://github.com/facefu
 
 COPY requirements.txt /tmp/facefusion-worker-requirements.txt
 RUN python -m pip install --no-cache-dir -r /tmp/facefusion-worker-requirements.txt
+# Pin the same native-Python store in the standalone image (build context is this directory).
+# Keep Git metadata and all unrelated repository files out of the final layer.
+ARG STORE_REV=de2a280678469f135861cac3fc57ff9e7d8c208b
+RUN git init -q /opt/aicc-store \
+    && git -C /opt/aicc-store fetch --depth=1 https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git "$STORE_REV" \
+    && git -C /opt/aicc-store checkout "$STORE_REV" -- runpod \
+    && rm -rf /opt/aicc-store/.git
 COPY cloud_api.py /facefusion/cloud_api.py
 
 EXPOSE 8080

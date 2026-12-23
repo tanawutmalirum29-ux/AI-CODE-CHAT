@@ -15,6 +15,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import storage
+import global_volume as gv
 from qwen_download import Asset
 
 DATA = b"model-weight" * 1024
@@ -55,105 +56,187 @@ def models(monkeypatch):
             thread.join()
 
 
-def run(root, cache=None, profile="one", mode="global", writer=True, other=0):
+@pytest.fixture
+def volume(tmp_path, monkeypatch):
+    # Synthetic control plane + mountinfo. Actual file descriptors, probe and data IO on a local FS.
+    mount = tmp_path / "custom mount"
+    mount.mkdir()
+    fd = os.open(mount, os.O_RDONLY)
+    try:
+        number = int(next(line.split()[1] for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+                          if line.startswith("mnt_id:")))
+    finally:
+        os.close(fd)
+    table = {mount: gv.Mount(number, "fuse", "fixture", False)}
+    monkeypatch.setattr(gv, "mounts", lambda: table)
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("RUNPOD_API_KEY", "secret-key")
+    def request(host, route, key):
+        assert (host, route, key) == ("api.runpod.io", "/v2/pods/testpod", "secret-key")
+        return json.dumps({"id": "testpod", "env": {"secret": "must-not-log"},
+                           "mounts": {"global": [{"volumeId": gv.VOLUME_ID, "path": str(mount)}]}})
+    monkeypatch.setattr(gv.pod_ports, "request", request)
+    return gv.connect(tmp_path / "pod")
+
+
+def run(root, volume, profile="one"):
     root.mkdir(exist_ok=True)
     report = storage.Report(root)
-    store = storage.Store(root, mode if cache else "ephemeral", cache, report, writer, other)
+    store = storage.Store(root, volume, report)
     storage.prepare(store, profile, 0, "fake-hf-token")
     assert (root / "models/a").read_bytes() == DATA + b"/a"
-    assert "fake-hf-token" not in report.path.read_text()
+    assert all(secret not in report.path.read_text() for secret in ("fake-hf-token", "secret-key", "must-not-log"))
     return store
 
 
-def test_mount_detection():
-    local, workspace, glob = map(Path, ("/opt/aicc", "/workspace", "/workspace-global"))
-    table = {Path("/"): ("overlay", "overlay"), workspace: ("ext4", "/dev/disk")}
-    assert storage.detect(local, table) == ("ephemeral", None)
-    table[workspace] = ("nfs4", "net")
-    assert storage.detect(local, table) == ("network", workspace)
-    table[glob] = ("fuse", "global")
-    assert storage.detect(local, table) == ("global", glob)
-    assert storage.detect(local, table, "network") == ("network", workspace)
-    assert storage.detect(local, table, "ephemeral") == ("ephemeral", None)
-    table[workspace] = ("fuse.s3fs", "bucket")
-    assert storage.detect(local, table) == ("global", workspace)
-    table[Path("/custom")] = ("fuse", "unknown")
-    assert storage.detect(local, table, "global", "/custom") == ("global", Path("/custom"))
-    for path in ("/", "/missing", "/opt/aicc"):
+def test_mount_detection(tmp_path, monkeypatch):
+    local, workspace, glob = [tmp_path / x for x in ("local", "workspace", "workspace-global")]
+    spec = {"global": [{"volumeId": gv.VOLUME_ID, "path": str(glob)}], "network": [{"path": str(workspace)}]}
+    table = {workspace: gv.Mount(1, "nfs4", "net", False)}
+    glob.mkdir()
+    with pytest.raises(ValueError):
+        gv.select(local, spec, table, {})
+    assert not (glob / gv.DIRECTORY).exists()
+    for fs, ro in [("tmpfs", False), ("fuse", True), ("overlay", False), ("nfs4", False)]:
+        table[glob] = gv.Mount(2, fs, "fake", ro)
         with pytest.raises(ValueError):
-            storage.detect(local, table, "global", path)
+            gv.select(local, spec, table, {})
+    table[glob] = gv.Mount(2, "fuse", "unknown", False)
+    assert gv.select(local, spec, table, {}).networks == (workspace,)
+    for env in [{"AICC_VOLUME": str(workspace)}, {"AICC_STORAGE": "ephemeral"}, {"AICC_STORAGE": "network"}]:
+        with pytest.raises(ValueError):
+            gv.select(local, spec, table, env)
+    for invalid in ({}, {"global": []}, {"global": [{"volumeId": "wrong", "path": str(glob)}]}):
+        with pytest.raises(ValueError):
+            gv.select(local, invalid, table, {})
+    del spec["global"][0]["path"]
+    with pytest.raises(ValueError):
+        gv.select(local, spec, table, {})
+    table[glob] = gv.Mount(-1, "fuse", gv.VOLUME_ID, False)
+    assert gv.select(local, spec, table, {}).path == glob
+    monkeypatch.setattr(gv, "mounts", lambda: table)
+    with pytest.raises(RuntimeError, match="mount ID"):
+        gv.select(local, spec, table, {}).probe()
+    assert not (glob / gv.DIRECTORY).exists()
 
 
-def test_disconnect_then_ephemeral_repeat_and_switch(tmp_path, models):
-    root = tmp_path / "pod"
-    run(root)
-    run(root)
-    assert models == [("/a", 0), ("/a", 109)]
-    run(root, profile="two")
-    assert models[2:] == [("/b", 0), ("/b", 109)]
+def test_api_failure_never_accepts_directory(tmp_path, monkeypatch):
+    root = tmp_path / "workspace-global"
+    root.mkdir()
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("RUNPOD_API_KEY", "secret")
+    monkeypatch.setenv("AICC_VOLUME", str(root))
+    for body in (b'{"id":"other","mounts":{}}', b'{"id":"testpod","mounts":{}}', b'secret'):
+        monkeypatch.setattr(gv.pod_ports, "request", lambda *a: body)
+        with pytest.raises((ValueError, RuntimeError)) as error:
+            gv.connect(tmp_path / "local")
+        assert "secret" not in str(error.value)
+        assert not list(root.iterdir())
 
 
-def test_new_pod_partial_then_full_then_corrupt(tmp_path, models):
-    cache = tmp_path / "mount"
-    cache.mkdir()
-    directory = run(tmp_path / "a", cache).directory
-    first = next(directory.glob("*.model"))
-    shutil.rmtree(tmp_path / "a")
-    run(tmp_path / "b", cache, "two")
-    assert len(models) == 4
-    assert all(p.suffix in (".model", ".json") for p in directory.iterdir())
-    run(tmp_path / "c", cache, "two", writer=False)
-    assert len(models) == 4
-    first.write_bytes(b"x" * first.stat().st_size)
-    run(tmp_path / "d", cache, "two")
-    assert len(models) == 6 and models[-1] == ("/a", 109)
-    assert first.read_bytes().startswith(b"x")
-    run(tmp_path / "e", cache, "two")
-    assert len(models) == 6
-
-
-def test_network_legacy(tmp_path, models):
-    cache = tmp_path / "mount"
-    (cache / "models").mkdir(parents=True)
-    (cache / "models/a").write_bytes(DATA + b"/a")
-    run(tmp_path / "pod", cache, mode="network")
-    assert not models and not (cache / "aicc-models-v1").exists()
-
-
-@pytest.mark.parametrize("writer,other", [(False, 0), (True, None), (True, storage.LIMIT-1)])
-def test_no_unapproved_writes(tmp_path, models, writer, other):
-    cache = tmp_path / "mount"
-    cache.mkdir()
-    run(tmp_path / "pod", cache, writer=writer, other=other)
-    assert list(cache.iterdir()) == []
-
-
-def test_stale_listing_keeps_budget(tmp_path, models, monkeypatch):
-    cache = tmp_path / "mount"
-    cache.mkdir()
-    pod = tmp_path / "pod"
-    before = run(pod, cache)
-    monkeypatch.setattr(Path, "iterdir", lambda p: iter(()))
-    after = run(pod, cache)
-    assert before.remaining == after.remaining < storage.LIMIT
-    assert len(list(before.directory.glob("*.model"))) == 1
-
-
-def test_disk_full_before_network(tmp_path, models, monkeypatch):
-    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(1, 1, 0))
-    with pytest.raises(RuntimeError, match="พื้นที่"):
-        run(tmp_path / "pod")
+def test_disconnect_and_probe_failure_before_origin(tmp_path, models, volume, monkeypatch):
+    assert not list(volume.directory.iterdir())
+    with monkeypatch.context() as m:
+        m.setattr(gv.Volume, "create", lambda *_: (_ for _ in ()).throw(PermissionError()))
+        with pytest.raises(PermissionError):
+            volume.probe()
+    gv.mounts().clear()
+    with pytest.raises(RuntimeError, match="mount"):
+        run(tmp_path / "pod", volume)
     assert not models
 
 
-def test_pods_read_concurrently_without_locks(tmp_path, models):
-    cache = tmp_path / "mount"
-    cache.mkdir()
-    directory = run(tmp_path / "a", cache).directory
-    snapshot = list(directory.iterdir())
-    with ThreadPoolExecutor(3) as pool:
-        list(pool.map(lambda n: run(tmp_path / str(n), cache, writer=False), range(3)))
-    assert len(models) == 2 and snapshot == list(directory.iterdir())
+def test_new_pod_partial_then_full_then_corrupt(tmp_path, models, volume):
+    directory = run(tmp_path / "a", volume).directory
+    first = next(directory.glob("*.model"))
+    shutil.rmtree(tmp_path / "a")
+    run(tmp_path / "b", volume, "two")
+    assert models == [("/a", 0), ("/a", 109), ("/b", 0), ("/b", 109)]
+    other = run(tmp_path / "c", volume, "two")
+    assert other.report.state["reused"] == ["two"] and len(models) == 4
+    first.write_bytes(b"x" * first.stat().st_size)
+    run(tmp_path / "d", volume, "two")
+    assert len(models) == 6 and models[-1] == ("/a", 109)
+    assert first.read_bytes().startswith(b"x")
+    run(tmp_path / "e", volume, "two")
+    assert len(models) == 6
+
+
+def test_local_repair_and_post_write_readback(tmp_path, models, volume, monkeypatch):
+    root = tmp_path / "pod"
+    verify = storage.http.verified
+    with monkeypatch.context() as m:
+        m.setattr(storage.http, "verified", lambda path, *args:
+                  False if path.parent == volume.directory else verify(path, *args))
+        with pytest.raises(OSError, match="SHA-256"):
+            run(root, volume)
+    assert json.loads((root / "runpod/install.json").read_text())["verified"] == []
+    first = next(volume.directory.glob("*.model"))
+    first.write_bytes(b"short")
+    run(root, volume)
+    run(tmp_path / "other", volume)
+    assert len(models) == 2 and first.read_bytes() == b"short"
+
+
+@pytest.mark.parametrize("key,value", [("AICC_WRITER_POD", "other"), ("AICC_MAX_BYTES", "1")])
+def test_no_local_fallback(tmp_path, models, volume, monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError):
+        run(tmp_path / "pod", volume)
+    assert not models and not list(volume.directory.iterdir())
+
+
+def test_stale_listing_does_not_duplicate(tmp_path, models, volume, monkeypatch):
+    run(tmp_path / "pod", volume)
+    monkeypatch.setattr(Path, "iterdir", lambda p: iter(()))
+    after = run(tmp_path / "replacement", volume)
+    assert len(models) == 2 and after.used == len(DATA) + 2
+
+
+def test_disk_full_before_network(tmp_path, models, volume, monkeypatch):
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(1, 1, 0))
+    with pytest.raises(RuntimeError, match="พื้นที่"):
+        run(tmp_path / "pod", volume)
+    assert not models
+
+
+def test_concurrent_install_and_reuse(tmp_path, models, volume):
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda n: run(tmp_path / str(n), volume, "one" if n % 2 else "two"), range(4)))
+    assert len(models) == 4 and len(list(volume.directory.iterdir())) == 2
+
+
+@pytest.mark.parametrize("folder", [".cache/huggingface/hub/models--a/blobs", ".cache/modelscope/hub",
+                                    ".ollama/models/blobs", "ComfyUI/models/vae", "coder/models"])
+def test_migrate_no_download_no_delete(tmp_path, volume, models, monkeypatch, folder):
+    old = tmp_path / "old" / folder
+    old.mkdir(parents=True)
+    monkeypatch.setenv("AICC_ORIGINAL_HOME", str(tmp_path / "old"))
+    (old / "a").write_bytes(DATA+b"/a")
+    (old / "b").write_bytes(DATA+b"/x")
+    (old / ".env").write_bytes(b"private")
+    (old / "link").symlink_to(old / "a")
+    before = {p:p.read_bytes() for p in old.iterdir()}
+    for i in range(2):
+        store = storage.Store(tmp_path, volume, storage.Report(tmp_path))
+        store.audit(migrate=True)
+        assert store.report.state["verified"] == ["one"]
+        assert [p.read_bytes() for p in volume.directory.iterdir()] == [DATA+b"/a"]
+    assert {p:p.read_bytes() for p in old.iterdir()} == before
+    run(tmp_path / "new", volume)
+    assert not models
+
+
+def test_legacy_network_and_v1(tmp_path, volume, models):
+    network = tmp_path / "old"
+    (network / "models").mkdir(parents=True)
+    (network / "models/a").write_bytes(DATA+b"/a")
+    volume = gv.Volume(volume.path, volume.mount, (network,))
+    run(tmp_path / "pod", volume)
+    first = next(volume.directory.iterdir())
+    first.rename(first.with_name(first.stem + "-" + "a"*32 + ".model"))
+    run(tmp_path / "new", gv.Volume(volume.path, volume.mount))
+    assert not models and len(list(volume.directory.iterdir())) == 1
 
 
 def test_catalog_matches_ollama_and_deduplicates():
@@ -161,16 +244,12 @@ def test_catalog_matches_ollama_and_deduplicates():
     for name in ("14", "32", "vl"):
         native = json.loads((HERE / f"manifests/{name}.json").read_text())["manifest"]
         assert {(item["digest"][7:], item["size"]) for item in [native["config"], *native["layers"]]} == {
-            (item.sha256, item.size) for item in catalog[name]}
+            (item.sha256, item.size) for item in catalog[name] if not item.url.startswith("manifest:")}
     sizes = {a.sha256:a.size for group in catalog.values() for a in group}
-    # The full catalog exceeds the shared cache budget. Each selectable
-    # profile must fit independently, without raising the Global writer cap.
-    assert storage.LIMIT == 90_000_000_000
-    for profile in [*catalog, "combo", "video"]:
-        selected = {a.sha256: a.size for k in storage.selection(profile) for a in catalog[k]}
-        assert sum(selected.values()) + 65536 < storage.LIMIT
-    assert sum(a.size for a in catalog["vl"]) == 17_420_432_772
-    for asset in catalog["vl"]:
+    assert {"qwen4", "qwen3-coder-30b", "qwen25-coder-14b", "moderation", "sulphur"} <= set(catalog)
+    assert len(catalog["qwen4"]) == 4
+    assert sum(a.size for a in catalog["vl"][:-1]) == 17_420_432_772
+    for asset in catalog["vl"][:-1]:
         assert asset.url == f"https://registry.ollama.ai/v2/huihui_ai/qwen3.5-abliterated/blobs/sha256:{asset.sha256}"
     assert sum(sizes.values()) < sum(a.size for group in catalog.values() for a in group)
 
@@ -191,10 +270,11 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
                GIT_CONFIG_VALUE_0="https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git")
     for model, script in [("14","qwen3-14b-abliterated"),("32","qwen3-32b-abliterated"),
                           ("vl","qwen3-vl-8b-abliterated"),("image","bootstrap"),("combo","install-image-and-vl"),
-                          ("hyperswap","hyperswap-1a"),("wan","install-wan-video-model"),("video","install")]:
+                          ("hyperswap","hyperswap-1a"),("wan","install-wan-video-model"),("video","install"),
+                          ("sulphur","install"),("qwen4","install"),("mali4","install")]:
         output = subprocess.check_output(["bash"], input=(HERE / (script+".sh")).read_bytes(),
-                                         env={**env,"AICC_MODEL":"video"})
-        assert f"{model} ephemeral - ".encode() in output and b"MODEL READY" not in output
+                                         env={**env,"AICC_MODEL":model if script=="install" else "video"})
+        assert f"{model} global {gv.VOLUME_ID} ".encode() in output and b"MODEL READY" not in output
 
 
 @pytest.mark.parametrize("ignore_range", [True, False])
@@ -292,38 +372,149 @@ def test_profile_switch_stops_only_owned_chat(tmp_path):
             proc.wait(timeout=3)
 
 
-def test_network_import_mount_is_separate():
-    local, network, volume = map(Path, ("/opt/aicc", "/workspace", "/workspace-global"))
-    table = {network: ("nfs4", "network"), volume: ("fuse", "global")}
-    assert storage.import_mount(local, table, "global", volume) == network
-    assert storage.import_mount(local, table, "global", volume, "off") is None
-    assert storage.import_mount(local, table, "ephemeral", None) is None
-    with pytest.raises(ValueError):
-        storage.import_mount(local, table, "global", volume, str(volume))
-    table[network] = ("overlay", "overlay")
-    assert storage.import_mount(local, table, "global", volume) is None
-    assert storage.import_mount(local, table, "global", volume, str(network)) == network
+def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeypatch):
+    # Preserve every registered runtime path, including GGUF shards, VAE, LoRA and Ollama manifests.
+    groups = storage.catalog()
+    payloads = {}
+    original = tmp_path / "pod"
+    for group, rows in groups.items():
+        for i, asset in enumerate(rows):
+            content = (storage.native(group)[1] if asset.url.startswith("manifest:")
+                       else ("fixture:" + asset.sha256).encode())
+            path = original / asset.path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            digest = hashlib.sha256(content).hexdigest()
+            payloads[digest] = content
+            rows[i] = Asset(asset.path, len(content), digest, asset.url)
+    monkeypatch.setattr(storage.http, "download", lambda *_: pytest.fail("unexpected download"))
+    store = storage.Store(original, volume, storage.Report(original), groups)
+    store.audit(migrate=True)
+    assert len(store.valid) == len(payloads)
+    shutil.rmtree(original)
+    for profile in [*groups, "combo", "video"]:
+        pod = tmp_path / profile
+        pod.mkdir()
+        store = storage.Store(pod, volume, storage.Report(pod), groups)
+        storage.prepare(store, profile, 0)
+        assert store.report.state["reused"] == storage.selection(profile)
+        for name in storage.selection(profile):
+            for a in groups[name]:
+                assert (pod / a.path).read_bytes() == payloads[a.sha256]
+    assert len(list(volume.directory.iterdir())) == len(payloads)
 
 
-@pytest.mark.parametrize("writer", [False, True])
-def test_import_legacy_only_matching_weights(tmp_path, models, writer):
-    network, volume, root = [tmp_path / name for name in ("network", "global", "pod")]
-    for folder in (network, volume, root):
-        folder.mkdir()
-    (network / "models").mkdir()
-    (network / "models/a").write_bytes(DATA+b"/a")
-    (network / "models/b").write_bytes(DATA+b"/x")
-    (network / ".env").write_text("private user data")
-    before = {p:p.read_bytes() for p in network.rglob("*") if p.is_file()}
-    store = storage.Store(root, "global", volume, storage.Report(root), writer, 0, network)
-    storage.prepare(store, "two", 0)
-    assert models == [("/b", 0), ("/b", 109)]
-    assert {p:p.read_bytes() for p in network.rglob("*") if p.is_file()} == before
-    assert (root / "models/a").read_bytes() == DATA+b"/a"
-    assert not (root / ".env").exists()
-    if writer:
-        run(tmp_path / "replacement", volume, "two", writer=False)
-        assert len(models) == 2
-        assert {p.read_bytes() for p in volume.rglob("*.model")} == {DATA+b"/a", DATA+b"/b"}
-    else:
-        assert list(volume.iterdir()) == []
+def test_separate_processes_download_once(tmp_path, volume, models):
+    programs = []
+    # Independent Python interpreters, sharing only the mounted files and the kernel lock.
+    code = """
+import json,sys
+from pathlib import Path
+import global_volume as gv, storage
+root,mount,number,spec=sys.argv[1:]
+root, mount=Path(root), Path(mount)
+m=gv.Mount(int(number),'fuse','fixture',False)
+gv.mounts=lambda: {mount:m}
+v=gv.Volume(mount,m)
+storage.http.GIB=1
+storage.http.time.sleep=lambda n:None
+store=storage.Store(root,v,storage.Report(root),{'one':[storage.http.Asset(**json.loads(spec))]})
+storage.prepare(store,'one',0)
+"""
+    for n in range(3):
+        pod = tmp_path / f"pod{n}"
+        pod.mkdir()
+        programs.append(subprocess.Popen([sys.executable, "-c", code, str(pod), str(volume.path),
+            str(volume.mount.number), json.dumps(vars(storage.catalog()["one"][0]))], cwd=HERE))
+    for program in programs:
+        assert program.wait(timeout=20) == 0
+    assert models == [("/a", 0), ("/a", 109)]
+
+
+def test_directory_read_error_stops_transfer(tmp_path, volume, models, monkeypatch):
+    original = Path.iterdir
+    def deny(path):
+        if path == volume.directory:
+            raise PermissionError("unreadable index")
+        return original(path)
+    monkeypatch.setattr(Path, "iterdir", deny)
+    with pytest.raises(PermissionError):
+        run(tmp_path / "pod", volume)
+    assert models == []
+
+
+def test_symlink_and_nested_mount_blocked(tmp_path, volume, models):
+    gv.mounts()[volume.directory / "shadow"] = gv.Mount(4, "tmpfs", "fake", False)
+    with pytest.raises(RuntimeError):
+        run(tmp_path / "pod", volume)
+    del gv.mounts()[volume.directory / "shadow"]
+    (volume.directory / "malicious").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ValueError, match="symlink"):
+        run(tmp_path / "pod", volume)
+    assert not models
+
+
+def test_restart_checks_local_and_reuses_prior_remote_readback(tmp_path, volume, models, monkeypatch):
+    root = tmp_path / "pod"
+    run(root, volume)
+    original = Path.open
+    reads = []
+    def track(path, *args, **kwargs):
+        if path.parent == volume.directory:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "open", track)
+    store = run(root, volume)
+    assert not reads
+    assert store.report.state["reused"] == ["one"]
+    store.audit()
+    assert len(reads) == 1
+    reads[0].write_bytes(b"x" * (len(DATA) + 2))
+    run(root, volume)
+    assert len(models) == 2
+    assert len(list(volume.directory.glob("*.model"))) == 2
+
+
+def test_maintenance_cli_refuses_fake_mount_and_missing_key(tmp_path):
+    pod = tmp_path / "pod"
+    pod.mkdir()
+    fake = tmp_path / "workspace-global"
+    fake.mkdir()
+    env = dict(PATH=os.environ["PATH"], AICC_LOCAL_ROOT=str(pod), AICC_HOME=str(HERE),
+               AICC_VOLUME=str(fake), RUNPOD_POD_ID="testpod")
+    for profile in ("volume", "migrate", "mali4"):
+        result = subprocess.run(["bash", HERE / "launch.sh"], env={**env, "AICC_PROFILE": profile},
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode and "AICC_RUNPOD_READ_KEY" in result.stderr
+        assert "READY" not in result.stdout and not list(fake.iterdir())
+    assert not list(pod.rglob("*.part"))
+
+
+def test_standalone_facefusion_variants_and_offline_gate(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("face_worker", HERE.parent / "facefusion-worker/cloud_api.py")
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    catalog = storage.catalog()
+    for name in worker.ALLOWED_MODELS:
+        groups = storage.selection("ff-" + name)
+        files = {Path(asset.path).name for k in groups for asset in catalog[k]}
+        assert {name + ".hash", name + ".onnx", "nsfw_1.onnx", "arcface_w600k_r50.onnx"} <= files
+        if name.startswith("ghost_"):
+            assert "crossface_ghost.onnx" in files
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    assert worker.inference_env("ghost_1_256", tmp_path) is None
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("RUNPOD_API_KEY", "secret-key")
+    calls = []
+    def stage(command, env):
+        calls.append(env["AICC_PROFILE"])
+        return subprocess.CompletedProcess(command, 1 if len(calls) == 1 else 0)
+    monkeypatch.setattr(worker.subprocess, "run", stage)
+    with pytest.raises(worker.HTTPException) as exc:
+        worker.inference_env("ghost_1_256", tmp_path)
+    assert exc.value.status_code == 503 and not worker.STAGED
+    for _ in range(2):
+        env = worker.inference_env("ghost_1_256", tmp_path)
+        assert env["CURL_HOME"] == str(tmp_path) and "RUNPOD_API_KEY" not in env
+    assert calls == ["ff-ghost_1_256"] * 2

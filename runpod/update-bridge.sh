@@ -5,6 +5,7 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/local-root.sh"
+source "$SCRIPT_DIR/model-env.sh"
 STORAGE_PATH="$AICC_LOCAL_ROOT"
 source "$SCRIPT_DIR/venv-path.sh" use
 BRIDGE_PY="$BRIDGE_VENV/bin/python"
@@ -29,10 +30,12 @@ fi
 PYTHON_VERSION_TEXT="$("$BRIDGE_PY" --version 2>&1)"
 [[ "$PYTHON_VERSION_TEXT" =~ ^Python\ 3\.1[12]\. ]] || die "ตัวตรวจภาพต้องใช้ Bridge Python 3.11–3.12; พบ $PYTHON_VERSION_TEXT"
 
+verify_media_store image
+export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json" AICC_PROFILE=image
 log "หยุดเฉพาะ Bridge; ComfyUI และโมเดลภาพยังทำงานต่อ"
 "$SCRIPT_DIR/stop.sh" bridge
 STOPPED=1
-"$BRIDGE_PY" -m pip install -r "$SCRIPT_DIR/bridge/requirements.txt"
+python3 "$SCRIPT_DIR/install_packages.py" bridge "$BRIDGE_PY" "$SCRIPT_DIR/bridge/requirements.txt"
 "$SCRIPT_DIR/start.sh" image
 STOPPED=0
 trap - ERR

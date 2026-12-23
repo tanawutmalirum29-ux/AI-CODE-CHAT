@@ -94,7 +94,7 @@ def test_streamed_remove_stops_gateway_without_starting_a_new_model(tmp_path):
     process = subprocess.Popen([sys.executable, gateway], env=env)
     try:
         (gateway.parent / "server.pid").write_text(str(process.pid))
-        assert b"image ephemeral" in run(AICC_PLAN="1", AICC_MODEL="image")
+        assert b"image global" in run(AICC_PLAN="1", AICC_MODEL="image")
         assert b"14" in run(AICC_PLAN="1")
         assert process.poll() is None and all(path.exists() for path in files)
         assert b"MODEL READY" not in run(AICC_PLAN="0")

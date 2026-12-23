@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# One-time RunPod setup. Keep models and package caches on the Pod disk.
+# One-time RunPod setup. Use verified replicas on the Pod disk.
 set -Eeuo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/local-root.sh"
+source "$SCRIPT_DIR/model-env.sh"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 TEMPLATE_ENV="$SCRIPT_DIR/.env.example"
 
@@ -53,6 +54,7 @@ assert_workspace_path VENV_DIR "$STORAGE_PATH/venvs"
 assert_workspace_path LOG_DIR "$STORAGE_PATH/logs"
 assert_workspace_path PID_DIR "$STORAGE_PATH/runpod/pids"
 
+verify_media_store image
 require_cmd "$PYTHON_BIN"
 export HF_HOME XDG_CACHE_HOME="$STORAGE_PATH/.cache" PIP_CACHE_DIR="$STORAGE_PATH/.cache/pip"
 export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1 GIT_TERMINAL_PROMPT=0

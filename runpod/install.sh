@@ -16,14 +16,14 @@ install_aicc() (
   case "$profile" in
     1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
     4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
-    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan) ;;
+    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan|volume|scan|migrate|mali4|mali4u|mali17|mali06) ;;
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
     command -v git >/dev/null || packages+=(git)
-    [[ "$profile" == remove ]] || command -v ss >/dev/null || packages+=(iproute2)
+    [[ "$profile" =~ ^(remove|volume|scan|migrate|mali.*)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
     command -v flock >/dev/null || packages+=(util-linux)
     if [[ "$profile" == qwen4 ]]; then
       for cmd in cmake make g++ sha256sum; do
@@ -88,6 +88,9 @@ PY
   fi
   git -C "$src" log -1 --format='Git %h'
   export AICC_HOME="$src/runpod" AICC_PROFILE="$profile"
+  # Retain only the original search paths for read-only import before isolating runtime caches.
+  export AICC_ORIGINAL_HOME="${HOME:-/root}"
+  export AICC_ORIGINAL_CACHES="${HF_HOME:-}:${TORCH_HOME:-}:${XDG_CACHE_HOME:-$AICC_ORIGINAL_HOME/.cache}/huggingface:${XDG_CACHE_HOME:-$AICC_ORIGINAL_HOME/.cache}/modelscope"
   # The template may point HOME or caches at a mounted /workspace.
   export HOME="$AICC_LOCAL_ROOT/home" XDG_CACHE_HOME="$AICC_LOCAL_ROOT/.cache"
   export XDG_CONFIG_HOME="$HOME/.config" HF_HOME="$XDG_CACHE_HOME/huggingface"

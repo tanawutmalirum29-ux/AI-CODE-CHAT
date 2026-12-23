@@ -43,7 +43,7 @@ def measure(source, asset, target=None):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("group", choices=list(storage.catalog()))
-    parser.add_argument("--method", choices=("origin", "direct", "stage"), required=True)
+    parser.add_argument("--method", choices=("direct", "stage"), required=True)
     parser.add_argument("--local", type=Path, default=Path("/opt/aicc"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--rate", type=float)
@@ -52,7 +52,7 @@ def main():
     parser.add_argument("--class-b", type=int)
     args = parser.parse_args()
     asset = max(storage.catalog()[args.group], key=lambda a: a.size)
-    if args.method != "origin" and not args.source:
+    if not args.source:
         parser.error("ระบุ --source เป็นไฟล์ที่ต้องการอ่าน")
     if args.method == "direct":
         seconds = measure(args.source, asset)
@@ -62,13 +62,7 @@ def main():
         http.check_space(args.local, asset.size, 2*http.GIB)
         with tempfile.TemporaryDirectory(dir=args.local) as folder:
             target = Path(folder) / "file"
-            if args.method == "origin":
-                token = os.environ.get("HF_TOKEN", "") if asset.url.startswith("https://huggingface.co/") else ""
-                start = time.monotonic()
-                http.download(target, token, lambda *_: None, asset)
-                seconds = time.monotonic()-start
-            else:
-                seconds = measure(args.source, asset, target)
+            seconds = measure(args.source, asset, target)
     print(json.dumps(dict(group=args.group, method=args.method, bytes=asset.size, seconds=seconds,
                           MB_s=asset.size/seconds/1e6, **cost(seconds, args.rate, args.disk_gb,
                                                             args.class_a, args.class_b))))

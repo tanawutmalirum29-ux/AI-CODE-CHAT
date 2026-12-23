@@ -1,5 +1,6 @@
 """Keep long pip installations observable without disclosing URLs or tokens."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -39,5 +40,13 @@ def monitor(name, command, interval=15):
 
 if __name__ == "__main__":
     name, python, requirements = sys.argv[1:]
+    wheels = []
+    if name == "bridge":
+        import storage
+        asset = storage.catalog()["moderation"][0]
+        wheel = storage.checked(Path(os.environ["AICC_LOCAL_ROOT"]), asset.path)
+        if not storage.http.verified(wheel, lambda *_: None, asset):
+            sys.exit("ตรวจแพ็กเกจโมเดล OpenNSFW ไม่ผ่าน เรียก install.sh ใหม่")
+        wheels.append(str(wheel))
     sys.exit(monitor(name, [python, "-m", "pip", "install", "--retries", "5",
-                            "--no-compile", "-r", requirements]))
+                            "--no-compile", *wheels, "-r", requirements]))
