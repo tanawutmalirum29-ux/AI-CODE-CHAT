@@ -697,6 +697,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <option value="local">AI Agent · ทำงานกับโปรเจกต์</option>
       <option value="off">แชทธรรมดา · ไม่แก้ไฟล์</option>
     </select>
+    <button id="contextToggle" type="button" aria-haspopup="dialog" aria-controls="contextDialog">บริบทและความจำ</button>
     <div id="chips"></div><small role="status" id="fileProgress"></small>
     <textarea id="msg" aria-label="ข้อความแชท" rows="3" placeholder="พิมพ์ข้อความ…"></textarea>
     <div class="row composer-actions">
@@ -1012,6 +1013,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgMsg"><div class="dbox"><div id="dlgMsg"></div><input id="dlgIn" autocomplete="off" hidden><div class="drow"><button class="g" id="dlgNo" type="button">ยกเลิก</button><button class="g" id="dlgCancel" type="button" hidden>ปิดหน้าต่าง</button><button id="dlgOk" type="button">ตกลง</button></div></div></div>
 <script src="/vault-picker.js"></script>
+<dialog id="contextDialog" aria-labelledby="contextTitle">
+  <div class="row"><strong id="contextTitle">บริบทและความจำ</strong><button class="g" id="contextClose">ปิด</button></div>
+  <meter id="contextUsage" min="0" max="100" low="70" high="90" optimum="50" aria-label="สัดส่วนบริบทที่ใช้"></meter>
+  <p id="contextDetail"></p>
+  <div class="row"><button id="contextCompact">ย่อบริบทตอนนี้</button><button id="contextForget" class="g">ลบความจำห้อง</button></div>
+  <p id="memoryStatus" role="status"></p>
+  <details><summary>ข้อมูลที่ดึงมาใช้ล่าสุด</summary><pre id="contextNotes"></pre></details>
+  <details><summary>จุดบันทึกงานและผลเครื่องมือ</summary><pre id="contextTask"></pre></details>
+  <details open><summary>บันทึกของห้องนี้</summary>
+    <small>แก้ไขหรือลบบันทึกได้ ประวัติต้นฉบับยังอยู่ในแชท</small>
+    <input type="search" id="memorySearch" placeholder="ค้นหาบันทึก" aria-label="ค้นหาบันทึก">
+    <div id="memoryRows"></div>
+  </details>
+  <details><summary>ความต้องการส่วนตัวข้ามห้อง</summary>
+    <small>ระบุความชอบทั่วไปบรรทัดละเรื่อง งดรหัสผ่าน คีย์ และข้อมูลเฉพาะโปรเจกต์ ล้างข้อความแล้วบันทึกเพื่อลบ</small>
+    <textarea id="memoryUser" rows="4" maxlength="4000" aria-label="ความต้องการส่วนตัว"></textarea>
+    <button id="memoryUserSave">บันทึกความต้องการ</button>
+  </details>
+</dialog>
 <script type="module">
 import { projectJob, jobSummary } from "/job-progress.mjs";
 import { isResumeIntent, findPendingResume, buildResumeInstruction } from "/resume-utils.mjs"
@@ -1027,6 +1047,7 @@ const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
 import { modelLabel, retiredModel, isPhukanProvider } from '/share-profiles.mjs';
 import { chatEvents } from '/mali-reconnect.mjs';
+import { contextMeter } from '/context-meter.mjs';
 import { setPaintMode, showPaintTarget, paintTarget, submitPaint,cancelPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
@@ -2408,7 +2429,7 @@ function watchJob(initial, problem) {
     }
     const paused = job.status === 'paused';
     title.textContent = paused ? 'พักงานแล้ว' : 'ทำงานเบื้องหลังอยู่ · ' + job.stage;
-    stats.textContent = jobSummary(job) + (job.due > Date.now() ? ' · ลองใหม่ ' + new Date(job.due).toLocaleTimeString('th-TH') : '');
+    stats.textContent = jobSummary(job) + (job.tokenBudget ? ' · บริบทประมาณ '+job.tokenBudget.usedPercent+'% · สำรอง '+job.tokenBudget.reserve+' โทเคน' : '') + (job.due > Date.now() ? ' · ลองใหม่ ' + new Date(job.due).toLocaleTimeString('th-TH') : '');
     out.textContent = [job.output, ...job.recent.map(t => (t.ok ? '✓ ' : '✗ ') + t.name + ' ' + t.path + ' · GitHub API ' + t.requests + '\n' + t.preview)].join('\n\n');
     controls.replaceChildren();
     button(paused ? 'ทำงานต่อ' : 'พักงาน', paused ? 'resume' : 'pause');
@@ -2662,6 +2683,7 @@ async function send() {
     userMessageIndex: resume?.userMessageIndex ?? (history.length - 1),
     userHadImages: resume ? resume.hadOriginalImages : keep.images.length > 0,
     resumedFromRunId: resume?.run.id || null,
+    effectRoot: resume?.run.effectRoot || resume?.run.id || null,
     requestMeter: { ...requestMeter }, tokens: { in: null, out: null, cached: null },
     estimatedCredits: null, creditRate: Number.isFinite(runCreditRate) ? runCreditRate : null,
     creditBudget: null,
@@ -2785,7 +2807,7 @@ async function send() {
   try {
     const messages = await visionMessages(runProvider, history, run.userMessageIndex, chatRuns, view, ctl.signal);
     const r = await fetch('/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: runProvider, maliContext, system: systemPrompt, messages, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
+      body: JSON.stringify({ provider: runProvider, maliContext, contextState, effectRoot:run.effectRoot, roomGithub:githubWorkspace.snapshot(), system: systemPrompt, messages, agent: run.agentMode, projectId: run.projectId, github: run.github, gameTarget:run.gameTarget, chatId, runId: run.id, resumeFromRunId: run.resumedFromRunId || null }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); const error = Object.assign(new Error(j.error || 'HTTP ' + r.status), { httpStatus: r.status, response: j }); throw error; }
     for await (const o of chatEvents(r,runProvider.id,run.id,ctl.signal)) {
         if (o.ping) {
@@ -2824,9 +2846,22 @@ async function send() {
           continue;
         }
         if (o.error) { if (o.failure) last.requestFailure = o.failure; throw new Error(o.error); }
+        if (o.contextState && !memoryUnavailable && chatId===runChatId) {
+          const compacted=o.contextState.count>(contextState?.count||0);
+          contextState=o.contextState;
+          contextPanel.paint(o.contextNotes);
+          if (o.contextCheckpoint || compacted) void persist(false);
+          if (o.tokenBudget?.attachmentExcerpt) toast('ไฟล์เกินพื้นที่บริบท ส่งเนื้อหาเพียงบางส่วน เก็บต้นฉบับไว้ในแชท');
+        }
         if (o.tokenBudget) run.tokenBudget = o.tokenBudget;
         if (o.maliContext) {
           run.tokenBudget = {...run.tokenBudget,context:o.maliContext};
+          if (contextState?.meter) {
+            const m=contextState.meter;
+            m.context=o.maliContext; m.estimated=false;
+            m.usedPercent=Math.ceil(m.inputEstimate/m.context*100);
+            contextPanel.paint();
+          }
           if (providers[cur]?.id===runProvider.id) $('#maliWindow').textContent='ใช้จริง '+o.maliContext.toLocaleString('th-TH')+' โทเคน';
         }
         if (o.activity === 'preparing_context') setActivity('preparing', 'กำลังเตรียมบริบทของโปรเจกต์', o.detail || 'กำลังรวบรวมข้อมูลที่จำเป็นก่อนเรียกโมเดล');
@@ -3018,6 +3053,32 @@ function cancelOpenChat() {
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let chatId = uid(), chatTitle = '', view = [], metas = [];
+let contextState, memoryUnavailable=false;
+const contextPanel=contextMeter({api,toast,busy:()=>!!(ctl||activeJob()||openingChat),
+  read:()=>({state:contextState,history,unavailable:memoryUnavailable}),
+  commit:saveContext,
+  compact:async()=>{
+    const id=chatId, length=history.length;
+    if (!length || !await persist()) throw Error('บันทึกแชทก่อนย่อไม่สำเร็จ');
+    const updated=metas.find(m=>m.id===id)?.updated;
+    const response=await api('chats/'+encodeURIComponent(id)+'/compact',{method:'POST',body:JSON.stringify({updated})});
+    if (id!==chatId || length!==history.length || ctl) throw Error('แชทเปลี่ยนระหว่างย่อ กรุณาลองใหม่');
+    if (response.state.covered<=(contextState?.covered||0)) return 'ยังไม่มีรอบก่อนหน้าที่ต้องย่อ';
+    await saveContext(response.state);
+    return 'ย่อแล้ว '+response.state.covered+' ข้อความ เก็บต้นฉบับไว้ครบ';
+  }});
+async function saveContext(next) {
+  const id=chatId, previous=contextState;
+  contextState=next;
+  if (!await persist(false)) {
+    if (chatId===id) contextState=previous;
+    throw Error('บันทึกความจำไม่ได้');
+  }
+  if (chatId===id && !ctl) {
+    const current=await chatGet(id);
+    if (chatId===id && !ctl) contextState=current.contextState;
+  }
+}
 const pendingChatWrites = new Map();
 const flushChats = async () => (await Promise.allSettled([...pendingChatWrites.values()]))
   .every(row => row.status === 'fulfilled' && row.value);
@@ -3053,7 +3114,7 @@ function chatSnapshot() {
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
   save('lastChat', chatId);
   const github = githubWorkspace.snapshot();
-  return { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
+  return { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, contextState, memoryUnavailable, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
 }
 async function persist(refresh = true, submitting = false) {
   // After dispatch the server owns this snapshot, including its terminal write.
@@ -3155,6 +3216,9 @@ async function openChat(id) {
   if (revision !== chatOpenRevision || ctl || githubWorkspace.pending || deletingChats.has(id)) return;
   const previousProject = selectedProjectId;
   chatId = c.id; chatTitle = c.title; selectedProjectId = c.projectId || null; chatProjectVersionId = c.projectVersionId || null; save('selectedProjectId',selectedProjectId); history = Array.isArray(c.history) ? c.history : []; view = Array.isArray(c.view) ? c.view : []; chatRuns = Array.isArray(c.runs) ? c.runs : [];
+  contextState=c.contextState;
+  memoryUnavailable=!!c.memoryUnavailable;
+  contextPanel.reset();
   githubWorkspace.restore(c.github || null);
   let recoveredRun=false;
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
@@ -3164,7 +3228,7 @@ async function openChat(id) {
   if(stArchiveAdmin && !ctl && !activeJob() && revision===chatOpenRevision && canResumePaint(pending) && !pending.error)
     paintTurn(pending,Array.from(document.querySelectorAll('#log .paint-card')).at(-1).parentElement);
 }
-function newChat() { if (ctl) return; stopWatching?.(); cancelOpenChat(); closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
+function newChat() { if (ctl) return; stopWatching?.(); cancelOpenChat(); closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; contextState=undefined; memoryUnavailable=false; contextPanel.reset(); blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
 async function downloadHistoryArchive(scope) {
   if (ctl) return toast('รอให้งานปัจจุบันจบหรือกดหยุดก่อนส่งออก');
@@ -3201,7 +3265,7 @@ $('#cDel').onclick = async () => {
   const id = chatId;
   if (!await askConfirm('ลบแชทนี้อย่างถาวรหรือไม่?', { danger: true, ok: 'ลบแชท' })) return;
   if (id !== chatId || ctl || githubWorkspace.pending || deletingChats.has(id)) return;
-  const old = { chatTitle, history, view, chatRuns, chatProjectVersionId };
+  const old = { chatTitle, history, view, chatRuns, chatProjectVersionId, contextState, memoryUnavailable };
   const meta = metas.find(m => m.id === id) || { id, title: chatTitle, updated: Date.now() };
   deletingChats.add(id);
   if (ls('lastChat', '') === id) save('lastChat', '');
@@ -3220,7 +3284,8 @@ $('#cDel').onclick = async () => {
     if (revision === chatOpenRevision && !ctl && !githubWorkspace.pending && !history.length && !chatRuns.length
         && !$('#msg').value && !files.length && !images.length) {
       chatId = id;
-      ({ chatTitle, history, view, chatRuns, chatProjectVersionId } = old);
+      ({ chatTitle, history, view, chatRuns, chatProjectVersionId, contextState, memoryUnavailable } = old);
+      contextPanel.reset();
       save('lastChat', id); paintChat(); paintUsageStats();
     }
     drawChats();

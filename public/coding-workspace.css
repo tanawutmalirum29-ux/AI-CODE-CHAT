@@ -365,3 +365,20 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 #maliContextControls :is(input,select) { width: auto; max-width: 100%; padding: 5px 8px; font-size: 13px; margin: 0; }
 #maliContextControls input { width: 9em; }
 #maliContextControls small { font-size: 12px; }
+
+#contextToggle { display: block; color: var(--quiet); background: transparent; font: inherit; font-size: 12px; padding: 2px 0 5px; border: 0; box-shadow: none; text-align: left; min-height: 24px; }
+#contextToggle:hover, #contextToggle.tight { color: var(--lime); text-decoration: underline; }
+#in.painting #contextToggle { display: none; }
+#contextDialog { color: var(--ink); background: var(--surface); width: min(570px,94vw); max-height: 85dvh; padding: 18px; border: 1px solid var(--border); border-radius: 14px; font-size: 14px; overflow-wrap: anywhere; }
+#contextDialog::backdrop { background: rgb(0 0 0 / 60%); }
+#contextDialog .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#contextClose { margin-left: auto; }
+#contextUsage { width: 100%; margin-top: 12px; }
+#contextDialog summary { cursor: pointer; padding: 8px 0; }
+#contextDialog details { border-top: 1px solid var(--border); padding: 5px 0; }
+#contextDialog pre { max-height: 28dvh; overflow-y: auto; white-space: pre-wrap; color: inherit; font-family: inherit; }
+#contextDialog :is(input,textarea) { display: block; width: 100%; margin: 6px 0; }
+#contextDialog small { color: var(--quiet); }
+#memoryStatus { color: var(--lime); }
+.memory-row { margin: 10px 0; }
+.memory-row button { margin-right: 6px; }

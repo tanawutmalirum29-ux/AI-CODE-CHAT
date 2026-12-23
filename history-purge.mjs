@@ -142,6 +142,9 @@ export function planRunpodQwenTurnPurge(chat) {
     runs: keptRuns,
     ...(String(chat.title || '') === previousAutoTitle ? { title: nextAutoTitle } : {})
   };
+  // Derived notes contain references to original turn numbers.
+  delete nextChat.memoryEnvelope;
+  delete nextChat.contextState;
   const deleted = nextHistory.length === 0 && nextView.length === 0 && keptRuns.length === 0;
   return {
     changed: true,
