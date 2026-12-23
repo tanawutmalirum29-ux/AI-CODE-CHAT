@@ -16,7 +16,7 @@ import pod_ports as ports
 import image_install
 
 
-def environment(tmp_path, profile="14", **env):
+def environment(tmp_path, profile="qwen4", **env):
     return dict(RUNPOD_POD_ID="mypod123", AICC_PROFILE=profile, AICC_LOCAL_ROOT=str(tmp_path), **env)
 
 
@@ -39,7 +39,7 @@ def proxy(host, path, key=None):
         conn.close()
 
 
-@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "image", "video", "hyperswap"])
+@pytest.mark.parametrize("profile", ["qwen4", "duo", "sulphur", "image", "video", "hyperswap"])
 def test_pod_http_only_for_all_profiles(tmp_path, monkeypatch, profile, capsys):
     custom = free()
     calls = []
@@ -76,14 +76,14 @@ def test_real_screenshot_ports_and_api_unavailable(tmp_path, monkeypatch):
     seen.clear()
     monkeypatch.setattr(ports, "request", lambda *args: b'{"id":"other","ports":["4004/http"]}')
     assert ports.choose(env) == 8001
-    assert seen == [8000, 8001]
+    assert seen == [8001]
     monkeypatch.setattr(ports, "request", lambda *args: b'{"id":"mypod123","ports":["22/tcp","8888/http"]}')
     with pytest.raises(RuntimeError, match="AICC_PORT"):
         ports.choose(env)
 
 
-@pytest.mark.parametrize("name,profile,number", [("STORY_PORT", "32", 8001), ("VISION_PORT", "vl", 8081),
-    ("IMAGE_PORT", "combo", 8000), ("AICC_PORT", "hyperswap", 65535), ("AICC_PUBLIC_PORT", "14", 80)])
+@pytest.mark.parametrize("name,profile,number", [
+    ("IMAGE_PORT", "duo", 8000), ("AICC_PORT", "hyperswap", 65535), ("AICC_PUBLIC_PORT", "qwen4", 80)])
 def test_overrides_and_range(tmp_path, name, profile, number):
     env = environment(tmp_path, profile, **{name: str(number)})
     assert ports.candidates(env) == [number]
@@ -129,11 +129,11 @@ def test_fail_closed_on_unverified_proxy(tmp_path, monkeypatch):
         ports.choose(env)
 
 
-@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "image", "video", "hyperswap"])
+@pytest.mark.parametrize("profile", ["qwen4", "duo", "sulphur", "image", "video", "hyperswap"])
 def test_busy_http_is_reclaimed_and_verified_on_the_same_port(tmp_path, monkeypatch, capsys, profile):
     code = """
 import signal, socket, sys, time
-if sys.argv[1] == '14':
+if sys.argv[1] == 'qwen4':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 sockets = [socket.socket(), socket.socket()]
 for sock in sockets:
@@ -153,10 +153,10 @@ time.sleep(30)
             monkeypatch.setattr(ports, "request", proxy)
             env = environment(tmp_path, profile, AICC_HTTP_PORTS=str(port))
             assert ports.choose(env) == port
-        assert child.wait(timeout=2) == (-9 if profile == "14" else -15)
+        assert child.wait(timeout=2) == (-9 if profile == "qwen4" else -15)
         logs = capsys.readouterr()
         assert logs.out == "" and "SIGTERM" in logs.err
-        assert "SIGKILL" in logs.err if profile == "14" else "SIGKILL" not in logs.err
+        assert "SIGKILL" in logs.err if profile == "qwen4" else "SIGKILL" not in logs.err
         ports.port_cleanup.ensure_free(port)
     finally:
         if child.poll() is None:
@@ -186,20 +186,6 @@ def test_image_config_on_private_port_collision(tmp_path, monkeypatch):
         image_install.configure()
         config = (tmp_path / ".env").read_text()
         assert f"IMAGE_PORT={public}\n" in config and f"COMFYUI_PORT={comfy}\n" in config
-
-
-def test_ollama_failure_points_to_server_log(tmp_path):
-    command = '''set -eu
-source "$1/monitor.sh"
-ollama() { return 6; }
-curl() { return 7; }
-export -f ollama
-start_ollama "$2"
-'''
-    result = subprocess.run(["bash", "-c", command, "_", HERE, tmp_path], capture_output=True,
-                            text=True, env=dict(os.environ, AICC_HOME=str(HERE), OLLAMA_HOST=f"127.0.0.1:{free()}"), timeout=5)
-    assert result.returncode != 0 and "server.log" in result.stderr
-    assert "MODEL READY" not in result.stdout
 
 
 def test_takeover_cancels_only_unfinished_work(tmp_path, monkeypatch):

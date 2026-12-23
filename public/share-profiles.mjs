@@ -1,16 +1,13 @@
 // Labels and capabilities only. The share protocol never accepts a provider URL or an arbitrary model.
 export const shareProfiles = new Map([
-  ['14', ['Qwen3 14B', 'chat']],
-  ['32', ['Qwen3 32B', 'chat']],
-  ['vl', ['Qwen3.5 27B', 'chat', 'vision']],
-  ['image', ['Qwen Rapid v23', 'image']],
-  ['combo', ['Qwen3.5 + Qwen Rapid', 'chat', 'vision', 'image']],
-  ['video', ['Wan 2.2 + Qwen Rapid', 'video', 'image']],
-  ['sulphur', ['Sulphur 2 + Qwen Rapid', 'video', 'image']],
-  ['hyperswap', ['HyperSwap 1a', 'swap']],
   ['qwen4', ['มะลิ', 'chat', 'vision']],
-  ['coder14', ['Qwen2.5 Coder 14B', 'code']],
-  ['coder30', ['Qwen3 Coder 30B', 'code']]
+  ['duo', ['มะลิ + พู่กัน', 'chat', 'vision', 'image']],
+  ['coder14', ['AI Coder · Qwen2.5 Coder 14B', 'code']],
+  ['coder30', ['AI Coder · Qwen3 Coder 30B', 'code']],
+  ['image', ['พู่กัน · Qwen Rapid v23', 'image']],
+  ['hyperswap', ['พู่กัน · HyperSwap 1a', 'swap']],
+  ['video', ['Video AI · Wan 2.2 + พู่กัน', 'video', 'image']],
+  ['sulphur', ['Video AI · Sulphur 2 + พู่กัน', 'video', 'image']]
 ]);
 export const shareKinds = new Map([
   ['chat','ข้อความ'], ['code','เขียนโค้ด'], ['vision','อ่านภาพ'], ['image','สร้างภาพ'],
@@ -19,5 +16,42 @@ export const shareKinds = new Map([
 
 // Keep the upstream model ID in request payloads and saved selections.
 export function modelLabel(id) {
+  if (id === 'wan-2.2-ti2v-5b') return 'Video AI · Wan 2.2';
+  if (id === 'sulphur-2-ltx-2.3') return 'Video AI · Sulphur 2';
+  if (id === 'qwen25-coder-14b' || id === 'qwen3-coder-30b') return shareProfiles.get(id === 'qwen25-coder-14b'?'coder14':'coder30')[0];
+  if (id === 'qwen-rapid-aio-nsfw-v23') return 'พู่กัน';
   return id === 'qwen4-prompt' ? shareProfiles.get('qwen4')[0] : id;
+}
+
+// Only offer a saved RunPod advertising both models for private generation.
+export function isDuoProvider(p) {
+  return p?.type==='openai' && typeof p.id==='string' && /^[\w-]{1,100}$/.test(p.id) &&
+    /^https:\/\/[a-z0-9][a-z0-9-]{4,55}-[1-9]\d{0,4}\.proxy\.runpod\.net\/v1\/*$/.test(p.baseUrl) &&
+    Array.isArray(p.models) && p.models.includes('qwen4-prompt') && p.models.includes('qwen-rapid-aio-nsfw-v23');
+}
+
+// Match retired project IDs, including the original registry paths and Ollama tags.
+// Do not blanket-match "Qwen3" or models supplied by a user's own provider.
+export function retiredModel(value) {
+  const id=String(value?.id ?? value ?? '').trim().toLowerCase().split('/').at(-1);
+  return /^(?:wut-friend|ai-code-chat-fiction|mali(?:4u?|17|06))(?::latest)?$/.test(id) ||
+    /^qwen3-(?:14|32)b-abliterated(?:-gguf)?(?:[:.].*)?$/.test(id) ||
+    /^qwen3\.5-(?:27b-abliterated|abliterated[:\-]27b)(?:-gguf)?(?:[:.-].*)?$/.test(id) ||
+    /^qwen(?:3-vl-abliterated:8b|2\.5-vl-abliterated:32b)(?:[-:].*)?$/.test(id);
+}
+
+// Project only the selectable catalog. The stored provider and past runs are retained.
+export function visibleProvider(p, retiredMali=false) {
+  const visible={...p};
+  for(const key of ['models','recommendedModels','studioModelMetadata']) {
+    if(Array.isArray(p[key])) visible[key]=retiredMali?[]:p[key].filter(m=>!retiredModel(m));
+  }
+  for(const key of ['modelRates','studioModelKinds']) {
+    if(p[key]) visible[key]=Object.fromEntries(Object.entries(p[key]).filter(([id])=>!retiredModel(id)));
+  }
+  if(retiredMali || retiredModel(p.model)) {
+    visible.model='';
+    visible.retiredModel=true;
+  }
+  return visible;
 }

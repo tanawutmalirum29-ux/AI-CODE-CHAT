@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import random
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
-import httpx
 from PIL import Image, ImageOps
 
 from comfy_client import ComfyClient
@@ -31,6 +29,7 @@ class ImageService:
         self.comfy = comfy
         self.default_model = default_model
         self.models = models
+        self.mali = None
         # slot pool: ใช้ชื่อไฟล์อัปโหลดตาม slot เพื่อให้ไฟล์ใน input/ ของ ComfyUI ไม่งอกไม่จำกัด
         self._slots: asyncio.Queue[int] = asyncio.Queue()
         for i in range(settings.concurrency):
@@ -102,33 +101,11 @@ class ImageService:
         finally:
             self._waiting -= 1
 
-    async def _wait_for_vl(self, deadline):
-        # Ollama can return from unload while the runner is still exiting.
-        # Check actual residency on every admission, including after a Bridge restart.
-        stop = min(deadline, time.monotonic() + 60)
-        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            while True:
-                try:
-                    response = await client.get(f"http://127.0.0.1:{self.s.ollama_port}/api/ps")
-                    response.raise_for_status()
-                    models = response.json()["models"]
-                    if not isinstance(models, list):
-                        raise ValueError
-                except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                    raise BridgeError(503, "chat_unavailable", "ตรวจหน่วยความจำของ Ollama ไม่ได้")
-                if not models:
-                    return
-                if time.monotonic() >= stop:
-                    raise BridgeError(503, "model_unload_timeout", "VL ยังไม่คืนหน่วยความจำ จึงยังไม่โหลดโมเดลอื่น")
-                await asyncio.sleep(.25)
-
     async def _wait_gpu_idle(self, slot, deadline):
         try:
             while True:
                 queue = await self.comfy.queue_state()
                 if not (queue.get("queue_running") or queue.get("queue_pending")):
-                    if os.environ.get("RUNPOD_COMBO") == "1":
-                        await self._wait_for_vl(deadline)
                     return slot
                 if time.monotonic() >= deadline:
                     raise BridgeError(504, "timeout", "GPU ยังมีงานเดิมอยู่; ไม่โหลดโมเดลซ้อน")
@@ -354,6 +331,21 @@ class ImageService:
                     context.update(started_at=time.time())
                 context.metric(queue_seconds=max(0, context.record["started_at"] - context.record["created_at"]))
                 deadline = context.deadline
+            if req.mali:
+                if not self.mali or not context:
+                    raise BridgeError(503, "duo_required", "เปิดชุดมะลิ + พู่กัน (duo) ก่อนสร้างภาพ")
+                expanded = context.record.get("expanded")
+                if not expanded:
+                    context.stage("expanding")
+                    expanded = await self.mali.expand(req.prompt)
+                    context.update(expanded=expanded)
+                req = replace(req, prompt=expanded)
+                context.stage("releasing")
+            if self.mali:
+                free = await self.mali.sleep()
+                if context and free:
+                    context.metric(vram_free_after_mali_mib=free)
+            if context:
                 context.stage("loading_model")
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
             plan = await asyncio.to_thread(resources.plan, spec,

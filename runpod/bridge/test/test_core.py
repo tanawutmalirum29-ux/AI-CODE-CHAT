@@ -137,9 +137,11 @@ class ImagingTests(unittest.TestCase):
         small = Settings(api_key=KEY, max_upload_bytes=1024)
         with self.assertRaises(BridgeError) as c: load_upload(img_bytes(size=(300, 300)) + b"0" * 2000, small)
         self.assertEqual(c.exception.status, 413)
+        previous_limit = Image.MAX_IMAGE_PIXELS
         tiny_px = Settings(api_key=KEY, max_input_pixels=1000)
         with self.assertRaises(BridgeError) as c: load_upload(img_bytes(size=(64, 64)), tiny_px)
         self.assertEqual(c.exception.code, "image_too_large")
+        self.assertEqual(Image.MAX_IMAGE_PIXELS, previous_limit)
 
     def test_init_image_is_rgb_png_at_size(self):
         img = load_upload(img_bytes("RGBA", (80, 40), (255, 0, 0, 0)), S)

@@ -153,11 +153,11 @@ try {
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
   const providerBeforeShare=await readProvider();
   const worker=shareWorkerFixture(base);
-  const peer=await worker('join',{profile:'combo',consent:true});
+  const peer=await worker('join',{profile:'duo',consent:true});
   await openDetails(page.locator('#sharedGpu'));
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),11);
+  assert.equal(await page.locator('#shareInstall option').count(),8);
   for (const id of ['shareInstall','shareProfile']) {
     assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
     assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);
@@ -198,6 +198,60 @@ try {
   await page.locator('#shareCount').filter({hasText:'0 เครื่อง'}).waitFor({timeout:5000});
   await page.locator('#sharedGpu').evaluate(el=>el.open=false);
   console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
+  const artist=shareWorkerFixture(base);
+  await artist('join',{profile:'duo',consent:true});
+  const chat=await context.newPage();
+  chat.on('pageerror',error=>errors.push(error.message));
+  await chat.goto(base+'/admin/coding');
+  await chat.locator('#paintToggle').waitFor({timeout:8000});
+  for(const width of [375,1180]) {
+    await chat.setViewportSize({width,height:840});
+    await chat.click('#paintToggle');
+    await chat.locator('#paintPanel').waitFor({timeout:3000});
+    for(const id of ['paintToggle','paintSource','send']) {
+      const bounds=await chat.locator('#'+id).boundingBox();
+      assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=width+1,id+' at '+width);
+    }
+    if(width===375) await chat.click('#paintToggle');
+  }
+  assert.equal(await chat.locator('#modeToggle').isVisible(),false);
+  const prompt='แมวส้มดูท้องฟ้า';
+  await chat.fill('#msg',prompt);
+  await chat.click('#send');
+  await chat.click('#dlgNo');
+  assert.equal(await chat.inputValue('#msg'),prompt);
+  await chat.click('#send');
+  const submit=chat.waitForResponse('**/api/runpod/share/jobs');
+  await chat.click('#dlgOk');
+  const receipt=await submit;
+  assert.equal(receipt.status(),202,await receipt.text());
+  assert.deepEqual(receipt.request().postDataJSON(),{prompt,profile:'duo',kind:'image',allowExternal:true});
+  const task=await artist('poll');
+  assert.equal(task.prompt,prompt);
+  await artist('beat',{id:task.id,stage:'reviewing'});
+  await chat.locator('.paint-card').filter({hasText:'ปลุกมะลิ'}).waitFor({timeout:6000});
+  await chat.click('#send');
+  await chat.locator('.paint-card button').waitFor({timeout:5000});
+  const report='ภาพแมวส้ม <b>บนหลังคา</b>', expanded='Orange cat on a roof';
+  const png=await chat.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
+  const data=Buffer.concat([Buffer.from(JSON.stringify({report,expanded})+'\n'),Buffer.from(png,'base64')]);
+  await artist('result',{id:task.id,output:data});
+  await chat.click('.paint-card button');
+  const image=chat.locator('.paint-card img[src^="/api/studio/media/"]');
+  await image.waitFor({timeout:10000});
+  await chat.locator('.paint-card summary').click();
+  assert.ok((await chat.locator('.paint-card').innerText()).includes(expanded));
+  assert.ok((await chat.locator('.paint-card').innerText()).includes(report));
+  assert.equal(await chat.locator('.paint-card b').count(),0);
+  await chat.click('#paintToggle');
+  assert.ok(await chat.locator('#modeToggle').isVisible());
+  await chat.reload();
+  await image.waitFor({timeout:10000});
+  assert.ok(await image.evaluate(async img=>{await img.decode(); return img.naturalWidth>0;}));
+  assert.ok((await chat.locator('.paint-card').innerText()).includes(report));
+  await artist('leave');
+  await chat.close();
+  console.log('Mali + Phukan consent, prompt isolation, pause, image persistence and report passed');
   // Six ten-second ticks with one saved, ready Pod. Count real browser
   // requests against local fixtures, independently of Cloudflare CPU time.
   const requests={bootstrap:0,diagnostics:0};

@@ -32,7 +32,9 @@ RESPONSE_HEADERS = ("content-type", "access-control-allow-origin", "vary", "cont
 
 
 def role_for(profile):
-    if profile in ("combo", "hyperswap"):
+    if profile == "duo":
+        return "combo"
+    if profile == "hyperswap":
         return profile
     return "studio" if profile in ("image", "video", "sulphur") else "chat"
 

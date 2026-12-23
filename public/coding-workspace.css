@@ -316,3 +316,37 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 
 /* Keep the status/time columns aligned even when a read has no diff. */
 .tool-row > .activity-line-stats:empty { display: inline-flex; visibility: hidden; }
+
+/* Image turns run separately from the coding agent and its project controls. */
+#in #paintToggle:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
+#paintToggle[aria-pressed=true] { color: var(--lime); border-color: var(--lime); background: var(--tint); }
+#in.painting :is(#modeToggle,#workspaceTarget,#attach,#gameQueueLink) { display: none; }
+#paintPanel:not([hidden]) {
+  display: flex; gap: 5px 14px; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  padding: 3px 2px 10px; line-height: 1.45;
+}
+#paintPanel strong, .paint-card strong { color: var(--lime); font-size: 14px; }
+#paintPanel small { color: var(--quiet); font-size: 12px; display: block; }
+#paintPanel > small { flex-basis: 100%; }
+#paintPanel select { width: min(100%, 245px); font-size: 13px; }
+.paint-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  max-width: 620px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.paint-card a { color: var(--lime); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.paint-card img { width: min(100%, 460px); height: auto; border-radius: 12px; }
+.paint-card details { width: 100%; font-size: 14px; color: var(--quiet); }
+.paint-card summary { cursor: pointer; }
+.paint-card p { white-space: pre-wrap; margin: 0; }
+.paint-busy::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px;
+  border: 2px solid var(--border); border-top-color: var(--lime); border-radius: 50%;
+  animation: paint-wait 1s linear infinite;
+}
+@keyframes paint-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .paint-busy::before { animation: none; } }
+@media (max-width: 540px) {
+  #in #promptLibraryOpen span, #in #clear { display: none; }
+  #in #paintPanel select { width: 100%; padding-block: 6px; }
+  #in #paintToggle { gap: 4px; }
+}

@@ -34,8 +34,33 @@ def verify(client, video, video_model="wan-2.2-ti2v-5b"):
         raise RuntimeError("วิดีโอไม่ถูกต้อง")
 
 
+def verify_duo(client):
+    import uuid
+    reply = client.post("/images/jobs/mali", json={"prompt": "ว่าวกระดาษสีเหลืองบนท้องฟ้า", "size": "512x512"},
+                        headers={"Idempotency-Key": str(uuid.uuid4())}).raise_for_status().json()
+    path = "/images/jobs/" + reply["id"]
+    deadline = time.monotonic() + 1800
+    while reply["status"] != "completed":
+        if reply["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+            raise RuntimeError("ทดสอบมะลิ + พู่กันไม่สำเร็จ")
+        time.sleep(2)
+        reply = client.get(path).raise_for_status().json()
+    raw = client.get(path + "/content/0").raise_for_status().content
+    with Image.open(io.BytesIO(raw)) as image:
+        image.load()
+        if image.size != (512, 512) or not reply.get("report") or not reply.get("expanded"):
+            raise RuntimeError("ภาพหรือรายงานมะลิไม่ครบ")
+    free = reply["metrics"].get("vram_free_after_mali_mib")
+    if not free:
+        raise RuntimeError("ไม่พบผลวัด VRAM")
+    print(f"ตรวจการสลับ GPU ภาพ และรายงานแล้ว · VRAM ว่างหลังพักมะลิ {free} MiB")
+
+
 if __name__ == "__main__":
     port = int(os.environ["AICC_PUBLIC_PORT"])
     with httpx.Client(base_url=f"http://127.0.0.1:{port}/v1", trust_env=False, timeout=900,
                       headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}) as client:
-        verify(client, sys.argv[1] in ("video", "sulphur"), "sulphur-2-ltx-2.3" if sys.argv[1] == "sulphur" else "wan-2.2-ti2v-5b")
+        if sys.argv[1] == "duo":
+            verify_duo(client)
+        else:
+            verify(client, sys.argv[1] in ("video", "sulphur"), "sulphur-2-ltx-2.3" if sys.argv[1] == "sulphur" else "wan-2.2-ti2v-5b")

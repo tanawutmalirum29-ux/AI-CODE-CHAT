@@ -27,23 +27,26 @@ install_aicc() (
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
   if [[ -z "$profile" ]]; then
-    printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) แชทและอ่านภาพ Qwen3.5 27B Abliterated' \
-      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI' '9) มะลิ · Qwen4 Prompt (สนทนา เขียนพรอมป์ และอ่านภาพ)' '10) ภาพ + วิดีโอ Sulphur 2 (ทดลอง)'
+    printf '%s\n' 'เลือกชุด AI' '9) สนทนาและวิเคราะห์ภาพ · มะลิ Qwen4' \
+      '8) เขียนโค้ดและพัฒนาโปรเจกต์ · AI Coder' '4) สร้างและแก้ไขภาพ · พู่กัน' \
+      '11) มะลิ + พู่กัน · แชทและสร้างภาพ' '6) แก้ไขภาพ · HyperSwap 1a' \
+      '7) Video AI · Wan 2.2 + พู่กัน' '10) Video AI · Sulphur 2 + พู่กัน (ทดลอง)'
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in
-    1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
-    4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
-    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan|volume|scan|migrate) ;;
-    mali4|mali4u|mali17|mali06)
-      echo 'มะลิรุ่นเดิมเลิกใช้แล้ว เลือก qwen4 สำหรับมะลิ Qwen4 Prompt ต้องใช้ GPU 48 GB ขึ้นไป' >&2
+    4|image) profile=image ;; 6|hyperswap) profile=hyperswap ;;
+    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;;
+    10|sulphur) profile=sulphur ;; 5|combo|11|duo) profile=duo ;;
+    wan|volume|scan|migrate|clean-retired) ;;
+    1|14|14B|2|32|32B|3|vl|mali4|mali4u|mali17|mali06)
+      echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 สำหรับมะลิ หรือ duo สำหรับมะลิ + พู่กัน' >&2
       exit 2 ;;
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
   if [[ "$AICC_SHARE" == 1 ]]; then
     case "$profile" in
-      volume|migrate|scan|remove) echo 'คำสั่งจัดการไฟล์ไม่รองรับ --share' >&2; exit 2 ;;
+      volume|migrate|scan|remove|clean-retired) echo 'คำสั่งจัดการไฟล์ไม่รองรับ --share' >&2; exit 2 ;;
       wan) echo 'โหมดแชร์ Wan จะติดตั้งชุด video และเปิด API'; profile=video ;;
     esac
     echo "--share • $profile • อนุญาตให้ ai-code-chat.tanawutmalirum29.workers.dev ส่งงาน AI มายัง GPU นี้"
@@ -59,9 +62,9 @@ install_aicc() (
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
     command -v git >/dev/null || packages+=(git)
-    [[ "$profile" =~ ^(remove|volume|scan|migrate)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
+    [[ "$profile" =~ ^(remove|volume|scan|migrate|clean-retired)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
     command -v flock >/dev/null || packages+=(util-linux)
-    if [[ "$profile" == qwen4 ]]; then
+    if [[ "$profile" == qwen4 || "$profile" == duo ]]; then
       for cmd in cmake make g++ sha256sum; do
         command -v "$cmd" >/dev/null || packages+=("$cmd")
       done
@@ -77,8 +80,6 @@ install_aicc() (
       fi
     elif [[ "$profile" == hyperswap ]]; then
       command -v ffmpeg >/dev/null || packages+=(ffmpeg)
-    elif [[ "$profile" =~ ^(vl|combo|14|32)$ ]]; then
-      command -v zstd >/dev/null || packages+=(zstd)
     fi
     if (( ${#packages[@]} )); then
       apt-get update

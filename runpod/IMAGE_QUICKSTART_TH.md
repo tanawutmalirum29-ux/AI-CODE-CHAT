@@ -12,7 +12,7 @@
 | `--share` | ใช้การเชื่อมต่อขาออกเท่านั้น ไม่ต้องเปิด HTTP Proxy |
 | ไม่มีทั้งสองตัวเลือก | ติดตั้งส่วนตัวด้วยการจับคู่ตามเดิมของแต่ละชุด |
 
-ใช้ `--local`, `--network` หรือ `--global` ต่อท้ายตัวเลือกก่อนชื่อชุดได้ เมื่อใช้ `--local` ไม่ต้องใช้คีย์อ่าน Volume คำสั่งติดตั้งรายตัวเดิมของ Qwen3, Image + VL, HyperSwap, Wan และ `ai-server/install.sh` สำหรับมะลิ Qwen4 บน RunPod รับ `bash -s -- --share --qr` เช่นกัน เลือกชุดเดียวต่อ Pod รอให้งานเดิมเสร็จก่อนเปลี่ยนชุด
+ใช้ `--local`, `--network` หรือ `--global` ต่อท้ายตัวเลือกก่อนชื่อชุดได้ เมื่อใช้ `--local` ไม่ต้องใช้คีย์อ่าน Volume คำสั่งติดตั้งรายตัวเดิมของ HyperSwap, Wan และ `ai-server/install.sh` สำหรับมะลิ Qwen4 บน RunPod รับ `bash -s -- --share --qr` เช่นกัน เลือกชุดเดียวต่อ Pod รอให้งานเดิมเสร็จก่อนเปลี่ยนชุด
 
 ### ตรวจสองช่องทางแยกกัน
 
@@ -27,7 +27,7 @@
 
 ## ติดตั้งแบบส่วนตัว
 
-ใช้เมนูตัวติดตั้งแล้วเลือกชุด หรือกำหนด `AICC_MODEL` ก่อน `bash` เช่น `AICC_MODEL=vl` หรือ `AICC_MODEL=combo` โปรไฟล์ Coder สำหรับงานโปรเจกต์ใช้[ขั้นตอนส่วนตัว](CODER_TH.md) และมะลิใช้ `AICC_MODEL=qwen4`
+ใช้เมนูตัวติดตั้งแล้วเลือกชุด หรือกำหนด `AICC_MODEL` ก่อน `bash` เช่น `AICC_MODEL=qwen4` หรือ `AICC_MODEL=duo` โปรไฟล์ Coder สำหรับงานโปรเจกต์ใช้[ขั้นตอนส่วนตัว](CODER_TH.md) และมะลิใช้ `AICC_MODEL=qwen4`
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
@@ -63,7 +63,7 @@ QR ใช้ได้ครั้งเดียวภายใน 10 นาท�
 คำสั่งนี้ดึงซอร์สจาก main คำนวณขนาดจาก catalog โดยไม่ตรวจ mount ไม่เปิดบริการ ไม่อ่านหรือเขียนแคชโมเดล
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PLAN=1 AICC_MODEL=combo bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PLAN=1 AICC_MODEL=duo bash
 ```
 
 ใช้บรรทัดนี้บน **Pod ส่วนตัวที่ได้รับอนุญาตให้ใช้ GPU** เพื่อเริ่มตัวติดตั้งจริงจาก main แล้วเลือกชุดในเมนู หากต้องการเก็บผลงานที่กำลังสร้าง ให้รอจนงานนั้นเสร็จก่อนเริ่มติดตั้ง
@@ -77,7 +77,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ตัวติดตั้งทุกชุดใช้ `auto` เป็นค่าเริ่มต้น คำสั่งเดิมจะใช้ Global ก่อน ตามด้วย [Network Volume](https://docs.runpod.io/storage/network-volumes) เมื่อไม่ได้แนบ Global หาก API ยืนยันว่าไม่มีทั้งสองอย่าง ระบบจะเตือนแล้วใช้ container disk ใน Pod รวมถึงกรณีมีเพียง volume disk ปกติของ Pod ไฟล์ใน container disk อาจหายเมื่อหยุดหรือเปลี่ยน Pod
 
 - `bash -s -- --local` ต่อจากท่อของ bootstrap.sh ใช้ดิสก์ใน Pod โดยตรง ไม่ต้องมีคีย์อ่านข้อมูลการแนบ และไม่สร้างสำเนาโมเดลอีกชุด การตรวจ SHA-256 และดาวน์โหลดต่อยังทำงาน
-- `bash -s -- --global` บังคับใช้ Global ที่แนบกับ Pod นี้ ส่วน `bash -s -- --network` บังคับใช้ Network เลือกโปรไฟล์เพิ่มเติมได้ เช่น `bash -s -- --local combo`
+- `bash -s -- --global` บังคับใช้ Global ที่แนบกับ Pod นี้ ส่วน `bash -s -- --network` บังคับใช้ Network เลือกโปรไฟล์เพิ่มเติมได้ เช่น `bash -s -- --local duo`
 - หาก API ติดต่อไม่ได้ ยืนยัน ID ไม่ได้ มีการแจ้งว่าแนบไว้แต่ไม่พบ mount จริง ทดสอบเขียนไม่ผ่าน หรือที่เก็บเปลี่ยนระหว่างติดตั้ง ระบบจะหยุดก่อนดาวน์โหลดต่อ ให้ตรวจการแนบใน Console ถ้าตั้งใจใช้ดิสก์ชั่วคราวให้เลือก `--local` เอง
 - Network ใช้ ID และ path ของ `mounts.network[]` จาก API ตรวจการอ่านเขียน ใช้คลัง `aicc-models-v1` บน mount เช่นเดียวกับ Global หากมีหลาย Network ให้ระบุ `AICC_VOLUME` ให้ตรงกับ path ที่เลือกใน Console ต้องแนบ Network เดิมในศูนย์ข้อมูลเดิมเมื่อต้องการอ่านซ้ำ
 - `--volume` และ `--migrate` ต้องมี Volume เสมอ ค่าเริ่มต้นของสองคำสั่งนี้เป็น Global ตั้ง `AICC_STORAGE=network` ก่อน `bash` ได้เมื่อต้องการทำงานกับ Network
@@ -116,33 +116,20 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 <a id="remove"></a>
 
-## คืนพื้นที่บน Pod
+## คืนพื้นที่บน Pod และ Volume
 
-ใช้คำสั่งลบแยกจากการแชร์ โปรดตรวจไฟล์ที่ย้ายเข้า Volume ให้ครบก่อนเสมอ
+ใช้[ขั้นตอนตรวจและยืนยันลบรุ่นเก่า](../REMOVE_CHAT_GUIDE_TH.md) เมื่อต้องการคืนพื้นที่บนดิสก์ Pod, Network หรือ Global ระบบจะไม่ลบไฟล์เหล่านี้เมื่อเปลี่ยนชุดติดตั้ง คำสั่ง `combo` เก่าใช้ชุด `duo` ซึ่งต้องการ GPU 48 GB ถ้าต้องการเฉพาะภาพเลือก `image`
 
-**หยุดและลบ 14B แล้วเปลี่ยนเป็น VL ในคำสั่งเดียว**
+<a id="duo-test"></a>
 
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_REMOVE=14 AICC_MODEL=vl bash
-```
+### ตรวจการสลับ GPU ของมะลิและพู่กัน
 
-`AICC_REMOVE` คือชุดเดิมที่ต้องการลบ ส่วน `AICC_MODEL` คือชุดใหม่ที่ต้องการติดตั้ง เปลี่ยนค่าได้เป็น `14`, `32`, `vl`, `image`, `combo` (ภาพ + VL), `video` (ภาพ + Wan) หรือ `hyperswap` ใช้ `wan` เมื่อต้องการจัดการเฉพาะไฟล์ Wan หลังติดตั้งชุดใหม่ให้จับคู่ด้วย QR ใหม่ใน `/workspace`
+ใช้[คำสั่งติดตั้ง duo](../README.md#duo) และเปลี่ยนช่วง `| bash` เป็น `| AICC_TEST_INFERENCE=1 bash` เมื่อต้องการทดสอบครบวงจร คำสั่งทดสอบใช้ GPU เพิ่มหนึ่งงานบน Pod ก่อนเชื่อมเว็บ
 
-**หยุดและลบ 14B เพื่อคืนพื้นที่ก่อนเลือกชุดใหม่**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_REMOVE=14 bash
-```
-
-**หยุดบริการ AI ของโปรเจกต์และคืน VRAM โดยเก็บโมเดลไว้** สำหรับตำแหน่งติดตั้งเริ่มต้น
-
-```bash
-bash /opt/aicc/runpod/source/runpod/stop.sh all
-```
-
-คำสั่งที่มี `AICC_REMOVE` จะหยุดบริการแล้วลบไฟล์ชุดที่ระบุและไฟล์ดาวน์โหลดค้างบนดิสก์ใน Pod ก่อนติดตั้งชุดใหม่ ถ้าติดตั้งชุดใหม่ไม่สำเร็จ ระบบไม่กู้ชุดเดิมให้อัตโนมัติ ไฟล์ที่ชุดใหม่ยังใช้ ไฟล์ที่โมเดล Ollama อื่นอ้างถึง ผลงานที่เสร็จแล้ว และแคชบน Network หรือ Global Volume จะยังอยู่
-
-หากต้องการดูรายชื่อไฟล์และพื้นที่ที่จะได้คืนก่อน ให้เติม `AICC_PLAN=1` ก่อน `bash` ในคำสั่งที่มี `AICC_REMOVE` ระบบจะแสดงแผนโดยไม่หยุดงานหรือลบไฟล์
+- ตัวติดตั้งตรวจข้อความและภาพสีแดงกับสีน้ำเงินด้วย Qwen4 เสมอ ก่อนเปิดบริการรวมบนพอร์ตเดิม
+- การทดสอบเพิ่มเติมส่งคำบรรยายว่าวให้มะลิ ตรวจว่ามีพรอมป์ที่ขยายแล้ว มีค่าที่วัดจาก `nvidia-smi` หลังโปรเซสมะลิหยุด อ่านไฟล์ภาพ 512 × 512 ได้ และได้รับรายงานจากมะลิ หากขั้นใดไม่ผ่าน ระบบหยุดก่อนประกาศว่าโมเดลพร้อม
+- เปิด Terminal อีกหน้าต่างแล้วใช้ `watch -n 1 nvidia-smi` เพื่อตรวจการใช้งาน GPU ระหว่างงาน พู่กันใช้ระบบจัดการ RAM/VRAM ของ ComfyUI ตามทรัพยากรที่ตรวจพบ การโหลดมะลิกลับเข้าหน่วยความจำอ่านจากไฟล์บน Pod ไม่ดาวน์โหลดน้ำหนักใหม่
+- หาก VRAM ไม่คืน ให้ตรวจงานอื่นบน GPU 0 และไฟล์ `runpod/qwen4-prompt/duo.log` ใต้ `AICC_LOCAL_ROOT` ปล่อยให้คิวเดิมเสร็จก่อนสั่งใหม่
 
 <a id="hardware"></a>
 
@@ -152,13 +139,10 @@ bash /opt/aicc/runpod/source/runpod/stop.sh all
 
 | ชุด | HTTP ที่ลองก่อน | ขนาดโมเดลตาม manifest (ไบต์) | ดิสก์ใน Pod ที่แนะนำเมื่อเริ่มใหม่ |
 |---|---:|---:|---:|
-| Qwen3-14B Abliterated Q4_K_M | 8000 | 9,001,756,300 | 25 GB |
-| Qwen3-32B Abliterated Q4_K_M | 8000 | 19,762,152,624 | 35 GB |
-| Qwen3.5 27B Abliterated Q4_K_M | 8000 | 17,420,433,664 | 35 GB |
 | Qwen Rapid AIO v23 | 8001 | 28,453,802,942 | 60 GB |
-| ภาพ + VL | 8001 | 45,874,236,606 | 85 GB |
 | HyperSwap 1a และโมเดลประกอบ | 8001 | 1,465,626,690 | 30 GB |
 | ภาพ + วิดีโอ Wan 2.2 TI2V-5B | 8001 | 46,598,769,647 | 85 GB |
+| มะลิ + พู่กัน (duo) | 8001 | 60,445,441,918 | 100 GB |
 | มะลิ Qwen4 พร้อม Vision และ LoRA | 8001 | 31,991,638,976 | 64 GB |
 | ภาพ + Sulphur 2 พร้อมเสียง | 8001 | 67,725,420,830 | 120 GB |
 

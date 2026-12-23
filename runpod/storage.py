@@ -23,18 +23,10 @@ HERE = Path(__file__).resolve().parent
 NAME = re.compile(r"([a-f0-9]{64})-([0-9]+)(?:-[a-f0-9]{32})?\.model")
 
 
-def native(group):
-    data = json.loads((HERE / f"manifests/{group}.json").read_text())
-    return data["path"], json.dumps(data["manifest"]).encode()
-
-
 def catalog():
     groups = json.loads((HERE / "manifests/assets.json").read_text())
     data = {k: [http.Asset(**row) for row in rows] for k, rows in groups.items()}
     data["image"] = [http.image_asset()]
-    for group in ("14", "32", "vl"):
-        path, content = native(group)
-        data[group].append(http.Asset(path, len(content), hashlib.sha256(content).hexdigest(), "manifest:" + group))
     # Standalone FaceFusion uses .assets as its local replica root. Its shared
     # detector and safety weights use the very same objects as the managed API.
     for a in data["hyperswap"]:
@@ -48,19 +40,24 @@ def catalog():
             if (path.is_absolute() or ".." in path.parts or not path.name or a.size <= 0
                     or not re.fullmatch("[0-9a-f]{64}", a.sha256)
                     or paths.setdefault(path, a.sha256) != a.sha256
-                    or not a.url.startswith(("https://", "manifest:"))):
+                    or not a.url.startswith("https://")):
                 raise ValueError("รายการโมเดลไม่ปลอดภัย")
     return data
 
 
 def selection(profile):
+    if profile in ("14", "32", "vl", "mali4", "mali17", "mali06", "mali4u"):
+        raise ValueError("ชุดนี้เลิกใช้แล้ว เลือก qwen4 หรือ duo")
+    if profile == "combo":
+        profile = "duo"
     if profile.startswith("ff-") and profile != "ff-common" and not profile.startswith("ff-crossface_"):
         shared = ["ff-common"]
         for family in ("ghost", "hififace", "simswap"):
             if profile.startswith("ff-" + family + "_"):
                 shared.append("ff-crossface_" + family)
         return [*shared, profile]
-    return {"combo": ["vl", "image", "moderation"], "image": ["image", "moderation"],
+    return {"duo": ["qwen4", "image", "moderation"],
+            "image": ["image", "moderation"],
             "video": ["image", "moderation", "wan"],
             "sulphur": ["image", "moderation", "sulphur"]}.get(profile, [profile])
 
@@ -349,11 +346,6 @@ class Store:
                 self.require_write(asset)
             if local:
                 source = "local"
-            elif asset.url.startswith("manifest:"):
-                if target.exists():
-                    http.quarantine(target)
-                target.write_bytes(native(asset.url.split(":")[1])[1])
-                source = "manifest"
             elif (old := self.sources.find(asset)) and self.restore(old, asset, target):
                 source = "import"
             else:

@@ -163,7 +163,7 @@ def test_live_qr_key_and_web_share_are_independent(configured, tmp_path, capsys)
 
 
 def test_media_forwarding_preserves_owner_but_never_upgrades_ticket_privileges(tmp_path,configured):
-    with model_service("combo") as (api,calls):
+    with model_service("duo") as (api,calls):
         pair = pod_pair.Pairing(POD,configured,"combo",root=tmp_path)
         with TestClient(backup.gateway(api,pair,PUBLIC,"/check","proof")) as client:
             assert client.post("/v1/images/direct/grant").status_code == 401
@@ -177,7 +177,7 @@ def test_media_forwarding_preserves_owner_but_never_upgrades_ticket_privileges(t
 
 
 def test_wrong_proxy_or_busy_port_never_announces_a_backup(tmp_path, configured, monkeypatch, capsys):
-    api = share.LocalAPI("vl", 1234, LOCAL)
+    api = share.LocalAPI("qwen4", 1234, LOCAL)
     with socket.socket() as busy:
         busy.bind(("127.0.0.1",0))
         busy.listen()
@@ -230,7 +230,7 @@ def test_duplicate_stop_during_leave_still_finishes_cleanup(tmp_path,configured,
     monkeypatch.setattr(share.signal, "signal", lambda sig,fn:handlers.update({sig:fn}))
     monkeypatch.setattr(share.Session,"send",send)
     monkeypatch.setattr(share,"local_key",lambda *_:LOCAL)
-    with model_service("14") as (api,_):
+    with model_service("qwen4") as (api,_):
         monkeypatch.setattr(sys,"argv",["share_worker.py",api.profile,str(api.port)])
         with pytest.raises(KeyboardInterrupt):
             share.main()
@@ -244,7 +244,7 @@ def test_failed_route_does_not_block_share(tmp_path,configured,monkeypatch,capsy
     monkeypatch.setattr(share,"local_key",lambda *_:LOCAL)
     worker = Mock()
     monkeypatch.setattr(share.Session,"run",worker)
-    monkeypatch.setattr(sys,"argv",["share_worker.py","vl","14999"])
+    monkeypatch.setattr(sys,"argv",["share_worker.py","qwen4","14999"])
     share.main()
     worker.assert_called_once()
     output=capsys.readouterr()

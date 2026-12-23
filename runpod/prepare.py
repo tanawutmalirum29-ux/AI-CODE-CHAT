@@ -90,7 +90,7 @@ def main(action):
         store.audit(migrate=action == "--migrate")
         return
     token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
-    reserve = {"image": 10, "video": 10, "sulphur": 15, "combo": 15, "hyperswap": 12,
+    reserve = {"image": 10, "video": 10, "sulphur": 15, "duo": 18, "hyperswap": 12,
                "wan": 2, "qwen4": 12, "moderation": 2}.get(profile, 6)
     if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:
         raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
@@ -102,6 +102,8 @@ def main(action):
     gpu, ram = gpu_info(), memory_info()
     if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
         raise RuntimeError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
+    if profile == "duo" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 32 * 1024**3):
+        raise RuntimeError("มะลิ + พู่กัน ต้องมี GPU 48 GB และ RAM ว่าง 32 GiB ขึ้นไป")
     if profile == "sulphur" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 48 * 1024**3):
         raise RuntimeError("Sulphur ทดลองต้องมี GPU 48 GB และ RAM ว่าง 48 GiB ขึ้นไป")
     print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")

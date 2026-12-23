@@ -44,7 +44,7 @@ from video_models import load_video_models
 from video_service import VideoService
 from image_jobs import ImageJobs
 from job_store import principal
-from chat_runtime import budget_ollama, ollama_runtime, validate_media
+from chat_runtime import validate_media
 from direct_images import register_direct_images
 
 log = logging.getLogger("bridge")
@@ -138,7 +138,11 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     default_model, models = load_models(s.models_config)
     comfy = comfy or ComfyClient(s.comfy_url, call_timeout=s.comfy_call_timeout, poll_interval=s.poll_interval)
     svc = ImageService(s, comfy, default_model, models)
-    video_models = load_video_models(s.models_config)
+    duo = os.environ.get("AICC_PROFILE") == "duo"
+    if duo:
+        from mali_runtime import Mali, MODEL, PAINTER
+        svc.mali = Mali(comfy, s)
+    video_models = {} if duo else load_video_models(s.models_config)
     video_svc = VideoService(s, comfy, svc, video_models)
 
     image_jobs = ImageJobs(s, svc)
@@ -163,11 +167,13 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                 for task in list(svc._cleanup_tasks):
                     task.cancel()
                 await asyncio.gather(*svc._cleanup_tasks, return_exceptions=True)
+                if duo:
+                    await svc.mali.stop()
             finally:
                 image_jobs.release_lock()
 
     app = FastAPI(title="AI-CODE-CHAT Image Bridge", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    register_pairing(app, s.port, "combo" if os.environ.get("RUNPOD_COMBO") == "1" else "studio", s.api_key)
+    register_pairing(app, s.port, "combo" if duo else "studio", s.api_key)
     app.state.service = svc
     app.state.video_service = video_svc
     app.state.image_jobs = image_jobs
@@ -214,57 +220,36 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
     async def list_models(request: Request):
         authed(request)
         data = [*(await svc.list_models()), *(await video_svc.available_models())]
-        if os.environ.get("RUNPOD_COMBO") == "1":
-            try:
-                async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
-                    reply = await client.get(f"http://127.0.0.1:{s.ollama_port}/v1/models")
-                    reply.raise_for_status()
-                    if any(m.get("id") in {"wut-friend", "wut-friend:latest"} for m in reply.json().get("data", [])):
-                        row = {"id": "wut-friend", "object": "model", "owned_by": "ollama", "type": "chat", "capabilities": ["chat", "vision"]}
-                        data.append(row)
-                        row.update(await ollama_runtime(client, f"http://127.0.0.1:{s.ollama_port}", "wut-friend"))
-            except (httpx.HTTPError, ValueError):
-                pass
+        if duo:
+            data.append({"id": MODEL, "type": "chat", "object": "model", "owned_by": "llama.cpp",
+                         "vision": True, "capabilities": ["chat", "vision", "mali_paint"]})
         return {"object": "list", "data": data}
 
     async def chat_completions(request: Request):
         authed(request)
-        if os.environ.get("RUNPOD_COMBO") != "1":
-            raise BridgeError(503, "chat_unavailable", "ติดตั้งชุด Image + VL ก่อน")
         try:
             body = json.loads(await read_capped(request, 24 * 1024 * 1024))
         except (ValueError, UnicodeError):
             raise BridgeError(400, "bad_request", "JSON ไม่ถูกต้อง")
-        if not isinstance(body, dict) or body.get("model") not in {"wut-friend", "wut-friend:latest"}:
-            raise BridgeError(400, "invalid_model", "ใช้โมเดล wut-friend")
-        if not body.get("tools"):
-            body.setdefault("reasoning_effort", "none")
+        if not isinstance(body, dict) or body.get("model") != MODEL:
+            raise BridgeError(400, "invalid_model", "ใช้โมเดลมะลิ")
         try:
             validate_media(body.get("messages"))
         except ValueError as exc:
             raise BridgeError(400, "invalid_image", str(exc)) from exc
-        slot = await svc.acquire_gpu_slot(time.monotonic() + 120)
-        async def release(client):
+        from pod_chat import apply_mali_prompt
+        if not body["messages"]:
+            raise BridgeError(400, "bad_request", "ต้องระบุข้อความ")
+        apply_mali_prompt(body["messages"])
+        body.setdefault("temperature", .4)
+        slot = await svc.acquire_gpu_slot(time.monotonic() + s.job_queue_timeout)
+
+        async def run():
             try:
-                response = await client.post(f"http://127.0.0.1:{s.ollama_port}/api/generate", json={"model": "wut-friend", "keep_alive": 0})
-                response.raise_for_status()
-            except httpx.HTTPError:
-                log.warning("Ollama unload failed")
+                return await svc.mali.chat(body)
             finally:
                 svc.release_gpu_slot(slot)
 
-        async def run():
-            async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=5), trust_env=False) as client:
-                try:
-                    await comfy.free_memory(wait=True)
-                except BaseException:
-                    svc.release_gpu_slot(slot)
-                    raise
-                try:
-                    await budget_ollama(client, f"http://127.0.0.1:{s.ollama_port}", body)
-                    return await client.post(f"http://127.0.0.1:{s.ollama_port}/v1/chat/completions", json=body)
-                finally:
-                    await release(client)
         # Keep GPU ownership until the upstream finishes, even if the HTTP client disconnects.
         task = asyncio.create_task(run())
         svc._cleanup_tasks.add(task)
@@ -272,7 +257,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         try:
             result = await asyncio.shield(task)
         except httpx.HTTPError:
-            raise BridgeError(503, "chat_unavailable", "Ollama ไม่พร้อม")
+            raise BridgeError(503, "chat_unavailable", "มะลิไม่พร้อม")
         if body.get("stream") and result.is_success:
             async def chunks():
                 yield result.content
@@ -280,9 +265,9 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         try:
             return JSONResponse(result.json(), status_code=result.status_code)
         except ValueError:
-            raise BridgeError(502, "chat_bad_response", "Ollama ตอบกลับไม่ถูกต้อง")
+            raise BridgeError(502, "chat_bad_response", "AI ตอบกลับไม่ถูกต้อง")
 
-    if os.environ.get("RUNPOD_COMBO") == "1":
+    if duo:
         app.post("/v1/chat/completions")(chat_completions)
 
     @app.get("/v1/diagnostics")
@@ -372,6 +357,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/images/jobs")
+    @app.post("/v1/images/jobs/mali")
     @app.post("/v1/images/jobs/edits")
     async def image_submit(request: Request):
         owner = job_owner(request)
@@ -388,6 +374,12 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             if not isinstance(body, dict):
                 raise BridgeError(400, "invalid_json", "เนื้อหาต้องเป็น JSON object")
             req = parse_request(body, s)
+        if request.url.path.endswith("/mali"):
+            if not duo:
+                raise BridgeError(409, "duo_required", "กรุณาติดตั้งชุดมะลิ + พู่กัน (duo)")
+            if req.kind != "txt2img" or req.n != 1 or req.model not in (None, PAINTER):
+                raise BridgeError(400, "invalid_request", "รองรับการสร้างภาพเดียวจากข้อความด้วยพู่กัน")
+            req.model, req.mali = PAINTER, True
         result = await image_jobs.submit(req, owner, request.headers.get("idempotency-key", ""))
         return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store", "Location": "/v1/images/jobs/" + result["id"], "Retry-After": "2"})
 

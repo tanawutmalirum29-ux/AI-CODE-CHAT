@@ -42,6 +42,8 @@ def key_hash(key: str) -> str:
 
 def request_data(req: ImageRequest) -> dict:
     value = asdict(req)
+    if not req.mali:
+        value.pop("mali")  # preserve fingerprints for existing clients
     value["images"] = [hashlib.sha256(image).hexdigest() for image in req.images]
     value["mask"] = hashlib.sha256(req.mask).hexdigest() if req.mask else None
     return value

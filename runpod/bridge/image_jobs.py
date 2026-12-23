@@ -21,7 +21,7 @@ from params import SEED_MAX
 from resource_manager import ResourceManager
 
 log = logging.getLogger("bridge.jobs")
-STAGES = frozenset({"queued", "loading_model", "encoding", "processing", "decoding", "saving", *TERMINAL})
+STAGES = frozenset({"queued", "expanding", "releasing", "reviewing", "loading_model", "encoding", "processing", "decoding", "saving", *TERMINAL})
 
 
 class JobExecution:
@@ -244,6 +244,9 @@ class ImageJobs:
         result = {key: record.get(key) for key in (
             "id", "status", "stage", "progress", "created_at", "updated_at", "started_at", "completed_at",
             "model", "error", "metrics", "quality", "cancel_requested", "reconnecting", "progress_scope", "step", "total_steps")}
+        if record["status"] == "completed" and record.get("expanded"):
+            result.update(expanded=record["expanded"], report=record.get("report"),
+                          reviewWarning=record.get("reviewWarning"))
         result.update(object="image.job", elapsed_seconds=round(max(0, (record.get("completed_at") or now) - record["created_at"]), 3),
                       result_available=record["status"] == "completed", image_count=len(record.get("outputs") or []))
         return result
@@ -344,6 +347,23 @@ class ImageJobs:
                 self.active_task = None
                 self.active_id = None
 
+    async def _review(self, context, req):
+        path = self.store.result_path(context.record, 0)
+        if not path:
+            raise BridgeError(502, "missing_output", "ไม่พบไฟล์ภาพที่บันทึก")
+        context.stage("reviewing")
+        try:
+            slot = await self.service.acquire_gpu_slot(context.deadline)
+            try:
+                report = await self.service.mali.review(req.prompt, path)
+            finally:
+                self.service.release_gpu_slot(slot)
+        except Exception as exc:
+            log.warning("Mali review unavailable: %s", type(exc).__name__)
+            context.update(reviewWarning="พู่กันสร้างภาพแล้ว แต่มะลิตรวจภาพไม่สำเร็จ")
+        else:
+            context.update(report=report)
+
     async def _run(self, record):
         context = JobExecution(self, record)
         try:
@@ -354,7 +374,11 @@ class ImageJobs:
                 if time.time() - record["created_at"] > self.s.job_queue_timeout:
                     raise BridgeError(504, "queue_timeout", "งานรอคิวนานเกินเวลาที่กำหนด")
             req = self.store.request(record["id"])
-            await self.service.generate(req, context=context)
+            # A restart after save_output must only retry the missing visual review.
+            if not req.mali or not record.get("outputs"):
+                await self.service.generate(req, context=context)
+            if req.mali and not context.record.get("report"):
+                await self._review(context, req)
             context.update(status="completed", stage="completed", progress=100, completed_at=time.time(), prompt_id=None)
         except asyncio.CancelledError:
             if self.shutting_down:

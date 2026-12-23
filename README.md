@@ -2,7 +2,7 @@
 
 แชตกับ AI วิเคราะห์ภาพ เขียนโค้ด และสร้างภาพหรือวิดีโอใน Studio เลือกใช้เครื่อง RunPod หรือเชื่อมโมเดลบนเครื่องของคุณ
 
-[มะลิ](#mali) · [คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
+[มะลิ + พู่กัน](#duo) · [มะลิ](#mali) · [คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
 
 ## RunPod
 
@@ -14,86 +14,45 @@
 
 > **ก่อนรัน** คำสั่ง `--share --qr` อนุญาตให้ [AI Code Chat](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding#gpu) ส่งงาน AI มาที่เครื่องนี้ เจ้าของ Pod รับค่าเช่าและค่าโอนข้อมูล รอให้งานเดิมเสร็จเพราะการติดตั้งอาจหยุดบริการ AI เดิม ถ้าต้องการใช้ส่วนตัว ดู[โหมดส่วนตัว](#private)
 
+<a id="duo"></a>
+
+### มะลิ + พู่กัน · สร้างภาพในแชทเขียนโค้ด
+
+**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวสลับกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU 48 GB ขึ้นไป, RAM ว่างอย่างน้อย 32 GiB และแนะนำดิสก์ Pod 100 GB ไฟล์โมเดลรวมประมาณ 60.45 GB ตรวจใช้ไฟล์ชุดเดิมจากที่เก็บที่เลือกก่อนโหลดเพิ่ม
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr duo
+```
+
+1. เปิด [แชทเขียนโค้ด](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding) แล้วกด **สร้างภาพ** ข้างปุ่มพรอมต์
+2. เลือก **GPU ที่แชร์** เพื่อใช้เครื่อง `duo` ที่ว่างโดยอัตโนมัติ หรือเลือก Pod ที่จับคู่ไว้หากต้องการระบุเครื่อง เมื่อใช้เครื่องที่แชร์ ยืนยันการส่งเฉพาะข้อความนี้ทุกครั้ง เจ้าของเครื่องอาจเห็นคำขอและภาพ ไม่มีการส่งไฟล์ โปรเจกต์ หรือประวัติแชทไปกับงาน
+3. พิมพ์เช่น “สวนมะลิหลังฝนตก มีแมวส้มบนม้านั่ง ภาพสีน้ำ” แล้วกด **สร้างภาพ** มะลิขยายคำสั่งเป็นพรอมป์และคืน VRAM ให้พู่กันสร้างภาพ 1024 × 1024 พอสร้างเสร็จ ระบบให้ ComfyUI คืนหน่วยความจำก่อนปลุกมะลิมาดูภาพจริงและรายงานเป็นภาษาไทย
+4. ดาวน์โหลดภาพหรือเปิดดูพรอมป์ใต้ภาพในแชท หากตรวจภาพไม่สำเร็จ ยังได้รับภาพพร้อมคำเตือน กด **สร้างภาพ** ที่มีไอคอนภาพซ้ำเพื่อกลับไปเขียนโค้ด
+
+**พักรอ** หยุดติดตามบนเว็บเท่านั้น กด **ติดตามงานเดิม** เพื่อรับผลโดยไม่สั่งสร้างซ้ำ กลับมารับผลภายใน 5 นาทีหลังเครื่องที่แชร์ส่งภาพ เว็บจะเก็บไฟล์ที่รับแล้วใน Studio หากบันทึกไม่ได้ให้ดาวน์โหลดก่อนปิดหน้า
+
+[วิธีตรวจการสลับ GPU ด้วยภาพทดสอบบน Pod จริง](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
+
 <a id="mali"></a>
 
-### มะลิ
+### มะลิ · สนทนาและวิเคราะห์ภาพ
 
-**สนทนา เขียนพรอมป์ และวิเคราะห์ภาพด้วย Qwen4 Prompt** ใช้ GPU 48 GB ขึ้นไป เลือก CUDA development ที่มี `nvcc` แนะนำดิสก์ 64 GB
+**สนทนา เขียนพรอมป์ และวิเคราะห์ภาพด้วย Qwen4-35B-A3B-Uncensored พร้อม Vision และ Repair LoRA** ใช้ GPU 48 GB ขึ้นไป เลือก CUDA development ที่มี `nvcc` แนะนำดิสก์ 64 GB
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr qwen4
 ```
 
-เลือก **มะลิ** ในหน้า GPU เพื่อส่งงานให้เครื่องที่แชร์ หรือในช่องเลือก AI ของแชตหลังจับคู่ด้วย QR พิมพ์ฉากที่ต้องการเพื่อรับพรอมป์ภาษาอังกฤษพร้อมคัดลอก หรือระบุภาษาที่ต้องการ มะลิช่วยเขียนพรอมป์ ส่วนการสร้างไฟล์ภาพให้เลือกชุดสร้างภาพใน Studio
+เลือก **มะลิ** ในหน้า GPU เพื่อส่งงานให้เครื่องที่แชร์ หรือในช่องเลือก AI ของแชตหลังจับคู่ด้วย QR พิมพ์ฉากที่ต้องการเพื่อรับพรอมป์ภาษาอังกฤษพร้อมคัดลอก หรือระบุภาษาที่ต้องการ มะลิช่วยเขียนพรอมป์ หากต้องการให้มะลิวาดและตรวจภาพในแชท ให้เลือก[ชุดมะลิ + พู่กัน](#duo)
 
 มะลิใช้ไฟล์ชุดเดียวกับ `qwen4-prompt` ชุดติดตั้งจะตรวจไฟล์เดิมก่อนและดาวน์โหลดเฉพาะส่วนที่ขาด หากเคยใช้มะลิรุ่นเล็กให้เปลี่ยนมาใช้คำสั่งด้านบน [รายละเอียดการเปลี่ยนรุ่น](docs/ai-server-th.md)
-
-### แชต อ่านภาพ และสร้างภาพใน Pod เดียว
-
-**Qwen3.5 27B + Qwen Rapid v23 · แนะนำ GPU 48 GB และดิสก์ 85 GB**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr combo
-```
 
 ### คำสั่งรายโมเดล
 
 กดชื่อหมวดเพื่อดูคำสั่ง หรือเลือกชุดกับที่เก็บโมเดลในหน้า **GPU และ RunPod → GPU ที่เปิดให้เว็บใช้ร่วมกัน → ติดตั้งและเชื่อมเว็บ พร้อม QR สำรอง** แล้วกด **คัดลอกคำสั่ง**
 
 <details>
-<summary><strong>แชตและวิเคราะห์ภาพ · Qwen3, Qwen3.5</strong></summary>
-
-**Qwen3 14B Abliterated · แชต · แนะนำ VRAM 16–24 GB**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr 14
-```
-
-**Qwen3 32B Abliterated · แชต · แนะนำ VRAM 48 GB**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr 32
-```
-
-**Qwen3.5 27B Abliterated · แชตและอ่านภาพ · แนะนำ VRAM 24 GB**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr vl
-```
-
-</details>
-
-<details>
-<summary><strong>สร้างภาพ วิดีโอ และสลับใบหน้า · Qwen Rapid, Wan, Sulphur, HyperSwap</strong></summary>
-
-**Qwen Rapid AIO v23 · สร้างภาพ · แนะนำ VRAM 24 GB และ RAM 48 GB**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr image
-```
-
-**Qwen Rapid + Wan 2.2 TI2V-5B · สร้างภาพและวิดีโอ**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr video
-```
-
-**Qwen Rapid + Sulphur 2 · วิดีโอพร้อมเสียง รุ่นทดลอง · GPU 48 GB ขึ้นไป**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr sulphur
-```
-
-**HyperSwap 1a · ภาพที่ได้รับอนุญาตเท่านั้น · Python 3.12, CUDA 12 และ ffmpeg**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr hyperswap
-```
-
-</details>
-
-<details>
-<summary><strong>เขียนโค้ด · Qwen2.5 Coder และ Qwen3 Coder</strong></summary>
+<summary><strong>AI Coder · เขียนโค้ดและพัฒนาโปรเจกต์ · Qwen2.5 Coder และ Qwen3 Coder</strong></summary>
 
 **Qwen2.5 Coder 14B · VRAM ว่างอย่างน้อย 12 GiB**
 
@@ -105,6 +64,40 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | AICC_CODER=30 bash -s -- --share --qr coder
+```
+
+</details>
+
+<details>
+<summary><strong>พู่กัน · สร้างและแก้ไขภาพ</strong></summary>
+
+**Qwen Rapid AIO v23 · สร้างภาพ · แนะนำ VRAM 24 GB และ RAM 48 GB**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr image
+```
+
+**HyperSwap 1a · ภาพที่ได้รับอนุญาตเท่านั้น · Python 3.12, CUDA 12 และ ffmpeg**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr hyperswap
+```
+
+</details>
+
+<details>
+<summary><strong>Video AI · สร้างวิดีโอ</strong></summary>
+
+**Qwen Rapid + Wan 2.2 TI2V-5B · สร้างภาพและวิดีโอ**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr video
+```
+
+**Qwen Rapid + Sulphur 2 · วิดีโอพร้อมเสียง รุ่นทดลอง · GPU 48 GB ขึ้นไป**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr sulphur
 ```
 
 </details>
@@ -169,6 +162,16 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ```
 
 หากไฟล์มาจากบัญชีอื่น ให้ใช้สำเนาที่ได้รับอนุญาตและอ่านได้จริง ตั้ง `AICC_IMPORT_DIRS` สำหรับโฟลเดอร์เพิ่มเติม คำสั่งตรวจและย้ายใช้ Global เป็นค่าเริ่มต้น เลือก Network ได้ด้วย `--network` [รายละเอียดการย้ายและค่าใช้จ่าย](runpod/IMAGE_QUICKSTART_TH.md#ตรวจและย้ายโมเดล)
+
+### ล้างเฉพาะโมเดลรุ่นเก่า
+
+เลือกตำแหน่งเดียวต่อครั้ง ใช้ `--local` สำหรับดิสก์ Pod หรือเปลี่ยนเป็น `--network` หรือ `--global` สำหรับ Volume ที่แนบอยู่ [ตรวจเงื่อนไขก่อนลบ](REMOVE_CHAT_GUIDE_TH.md)
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired --local
+```
+
+ตรวจรายชื่อไฟล์แล้วพิมพ์รหัสยืนยันที่ Terminal แสดง กด Enter เปล่าเพื่อยกเลิก การเปลี่ยนชุดติดตั้งตามปกติเก็บไฟล์เดิมไว้
 
 ### เปลี่ยนโมเดลบน Pod เดิม
 

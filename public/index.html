@@ -664,6 +664,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   <div id="log"></div>
   <div id="in">
     <div id="workspaceTarget"></div>
+    <div id="paintPanel" hidden>
+      <div><strong>มะลิ + พู่กัน</strong><small>ขยายคำสั่ง → สร้างภาพ → ตรวจภาพและรายงาน</small></div>
+      <select id="paintSource" aria-label="เลือก Pod สำหรับสร้างภาพ"></select>
+      <small>ใช้เฉพาะข้อความนี้ · ภาพสี่เหลี่ยม 1024 × 1024 · บันทึกใน Studio</small>
+    </div>
     <a id="gameQueueLink" hidden style="font-size:12px;color:var(--lime);overflow-wrap:anywhere"></a>
     <select id="aMode" title="โหมดการทำงานของ AI" hidden aria-hidden="true" tabindex="-1">
       <option value="local">AI Agent · ทำงานกับโปรเจกต์</option>
@@ -673,7 +678,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     <textarea id="msg" aria-label="ข้อความแชท" rows="3" placeholder="พิมพ์ข้อความ…"></textarea>
     <div class="row composer-actions">
       <button class="g" id="attach" type="button" aria-label="แนบไฟล์บริบท"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg><span>แนบไฟล์</span></button>
-      <button class="g" id="promptLibraryOpen" type="button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg><span>พรอมต์</span></button>
+      <button class="g" id="promptLibraryOpen" type="button" aria-label="พรอมต์"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg><span>พรอมต์</span></button>
+      <button class="g" id="paintToggle" type="button" aria-pressed="false" aria-controls="paintPanel" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg><span>สร้างภาพ</span></button>
       <button class="g mode-toggle" id="modeToggle" type="button" aria-pressed="true" aria-label="โหมด AI Agent เปิดอยู่">
         <span class="mode-switch" aria-hidden="true"><span></span></span>
         <span class="mode-copy"><strong id="modeName">AI Agent</strong><small id="modeDescription">เปิด · แก้ไขโปรเจกต์</small></span>
@@ -984,7 +990,8 @@ import { framePadDimensions, normalizeCropRect, cropFromAnchor, cropResizeRect, 
 import { createBrowserDiagnostics, browserDeviceInfo, buildDiagnosticsMarkdown, buildDiagnosticsJson, enforceReportLimit } from "/diagnostics-utils.mjs";
 const browserDiagnostics = createBrowserDiagnostics();
 browserDiagnostics.install(window);
-import { modelLabel } from '/share-profiles.mjs';
+import { modelLabel, retiredModel } from '/share-profiles.mjs';
+import { setPaintMode, submitPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
@@ -1612,7 +1619,7 @@ function kobModelGroup(model) {
 }
 function modelChoicesForProvider(p, models = null) {
   if (p?.retiredMali) return [];
-  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(Boolean))];
+  const all = [...new Set([p?.model, ...(models || p?.models || [])].filter(m=>m && !retiredModel(m)))];
   if (!isKobProvider(p)) return all;
   const ranked = rankKobClientModels([...(p?.recommendedModels || []), ...all]);
   if (p?.model && !ranked.includes(p.model)) return [p.model, ...ranked];
@@ -1722,7 +1729,7 @@ function filterProviders() {
       || (filter !== 'all' && configured !== (filter === 'configured'));
     if (!card.hidden) total++;
     const use = card.querySelector('[data-a="use"]');
-    use.disabled = !!p.retiredMali || p.id === providers[cur]?.id;
+    use.disabled = !!p.retiredMali || !!(p.retiredModel && !p.model) || p.id === providers[cur]?.id;
     use.hidden = isGpuEndpoint(p) || isSwapOnlyType(p.type);
     if (isGpuEndpoint(p)) card.querySelector('[data-a="edit"]').textContent = 'จัดการ GPU';
   });
@@ -2387,12 +2394,73 @@ async function enqueueGithub(run, provider, wait) {
 }
 
 let ctl = null;
-const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','aMode','modeToggle'];
+const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
+$('#paintToggle').hidden=!stArchiveAdmin;
+$('#paintToggle').onclick=()=>{
+  if(ctl) return;
+  if($('#paintPanel').hidden && (readingAttachments || files.length || images.length))
+    return toast('เอาไฟล์แนบออกก่อนเปิดโหมดสร้างภาพ');
+  setPaintMode($('#paintPanel').hidden,providers,providers[cur]);
+  $('#msg').focus();
+};
+const painting=()=>!$('#paintPanel').hidden;
+
+async function paintTurn(existing,node) {
+  if(ctl || activeJob()) return toast('รอให้งานปัจจุบันเสร็จก่อน');
+  const prompt=$('#msg').value.trim(), source=$('#paintSource').value;
+  if(!existing) {
+    if(!prompt || prompt.length>6000) return toast('พิมพ์คำบรรยายภาพไม่เกิน 6,000 ตัวอักษร');
+    if(files.length || images.length || readingAttachments) return toast('โหมดนี้ใช้ข้อความเท่านั้น กรุณาเอาไฟล์แนบออก');
+    if(!source && !await askConfirm('ส่งเฉพาะคำบรรยายนี้ให้ Pod ที่แชร์จากภายนอกเพื่อสร้างภาพและรายงาน เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้มะลิ'})) return;
+  }
+  if(ctl || activeJob()) return;
+  const controller=new AbortController();
+  ctl=controller;
+  setProjectControlsBusy(true);
+  const button=$('#send');
+  button.disabled=true;
+  button.textContent='กำลังส่ง';
+  let paint=existing;
+  try {
+    if(!paint) {
+      paint=await submitPaint(api,source,prompt);
+      const user={r:'u',text:prompt,at:Date.now(),chips:'สร้างภาพ · มะลิ + พู่กัน'};
+      renderUserMessage(user);
+      view.push(user,{r:'a',paint});
+      // Keep volunteered output out of subsequent agent messages.
+      history.push({role:'user',text:'[สร้างภาพ] '+prompt},{role:'assistant',text:'[งานภาพแยกจากงานโค้ด ดูผลในแชท]'});
+      if($('#msg').value.trim()===prompt) { $('#msg').value=''; $('#msg').style.height=''; }
+      node=add('assistant','');
+      await persist(false);
+    }
+    button.disabled=false;
+    button.textContent='พักรอ';
+    button.classList.add('stop');
+    const refresh=()=>renderPaint(node,paint,null,true);
+    await followPaint(api,paint,controller.signal,refresh);
+  } catch(e) {
+    if(!paint) return toast(e.message);
+    if(e.providerStatus===404) paint.failed=true;
+    paint.error=controller.signal.aborted?'พักการรอแล้ว งานบน Pod ยังทำต่อได้':e.message;
+  } finally {
+    ctl=null;
+    setProjectControlsBusy(false);
+    button.disabled=false;
+    button.textContent=painting()?'สร้างภาพ':'ส่ง';
+    button.classList.remove('stop');
+    if(paint) {
+      renderPaint(node,paint,p=>paintTurn(p,node));
+      $('#log').scrollTop=1e9;
+      await persist();
+    }
+  }
+}
 async function send() {
   if (ctl) { ctl.abort(); return; }
   if (activeJob()) return toast('ใช้ปุ่มควบคุมงานด้านบน หรือเปิดแชทใหม่เพื่อทำงานอื่น');
-  if (providers[cur]?.retiredMali) return toast('มะลิรุ่นเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
+  if (painting()) return paintTurn();
+  if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) return toast('โมเดลเดิมเลิกใช้แล้ว กรุณาเลือก AI ใหม่');
   if (deletingProviders.has(providers[cur]?.id)) return toast('กำลังลบคีย์หรือการเชื่อมต่อนี้');
   if (readingAttachments) return toast('รอให้เตรียมไฟล์เสร็จก่อนส่ง');
   const text = $('#msg').value.trim(); if (!text && !files.length && !images.length) return;
@@ -2864,7 +2932,10 @@ function paintChat() {
   blocks = []; $('#log').innerHTML = '';
   for (const v of view) {
     if (v.r === 'u') renderUserMessage(v);
-    else {
+    else if(v.paint) {
+      const node=add('assistant','');
+      renderPaint(node,v.paint,p=>paintTurn(p,node));
+    } else {
       const assistantText = v.text ?? (Array.isArray(v.segs) ? v.segs.filter(segment => segment?.k === 't').map(segment => segment.text || '').join('\n\n') : '');
       const node = add('assistant', (v.segs ? segHtml(v.segs, false) : render(v.text || '')) + (v.note || ''), assistantText);
       if (v.runId && chatRuns.some(r => r.id === v.runId && r.background && r.finishedAt && r.toolCalls)) jobTools(node, v.runId);
@@ -2884,6 +2955,9 @@ async function openChat(id) {
   let recoveredRun=false;
   chatRuns=chatRuns.map(run=>{if(run?.status!=='running')return run;recoveredRun=true;return recoverOpenRunStatus(run, Date.now());});
   save('lastChat', id); paintChat(); paintUsageStats(); drawChats(); closeNav(); if(recoveredRun)await persist(false); if (!c.github) refreshProjects(selectedProjectId).then(refreshLocal);
+  const pending=view.at(-1)?.paint;
+  if(stArchiveAdmin && !ctl && !activeJob() && revision===chatOpenRevision && canResumePaint(pending) && !pending.error)
+    paintTurn(pending,Array.from(document.querySelectorAll('#log .paint-card')).at(-1).parentElement);
 }
 function newChat() { if (ctl) return; stopWatching?.(); chatOpenRevision++; closeNav(); chatId = uid(); chatTitle = ''; chatProjectVersionId = null; history = []; view = []; chatRuns = []; blocks = []; $('#log').innerHTML = ''; paintUsageStats(); drawChats(); }
 
@@ -3099,10 +3173,10 @@ function badge() {
     }
     return `<optgroup label="${esc(label)}">${renderOptions(ms)}</optgroup>`;
   }).join('') + (eligible.length ? '' : '<option value="none" disabled>ยังไม่มี AI แชทที่เชื่อมต่อ</option>') + '<option value="add">＋ เพิ่ม/จัดการคีย์…</option>';
-  const selected = eligible.find(({ i }) => i === cur);
+  const selected = eligible.find(({ i,p }) => i === cur && !(p.retiredModel && !p.model));
   if (selected) sel.value = `${cur}|${selected.p.model || selected.models[0] || ''}`;
   else if (!eligible.length) sel.value = 'none';
-  else if (providers[cur]?.retiredMali) {
+  else if (providers[cur]?.retiredMali || (providers[cur]?.retiredModel && !providers[cur]?.model) || retiredModel(providers[cur]?.model)) {
     const placeholder = new Option('เลือก AI ใหม่', 'none', true, true);
     placeholder.disabled = true;
     sel.prepend(placeholder);
@@ -4137,8 +4211,8 @@ function gpuCaptureEdits() {
 function renderInstallation(target, info) {
   const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
   const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง '+(mode || 'Volume'),ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
-  const names = {'14':'Qwen3 14B','32':'Qwen3 32B',vl:'Qwen3.5 27B Abliterated',image:'Qwen Rapid v23',wan:'Wan 2.2',hyperswap:'HyperSwap 1a',
-    sulphur:'Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
+  const names = {duo:'มะลิ + พู่กัน',image:'พู่กัน · Qwen Rapid v23',wan:'Video AI · Wan 2.2',hyperswap:'พู่กัน · HyperSwap 1a',
+    sulphur:'Video AI · Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
     'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };

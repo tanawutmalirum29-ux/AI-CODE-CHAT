@@ -27,6 +27,7 @@ class ImageRequest:
     mask: bytes | None = None
     memory_mode: str = "auto"
     allow_vae_tiling: bool = False
+    mali: bool = False
 
     @property
     def kind(self) -> str:

@@ -31,6 +31,7 @@ source "$ENV_FILE"
 COMFYUI_REF=v0.49.3
 COMFYUI_SHA=a75193d3fb7218b5bc53d8be6f2542a6cbcc5def
 : "${GPU_INDEX:=0}"
+if [[ "${AICC_PROFILE:-}" == duo ]]; then GPU_INDEX=0; fi
 : "${PYTHON_BIN:=python3}"
 
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "ต้องมีคำสั่ง $1 ใน RunPod image"; }

@@ -1,3 +1,4 @@
+import {retiredModel} from './public/share-profiles.mjs';
 import { modelLimits } from './context-budget.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest } from './ai-queue.mjs';
@@ -19,7 +20,7 @@ export function retiredMali(provider) {
 const retiredMessage = 'มะลิรุ่นเดิมเลิกใช้แล้ว ติดตั้งมะลิ Qwen4 Prompt บน RunPod แล้วเชื่อมต่อใหม่';
 
 export function resolveAI(input, saved) {
-  if (retiredMali(saved)) fail(410,retiredMessage);
+  if (retiredMali(saved) || retiredModel(input.model || saved.model)) fail(410,retiredMessage);
   if (!validKey(saved.apiKey)) fail(403,'ตัดการเชื่อมต่อแล้ว กรุณาสแกน QR ใหม่');
   if (!/^aicc:\/\/[\w-]{32}\/v1$/.test(saved.baseUrl) || saved.baseUrl !== input.baseUrl ||
       input.type !== 'openai' || input.envKey || input.apiKey && input.apiKey !== saved.apiKey)
@@ -39,7 +40,7 @@ export async function aiCatalog(dispatch, key) {
   for (const item of Array.isArray(data) ? data.slice(0,200) : []) {
     const id = item?.id;
     if (typeof id !== 'string' || !/^[\w./:+@-]{1,160}$/.test(id) ||
-        id.includes(key) || id === 'ai-code-chat-fiction' || id === '__proto__') continue;
+        id.includes(key) || retiredModel(id) || id === '__proto__') continue;
     if (item.kind && item.kind !== 'chat') continue;
     ids.set(id,{id,kind:'chat',...modelLimits(item)});
   }

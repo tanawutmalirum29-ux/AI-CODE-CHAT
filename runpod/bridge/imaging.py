@@ -59,7 +59,7 @@ def load_upload(data: bytes, s: Settings, what: str = "image") -> Image.Image:
         raise BridgeError(413, "file_too_large", f"ไฟล์ {what} ใหญ่เกิน {s.max_upload_bytes // (1024 * 1024)} MB")
     if sniff_format(data) is None:
         raise BridgeError(400, "unsupported_image", f"ไฟล์ {what} ต้องเป็น PNG, JPEG หรือ WebP")
-    Image.MAX_IMAGE_PIXELS = s.max_input_pixels
+    # Enforce per-request dimensions before decoding. Other jobs share Pillow globals.
     try:
         img = Image.open(io.BytesIO(data))
         w, h = img.size

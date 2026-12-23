@@ -1,3 +1,4 @@
+import {retiredModel} from './public/share-profiles.mjs';
 import { modelLimits } from './context-budget.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -37,7 +38,8 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
   if ([401,403,410].includes(reply.status)) problem(410,'QR หมดอายุหรือใช้ไปแล้ว กรุณาสร้างภาพใหม่บน Pod');
   if (reply.status===404) problem(422,'Pod นี้ยังไม่มีระบบจับคู่ ให้อัปเดตตัวติดตั้งก่อน');
   const pair = await read(reply);
-  const {role,key} = pair;
+  const {key} = pair;
+  let {role} = pair;
   if (pair.pod!==pod || pair.port!==port || typeof key!=='string' ||
       !/^[a-zA-Z0-9_.+/=-]{32,512}$/.test(key)) throw new Error('Invalid credentials');
   const catalog = await read(await call('/models','Bearer '+key));
@@ -45,7 +47,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
   const models = rows.flatMap(row=>{
     const id = row?.id;
     if (typeof id!=='string' || !/^[a-zA-Z0-9_./:+@-]{1,160}$/.test(id) ||
-        id.includes(key) || id.includes(token) || id==='ai-code-chat-fiction') return [];
+        id.includes(key) || id.includes(token) || retiredModel(id)) return [];
     const kind = row.kind || row.type;
     if (role === 'hyperswap') return kind === 'face_swap' && id === 'hyperswap_1a_256' ? [{id,kind}] : [];
     if (!['image','video','chat'].includes(kind)) return [];
@@ -62,6 +64,8 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
     return [meta];
   });
   const find = kind => models.find(m=>m.kind===kind)?.id;
+  // An old combined Pod may still provide useful image and video endpoints.
+  if(role==='combo' && !find('chat') && (find('image') || find('video'))) role='studio';
   const chat = ['chat','combo'].includes(role), media = ['studio','combo'].includes(role);
   const swap = role==='hyperswap', type = swap ? 'facefusion' : 'openai';
   if ((swap && !find('face_swap')) || (!chat && !media && !swap) || (chat && !find('chat')) || (media && !find('image') && !find('video')))
@@ -72,7 +76,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
   if (index<0 && providers.length>=200) problem(409,'จำนวนการเชื่อมต่อเต็มแล้ว');
   const old = providers[index], id = old?.id || randomUUID();
   const name = {hyperswap:'RunPod HyperSwap',chat:'RunPod Chat',combo:'RunPod Studio + Chat',studio:'RunPod Studio'}[role];
-  const label = role==='chat' && find('chat')==='qwen4-prompt' ? 'มะลิ' : name;
+  const label = chat && find('chat')==='qwen4-prompt' ? (media ? 'มะลิ + พู่กัน' : 'มะลิ') : name;
   const generated = ['RunPod Chat','มะลิ'].some(title=>old?.name===title+' · '+port);
   const rec = {...old, id, name: old?.name && !generated ? old.name : label+' · '+port, type, baseUrl,
     model: swap ? find('face_swap') : chat ? find('chat') : find('image') || find('video'), models:models.map(m=>m.id),
@@ -88,7 +92,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
 export function installationStatus(info) {
   const state = info.status === 'installing' ? info : info.installation || {};
   const out = { status: info.status === 'installing' ? 'installing' : 'online' };
-  const known = ['14','32','vl','image','wan','hyperswap','sulphur','qwen4','moderation',
+  const known = ['image','wan','hyperswap','sulphur','qwen4','duo','moderation',
     'qwen25-coder-14b','qwen3-coder-30b'];
   for (const name of ['common','alphaface_256','blendswap_256','ghost_1_256','ghost_2_256','ghost_3_256',
     'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',

@@ -4,7 +4,7 @@ main() (
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  export AICC_MODEL="combo" AICC_REF="main"
+  export AICC_MODEL="duo" AICC_REF="main"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
   bash "$tmp" "$@"
 )

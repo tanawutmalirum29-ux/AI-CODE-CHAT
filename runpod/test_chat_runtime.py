@@ -10,25 +10,10 @@ import pytest
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "bridge"))
-from chat_runtime import fit_context, ollama_limits, validate_media
+from chat_runtime import validate_media
 from pod_chat import create_app, apply_mali_prompt
 
-SHOW = {"model_info": {"general.architecture": "test", "test.context_length": 131072,
-                       "test.block_count": 32, "test.embedding_length": 4096,
-                       "test.attention.head_count": 32, "test.attention.head_count_kv": 8}}
-
-
-def test_fit_uses_real_layout_training_window_and_free_not_total_memory():
-    weights = 8 * 1024**3
-    assert fit_context(SHOW, weights, {"free_mib": 32768}) == 131072
-    assert 0 < fit_context(SHOW, weights, {"free_mib": 14336}) < 65536
-    assert fit_context(SHOW, weights, {"total_mib": 65536, "free_mib": 8000}) is None
-    assert fit_context({}, weights, {"free_mib": 16000}) is None
-    assert ollama_limits(SHOW, {"context_length": 73728}) == {
-        "context_length": 131072, "runtime_context_length": 73728}
-
-
-@pytest.mark.parametrize("model", ["wut-friend", "qwen4-prompt", "unclassified"])
+@pytest.mark.parametrize("model", ["qwen4-prompt"])
 def test_private_gateway_forwards_both_inline_files_without_switch_or_retry(model, monkeypatch):
     requests = []
 
@@ -41,13 +26,10 @@ def test_private_gateway_forwards_both_inline_files_without_switch_or_retry(mode
 
         def do_GET(self):
             self.reply({"/props": {"default_generation_settings": {"n_ctx": 32768}},
-                        "/api/ps": {"models": [{"name": model, "context_length": 32768}]},
                         "/v1/models": {"data": [{"id": model}]}}[self.path])
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-            if self.path == "/api/show":
-                return self.reply(SHOW)
             assert self.path == "/v1/chat/completions"
             requests.append(body)
             self.reply({"error": "rejected by upstream"}, 422)

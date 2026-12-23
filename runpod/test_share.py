@@ -78,9 +78,19 @@ def test_every_profile_checks_the_local_catalog_and_runs_only_fixed_inference(pr
     api.request.assert_called_with("/models")
     monkeypatch.setattr(share.time, "sleep", lambda _:None)
     for kind, name in share.MODELS[profile].items():
-        task = {"kind":kind,"prompt":"hello","images":[JPEG]*{"vision":1,"swap":2}.get(kind,0),
+        task = {"id":str(uuid.uuid4()),"kind":kind,"prompt":"hello","images":[JPEG]*{"vision":1,"swap":2}.get(kind,0),
                 "faceConsent":True, "tools":[{}], "url":"https://example.invalid","model":"wrong"}
         api.request.reset_mock()
+        if kind=="image" and profile=="duo":
+            image_id = str(uuid.uuid4())
+            api.request.side_effect = [{"id":image_id,"status":"queued"},
+                                       {"status":"completed","expanded":"red cat","report":"แมวสีแดง"},b"sample"]
+            header, image = api.infer(task).split(b"\n",1)
+            assert json.loads(header)=={"expanded":"red cat","report":"แมวสีแดง"} and image==b"sample"
+            assert api.request.call_args_list[0].kwargs["job_key"]=="share-"+task["id"]
+            assert [r.args[0] for r in api.request.call_args_list] == [
+                "/images/jobs/mali","/images/jobs/"+image_id,"/images/jobs/"+image_id+"/content/0"]
+            continue
         if kind=="video":
             video_id = str(uuid.uuid4())
             api.request.side_effect = [{"id":video_id,"status":"queued"},{"status":"completed"},b"sample"]
@@ -108,8 +118,8 @@ def test_every_profile_checks_the_local_catalog_and_runs_only_fixed_inference(pr
 def test_rejects_external_inputs_and_unknown_commands():
     for profile, task in [
         ("hyperswap",dict(kind="swap",images=[JPEG,JPEG],prompt="")),
-        ("vl",dict(kind="vision",images=["https://example.invalid"],prompt="x")),
-        ("vl",dict(kind="vision",images=["file:///etc/hosts"],prompt="x")),
+        ("qwen4",dict(kind="vision",images=["https://example.invalid"],prompt="x")),
+        ("qwen4",dict(kind="vision",images=["file:///etc/hosts"],prompt="x")),
         ("coder14",dict(kind="tool",prompt="x")),
         ("image",dict(kind="image",prompt="X"*6001)),
     ]:
@@ -134,7 +144,7 @@ def test_exchange_over_loopback_separates_credentials_and_limits_response(monkey
             raw = self.rfile.read(int(self.headers.get("Content-Length",0)))
             events.append((self.path,self.headers["Authorization"],raw))
             if self.path=="/v1/models":
-                response = {"data":[{"id":share.MODELS["14"]["chat"]}]}
+                response = {"data":[{"id":share.MODELS["qwen4"]["chat"]}]}
             elif self.path=="/v1/chat/completions":
                 response = {"choices":[{"message":{"content":"hello"}}]}
             elif self.path==share.ROUTE+"/result/"+job:
@@ -152,7 +162,7 @@ def test_exchange_over_loopback_separates_credentials_and_limits_response(monkey
 
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        api = share.LocalAPI("14",server.server_port,LOCAL)
+        api = share.LocalAPI("qwen4",server.server_port,LOCAL)
         def connect(host,timeout):
             assert host==share.SITE
             return http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=timeout)
@@ -168,7 +178,7 @@ def test_exchange_over_loopback_separates_credentials_and_limits_response(monkey
     for path, auth, data in events:
         assert auth=="Bearer "+(LOCAL if path.startswith("/v1") else client.token)
         assert LOCAL.encode() not in data and client.token.encode() not in data
-    assert json.loads(events[1][2])==dict(action="join",profile="14",consent=True)
+    assert json.loads(events[1][2])==dict(action="join",profile="qwen4",consent=True)
     assert events[4][2]==b"hello" and json.loads(events[-1][2])==dict(action="leave")
     log=capsys.readouterr().out
     assert "private fixture" not in log and LOCAL not in log and client.token not in log
@@ -176,7 +186,7 @@ def test_exchange_over_loopback_separates_credentials_and_limits_response(monkey
 
 
 def test_reconnect_no_duplicate_and_failure_redaction(monkeypatch):
-    api=Mock(profile="14")
+    api=Mock(profile="qwen4")
     api.infer.side_effect=Exception(LOCAL)
     client=share.Session(api)
     joined={"action":"joined","id":str(uuid.uuid4())}
@@ -193,7 +203,7 @@ def test_reconnect_no_duplicate_and_failure_redaction(monkeypatch):
 
 
 def test_busy_upload_retries_only_the_result(monkeypatch):
-    api = Mock(profile="14")
+    api = Mock(profile="qwen4")
     api.infer.return_value = b"hello"
     client = share.Session(api)
     client.send = Mock(side_effect=[share.Unavailable(429), {"action":"ok"}])
