@@ -19,7 +19,7 @@ if ((${#args[@]})); then
   if [[ "$AICC_BACKUP" == 1 ]]; then echo 'สำรองด้วย QR, URL และ API Key เมื่อมี HTTP Proxy ที่ตรวจผ่าน'; fi
   if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo 'มะลิ --share (plan only)'; exit 0; fi
 fi
-version=28260a7f174a1b239d9789d0ccf6c047e358b883
+version=e622bde5cfd1fe3de7bf7a43868d9531a0cfef69
 export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
 mkdir -p "$AICC_AI_HOME"
 cd "$AICC_AI_HOME"
