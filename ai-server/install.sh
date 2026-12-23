@@ -14,7 +14,7 @@ if ((${#args[@]})); then
   echo 'แชร์มะลิให้ ai-code-chat.tanawutmalirum29.workers.dev เจ้าของ Pod รับค่าเช่า กด Ctrl+C เพื่อหยุดแชร์'
   if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo 'มะลิ --share (plan only)'; exit 0; fi
 fi
-version=1455e56428c176b9762d84970deb328221c7dc33
+version=28260a7f174a1b239d9789d0ccf6c047e358b883
 export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
 mkdir -p "$AICC_AI_HOME"
 cd "$AICC_AI_HOME"
