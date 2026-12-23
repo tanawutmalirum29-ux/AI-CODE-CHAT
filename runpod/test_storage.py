@@ -488,3 +488,33 @@ def test_maintenance_cli_refuses_fake_mount_and_missing_key(tmp_path):
         assert result.returncode and "AICC_RUNPOD_READ_KEY" in result.stderr
         assert "READY" not in result.stdout and not list(fake.iterdir())
     assert not list(pod.rglob("*.part"))
+
+
+def test_standalone_facefusion_variants_and_offline_gate(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("face_worker", HERE.parent / "facefusion-worker/cloud_api.py")
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    catalog = storage.catalog()
+    for name in worker.ALLOWED_MODELS:
+        groups = storage.selection("ff-" + name)
+        files = {Path(asset.path).name for k in groups for asset in catalog[k]}
+        assert {name + ".hash", name + ".onnx", "nsfw_1.onnx", "arcface_w600k_r50.onnx"} <= files
+        if name.startswith("ghost_"):
+            assert "crossface_ghost.onnx" in files
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    assert worker.inference_env("ghost_1_256", tmp_path) is None
+    monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
+    monkeypatch.setenv("RUNPOD_API_KEY", "secret-key")
+    calls = []
+    def stage(command, env):
+        calls.append(env["AICC_PROFILE"])
+        return subprocess.CompletedProcess(command, 1 if len(calls) == 1 else 0)
+    monkeypatch.setattr(worker.subprocess, "run", stage)
+    with pytest.raises(worker.HTTPException) as exc:
+        worker.inference_env("ghost_1_256", tmp_path)
+    assert exc.value.status_code == 503 and not worker.STAGED
+    for _ in range(2):
+        env = worker.inference_env("ghost_1_256", tmp_path)
+        assert env["CURL_HOME"] == str(tmp_path) and "RUNPOD_API_KEY" not in env
+    assert calls == ["ff-ghost_1_256"] * 2

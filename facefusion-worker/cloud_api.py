@@ -41,6 +41,29 @@ ALLOWED_SELECTOR_ORDERS = {
     "left-right", "right-left", "top-bottom", "bottom-top", "small-large", "large-small", "best-worst", "worst-best"
 }
 GPU_LOCK = asyncio.Lock()
+STAGED = set()
+
+
+def inference_env(model: str, work_dir: Path):
+    if not os.getenv("RUNPOD_POD_ID"):
+        return None
+    # Run under GPU_LOCK on the first use of each selected model. Keep the original CLI's
+    # .assets/models layout local and disable automatic provider downloads at inference.
+    if model not in STAGED:
+        env = {**os.environ, "AICC_LOCAL_ROOT": str(FACEFUSION_ROOT / ".assets"),
+               "AICC_PROFILE": "ff-" + model}
+        for key in ("FACEFUSION_API_KEY", "AICC_STATUS"):
+            env.pop(key, None)
+        result = subprocess.run([sys.executable, "-u", "/opt/aicc-store/runpod/prepare.py", "--stage"], env=env)
+        if result.returncode:
+            raise HTTPException(503, "ตรวจ Global Volume หรือไฟล์ FaceFusion ไม่ผ่าน ดู Worker log")
+        STAGED.add(model)
+    (work_dir / ".curlrc").write_text('proto = "-all"\n')
+    env = {**os.environ, "CURL_HOME": str(work_dir)}
+    for key in ("RUNPOD_API_KEY", "AICC_RUNPOD_READ_KEY", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "FACEFUSION_API_KEY"):
+        env.pop(key, None)
+    return env
+
 
 app = FastAPI(title="AI-CODE-CHAT FaceFusion Cloud Worker", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -171,9 +194,10 @@ async def swap(
         if EXECUTION_PROVIDER in {"cuda", "tensorrt"}:
             strategy = "strict" if free is None or free < (6144 if video else 4096) else "moderate"
             command.extend(["--video-memory-strategy", strategy])
+        env = await asyncio.to_thread(inference_env, face_swapper_model, work_dir)
         process = await asyncio.create_subprocess_exec(
             *command,
-            cwd=str(FACEFUSION_ROOT),
+            cwd=str(FACEFUSION_ROOT), env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
