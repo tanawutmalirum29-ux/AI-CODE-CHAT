@@ -19,7 +19,7 @@ install_ai_server() (
     echo 'AI Server ที่เชื่อม AICC_UPSTREAM ให้ใช้แบบส่วนตัวเท่านั้น' >&2
     exit 2
   fi
-  version=e622bde5cfd1fe3de7bf7a43868d9531a0cfef69
+  version=aa51ae704723eb6a582bfb5e12e2d60dabdc3f24
   export AICC_AI_HOME="${AICC_AI_HOME:-$HOME/.aicc-ai}"
   mkdir -p "$AICC_AI_HOME"
   cd "$AICC_AI_HOME"
