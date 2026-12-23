@@ -286,7 +286,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         ("image","bootstrap",[]),("image","image_quickstart",[]),("32","story-bootstrap",["32B"]),
         ("video","install",["video"]),("qwen4","install",["qwen4"]),
         *((profile,"bootstrap",["--local",profile]) for profile in
-          ["image","14","32","vl","qwen4","combo","video","sulphur","coder","hyperswap"])]:
+          ["image","14","32","vl","qwen4","duo","combo","video","sulphur","coder","hyperswap"])]:
         output = subprocess.check_output(["bash","-s","--",*args,"--share"],
                                          input=(HERE / (script+".sh")).read_bytes(),env=env).decode()
         assert "--share • "+model+" •" in output and "เจ้าของ Pod" in output
@@ -437,7 +437,7 @@ def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeyp
     store.audit(migrate=True)
     assert len(store.valid) == len(payloads)
     shutil.rmtree(original)
-    for profile in [*groups, "combo", "video"]:
+    for profile in [*groups, "combo", "duo", "video"]:
         pod = tmp_path / profile
         pod.mkdir()
         store = storage.Store(pod, volume, storage.Report(pod), groups)

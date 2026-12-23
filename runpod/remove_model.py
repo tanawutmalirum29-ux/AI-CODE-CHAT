@@ -61,8 +61,8 @@ def shared_blobs(store, tags):
 def plan(root, old, new):
     """Select only known files. Never interpret a user-supplied model name as a path."""
     assets = storage.catalog()
-    if old not in {*assets, "video", "combo"}:
-        raise ValueError("AICC_REMOVE ต้องเป็น 14, 32, vl, image, combo, video, wan หรือ hyperswap")
+    if old not in {*assets, "video", "combo", "duo"}:
+        raise ValueError("AICC_REMOVE ต้องเป็น 14, 32, vl, image, combo, duo, video, wan หรือ hyperswap")
     keep = set() if new == "remove" else set(storage.selection(new))
     remove = set(storage.selection(old)) - keep
     if not remove:

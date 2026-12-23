@@ -7,7 +7,7 @@ import os
 import random
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import httpx
 from PIL import Image, ImageOps
@@ -31,6 +31,7 @@ class ImageService:
         self.comfy = comfy
         self.default_model = default_model
         self.models = models
+        self.mali = None
         # slot pool: ใช้ชื่อไฟล์อัปโหลดตาม slot เพื่อให้ไฟล์ใน input/ ของ ComfyUI ไม่งอกไม่จำกัด
         self._slots: asyncio.Queue[int] = asyncio.Queue()
         for i in range(settings.concurrency):
@@ -354,6 +355,21 @@ class ImageService:
                     context.update(started_at=time.time())
                 context.metric(queue_seconds=max(0, context.record["started_at"] - context.record["created_at"]))
                 deadline = context.deadline
+            if req.mali:
+                if not self.mali or not context:
+                    raise BridgeError(503, "duo_required", "เปิดชุดมะลิ + พู่กัน (duo) ก่อนสร้างภาพ")
+                expanded = context.record.get("expanded")
+                if not expanded:
+                    context.stage("expanding")
+                    expanded = await self.mali.expand(req.prompt)
+                    context.update(expanded=expanded)
+                req = replace(req, prompt=expanded)
+                context.stage("releasing")
+            if self.mali:
+                free = await self.mali.sleep()
+                if context and free:
+                    context.metric(vram_free_after_mali_mib=free)
+            if context:
                 context.stage("loading_model")
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
             plan = await asyncio.to_thread(resources.plan, spec,

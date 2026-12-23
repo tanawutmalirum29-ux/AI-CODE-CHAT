@@ -274,7 +274,7 @@ def main():
     # Use the same GPU index as setup.sh and start.sh, without sourcing shell here.
     config = HERE / (".env.example" if fresh else ".env")
     gpu_line = re.search(r"(?m)^GPU_INDEX=(.+)$", config.read_text())
-    if gpu_line:
+    if gpu_line and os.environ.get("AICC_PROFILE") != "duo":
         os.environ["GPU_INDEX"] = gpu_line[1].strip().strip("\"'")
     runtime = preflight()
     stamp = STATE / "image-runtime.sha256"
@@ -307,12 +307,14 @@ def main():
         check_proxy(proxy)
         ready(proxy, key)
         bases.append(proxy)
-    if os.environ.get("RUNPOD_COMBO") == "1":
+    duo = os.environ.get("AICC_PROFILE") == "duo"
+    if duo or os.environ.get("RUNPOD_COMBO") == "1":
+        chat = "qwen4-prompt" if duo else "wut-friend"
         for base in bases:
             catalog = get(base + "/v1/models", key)
-            if "wut-friend" not in {m["id"] for m in catalog.get("data", [])}:
-                raise RuntimeError("Combined Bridge does not list wut-friend")
-        print("  Shared authenticated model catalog verified (image + wut-friend)")
+            if not {chat, MODEL}.issubset({m["id"] for m in catalog.get("data", [])}):
+                raise RuntimeError(f"Combined Bridge does not list {chat} and {MODEL}")
+        print(f"  Shared authenticated model catalog verified (image + {chat})")
     if os.environ.get("AICC_TEST_INFERENCE") == "1":
         python = ROOT / "venvs/bridge/bin/python"
         subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],

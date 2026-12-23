@@ -24,17 +24,19 @@ mkdir -p "$root/models" "$pids"
 read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
 (( vram >= 45000 )) || { echo 'แนะนำ GPU 48 GB ขึ้นไป' >&2; exit 1; }
-python3 prepare.py --probe
-# Keep the same one-service-per-Pod behavior and reuse the existing authenticated gateway.
-python3 "$AICC_HOME/chat-takeover.py"
-bash "$AICC_HOME/stop.sh" all
-port="$(python3 "$AICC_HOME/pod_ports.py")"
-export AICC_PUBLIC_PORT="$port"
-read -r AICC_COMFY_PORT AICC_OLLAMA_PORT < <(python3 "$AICC_HOME/pod_ports.py" --private)
-export AICC_COMFY_PORT AICC_OLLAMA_PORT
-python3 -u prepare.py "$port"
-unset RUNPOD_API_KEY AICC_RUNPOD_READ_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
-source "$AICC_HOME/model-env.sh"
+if [[ "${1:-}" != --duo ]]; then
+  python3 prepare.py --probe
+  # Keep the same one-service-per-Pod behavior and reuse the existing authenticated gateway.
+  python3 "$AICC_HOME/chat-takeover.py"
+  bash "$AICC_HOME/stop.sh" all
+  port="$(python3 "$AICC_HOME/pod_ports.py")"
+  export AICC_PUBLIC_PORT="$port"
+  read -r AICC_COMFY_PORT AICC_OLLAMA_PORT < <(python3 "$AICC_HOME/pod_ports.py" --private)
+  export AICC_COMFY_PORT AICC_OLLAMA_PORT
+  python3 -u prepare.py "$port"
+  unset RUNPOD_API_KEY AICC_RUNPOD_READ_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
+  source "$AICC_HOME/model-env.sh"
+fi
 mapfile -t files < <(python3 -c 'import storage; print(*(a.path for a in storage.catalog()["qwen4"]), sep="\n")')
 [[ "${#files[@]}" == 4 ]] || exit 1
 first="${files[0]}" lora="${files[2]}" mmproj="${files[3]}"
@@ -136,6 +138,15 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   stop_attempt
 done
 (( selected == 1 )) || { echo "No safe context found; inspect $root/llama.log" >&2; exit 1; }
+if [[ "${1:-}" == --duo ]]; then
+  stop_attempt
+  rm -f "$pids/qwen4-model.pid"
+  # The combined bridge owns every subsequent start and stop of this model.
+  printf '%s %s\n' "$arch" "$target" > "$root/duo-fit"
+  trap - ERR
+  echo 'ทดสอบมะลิผ่านแล้ว คืน VRAM ก่อนเริ่มพู่กัน'
+  exit 0
+fi
 export AICC_QWEN4_VISION=1
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 trap - ERR

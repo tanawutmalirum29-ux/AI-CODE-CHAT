@@ -26,10 +26,11 @@ def launch(tmp_path):
     # Do not run any real installers, port cleanup or process takeover during a test.
     for name in ("stop.sh", "prepare.py", "chat-takeover.py"):
         (home / name).touch()
-    for name in ("nvidia-smi", "ss", "ffmpeg", "python3.12", "ollama"):
+    for name in ("nvidia-smi", "nvcc", "ss", "ffmpeg", "python3.12", "ollama"):
         executable = home / name
         executable.write_text('#!/bin/bash\n[[ "$1" != stop ]]\n')
         executable.chmod(0o700)
+    (home / "qwen4-prompt.sh").write_text('[[ "$1" == --duo && "$AICC_OLLAMA_PORT" == 41001 ]] || exit 2\necho "verified Mali"\n')
     (home / "pod_ports.py").write_text('import sys\nprint("8001" if len(sys.argv)==1 else "41000 41001")')
     (home / "monitor.sh").write_text('monitor_install() { :; }\nstart_ollama() { :; }\nhandoff_api() { :; }\n')
     (home / "verify_ollama.py").write_text('import sys\nassert sys.argv[2:] == ["wut-friend", "--metadata"]')
@@ -49,7 +50,7 @@ def launch(tmp_path):
 
 
 @pytest.mark.parametrize("profile,role", [
-    ("14", "chat"), ("32", "chat"), ("vl", "chat"), ("combo", "combo"),
+    ("14", "chat"), ("32", "chat"), ("vl", "chat"), ("combo", "combo"), ("duo", "combo"),
     ("image", "studio"), ("video", "studio"), ("hyperswap", "hyperswap"),
 ])
 def test_one_fresh_qr_after_service_checks(tmp_path, launch, profile, role):
@@ -61,6 +62,8 @@ def test_one_fresh_qr_after_service_checks(tmp_path, launch, profile, role):
     python.chmod(0o700)
     result = launch(profile)
     assert result.returncode == 0, result.stderr
+    if profile == "duo":
+        assert result.stdout.index("verified Mali") < result.stdout.index("checked 8001")
     if profile in ("vl", "combo"):
         modelfile = (root / "runpod/vision-friend/Modelfile").read_text()
         assert modelfile.splitlines()[0] == "FROM huihui_ai/qwen3.5-abliterated:27b"
@@ -108,7 +111,7 @@ def test_vision_checks_thai_format_and_distinguishes_images(last):
     assert a["think"] is b["think"] is False
     assert a["messages"][0]["images"] != b["messages"][0]["images"]
 
-@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "image", "video", "sulphur", "hyperswap"])
+@pytest.mark.parametrize("profile", ["14", "32", "vl", "combo", "duo", "image", "video", "sulphur", "hyperswap"])
 def test_share_only_after_api_and_without_pairing(profile, launch, tmp_path):
     result = launch(profile, share=True)
     assert result.returncode == 0, result.stderr

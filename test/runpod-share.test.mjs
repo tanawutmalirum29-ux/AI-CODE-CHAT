@@ -111,8 +111,8 @@ test('README has exactly one combined command per profile matching the GPU page'
   assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
 });
 
-test('all 11 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
-  assert.equal(shareProfiles.size,11);
+test('all 12 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
+  assert.equal(shareProfiles.size,12);
   assert.deepEqual(shareProfiles.get('qwen4'),['มะลิ','chat','vision']);
   for (const id of ['mali4','mali4u','mali17','mali06']) {
     assert.throws(()=>shareCommand(id,''));
@@ -132,7 +132,15 @@ test('all 11 installer choices generate allowlisted shell commands and accept th
       const {id}=p.submit({...prompt,kind,profile,faceConsent:true,images});
       assert.equal((await act('a','poll')).id,id);
       const bytes=kind==='video'?Buffer.from('0000ftypvideo'):['swap','image'].includes(kind)?Buffer.from('ffd8ffd9','hex'):Buffer.from('ok');
-      p.result('a',id,bytes);
+      if(profile==='duo' && kind==='image'){
+        act('a','beat',{id,stage:'reviewing'});
+        assert.equal(p.read(id).stage,'reviewing');
+        const meta=Buffer.from(JSON.stringify({expanded:'a red fox',report:'สุนัขจิ้งจอกสีแดง',apiKey:'discard'})+'\n');
+        p.result('a',id,Buffer.concat([meta,bytes]));
+        assert.equal(p.read(id).report,'สุนัขจิ้งจอกสีแดง');
+        assert.equal(p.read(id).apiKey,undefined);
+        assert.deepEqual(p.read(id).bytes,bytes);
+      } else p.result('a',id,bytes);
       assert.equal(p.read(id).status,'done');
     }
   }

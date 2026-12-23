@@ -60,7 +60,8 @@ def selection(profile):
             if profile.startswith("ff-" + family + "_"):
                 shared.append("ff-crossface_" + family)
         return [*shared, profile]
-    return {"combo": ["vl", "image", "moderation"], "image": ["image", "moderation"],
+    return {"duo": ["qwen4", "image", "moderation"],
+            "combo": ["vl", "image", "moderation"], "image": ["image", "moderation"],
             "video": ["image", "moderation", "wan"],
             "sulphur": ["image", "moderation", "sulphur"]}.get(profile, [profile])
 

@@ -28,13 +28,13 @@ install_aicc() (
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
   if [[ -z "$profile" ]]; then
     printf '%s\n' 'เลือกชุด AI' '1) Qwen3 14B' '2) Qwen3 32B' '3) แชทและอ่านภาพ Qwen3.5 27B Abliterated' \
-      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI' '9) มะลิ · Qwen4 Prompt (สนทนา เขียนพรอมป์ และอ่านภาพ)' '10) ภาพ + วิดีโอ Sulphur 2 (ทดลอง)'
+      '4) ภาพ Qwen Rapid AIO v23' '5) เจนภาพ + Qwen3.5 27B Abliterated' '6) HyperSwap 1a' '7) ภาพ + วิดีโอ Wan 2.2' '8) นักพัฒนา AI' '9) มะลิ · Qwen4 Prompt (สนทนา เขียนพรอมป์ และอ่านภาพ)' '10) ภาพ + วิดีโอ Sulphur 2 (ทดลอง)' '11) มะลิ + พู่กัน (Qwen4 + Qwen Rapid)'
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in
     1|14|14B) profile=14 ;; 2|32|32B) profile=32 ;; 3|vl) profile=vl ;;
     4|image) profile=image ;; 5|combo) profile=combo ;; 6|hyperswap) profile=hyperswap ;;
-    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; wan|volume|scan|migrate) ;;
+    7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;; 10|sulphur) profile=sulphur ;; 11|duo) profile=duo ;; wan|volume|scan|migrate) ;;
     mali4|mali4u|mali17|mali06)
       echo 'มะลิรุ่นเดิมเลิกใช้แล้ว เลือก qwen4 สำหรับมะลิ Qwen4 Prompt ต้องใช้ GPU 48 GB ขึ้นไป' >&2
       exit 2 ;;
@@ -61,7 +61,7 @@ install_aicc() (
     command -v git >/dev/null || packages+=(git)
     [[ "$profile" =~ ^(remove|volume|scan|migrate)$ ]] || command -v ss >/dev/null || packages+=(iproute2)
     command -v flock >/dev/null || packages+=(util-linux)
-    if [[ "$profile" == qwen4 ]]; then
+    if [[ "$profile" == qwen4 || "$profile" == duo ]]; then
       for cmd in cmake make g++ sha256sum; do
         command -v "$cmd" >/dev/null || packages+=("$cmd")
       done

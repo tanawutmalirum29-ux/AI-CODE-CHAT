@@ -30,6 +30,7 @@ import { prepareRunPodChat } from './runpod-chat.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
 import { UploadError } from './studio-upload.mjs';
+import { registerMaliPaint } from './mali-paint.mjs';
 import { registerStudioRoutes } from './studio.js';
 import { registerGameStudio, GAME_TOOLS } from './game-studio.mjs';
 import { registerMangaRoutes } from './manga-studio.mjs';
@@ -2219,6 +2220,7 @@ async function moderatePublicOutput(buffer, { provider, mime = 'image/png', purp
   }
   return { allowed: result.safe === true, probability: Number(result.nsfw_probability), threshold: Number(result.threshold) || null };
 }
+registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic,secret:SECRET});
 const studioDiagnostics = registerStudioRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
   allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,

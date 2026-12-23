@@ -24,6 +24,7 @@ MODELS = {
     "vl": {"chat": "wut-friend", "vision": "wut-friend"},
     "qwen4": {"chat": "qwen4-prompt", "vision": "qwen4-prompt"},
     "image": {"image": IMAGE},
+    "duo": {"chat": "qwen4-prompt", "vision": "qwen4-prompt", "image": IMAGE},
     "combo": {"chat": "wut-friend", "vision": "wut-friend", "image": IMAGE},
     "video": {"image": IMAGE, "video": "wan-2.2-ti2v-5b"},
     "sulphur": {"image": IMAGE, "video": "sulphur-2-ltx-2.3"},
@@ -39,11 +40,13 @@ class Unavailable(Exception):
         self.status = status
 
 
-def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1024):
+def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1024, job_key=None):
     if isinstance(data, dict):
         data = json.dumps(data, ensure_ascii=False).encode()
     headers = {"Content-Type": mime, "Authorization": "Bearer " + key, "Cache-Control": "no-store",
                "User-Agent": "AI-Code-Chat-Runpod/1.0"}
+    if job_key:
+        headers["Idempotency-Key"] = job_key
     with contextlib.closing(conn):
         conn.request("GET" if data is None else "POST", path, data, headers)
         with conn.getresponse() as response:
@@ -82,12 +85,13 @@ class LocalAPI:
         if profile not in MODELS or not 1 <= port <= 65535:
             raise ValueError("unsupported profile")
         self.profile, self.port, self.key = profile, port, key
+        self.stage = None
         self.expected = set(MODELS[profile].values())
         self.model = next(iter(MODELS[profile].values()))
 
-    def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False):
+    def request(self, path, data=None, *, mime="application/json", timeout=15, raw=False, job_key=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        reply = exchange(conn, "/v1" + path, self.key, data, mime, MAX_RESULT if raw else 12*1024*1024)
+        reply = exchange(conn, "/v1" + path, self.key, data, mime, MAX_RESULT if raw else 12*1024*1024, job_key)
         return reply if raw else json.loads(reply)
 
     def check(self):
@@ -113,6 +117,29 @@ class LocalAPI:
             response = self.request(path)
         return self.request(path + "/content", raw=True, timeout=60)
 
+    def paint(self, prompt, job):
+        if not UUID.fullmatch(job):
+            raise ValueError("invalid job identifier")
+        self.stage = "queued"
+        response = self.request("/images/jobs/mali", {"model": IMAGE, "prompt": prompt, "size": "1024x1024"},
+                                job_key="share-" + job)
+        if not UUID.fullmatch(response["id"]):
+            raise ValueError("invalid image id")
+        path = "/images/jobs/" + response["id"]
+        deadline = time.monotonic() + 1700
+        while response["status"] != "completed":
+            if response["status"] in ("failed", "cancelled") or time.monotonic() > deadline:
+                raise ValueError("image failed")
+            self.stage = response.get("stage")
+            time.sleep(2)
+            response = self.request(path)
+        # One upload binds this job's text and image; render text only as plain text.
+        meta = {k: response.get(k) for k in ("expanded", "report")}
+        header = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(header) > 32768:
+            raise ValueError("image report too large")
+        return header + b"\n" + self.request(path + "/content/0", raw=True, timeout=60)
+
     def infer(self, task):
         kind = task["kind"]
         model = MODELS[self.profile][kind]
@@ -133,6 +160,8 @@ class LocalAPI:
         if kind == "video":
             return self.video(prompt, model)
         if kind == "image":
+            if self.profile == "duo":
+                return self.paint(prompt, task["id"])
             reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
         elif kind == "swap" and task.get("faceConsent") is True:
             reply = self.request("/images/face-swap", {"model":model,"consent":True,"source_image":images[0],
@@ -178,9 +207,10 @@ class Session:
 
         print("รับงาน", job[:8], flush=True)
         threading.Thread(target=infer, daemon=True).start()
-        while not done.wait(15):
+        painting = self.api.profile == "duo" and task.get("kind") == "image"
+        while not done.wait(4 if painting else 15):
             try:
-                self.send("beat", id=job)
+                self.send("beat", id=job, **({"stage": self.api.stage} if painting else {}))
             except Unavailable as exc:
                 if exc.status == 403:
                     raise

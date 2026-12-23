@@ -26,6 +26,19 @@ function checkedInput(body) {
   return {kind, profile, prompt:kind === 'swap' ? '' : prompt.trim(), images, faceConsent:kind === 'swap'};
 }
 
+const paintStages=new Set(['queued','expanding','releasing','loading_model','encoding','processing','decoding','saving','reviewing']);
+function paintResult(bytes) {
+  // The header is from an untrusted peer. Never pass arbitrary fields through.
+  const end=bytes.subarray(0,32769).indexOf(10);
+  if(end<1) return;
+  try {
+    const {expanded,report}=JSON.parse(bytes.toString('utf8',0,end));
+    if(typeof expanded!=='string' || !expanded.trim() || expanded.length>8400 ||
+       (report!==null && (typeof report!=='string' || !report.trim() || report.length>6000))) return;
+    return {meta:{expanded,report},image:bytes.subarray(end+1)};
+  } catch {}
+}
+
 function resultType(kind, bytes) {
   if (['chat','code','vision'].includes(kind)) {
     if (!bytes.length || bytes.length > 128*1024) return;
@@ -120,6 +133,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       if (body?.action === 'beat' || body?.action === 'fail') {
         const job = active(key,body.id);
         peer.seen = now();
+        if (job.paint && paintStages.has(body.stage)) job.stage=body.stage;
         if (body.action==='fail') finish(job,'failed');
         return {action:'ok'};
       }
@@ -149,6 +163,11 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     },
     result(key,id,bytes) {
       const job=active(key,id);
+      if (job.paint && Buffer.isBuffer(bytes)) {
+        const result=paintResult(bytes);
+        bytes=result?.image;
+        job.meta=result?.meta;
+      }
       const type=Buffer.isBuffer(bytes) && resultType(job.kind,bytes);
       if (!type || bytes.length > 8*MiB || buffered()+bytes.length > 20*MiB) {
         finish(job,'failed');
@@ -182,7 +201,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       const id=randomUUID();
       peer.order=++sequence;
       peer.job=id;
-      jobs.set(id,{id,owner:peer.key,kind:input.kind,input,status:'pending',expires:now()+45000});
+      jobs.set(id,{id,owner:peer.key,paint:peer.profile==='duo' && input.kind==='image',kind:input.kind,input,status:'pending',expires:now()+45000});
       if (peer.wake) peer.wake(take(peer));
       return {id,peer:peer.id,profile:peer.profile};
     },
@@ -190,7 +209,8 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       clean();
       const job=jobs.get(id);
       if (!job) fail(404,'งานหมดอายุหรือการเชื่อมต่อถูกรีเซ็ต');
-      return {status:job.status,bytes:job.bytes,type:job.type};
+      return {status:job.status,bytes:job.bytes,type:job.type,
+        ...(job.paint ? {stage:job.stage,...(job.bytes && job.meta)} : {})};
     }
   };
 }
@@ -241,8 +261,9 @@ export function registerShareAdmin(app,pool) {
   }));
   app.post(base+'/jobs',handle((req,res)=>res.status(202).json(pool().submit(req.body))));
   app.get(base+'/jobs/:id',handle((req,res)=>{
-    const {status,bytes,type}=pool().read(req.params.id);
-    if (!bytes) return res.json({status});
+    const {bytes,type,...info}=pool().read(req.params.id);
+    res.set('Cache-Control','private, no-store');
+    if (!bytes || req.query.info==='1') return res.json(info);
     res.set({'Content-Type':type,'Content-Security-Policy':"default-src 'none'; sandbox"}).end(bytes);
   }));
 }

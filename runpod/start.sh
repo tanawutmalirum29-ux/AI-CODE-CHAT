@@ -34,6 +34,7 @@ fi
 : "${IMAGE_PORT:=8001}"
 : "${COMFYUI_PORT:=8188}"
 : "${GPU_INDEX:=0}"
+if [[ "${AICC_PROFILE:-}" == duo ]]; then GPU_INDEX=0; fi
 : "${IMAGE_MODELS_CONFIG:=$SCRIPT_DIR/bridge/config/models.json}"
 : "${MODEL_DIR:=$STORAGE_PATH/models}"
 : "${BRIDGE_MEMORY_MODE:=auto}"
@@ -290,7 +291,7 @@ PY
   if (( SERVICE_STARTED )); then STARTED_THIS_RUN+=(comfyui); fi
   wait_http comfyui "http://127.0.0.1:$COMFYUI_PORT/system_stats" any-200 90
 
-  if [[ "${RUNPOD_COMBO:-0}" == 1 ]]; then IMAGE_CONCURRENCY=1; fi
+  if [[ "${RUNPOD_COMBO:-0}" == 1 || "${AICC_PROFILE:-}" == duo ]]; then IMAGE_CONCURRENCY=1; fi
   # Secret goes through the process environment (prefix assignment), never argv: `env KEY=...`
   # would expose it in `ps` and /proc/<pid>/cmdline.
   bridge_host=0.0.0.0
@@ -320,7 +321,7 @@ PY
     IMAGE_JOB_DISK_RESERVE_BYTES="${IMAGE_JOB_DISK_RESERVE_BYTES:-1073741824}" \
     IMAGE_JOB_OOM_RETRIES="${IMAGE_JOB_OOM_RETRIES:-1}" GPU_HOURLY_RATE="${GPU_HOURLY_RATE:-0}" \
     PUBLIC_NSFW_THRESHOLD="${PUBLIC_NSFW_THRESHOLD:-0.30}" \
-    COMFYUI_URL="http://127.0.0.1:$COMFYUI_PORT" PYTHONPATH="$BRIDGE_DIR" \
+    COMFYUI_URL="http://127.0.0.1:$COMFYUI_PORT" PYTHONPATH="$BRIDGE_DIR:$SCRIPT_DIR" \
     CUDA_VISIBLE_DEVICES="$GPU_INDEX" "$BRIDGE_VENV/bin/python" "$BRIDGE_DIR/main.py"
   if (( SERVICE_STARTED )); then STARTED_THIS_RUN+=(bridge); fi
   wait_http bridge "http://127.0.0.1:$IMAGE_PORT/health" comfyui 60

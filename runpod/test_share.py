@@ -78,9 +78,19 @@ def test_every_profile_checks_the_local_catalog_and_runs_only_fixed_inference(pr
     api.request.assert_called_with("/models")
     monkeypatch.setattr(share.time, "sleep", lambda _:None)
     for kind, name in share.MODELS[profile].items():
-        task = {"kind":kind,"prompt":"hello","images":[JPEG]*{"vision":1,"swap":2}.get(kind,0),
+        task = {"id":str(uuid.uuid4()),"kind":kind,"prompt":"hello","images":[JPEG]*{"vision":1,"swap":2}.get(kind,0),
                 "faceConsent":True, "tools":[{}], "url":"https://example.invalid","model":"wrong"}
         api.request.reset_mock()
+        if kind=="image" and profile=="duo":
+            image_id = str(uuid.uuid4())
+            api.request.side_effect = [{"id":image_id,"status":"queued"},
+                                       {"status":"completed","expanded":"red cat","report":"แมวสีแดง"},b"sample"]
+            header, image = api.infer(task).split(b"\n",1)
+            assert json.loads(header)=={"expanded":"red cat","report":"แมวสีแดง"} and image==b"sample"
+            assert api.request.call_args_list[0].kwargs["job_key"]=="share-"+task["id"]
+            assert [r.args[0] for r in api.request.call_args_list] == [
+                "/images/jobs/mali","/images/jobs/"+image_id,"/images/jobs/"+image_id+"/content/0"]
+            continue
         if kind=="video":
             video_id = str(uuid.uuid4())
             api.request.side_effect = [{"id":video_id,"status":"queued"},{"status":"completed"},b"sample"]

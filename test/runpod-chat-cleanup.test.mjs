@@ -15,11 +15,13 @@ test('RunPod Chat provider can be removed with only its tagged turns', () => {
   assert.match(server, /แยกประวัติ Qwen ออกจากประวัติอื่นอย่างปลอดภัยไม่ได้/);
 });
 
-test('Bridge chat requires explicit combo mode and keeps retired providers disabled', () => {
+test('Bridge chat requires explicit combo or duo mode and keeps retired providers disabled', () => {
   assert.doesNotMatch(bridge, /chat_proxy|CHAT_API_ENABLED|CHAT_API_ONLY|ai-code-chat-fiction/);
-  assert.match(bridge, /if os\.environ\.get\("RUNPOD_COMBO"\) == "1":\s+app\.post\("\/v1\/chat\/completions"\)\(chat_completions\)/);
+  assert.match(bridge, /duo = os\.environ\.get\("AICC_PROFILE"\) == "duo"/);
+  assert.match(bridge, /if duo or os\.environ\.get\("RUNPOD_COMBO"\) == "1":\s+app\.post\("\/v1\/chat\/completions"\)\(chat_completions\)/);
   assert.match(bridge, /data = \[\*\(await svc\.list_models\(\)\), \*\(await video_svc\.available_models\(\)\)\]/);
-  assert.match(bridge, /body\.get\("model"\) not in \{"wut-friend", "wut-friend:latest"\}/);
+  assert.match(bridge, /allowed = \{MODEL\} if duo else \{"wut-friend", "wut-friend:latest"\}/);
+  assert.match(bridge, /body\.get\("model"\) not in allowed/);
 });
 
 test('RunPod cleanup is guarded, targets only the named Qwen models, and keeps image services', () => {
