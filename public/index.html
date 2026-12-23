@@ -905,10 +905,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
           <p>รันเฉพาะบนเครื่องที่คุณมีสิทธิ์ใช้ เจ้าของ Pod จ่ายค่าเช่าและค่าบริการ คำสั่งนี้เปิดรับงานจาก <b>ai-code-chat.tanawutmalirum29.workers.dev</b> ขณะเปิด Terminal ไว้ กด Ctrl+C เพื่อหยุดแชร์ แล้วปิด Pod ใน Runpod เมื่อเลิกใช้</p>
           <div class="share-fields">
             <label>ชุดที่ติดตั้ง<select id="shareInstall"></select></label>
-            <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ของโครงการ</option><option value="network">Network Volume</option></select></label>
+            <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ที่แนบกับ Pod</option><option value="network">Network Volume</option></select></label>
           </div>
           <textarea id="shareCommand" aria-label="คำสั่งเปิดแชร์" readonly rows="3"></textarea>
-          <small>ถ้าไม่มีสิทธิ์อ่านข้อมูล Volume ให้เลือกดิสก์ใน Pod ไฟล์อาจหายเมื่อเปลี่ยนเครื่อง</small>
+          <small>อัตโนมัติจะตรวจ Volume ของ Pod ที่รันคำสั่ง เปลี่ยนบัญชีได้ ถ้าไม่มีสิทธิ์ตรวจ ให้เลือกดิสก์ใน Pod ซึ่งไฟล์อาจหายเมื่อเปลี่ยนเครื่อง</small>
           <button id="shareCopy" type="button">คัดลอกคำสั่ง</button>
         </details>
         <form id="shareTask">

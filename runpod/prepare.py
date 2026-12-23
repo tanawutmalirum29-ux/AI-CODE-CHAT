@@ -43,7 +43,9 @@ def main(action):
     if action == "--plan":
         sizes = {a.sha256: a.size for name in storage.selection(profile) for a in assets[name]}
         mode = global_volume.requested(env)
-        label = f"global {global_volume.VOLUME_ID}" if mode == "global" else mode
+        label = mode
+        if mode == "global":
+            label += " " + env.get("AICC_GLOBAL_VOLUME_ID", "(ตาม Pod ยังไม่ตรวจ ID)")
         print(f"{profile} {label} {sum(sizes.values())} bytes (plan only)")
         return
     if action == "--scan":

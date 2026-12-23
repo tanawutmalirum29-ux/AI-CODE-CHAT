@@ -134,3 +134,27 @@ def test_volunteer_gateway_never_offers_pairing(tmp_path, monkeypatch):
     pod_pair.register_pairing(app, 8001, "chat", "K"*32, root=tmp_path)
     assert "/v1/pair" not in {route.path for route in app.routes}
     assert not list(tmp_path.rglob("*.png"))
+
+
+def test_health_is_bound_to_current_pod_and_mount_without_storage_reads(tmp_path, monkeypatch):
+    status = tmp_path / "install.json"
+    monkeypatch.setenv("AICC_STATUS", str(status))
+    monkeypatch.setenv("RUNPOD_POD_ID", "pod-b")
+    record = dict(mode="global", connected=True, writable=True, phase="ready", volumeId="gsb_B",
+                  mountId=122, mountPath="/new volume", inventory={"vl": {"complete": True}})
+    status.write_text(json.dumps({**record, "podId": "pod-a"}))
+    assert pod_pair.installation()["installation"] == dict(phase="failed", connected=False, writable=False,
+                                                          storageError="disconnected")
+    original = Path.read_text
+    table = r"122 11 0:12 / /new\040volume rw - fuse remote rw"
+    def read(path):
+        if path == status:
+            return original(path)
+        assert str(path) == "/proc/self/mountinfo"
+        return table
+    monkeypatch.setattr(Path, "read_text", read)
+    status.write_text(json.dumps({**record, "podId": "pod-b"}))
+    assert pod_pair.installation()["installation"] == record
+    for table in (table.replace("new", "old"), table.replace("rw", "ro"), table.replace("122", "111"), ""):
+        result = pod_pair.installation()["installation"]
+        assert result["phase"] == "failed" and not result["writable"] and not result["connected"]

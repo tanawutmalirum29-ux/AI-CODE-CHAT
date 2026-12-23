@@ -91,6 +91,11 @@ test('Global Volume status exposes bounded names, byte counts and probe results 
   const info=installationStatus({installation:{...state,inventory:{...state.inventory,
     unknown:{bytes:99},image:{bytes:-1},wan:{bytes:1.2}},reused:['qwen4',key]}});
   assert.deepEqual(info,{status:'online',...state});
+  const other={...state,volumeId:'gsb_team-Blue7'};
+  assert.deepEqual(installationStatus({installation:{...other,podId:'internal'}}),{status:'online',...other});
+  for (const volumeId of ['../other','abc def','a'.repeat(33),key,token,1234]) {
+    assert.equal(installationStatus({...state,volumeId}).volumeId,undefined);
+  }
   assert.deepEqual(installationStatus({installation:{mode:'global',mountPath:'/../../secret',
     volumeId:key,storageError:token}}),{status:'online',mode:'global'});
 });

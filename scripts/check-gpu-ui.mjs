@@ -103,12 +103,12 @@ try {
       mode:expectedPort===80?'ephemeral':'network',connected:expectedPort!==80,
       localFree:84000000000,seconds:48,reused:['vl'],model:'image'
     }});
-    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',mountPath:'/demo/mount',inventory:{vl:{bytes:6000000000,complete:true}},reused:['vl'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
+    return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'gsb_team-Blue7',mountPath:'/demo/mount',inventory:{vl:{bytes:6000000000,complete:true}},reused:['vl'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
   await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
   const reading=await row.locator('[data-install]').innerText();
-  for (const text of ['Global Volume','/demo/mount','ใช้โมเดลเดิม','SHA-256 ผ่าน','6.00 GB','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
+  for (const text of ['Global Volume','gsb_team-Blue7','/demo/mount','ใช้โมเดลเดิม','SHA-256 ผ่าน','6.00 GB','อ่านอย่างเดียว','Qwen3.5 27B Abliterated','150.0 MB/s','84.00 GB','$0.0200']) assert.ok(reading.includes(text),text);
   for (const port of [80, 65535, 8001]) {
     expectedPort = port;
     const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));
@@ -117,7 +117,7 @@ try {
     const label = port===80 ? 'ไฟล์อาจหายเมื่อหยุดหรือเปลี่ยน Pod' : port===65535 ? 'เขียนลง Network Volume' : 'Global Volume';
     const detail = row.locator('[data-install]').filter({hasText:'54%'}).filter({hasText:label});
     await detail.waitFor({timeout:5000});
-    if (port!==8001) assert.doesNotMatch(await detail.innerText(), /Global Volume|ตรวจไม่ผ่าน/);
+    if (port!==8001) assert.doesNotMatch(await detail.innerText(), /Global Volume|gsb_team-Blue7|ตรวจไม่ผ่าน/);
   }
   await page.route('**/api/studio/items?snapshot=1',route=>route.fulfill({json:{items:[
     {status:'done',createdAt:Date.now(),model:'test',outputs:[{id:'private-file'}]}, {status:'running'}

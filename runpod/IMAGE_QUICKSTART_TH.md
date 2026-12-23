@@ -48,18 +48,20 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ตัวติดตั้งทุกชุดใช้ `auto` เป็นค่าเริ่มต้น คำสั่งเดิมจะใช้ Global ก่อน ตามด้วย [Network Volume](https://docs.runpod.io/storage/network-volumes) เมื่อไม่ได้แนบ Global หาก API ยืนยันว่าไม่มีทั้งสองอย่าง ระบบจะเตือนแล้วใช้ container disk ใน Pod รวมถึงกรณีมีเพียง volume disk ปกติของ Pod ไฟล์ใน container disk อาจหายเมื่อหยุดหรือเปลี่ยน Pod
 
 - `bash -s -- --local` ต่อจากท่อของ bootstrap.sh ใช้ดิสก์ใน Pod โดยตรง ไม่ต้องมีคีย์อ่านข้อมูลการแนบ และไม่สร้างสำเนาโมเดลอีกชุด การตรวจ SHA-256 และดาวน์โหลดต่อยังทำงาน
-- `bash -s -- --global` บังคับใช้ Global ที่กำหนด ส่วน `bash -s -- --network` บังคับใช้ Network เลือกโปรไฟล์เพิ่มเติมได้ เช่น `bash -s -- --local combo`
+- `bash -s -- --global` บังคับใช้ Global ที่แนบกับ Pod นี้ ส่วน `bash -s -- --network` บังคับใช้ Network เลือกโปรไฟล์เพิ่มเติมได้ เช่น `bash -s -- --local combo`
 - หาก API ติดต่อไม่ได้ ยืนยัน ID ไม่ได้ มีการแจ้งว่าแนบไว้แต่ไม่พบ mount จริง ทดสอบเขียนไม่ผ่าน หรือที่เก็บเปลี่ยนระหว่างติดตั้ง ระบบจะหยุดก่อนดาวน์โหลดต่อ ให้ตรวจการแนบใน Console ถ้าตั้งใจใช้ดิสก์ชั่วคราวให้เลือก `--local` เอง
 - Network ใช้ ID และ path ของ `mounts.network[]` จาก API ตรวจการอ่านเขียน ใช้คลัง `aicc-models-v1` บน mount เช่นเดียวกับ Global หากมีหลาย Network ให้ระบุ `AICC_VOLUME` ให้ตรงกับ path ที่เลือกใน Console ต้องแนบ Network เดิมในศูนย์ข้อมูลเดิมเมื่อต้องการอ่านซ้ำ
 - `--volume` และ `--migrate` ต้องมี Volume เสมอ ค่าเริ่มต้นของสองคำสั่งนี้เป็น Global ตั้ง `AICC_STORAGE=network` ก่อน `bash` ได้เมื่อต้องการทำงานกับ Network
 
 ### การใช้ Global Volume
 
-เลือก **Storage → limited_lime_tiglon → Configure Pod with volume** ใน Runpod Console หรือเพิ่ม Global Volume ID `cmxxeunli000007kx7du8h9ye` ในขั้น Deploy ใช้ PyTorch template ที่ติดตั้ง runtime บนดิสก์ใน Pod หลีกเลี่ยง template ที่ติดตั้ง venv ในโฟลเดอร์ Global
+ในบัญชีหรือทีมที่ต้องการใช้งาน เลือก **Storage → Global Volume ที่ต้องการ → Configure Pod with volume** ใน Runpod Console หรือแนบ Global ตอน Deploy ใช้ PyTorch template ที่ติดตั้ง runtime บนดิสก์ใน Pod หลีกเลี่ยง template ที่ติดตั้ง venv ในโฟลเดอร์ Global
 
 - [Runpod Global volumes for Pods](https://docs.runpod.io/storage/globalvolume/globalvolume-pods) ระบุว่าค่าเริ่มต้นคือ `/workspace` เมื่อแนบ Network ด้วยอาจเป็น `/workspace-global` และตั้ง path เองได้
 - ตัวติดตั้งอ่าน `id` และ `mounts.global[].volumeId/path` จาก [GET /v2/pods/{id}](https://docs.runpod.io/api-reference-v2/pods/get-a-pod) ผ่าน [RUNPOD_API_KEY ของ Pod](https://docs.runpod.io/pods/templates/environment-variables) ถ้า API ไม่ส่ง path ต้องพบ ID ตรงใน mount source เพียงแห่งเดียว ตรวจ `/proc/self/mountinfo` และ mount ID ของ file descriptor ก่อนเขียน ไม่สร้าง mount เอง ไม่ใช้ `RUNPOD_VOLUME_ID` ซึ่งเป็นของ Network และไม่เผยแพร่ข้อมูล env จาก API
-- ถ้าเจอ 401/403 ตรวจสิทธิ์อ่าน Pod นี้ ใช้ Runpod Secret ในตัวแปร `AICC_RUNPOD_READ_KEY` ที่มีสิทธิ์อ่าน Pod ของบัญชีหรือทีมที่ถูกต้อง ห้ามใส่คีย์ในคำสั่งหรือส่งให้ผู้อื่น สำรองไฟล์ก่อนแก้ Pod ตรวจ `findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS` เทียบ Console ถ้าไม่ตรงให้ตรวจการแนบและการตั้งค่าใน Deploy
+- หากเปลี่ยนบัญชีที่ล็อกอิน ให้เปิด Terminal ของ Pod ในบัญชีใหม่ ไม่ต้องผูกบัญชีกับเว็บใหม่เมื่อใช้ `--share` ระบบจะอ่านเฉพาะ Pod ปัจจุบัน การใช้ไฟล์เดิมต้องมีสิทธิ์แนบคลังเดิม หรือมีสำเนาที่ได้รับอนุญาตให้ย้าย ถ้าใช้ template เก่าให้ตรวจ `AICC_GLOBAL_VOLUME_ID`, `AICC_VOLUME`, `AICC_WRITER_POD` และ `AICC_IMPORT_NETWORK` ให้ตรงกับเครื่องใหม่
+- ปกติใช้คีย์ที่ Runpod จัดให้ Pod โดยอัตโนมัติ หากตั้ง `AICC_RUNPOD_READ_KEY` ไว้ ระบบจะลองคีย์ที่ตั้งก่อน เมื่อได้ 401/403/404 จะลองคีย์ของ Pod ปัจจุบันอีกครั้งกับ Pod ID เดิมเท่านั้น หากยังอ่านไม่ได้ให้ตรวจสิทธิ์ `pods:read` ของบัญชีหรือทีมนี้ หรือเลือก `--local` เมื่อตั้งใจใช้ดิสก์ใน Pod อย่าคัดลอกคีย์จากบัญชีอื่นหรือใส่คีย์ในคำสั่ง
+- เมื่อยืนยันการแนบไม่ได้ ให้ตรวจ `findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS` เทียบ Console และสำรองไฟล์ก่อนแก้ Pod
 - โปรแกรมสร้างเฉพาะ `aicc-models-v1` ภายใน mount ที่ตรวจแล้ว ทดสอบเขียน payload สุ่ม ปิด เปิดอ่านกลับ และลบเฉพาะ probe ตรวจรายการและขนาดจริงเมื่อเริ่มติดตั้ง ทุกครั้งที่เผยแพร่จะปิดไฟล์แล้วอ่านกลับทั้งไฟล์เพื่อตรวจ SHA-256 ก่อนเปิดบริการ ไฟล์ที่ชื่อหรือขนาดตรงอย่างเดียวยังไม่ถือว่าผ่าน
 - [ข้อจำกัด Global Volume](https://docs.runpod.io/storage/globalvolume/overview) ไม่มี file locking, atomic rename, hard link, permission bits หรือ S3 API รายการไฟล์อาจล้าหลัง ใช้ชื่อจาก SHA-256 และขนาด อ่านวัตถุรุ่นเก่าที่มี suffix สุ่มด้วย ตรวจชื่อหลักโดยตรงหลังเข้าล็อก ถ้าพบสำเนาเสียจะใช้ชื่อใหม่และคงสำเนาเก่าไว้ ข้อมูลที่เพิ่งเขียนอาจยังมองไม่เห็นจาก Pod อื่น ให้รอแล้วตรวจซ้ำ
 - ใช้ล็อกต่อ digest บน Linux ใน Pod ร่วมกับล็อกตัวติดตั้ง ถ้ามีหลาย Pod ใช้งานพร้อมกันให้ระบุ `AICC_WRITER_POD` เป็น Pod ID เดียวกันทุกเครื่อง เพราะ Global ไม่มี distributed lock การรันอิสระหลาย Pod โดยไม่กำหนดผู้เขียนอาจทำให้โหลดพร้อมกันได้
@@ -72,6 +74,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 | ตัวแปรก่อน `bash` | ความหมาย |
 |---|---|
+| `AICC_GLOBAL_VOLUME_ID` | ปกติไม่ตั้ง เพื่อใช้ Global ที่แนบจริง ถ้าตั้งจะบังคับ ID นี้ในโหมด auto และ global หยุดถ้าไม่พบหรือต่างกัน การระบุ `--local` หรือ `--network` โดยตรงยังใช้ได้ |
 | `AICC_VOLUME` | ตรวจพาธของ Global หรือเลือก Network ที่ต้องการเมื่อมีหลายชุด ปกติเว้นว่าง |
 | `AICC_STORAGE` | `auto` เลือกตามการแนบจริง หรือระบุ `global`, `network`, `ephemeral` (ชื่อย่อ `local`) |
 | `AICC_IMPORT_DIRS` | พาธโฟลเดอร์โมเดลเก่า คั่นด้วย `:` ใช้เฉพาะแหล่งที่เชื่อถือได้ |

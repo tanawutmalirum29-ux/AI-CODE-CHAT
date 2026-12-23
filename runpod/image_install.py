@@ -107,9 +107,9 @@ class Progress:
                 if state["phase"] == "setup":
                     state.pop("percent")
                     state["elapsed_seconds"] = int(time.monotonic() - progress.started)
-                if path := os.environ.get("AICC_STATUS"):
-                    state = json.loads(Path(path).read_text())
-                    state["seconds"] = max(0, int(time.time() - float(os.environ["AICC_STARTED"])))
+                if os.environ.get("AICC_STATUS"):
+                    from bridge.pod_pair import installation
+                    state = installation().get("installation", {"phase": "failed"})
                 data = json.dumps({"status": "installing", "comfyui": False, **state}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
