@@ -66,6 +66,8 @@ source "$SCRIPT_DIR/venv-path.sh" prepare
 log "Python environments: $VENV_DIR"
 mkdir -p "$VENV_DIR" "$STORAGE_PATH/logs" "$STORAGE_PATH/runpod/pids" "$HF_HOME"
 remote=https://github.com/Comfy-Org/ComfyUI.git
+source "$AICC_HOME/runtime-cache.sh"
+if [[ ! -d "$COMFYUI_PATH/.git" ]]; then runtime_restore comfy-code "$COMFYUI_PATH" "$COMFYUI_SHA" checkout "$PYTHON_BIN" || true; fi
 if [[ ! -d "$COMFYUI_PATH/.git" ]]; then
   # Stage the clone so an interrupted fetch can never leave a half-installed tree.
   tmp="$(mktemp -d "$STORAGE_PATH/runpod/.comfy.XXXXXXXX")"
@@ -87,6 +89,7 @@ if [[ "$(git -C "$COMFYUI_PATH" rev-parse HEAD)" != "$COMFYUI_SHA" ]]; then
   [[ "$(git -C "$COMFYUI_PATH" rev-parse FETCH_HEAD)" == "$COMFYUI_SHA" ]] || die "ComfyUI tag ไม่ตรงกับ SHA"
   git -C "$COMFYUI_PATH" checkout --detach "$COMFYUI_SHA"
 fi
+runtime_save comfy-code "$COMFYUI_PATH" "$COMFYUI_SHA" checkout "$PYTHON_BIN"
 printf '%s\n' "$COMFYUI_SHA" > "$STORAGE_PATH/runpod/comfyui-commit.txt"
 mkdir -p "$COMFYUI_OUTPUT_DIR" "$COMFYUI_PATH/models/checkpoints"
 
@@ -95,9 +98,12 @@ install_env() {
   local name="$1" req="$2" venv="$VENV_DIR/$1" stamp lib
   local args=()
   stamp="$( { printf '%s' "$base"; cat "$req"; } | sha256sum )"
+  local recipe="$stamp-$(sha256sum "$SCRIPT_DIR/install_packages.py" "$SCRIPT_DIR/create-venv.sh" | sha256sum)"
+  if [[ ! -e "$venv" ]]; then runtime_restore "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN" || true; fi
   if [[ -x "$venv/bin/python" && -f "$venv/.installed" && "$(<"$venv/.installed")" == "$stamp" ]] &&
      "$venv/bin/python" -m pip check > "$STORAGE_PATH/logs/$name-pip-check.log" 2>&1; then
     log "$name ใช้ dependencies เดิม"
+    runtime_save "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN"
     return
   fi
   log "ติดตั้ง dependencies ของ $name"
@@ -110,7 +116,9 @@ install_env() {
     "$venv/bin/python" -c 'import torch, torchvision' || die "PyTorch/torchvision ของ template ไม่เข้ากัน"
   fi
   "$PYTHON_BIN" "$SCRIPT_DIR/install_packages.py" "$name" "$venv/bin/python" "$req"
+  "$venv/bin/python" -m pip check
   printf '%s\n' "$stamp" > "$venv/.installed"
+  runtime_save "$name-env" "$venv" "$recipe" tree "$PYTHON_BIN"
 }
 install_env comfyui "$COMFYUI_PATH/requirements.txt"
 install_env bridge "$SCRIPT_DIR/bridge/requirements.txt"

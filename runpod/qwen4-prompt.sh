@@ -40,23 +40,28 @@ fi
 mapfile -t files < <(python3 -c 'import storage; print(*(a.path for a in storage.catalog()["qwen4"]), sep="\n")')
 [[ "${#files[@]}" == 4 ]] || exit 1
 first="${files[0]}" lora="${files[2]}" mmproj="${files[3]}"
+source "$AICC_HOME/runtime-cache.sh"
 src="$root/llama-b13005"
 build="$root/build-b13005-$arch"
-if [[ ! -d "$src/.git" ]]; then
-  git clone --depth=1 --branch b13005 https://github.com/ggml-org/llama.cpp.git "$src"
+recipe="b13005-0a06981-cuda-arch=$arch-native=off-no-ui-no-tests-no-examples-no-openssl-v1"
+if [[ ! -e "$build/bin" ]]; then
+  runtime_restore llama-qwen4 "$build/bin" "$recipe" || true
 fi
-[[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
-# The build directory is scoped to the verified llama.cpp revision and CUDA architecture.
 if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version >/dev/null 2>&1; then
-  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" \
+  if [[ ! -d "$src/.git" ]]; then
+    git clone --depth=1 --branch b13005 https://github.com/ggml-org/llama.cpp.git "$src"
+  fi
+  [[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
+  cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
   jobs="${AICC_BUILD_JOBS:-3}"
   if [[ "${1:-}" == --duo && -z "${AICC_BUILD_JOBS:-}" ]]; then
-    # Limit simultaneous nvcc processes on a Pod with little free host RAM.
     jobs="$(python3 -c 'from bridge.resource_manager import memory_info, GIB; print(max(1, min(3, (memory_info()["availableBytes"] or 0) // (8 * GIB))))')"
   fi
   cmake --build "$build" --target llama-server -j "$jobs"
 fi
+"$build/bin/llama-server" --version >/dev/null
+runtime_save llama-qwen4 "$build/bin" "$recipe"
 export CUDA_VISIBLE_DEVICES=0
 model=qwen4-prompt
 local_port="$AICC_OLLAMA_PORT"
