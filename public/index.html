@@ -958,7 +958,7 @@ let stArchiveAdmin = false, storeChatImages = false, backgroundGithub = false;
     $('main').inert = true;
     const input = $('#accessPassword'), submit = $('#passwordSubmit');
     if (me.offline || !('loggedIn' in me)) {
-      err.textContent = navigator.onLine ? 'ติดต่อเซิร์ฟเวอร์ไม่ได้ กำลังเชื่อมต่อใหม่ หากปิดอยู่ให้เปิด Termux' : 'อินเทอร์เน็ตขาดการเชื่อมต่อ';
+      err.textContent = navigator.onLine ? 'ติดต่อเซิร์ฟเวอร์ไม่ได้ กำลังเชื่อมต่อใหม่ หากปิดอยู่ให้เปิดแอปเซิร์ฟเวอร์หรือ Termux' : 'อินเทอร์เน็ตขาดการเชื่อมต่อ';
       input.disabled = submit.disabled = true;
       setTimeout(() => location.reload(),15000);
     } else if (me.configured === false) {

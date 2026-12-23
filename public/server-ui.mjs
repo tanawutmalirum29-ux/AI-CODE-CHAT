@@ -12,7 +12,7 @@ async function call(action, body = {}) {
   if (r.status===401) location.replace('/admin');
   if (r.ok && action==='clone') return r.blob();
   const data = await r.json().catch(()=>({}));
-  if (!r.ok) throw Error(data.error || 'ติดต่อโทรศัพท์ไม่ได้ กรุณาตรวจเครือข่ายและเปิด Termux');
+  if (!r.ok) throw Error(data.error || 'ติดต่อโทรศัพท์ไม่ได้ กรุณาตรวจเครือข่ายและเปิดแอปเซิร์ฟเวอร์');
   return data;
 }
 function render(s) {
@@ -39,6 +39,11 @@ function render(s) {
     time.textContent=fmt(row.at); li.append(time,' '+row.event); return li;
   }));
   if (first) {
+    if (s.apk) {
+      document.querySelectorAll('[data-action="release"],[data-action="update"]').forEach(button=>button.hidden=true);
+      el('apk-info').hidden=false;
+      el('termux-info').hidden=true;
+    }
     for (const [key,value] of Object.entries(s.settings)) {
       const field=form.elements.namedItem(key);
       if (key==='wifiOnly') field.checked=value;
@@ -50,7 +55,7 @@ function render(s) {
 }
 async function poll() {
   try { if (!document.hidden) render(await call('status')); }
-  catch { el('status').textContent=navigator.onLine?'กำลังเชื่อมต่อใหม่ · ตรวจ Termux':'อินเทอร์เน็ตขาดการเชื่อมต่อ'; }
+  catch { el('status').textContent=navigator.onLine?'กำลังเชื่อมต่อใหม่ · ตรวจแอปเซิร์ฟเวอร์':'อินเทอร์เน็ตขาดการเชื่อมต่อ'; }
   setTimeout(poll, interval*1000);
 }
 async function clone(blob) {

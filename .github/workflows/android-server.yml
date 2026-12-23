@@ -1,0 +1,183 @@
+name: Android Server APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &app
+      - 'android-server/**'
+      - '.github/workflows/android-server.yml'
+      - 'self-hosted/**'
+      - 'public/**'
+      - '*.js'
+      - '*.mjs'
+      - 'package*.json'
+  pull_request:
+    branches: [main]
+    paths: *app
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [gateway, android, lifecycle]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.suite != 'lifecycle'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - if: matrix.suite != 'lifecycle'
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - if: matrix.suite == 'gateway'
+        run: node --test test/self-hosted.test.mjs test/android-bootstrap.test.mjs
+      - if: matrix.suite == 'android'
+        run: node --test android-server/tests/*.test.mjs
+      - if: matrix.suite == 'lifecycle'
+        run: |
+          javac -encoding UTF-8 -d "$RUNNER_TEMP" android-server/{src/Health,tests/HealthTest}.java
+          java -ea -cp "$RUNNER_TEMP" dev.aicc.server.HealthTest
+          bash -n android-server/sign.sh
+          bash -n android-server/tests/device.sh
+
+  build:
+    name: Build / ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            flavor: release
+          - abi: x86_64
+            flavor: preview
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        with:
+          path: android-server/cache
+          key: bionic-${{ matrix.abi }}-${{ hashFiles('android-server/native.lock.json') }}
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Locate Android SDK
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
+          fi
+      - run: android-server/build.sh ${{ matrix.abi }} ${{ matrix.flavor }}
+      - if: matrix.flavor == 'preview'
+        name: Sign isolated emulator package with temporary test certificate
+        run: android-server/sign.sh preview android-server/out/x86_64-preview/unsigned.apk emulator.apk
+      - if: matrix.flavor == 'preview'
+        name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - if: matrix.flavor == 'preview'
+        name: Android 13 / start, screen off, restart and stop
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 33
+          arch: x86_64
+          target: default
+          profile: pixel_4
+          emulator-boot-timeout: 210
+          script: android-server/tests/device.sh emulator.apk
+      - if: always() && matrix.flavor == 'preview'
+        uses: actions/upload-artifact@v6
+        with:
+          name: Android-screen
+          path: dashboard.png
+          if-no-files-found: ignore
+      - if: matrix.flavor == 'release'
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-arm64
+          path: android-server/out/arm64-v8a-release/unsigned.apk
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    name: Sign and verify pinned release
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, build]
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: android-server
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-arm64
+          path: input
+      - run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Identify package version
+        id: identity
+        run: |
+          version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging input/unsigned.apk |
+            sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Sign with the existing server identity
+        env:
+          ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
+        run: android-server/sign.sh release input/unsigned.apk AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64
+          path: AI-Code-Chat-Server-*.apk*
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    name: Publish Android download
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: AI-Code-Chat-Server-${{ needs.sign.outputs.version }}-arm64
+      - name: Create a download once per Android version
+        env:
+          VERSION: ${{ needs.sign.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="android-server-v$VERSION"
+          file="AI-Code-Chat-Server-$VERSION-arm64.apk"
+          sha256sum -c "$file.sha256"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "This version already has a download. New build available as a workflow artifact." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Leave the web/Termux release selected by /releases/latest intact.
+            gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --latest=false \
+              --title "AI Code Chat Server $VERSION · Android ARM64" \
+              --notes "Android 9+ · [การติดตั้งและย้ายจาก Termux](https://github.com/$GH_REPO/blob/$GITHUB_SHA/android-server/README.md)"
+          fi

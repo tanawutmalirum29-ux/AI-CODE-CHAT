@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -38,26 +42,51 @@ jobs:
         env:
           IMAGE_VAULT_WORKER_FILE: ${{ github.workspace }}/image-save/src/index.js
       - run: npm run build
+
+  chromium:
+    name: Chromium / ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [admin, developer, media]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - name: Install browser test tools (not production dependencies)
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
           npx playwright install --with-deps chromium --only-shell
       - name: Verify admin quick lock and private media picker in Chromium
+        if: matrix.group == 'admin'
         run: node scripts/check-admin-lock.mjs
       - name: Verify developer queue, worker checkpoints and Astra handoff in Chromium
+        if: matrix.group == 'developer'
         run: node scripts/check-developer-ui.mjs
       - name: Verify mobile and tablet memory settings in Chromium
+        if: matrix.group == 'admin'
         run: node scripts/check-gpu-ui.mjs
-      - uses: actions/setup-python@v6
+      - if: matrix.group == 'media'
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Verify PNG and camera pairing with a local Pod in Chromium
+        if: matrix.group == 'media'
         run: |
           python -m pip install "fastapi>=0.115,<1" "uvicorn>=0.30,<1" "Pillow>=10.3" "segno==1.6.6"
           node scripts/check-pod-qr.mjs
       - name: Verify GitHub agent workflow and activity on mobile, tablet, and desktop
+        if: matrix.group == 'developer'
         run: node scripts/check-agent-ui.mjs
       - name: Verify Game Studio editing, versioned media and offline playback from a clean Git clone
+        if: matrix.group == 'media'
         run: node scripts/check-game-ui.mjs
 
   gpu-worker-tests:

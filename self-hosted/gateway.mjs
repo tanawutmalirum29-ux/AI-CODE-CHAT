@@ -12,6 +12,7 @@ import { latestRelease } from './release.mjs';
 
 process.umask(0o077);
 const execute = promisify(execFile);
+const apk = process.env.AICC_CONNECTOR ? await (await import('./apk.mjs')).androidHost() : null;
 const config = JSON.parse(read('config.json'));
 preferences(config);
 const version = getAppVersionInfo().version;
@@ -42,11 +43,12 @@ let cpuAt = Date.now(), cpuMark = process.cpuUsage(), gatewayCpu = 0;
 const state = () => maintenance ? 'maintenance' : stopping || restart || Date.now() < retryAt ? 'recovering' :
   !child ? 'idle' : !health ? 'starting' : !online ? 'offline' : 'online';
 function status() {
-  return {status:state(), version, url:site(), tunnel, wifi, online, checked, settings:preferences(config),
+  return {status:state(), apk:!!apk, version, url:site(), tunnel, wifi, online, checked, settings:preferences(config),
     ...health, gatewayRss:process.memoryUsage().rss, gatewayCpu, gatewayUptime:process.uptime(),
     uploaded, downloaded, history, pid:child?.pid};
 }
 async function sv(command) {
+  if (apk) return apk.tunnel(command);
   await execute('sv', [command, root + '/services/tunnel'], {timeout:15000});
 }
 async function battery() {
@@ -62,8 +64,8 @@ async function network(force = false) {
   lastNetwork = Date.now();
   try {
     if (config.wifiOnly) {
-      let connected = false;
-      try {
+      let connected = apk ? apk.wifi() : false;
+      if (!apk) try {
         const info = JSON.parse((await execute('termux-wifi-connectioninfo',[],{timeout:4000})).stdout);
         connected = info.supplicant_state === 'COMPLETED' && !!info.ip && info.ip !== '0.0.0.0';
       } catch {}
@@ -124,7 +126,7 @@ async function action(command, body) {
       return {ok:true};
     case 'settings': {
       const values = preferences(body);
-      if (values.wifiOnly && !config.wifiOnly) {
+      if (!apk && values.wifiOnly && !config.wifiOnly) {
         const result = await execute('termux-wifi-connectioninfo',[],{timeout:4000});
         if (!JSON.parse(result.stdout).supplicant_state) throw Error('Wi-Fi permission unavailable');
       }
@@ -136,9 +138,9 @@ async function action(command, body) {
       check();
       return status();
     }
-    case 'release': if (online) return await latestRelease(); break;
+    case 'release': if (online && !apk) return await latestRelease(); break;
     case 'update':
-      if (!online || maintenance || !fs.existsSync(root + '/current')) throw Error();
+      if (apk || !online || maintenance || !fs.existsSync(root + '/current')) throw Error();
       log('update-requested');
       spawn('bash', [root + '/current/self-hosted/manage.sh','update'],
         {detached:true, stdio:'ignore',env:{...process.env,AICC_HOME:root}}).unref();
@@ -174,7 +176,7 @@ async function start() {
   const current = child = fork(new URL('./backend.mjs', import.meta.url), [], {
     env:{ AICC_HOME:root, AICC_SOCKET:socketPath, PATH:process.env.PATH, HOME:process.env.HOME,
       PREFIX:process.env.PREFIX, TMPDIR:process.env.TMPDIR, LD_PRELOAD:process.env.LD_PRELOAD,
-      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, NODE_ENV:'production' },
+      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, AICC_APK:apk?'1':undefined, NODE_OPTIONS:apk?'--use-bundled-ca':undefined, NODE_ENV:'production' },
     execArgv:config.mode === 'low' ? ['--max-old-space-size=384'] : [],
     stdio:['ignore','ignore','ignore','ipc']
   });
@@ -259,7 +261,7 @@ const server = http.createServer(async (req,res) => {
     await wake();
     if (res.destroyed) return;
     forward(req,res,socketPath,config,(up,down) => { uploaded+=up; downloaded+=down; });
-  } catch { json(res,503,{error:'กำลังปลุก Backend โปรดเชื่อมต่อใหม่ หากยังไม่สำเร็จให้เปิด Termux'}); }
+  } catch { json(res,503,{error:'กำลังปลุก Backend โปรดเชื่อมต่อใหม่ หากยังไม่สำเร็จให้ตรวจแอปเซิร์ฟเวอร์'}); }
 });
 server.maxConnections = 96;
 server.listen(config.port, '127.0.0.1', async () => {
@@ -290,10 +292,11 @@ server.listen(config.port, '127.0.0.1', async () => {
     json(res,200,{...status(), safe:Boolean(safe()), id:config.id});
   }).listen(control);
   setInterval(() => tick().catch(()=>log('backend-unavailable')), 1000);
-  console.log('AI Code Chat', version, state(), site());
+  if (apk) apk.monitor(status, () => network(true));
+  else console.log('AI Code Chat', version, state(), site());
 });
 process.once('SIGTERM', async () => {
   maintenance = true;
-  await shutdown();
+  await Promise.all([shutdown(), apk?.tunnel('down')]);
   process.exit(0);
 });

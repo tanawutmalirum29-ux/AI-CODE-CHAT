@@ -1,5 +1,7 @@
 # AI Code Chat
 
+**[AI Code Chat Server 1.0.0 สำหรับ Android](android-server/README.md)** เปิดเว็บบนมือถือด้วย APK และใช้ URL เดิมได้ ผู้ใช้ Termux ที่มีข้อมูลอยู่แล้วให้เลือกย้ายข้อมูลก่อนเริ่มครั้งแรก
+
 ## สแกน QR เชื่อมต่อ AI · 1.64.0
 
 **Android ที่ติดตั้งแล้ว** รอให้งานเดิมจบ เปิด Termux บนเครื่องเดิม แล้วใช้ `aicc backup && aicc update && aicc status` เก็บไฟล์สำรองใน `~/.aicc/backups` เป็นความลับเพราะมีคีย์และรหัสผ่าน การอัปเดตใช้ Release และเก็บข้อมูลใน `~/.aicc/data` ห้ามล้างข้อมูลแอป ติดตั้งทับ หรือลบ `credentials.json` หลังอัปเดตให้โหลดเว็บใหม่ ตรวจรุ่นที่ [Android](https://ai-code-chat-android.tanawutmalirum29.workers.dev/api/meta/version) หรือ [Cloudflare](https://ai-code-chat.tanawutmalirum29.workers.dev/api/meta/version)
