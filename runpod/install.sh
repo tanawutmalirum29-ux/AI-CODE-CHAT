@@ -9,9 +9,14 @@ install_aicc() (
   unset AICC_BACKUP_PORTS
   for arg in "$@"; do
     case "$arg" in
+      --verify-full) export AICC_VERIFY_FULL=1 ;;
+      --rebuild) export AICC_RUNTIME_CACHE=refresh ;;
+      --no-runtime-cache) export AICC_RUNTIME_CACHE=off ;;
+      --direct-models) export AICC_DIRECT_MODELS=1 ;;
+      --replica-models) export AICC_DIRECT_MODELS=0 ;;
       --share) export AICC_SHARE=1 ;;
       --qr) export AICC_BACKUP=1 ;;
-      --local|--global|--network)
+      --local|--global|--network|--auto)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage="${arg#--}"; export AICC_STORAGE="$storage" ;;
       --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
@@ -22,7 +27,8 @@ install_aicc() (
     echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
     exit 2
   fi
-  profile="${profile:-$chosen}"
+  profile="${chosen:-$profile}"
+  export AICC_STORAGE="${AICC_STORAGE:-auto}"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
