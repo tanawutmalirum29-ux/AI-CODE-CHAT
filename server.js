@@ -2386,14 +2386,14 @@ function toOpenAI(system, messages, model = '') {
     else if (m.role === 'assistant') {
       if (m.toolCalls?.length || (String(model).toLowerCase().includes('minimax') && m.reasoningContent)) {
         const assistant = buildOpenAIAssistantMessage(m, model);
-        if (m.images?.length) assistant.content = [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))];
+        if (m.images?.length) assistant.content = [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))];
         out.push(assistant);
       } else out.push({ role: m.role, content: m.images?.length
-        ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
+        ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
         : m.text });
     }
     else out.push({ role: m.role, content: m.images?.length
-      ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
+      ? [{ type: 'text', text: m.text || ' ' }, ...m.images.map(i => (i.mime?.startsWith('video/') ? { type: 'video_url', video_url: { url: `data:${i.mime};base64,${i.data}` } } : { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))]
       : m.text });
   }
   return out;
