@@ -216,21 +216,22 @@ try{
  assert.equal((await jsonCall('/api/studio/media/'+videoId+'/archive','POST',{},cookie)).id,videoId);
  const vault=await jsonCall('/api/studio/vault/items','GET',undefined,cookie);
  assert.ok(vault.items.some(item=>item.id===videoId && item.mime==='video/mp4'));
- for (const model of ['vision-fixture','text-only','unknown-fixture']) {
+ for (const model of ['vision-fixture','text-only','unknown-fixture','llama-rejection']) {
    const messages=[{role:'user',text:'Check '+model,images:[{vaultId:ref.id},{vaultId:videoId}]}];
-   const request={agent:'off',provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model},messages};
+   const request={agent:'off',provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model,autoTokens:true},messages};
    const response=await call('/api/chat','POST',request,cookie);
    const stream=await response.text();
-   assert.match(stream,model==='text-only'?/fixture media rejection/:/fixture received both files/);
+   assert.match(stream,model==='llama-rejection'?/image input is not supported/:model==='text-only'?/fixture media rejection/:/fixture received both files/);
    const received=fixture.mediaRequests.at(-1);
    assert.equal(received.model,model);
+   if (model==='text-only') assert.equal(received.max_tokens,2048);
    assert.deepEqual(received.messages.at(-1).content.slice(1),[
      {type:'image_url',image_url:{url:'data:image/png;base64,'+fixture.png.toString('base64')}},
      {type:'video_url',video_url:{url:'data:video/mp4;base64,'+video.toString('base64')}}
    ]);
  }
- assert.equal(fixture.mediaRequests.length,3,'No retry, model switch or text-only fallback');
- console.log('Verified PNG and MP4 over HTTP through real Vault binding and local Worker for three model profiles');
+ assert.equal(fixture.mediaRequests.length,4,'No retry, model switch or text-only fallback');
+ console.log('Verified PNG and MP4 over HTTP through real Vault binding and local Worker for four model profiles including a llama.cpp HTTP 500');
  const chat=await call('/api/chat','POST',{agent:'local',projectId:codeProject.id,provider:{id:coding.id,type:coding.type,baseUrl:coding.baseUrl,model:coding.model},messages:[{role:'user',text:'Create the small JavaScript fixture file.',images:[{name:filename,mime:'image/png',data:fixture.png.toString('base64')},{vaultId:videoId}]}]},cookie);
  const chatText=await chat.text();assert.equal(chat.status,200,chatText);
  const events=chatText.trim().split('\n').map(line=>JSON.parse(line));

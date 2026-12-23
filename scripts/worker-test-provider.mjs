@@ -19,6 +19,9 @@ export async function createWorkerTestProvider() {
     const json = (body, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     try {
       assert.equal(req.headers.authorization, 'Bearer ' + key, 'Fixture requires the saved provider key.');
+      if (url.pathname === '/v1/models' && req.method === 'GET') {
+        return json({data:[{id:'text-only',supports_vision:false,context_length:8192,runtime_context_length:4096,max_output_tokens:2048}]});
+      }
       if (url.pathname === '/v1/capabilities' && req.method === 'GET') {
         return json({ object: 'bridge.capabilities', protocol: 'ai-code-chat.image-jobs.v1', image_jobs: { version: 1 } });
       }
@@ -36,8 +39,9 @@ export async function createWorkerTestProvider() {
           assert.deepEqual(Buffer.from(await body.image.arrayBuffer()),png);
         }
         if (url.pathname === '/v1/chat/completions') {
-          if (['vision-fixture','text-only','unknown-fixture'].includes(body.model)) {
+          if (['vision-fixture','text-only','unknown-fixture','llama-rejection'].includes(body.model)) {
             mediaRequests.push(body);
+            if (body.model==='llama-rejection') return json({error:{message:'image input is not supported - hint: provide the mmproj'}},500);
             if (body.model==='text-only') return json({error:{message:'fixture media rejection'}},400);
             res.writeHead(200,{'content-type':'text/event-stream'});
             return res.end('data: '+JSON.stringify({choices:[{delta:{content:'fixture received both files'},finish_reason:'length'}]})+'\n\ndata: [DONE]\n\n');

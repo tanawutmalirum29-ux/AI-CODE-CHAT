@@ -3191,7 +3191,8 @@ const agentServices = {
         if (p.base === 'https://api.openai.com/v1') headers['X-Client-Request-Id'] = id;
         if (String(runtimeEnv.AGENT_IDEMPOTENT_BASES || '').split(',').map(v => v.trim()).includes(p.base))
           headers['Idempotency-Key'] = id;
-        return streamerOf(p)({ ...p, jobHeaders: headers }, system, messages, GITHUB_TOOLS, signal, progress);
+        const budget=tokenBudget(p,system,messages,GITHUB_TOOLS);
+        return streamerOf(p)({ ...p, maxTokens:budget.maxTokens, jobHeaders: headers }, system, messages, GITHUB_TOOLS, signal, progress);
       }
     };
   },

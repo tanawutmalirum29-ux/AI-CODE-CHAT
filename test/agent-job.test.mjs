@@ -228,3 +228,16 @@ test('a rejected model request and a failed GitHub read do not charge extra mode
   assert.equal(f.keys[0],f.keys[1]);
   assert.notEqual(f.keys[1],f.keys[2]);
 });
+
+test('background output limits end a turn without replay or partial tool dispatch', async () => {
+  for (const tools of [[],[read(1)]]) {
+    const f=fixture(()=>({...completion(tools),truncated:true}));
+    const s=await f.drain();
+    assert.equal(s.status,'attention');
+    assert.equal(s.code,'OUTPUT_LIMIT');
+    assert.equal(s.output.trim(),tools.length?'progress':'done');
+    assert.equal(s.tools,0);
+    await f.tick();
+    assert.equal(f.keys.length,1);
+  }
+});

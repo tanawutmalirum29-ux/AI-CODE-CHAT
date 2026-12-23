@@ -197,8 +197,6 @@ function history(db, s) {
         return result;
       });
       messages.push({ role: 'tool', results });
-    } else if (assistant.truncated) {
-      messages.push({ role: 'user', internal: true, text: 'ถึงขีดจำกัด Output Tokens โปรดดำเนินต่อจากจุดเดิมโดยไม่ทวนข้อความ' });
     }
   }
   return compactAgentHistory(messages, s.context).messages;
@@ -262,7 +260,11 @@ async function modelTurn(db, s, services, config) {
     attention(s, 'INVALID_TOOL', 'Provider ขอใช้เครื่องมือที่ไม่ได้รับอนุญาต');
   } else if (s.stop === 'cancel') {
     finish(s, 'cancelled', 'ยกเลิกงานแล้ว');
-  } else if (!s.pending && !r.truncated) {
+  } else if (r.truncated) {
+    // A partial tool call cannot be executed or silently replayed after an alarm.
+    s.pending = 0;
+    attention(s, 'OUTPUT_LIMIT', 'ถึงขีดจำกัดคำตอบแล้ว บันทึกข้อความที่ได้รับและหยุดงาน');
+  } else if (!s.pending) {
     finish(s, 'completed', 'งานเสร็จสมบูรณ์');
   }
   db.save(s, { ['summary:' + s.turn]: s.summary, ['turn:' + s.turn]: { role: 'assistant', text: r.text || '', reasoningContent: r.reasoningContent || '', toolCalls: r.toolCalls, truncated: r.truncated } });

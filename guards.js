@@ -32,7 +32,10 @@ export async function assertPublic(base, allowPrivate = false, lookup = dns.look
 const PERMANENT = /insufficient_quota|exceeded your current quota|credit balance|billing|payment required|\b402\b|out of credits|insufficient credit(?:s)?|not enough credits|no credits|credits? (?:exhausted|depleted)|insufficient (funds|balance)|api key not valid|invalid.{0,20}api.?key|incorrect api key|unauthorized|\b401\b|\b403\b|permission_denied/i;
 const TRANSIENT = /high demand|overload|unavailable|temporar|try again|rate.?limit|too many|(?:http|status|code|error)\W{0,3}(?:408|425|429|500|502|503|504)\b|^\W{0,2}(?:408|425|429|500|502|503|504)\b|fetch failed|ECONNRESET|ETIMEDOUT|timed? ?out|gateway timeout|terminated|ERR_INCOMPLETE_STREAM/i;
 export const isPermanentError = m => PERMANENT.test(String(m));
-export const shouldRetry = m => !PERMANENT.test(String(m)) && TRANSIENT.test(String(m));
+// Some inference servers label a deterministic input rejection HTTP 500.
+// Only inspect the upstream response, never the selected model or catalog.
+const INPUT_REJECTED = /(?:image|video|media|multimodal|vision|content[ _-]?part|input).{0,64}(?:not supported|unsupported|not allowed|invalid format)|(?:unsupported|does not support|cannot process|unknown (?:part )?type|invalid (?:part )?type).{0,64}(?:image|video|media|vision|multimodal|content[ _-]?part)|context (?:window|size|length).{0,64}(?:exceed|too (?:long|large))|(?:exceed|too (?:long|large)).{0,64}context (?:window|size|length)/i;
+export const shouldRetry = m => !PERMANENT.test(String(m)) && !INPUT_REJECTED.test(String(m)) && TRANSIENT.test(String(m));
 
 // Normalize user-configured per-model credit estimates without treating null/empty values as free models.
 export function normalizeModelRates(input) {

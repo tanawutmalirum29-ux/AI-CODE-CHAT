@@ -22,6 +22,15 @@ test('retry: quota/billing ไม่ retry แต่ 429/503 retry', () => {
     assert.equal(shouldRetry(m), true, m);
   assert.equal(shouldRetry('max_tokens: 500 is invalid'), false);
 });
+test('do not replay a definitive model input rejection even with an upstream 500',()=>{
+  for (const message of ['image input is not supported - hint: provide the mmproj HTTP 500',
+    'unsupported type video_url HTTP 500','model does not support multimodal content HTTP 503',
+    'request exceeds the available context size HTTP 500']) {
+    assert.equal(shouldRetry(message),false,message);
+  }
+  assert.equal(shouldRetry('image generation temporarily overloaded HTTP 503'),true);
+});
+
 test('prepHistory: เก็บประวัติและรูปทั้งหมดตามเดิม; trim เฉพาะเมื่อมี Provider context error แล้วส่งเพดานเข้ามา', () => {
   const img = [{ mime: 'image/png', data: 'AAAA' }];
   const ms = [{ role: 'user', text: 'a', images: img }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c', images: img }];
