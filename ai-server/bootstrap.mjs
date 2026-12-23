@@ -10,6 +10,8 @@ import { standardId, uncensored, cpuContext } from './mali.mjs';
 process.umask(0o077);
 const root = resolve(process.env.AICC_AI_HOME || homedir()+'/.aicc-ai');
 mkdirSync(root,{recursive:true,mode:0o700});
+const pod = Boolean(process.env.RUNPOD_POD_ID);
+const modelDir = pod ? resolve(process.env.AICC_LOCAL_ROOT || '/opt/aicc', 'mali/models') : root;
 const GiB = 1024**3;
 const disk = () => { const {bavail,bsize} = statfsSync(root); return bavail*bsize; };
 const memory = Math.min(freemem(),process.availableMemory?.() || Infinity);
@@ -74,20 +76,30 @@ async function launch() {
     ? [[uncensored.id,uncensored.bytes,5,uncensored.revision,uncensored.hash,uncensored.repo]] : models;
   const bin = await binary();
   const model = candidates.find(([id,size,min])=>{
-    const path = root+'/'+id+'-Q4_K_M.gguf';
+    const path = modelDir+'/'+id+'-Q4_K_M.gguf';
     return memory >= min*GiB && disk() > 350*1024**2+(existsSync(path) && statSync(path).size===size ? 0 : size);
   });
   if (!model) throw Error('RAM หรือพื้นที่ว่างไม่พอสำหรับ Qwen3');
   const [id,,,revision,hash,repo='unsloth/'+id+'-GGUF'] = model, file=id+'-Q4_K_M.gguf';
-  await download('https://huggingface.co/'+repo+'/resolve/'+revision+'/'+file,root+'/'+file,hash);
+  if (pod) {
+    const profile = new Map([[standardId,'mali4'],[uncensored.id,'mali4u'],['Qwen3-1.7B','mali17'],['Qwen3-0.6B','mali06']]).get(id);
+    if (!profile) throw Error('เพิ่มโมเดลใน Runpod catalog ก่อน');
+    const installer = execFileSync('curl',['-fsSL','--retry','3','https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh']);
+    execFileSync('bash',[],{input:installer,stdio:['pipe','inherit','inherit'],
+      env:{...process.env,AICC_MODEL:profile,AICC_PLAN:'0',AICC_REMOVE:'',AICC_REF:'main'}});
+    if (!await matches(modelDir+'/'+file,hash)) throw Error('Runpod model verification failed');
+    for (const name of ['RUNPOD_API_KEY','AICC_RUNPOD_READ_KEY','HF_TOKEN','HUGGING_FACE_HUB_TOKEN']) delete process.env[name];
+  } else {
+    await download('https://huggingface.co/'+repo+'/resolve/'+revision+'/'+file,root+'/'+file,hash);
+  }
   const key = root+'/llama.key';
   if (!existsSync(key)) writeFileSync(key,randomBytes(32).toString('hex')+'\n',{mode:0o600,flag:'wx'});
   const args=['--host','127.0.0.1','--port','19190','--no-webui','--api-key-file',key,
-    '--alias',id,'-m',root+'/'+file,'-t',String(threads),'-np','1','--jinja'];
+    '--alias',id,'-m',modelDir+'/'+file,'-t',String(threads),'-np','1','--jinja'];
   if ((apple || vram) && probe(bin,['--help']).includes('--fit-target')) {
     args.push('--fit','on','--fit-target','1024');
   } else {
-    const handle=await open(root+'/'+file,'r');
+    const handle=await open(modelDir+'/'+file,'r');
     try {
       const {buffer,bytesRead}=await handle.read(Buffer.alloc(1024*1024),0,1024*1024,0);
       const context=cpuContext(buffer.subarray(0,bytesRead),model[1],Math.min(freemem(),process.availableMemory?.() || Infinity));
