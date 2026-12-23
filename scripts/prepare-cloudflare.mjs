@@ -24,3 +24,6 @@ for (const [src, dest] of [['dist/csp/heic-to.js','heic-to.mjs'], ['LICENSE','he
 for (const [src,dest] of [['dist/jsQR.js','jsQR.js'],['LICENSE','jsQR.LICENSE.txt']]) {
   await copyFile(new URL('../node_modules/jsqr/' + src,import.meta.url),new URL(dest,vendor));
 }
+
+const {prepareAssets} = await import('./worker-assets.mjs');
+await prepareAssets();

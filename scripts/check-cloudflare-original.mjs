@@ -42,13 +42,13 @@ try{
  for(let i=0;i<90;i++){if(worker.error)throw worker.error;if(child.exitCode!==null||child.signalCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
  assert.ok(ready,'Worker startup failed');
  for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html'],['/admin/developer','developer.html']]){
-  const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),route+' must serve the original file byte-for-byte');
+  const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../.worker-assets/'+file,import.meta.url),'utf8'),route+' must serve the versioned file byte-for-byte');
  }
  for(const file of ['studio-upload.mjs','vendor/heic-to.mjs']){
    const response=await call('/'+file);
    assert.equal(response.status,200);
    assert.match(response.headers.get('content-type'),/javascript/);
-   assert.equal((await response.arrayBuffer()).byteLength,(await readFile(new URL('../public/'+file,import.meta.url))).length);
+   assert.equal((await response.arrayBuffer()).byteLength,(await readFile(new URL('../.worker-assets/'+file,import.meta.url))).length);
  }
  assert.equal((await call('/api/settings')).status,401);
  assert.equal((await call('/api/studio/storage')).status,401);

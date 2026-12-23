@@ -47,6 +47,12 @@ export default {
         const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','no-referrer');
         return new Response(response.body,{status:response.status,headers});
       }
+      if (page || /\.(?:html|m?js|css)$/.test(url.pathname) || url.pathname==='/build.json') {
+        const headers = new Headers(response.headers);
+        headers.set('Cache-Control','no-store');
+        if (env.WORKER_VERSION?.id) headers.set('X-Worker-Version',env.WORKER_VERSION.id);
+        return new Response(response.body,{status:response.status, headers});
+      }
       return response;
     }
     if (env.SELF_HOSTED_ORIGIN) return phoneOrigin(request,env.SELF_HOSTED_ORIGIN);

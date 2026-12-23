@@ -118,11 +118,12 @@ jobs:
           if-no-files-found: error
 
   sign:
-    name: Sign and verify pinned release
+    name: Verify published APK or sign new release
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [test, build]
     outputs:
       version: ${{ steps.identity.outputs.version }}
+      signed: ${{ steps.release.outputs.signed }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -142,11 +143,41 @@ jobs:
             sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
           [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Sign with the existing server identity
+      - name: Verify existing version or sign with the pinned server identity
+        id: release
         env:
           ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
-        run: android-server/sign.sh release input/unsigned.apk AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64.apk
-      - uses: actions/upload-artifact@v6
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          file="AI-Code-Chat-Server-$VERSION-arm64.apk"
+          tag="android-server-v$VERSION"
+          # A published version is immutable. Always build and test this commit,
+          # then check the actual download even when no release key is present.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            mkdir published
+            gh release download "$tag" -D published -p "$file" -p "$file.sha256"
+            (
+              cd published
+              [[ "$(awk '{print $2}' "$file.sha256")" == "$file" ]]
+              sha256sum -c "$file.sha256"
+              tools="$ANDROID_HOME/build-tools/35.0.0"
+              "$tools/aapt" dump badging "$file" > manifest
+              grep -F "package: name='dev.aicc.server' " manifest | grep -F "versionName='$VERSION'"
+              "$tools/apksigner" verify --print-certs "$file" > verified
+              [[ "$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' verified)" == "$(cat ../android-server/cert.sha256)" ]]
+            )
+            if [[ -z "$ANDROID_SIGNING" && "$GITHUB_EVENT_NAME" == push ]]; then
+              echo "::notice::Verified published $tag. Current ARM64 build is unsigned. Set ANDROID_SIGNING for a new release."
+              echo "Verified existing $tag. No new signed APK was produced." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          android-server/sign.sh release input/unsigned.apk "$file"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.release.outputs.signed == 'true'
+        uses: actions/upload-artifact@v6
         with:
           name: AI-Code-Chat-Server-${{ steps.identity.outputs.version }}-arm64
           path: AI-Code-Chat-Server-*.apk*
@@ -156,6 +187,7 @@ jobs:
   publish:
     name: Publish Android download
     needs: sign
+    if: needs.sign.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
