@@ -97,6 +97,11 @@ try {
   await page.route('**/api/studio/gpu/bootstrap', route => {
     assert.deepEqual(route.request().postDataJSON(), expectedPort === 8001
       ? {podId:'testpod123'} : {podId:'testpod123',port:expectedPort});
+    if (expectedPort !== 8001) return route.fulfill({json:{
+      status:'installing',phase:expectedPort===80?'verify':'publish',percent:54,
+      mode:expectedPort===80?'ephemeral':'network',connected:expectedPort!==80,
+      localFree:84000000000,seconds:48,reused:['vl'],model:'image'
+    }});
     return route.fulfill({json:{status:'installing',phase:'download',percent:54,mode:'global',writable:false,connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',mountPath:'/demo/mount',inventory:{vl:{bytes:6000000000,complete:true}},reused:['vl'],cacheBytes:6000000000,localFree:84000000000,seconds:48,model:'image',verified:['vl'],bytesPerSecond:150000000,gpuRate:1.5}});
   });
   await row.locator('[data-field="url"]').fill('testpod123');
@@ -108,7 +113,10 @@ try {
     const next = page.waitForResponse(r=>r.url().endsWith('/api/studio/gpu/bootstrap'));
     await row.locator('[data-field="port"]').fill(String(port));
     assert.equal((await next).status(),200);
-    await row.locator('[data-install]').filter({hasText:'54%'}).waitFor({timeout:5000});
+    const label = port===80 ? 'ไฟล์อาจหายเมื่อหยุดหรือเปลี่ยน Pod' : port===65535 ? 'เขียนลง Network Volume' : 'Global Volume';
+    const detail = row.locator('[data-install]').filter({hasText:'54%'}).filter({hasText:label});
+    await detail.waitFor({timeout:5000});
+    if (port!==8001) assert.doesNotMatch(await detail.innerText(), /Global Volume|ตรวจไม่ผ่าน/);
   }
   await page.route('**/api/studio/items?snapshot=1',route=>route.fulfill({json:{items:[
     {status:'done',createdAt:Date.now(),model:'test',outputs:[{id:'private-file'}]}, {status:'running'}

@@ -52,11 +52,11 @@ def inference_env(model: str, work_dir: Path):
     if model not in STAGED:
         env = {**os.environ, "AICC_LOCAL_ROOT": str(FACEFUSION_ROOT / ".assets"),
                "AICC_PROFILE": "ff-" + model}
-        for key in ("FACEFUSION_API_KEY", "AICC_STATUS"):
+        for key in ("FACEFUSION_API_KEY", "AICC_STATUS", "AICC_PIN_STORAGE"):
             env.pop(key, None)
         result = subprocess.run([sys.executable, "-u", "/opt/aicc-store/runpod/prepare.py", "--stage"], env=env)
         if result.returncode:
-            raise HTTPException(503, "ตรวจ Global Volume หรือไฟล์ FaceFusion ไม่ผ่าน ดู Worker log")
+            raise HTTPException(503, "ตรวจพื้นที่จัดเก็บหรือไฟล์ FaceFusion ไม่ผ่าน ดู Worker log")
         STAGED.add(model)
     (work_dir / ".curlrc").write_text('proto = "-all"\n')
     env = {**os.environ, "CURL_HOME": str(work_dir)}

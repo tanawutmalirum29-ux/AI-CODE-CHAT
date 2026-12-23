@@ -16,6 +16,7 @@ case "$profile" in
     exec python3 -u prepare.py --stage ;;
   coder) export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/coder-install.json" ;;
 esac
+export AICC_PIN_STORAGE=1
 if [[ "$profile" == coder ]]; then exec bash "$AICC_HOME/coder.sh"; fi
 if [[ "$profile" == qwen4 ]]; then exec bash "$AICC_HOME/qwen4-prompt.sh"; fi
 export ENV_FILE="$AICC_HOME/.env"

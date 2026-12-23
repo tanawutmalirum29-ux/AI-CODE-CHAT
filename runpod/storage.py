@@ -1,4 +1,4 @@
-"""Authoritative object store for Runpod models. Only the Pod replica uses POSIX IO."""
+"""One model catalog for verified Runpod volumes and standalone Pod disks."""
 from __future__ import annotations
 
 import fcntl
@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import qwen_download as http
-from global_volume import VOLUME_ID, mounts
+from global_volume import LABELS, binding, mounts
 from model_sources import Sources, folders
 
 HERE = Path(__file__).resolve().parent
@@ -122,6 +122,8 @@ class Store:
     def __init__(self, local, volume, report, groups=None):
         self.local, self.volume, self.report = local, volume, report
         self.directory = volume.directory
+        self.label = LABELS[volume.mode]
+        self.standalone = volume.mode == "ephemeral"
         self.groups = groups or catalog()
         self.assets = {a.sha256: a for rows in self.groups.values() for a in rows}
         roots = list(folders(local, volume.networks))
@@ -134,24 +136,27 @@ class Store:
         self.listed = set()
         self.valid = set()
         self.bad = set()
-        self.writer = os.getenv("AICC_WRITER_POD", "") in ("", os.getenv("RUNPOD_POD_ID"))
+        self.writer = self.standalone or os.getenv("AICC_WRITER_POD", "") in ("", os.getenv("RUNPOD_POD_ID"))
         self.limit = None
-        if "AICC_MAX_BYTES" in os.environ:
+        if not self.standalone and "AICC_MAX_BYTES" in os.environ:
             self.limit = int(os.environ["AICC_MAX_BYTES"])
-        elif "AICC_OTHER_BYTES" in os.environ:
+        elif volume.mode == "global" and "AICC_OTHER_BYTES" in os.environ:
             other = int(os.environ["AICC_OTHER_BYTES"])
             if other < 0:
                 raise ValueError("AICC_OTHER_BYTES ต้องไม่ติดลบ")
             self.limit = max(0, 90_000_000_000 - other)
         volume.check()
-        self.report.update(mode="global", volumeId=VOLUME_ID, mountPath=str(volume.path), mountId=volume.mount.number,
-                           writable=self.writer, connected=True, verified=[], reused=[])
+        self.report.update(**binding(volume), writable=self.writer, verified=[], reused=[])
+        if self.standalone:
+            self.status()
+            return
         # One listing per installation. Count actual object sizes, never the size in a filename.
         for file in self.directory.iterdir():
             if not file.name.startswith(".probe-"):
                 self.record(file)
         self.status()
-        print("Global คิดค่าคำขอและพื้นที่เกิน 100 GB รวมทั้งบัญชี ตรวจยอดใน Console")
+        if volume.mode == "global":
+            print("Global คิดค่าคำขอและพื้นที่เกิน 100 GB รวมทั้งบัญชี ตรวจยอดใน Console")
 
     def record(self, file):
         if file in self.listed:
@@ -171,15 +176,34 @@ class Store:
 
     def status(self):
         inventory = {}
+        if self.standalone:
+            # Count actual files at the registered runtime paths, without a second copy or a remote index.
+            self.index.clear()
+            files = set()
+            self.used = 0
+            for rows in self.groups.values():
+                for asset in rows:
+                    dest = self.local / asset.path
+                    if dest.is_symlink() or dest.resolve() != dest or not dest.is_file():
+                        continue
+                    info = dest.stat()
+                    key = (info.st_dev, info.st_ino)
+                    if key not in files:
+                        files.add(key)
+                        self.used += info.st_size
+                    if info.st_size == asset.size:
+                        self.index.setdefault(asset.sha256, set()).add(dest)
         for name, group in self.groups.items():
-            present = {a.sha256: a.size for a in group if self.index.get(a.sha256)}
+            present = [a for a in group if self.index.get(a.sha256) and
+                       (not self.standalone or self.local / a.path in self.index[a.sha256])]
             if present:
-                inventory[name] = dict(bytes=sum(present.values()), complete=all(a.sha256 in present for a in group))
+                size = sum({a.sha256: a.size for a in present}.values())
+                inventory[name] = dict(bytes=size, complete=len(present) == len(group))
         budget = None if self.limit is None else max(0, self.limit - self.used)
         self.report.update(cacheBytes=self.used, inventory=inventory, budget=budget, damaged=len(self.bad))
-        print(f"Global • {self.used} bytes ใน {self.directory}")
+        print(f"{self.label} • {self.used} bytes ใน {self.directory or self.local}")
         for name, item in inventory.items():
-            state = "ตรวจ SHA-256 แล้ว" if all(a.sha256 in self.valid for a in self.groups[name]) else (
+            state = "ตรวจ SHA-256 แล้ว" if item["complete"] and all(a.sha256 in self.valid for a in self.groups[name]) else (
                 "พบครบตามขนาด ยังไม่ตรวจ SHA-256" if item["complete"] else "ไม่ครบ")
             print(name, item["bytes"], "bytes", state)
 
@@ -240,8 +264,8 @@ class Store:
     def receipt(self, path):
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("ไฟล์ Global ไม่ปลอดภัย")
-        return [VOLUME_ID, os.environ.get("RUNPOD_POD_ID"), self.volume.mount.number, path.name,
+            raise ValueError("ไฟล์บน Volume ไม่ปลอดภัย")
+        return [self.volume.volume_id, os.environ.get("RUNPOD_POD_ID"), self.volume.mount.number, path.name,
                 info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
     def receipt_path(self, asset):
@@ -258,7 +282,7 @@ class Store:
             if verified_local and receipt.is_file():
                 try:
                     if json.loads(receipt.read_text()) == self.receipt(source):
-                        print("สำเนา Pod ผ่าน SHA-256 และ metadata ตรงกับผลตรวจ Global ครั้งก่อน")
+                        print(f"สำเนา Pod ผ่าน SHA-256 และ metadata ตรงกับผลตรวจ {self.label} ครั้งก่อน")
                         self.valid.add(asset.sha256)
                         return True
                 except (ValueError, FileNotFoundError):
@@ -267,7 +291,7 @@ class Store:
                 atomic(receipt, self.receipt(source))
                 self.valid.add(asset.sha256)
                 return True
-            print("Global SHA-256 ไม่ผ่าน เก็บต้นฉบับไว้", source.name)
+            print(self.label, "SHA-256 ไม่ผ่าน เก็บต้นฉบับไว้", source.name)
             files.remove(source)
             self.bad.add(source)
         return False
@@ -277,7 +301,7 @@ class Store:
         if not self.writer:
             raise RuntimeError("โมเดลไม่ครบ ให้ติดตั้งบน AICC_WRITER_POD ก่อน ไม่ดาวน์โหลดลง Pod นี้")
         if self.limit is not None and self.used + asset.size > self.limit:
-            raise RuntimeError("เกินงบพื้นที่ Global ตรวจ AICC_MAX_BYTES / AICC_OTHER_BYTES")
+            raise RuntimeError("เกินงบพื้นที่ Volume ตรวจ AICC_MAX_BYTES / AICC_OTHER_BYTES")
 
     def publish(self, asset, source):
         self.require_write(asset)
@@ -291,7 +315,7 @@ class Store:
             count = 0
             while chunk := src.read(http.CHUNK):
                 if count + len(chunk) > asset.size or out.write(chunk) != len(chunk):
-                    raise OSError("เขียน Global ไม่ครบ")
+                    raise OSError(f"เขียน {self.label} ไม่ครบ")
                 count += len(chunk)
                 progress("publish", count)
         self.volume.check()
@@ -302,11 +326,11 @@ class Store:
             self.volume.check_live()
             time.sleep(delay)
         if count != asset.size or not http.verified(path, progress, asset):
-            raise OSError("Global อ่านกลับแล้ว SHA-256 หรือขนาดไม่ตรง เก็บต้นฉบับไว้")
+            raise OSError(f"{self.label} อ่านกลับแล้ว SHA-256 หรือขนาดไม่ตรง เก็บต้นฉบับไว้")
         self.record(path)
         atomic(self.receipt_path(asset), self.receipt(path))
         self.valid.add(asset.sha256)
-        print("Global เขียนและตรวจ SHA-256 แล้ว", path.name)
+        print(self.label, "เขียนและตรวจ SHA-256 แล้ว", path.name)
 
     def ensure(self, asset, token):
         target = checked(self.local, asset.path)
@@ -315,9 +339,14 @@ class Store:
         with model_lock(asset.sha256):
             self.volume.check()
             local = http.verified(target, progress, asset)
-            if self.existing(asset, None if local else target, verified_local=local):
-                return "global+local" if local else "global"
-            self.require_write(asset)
+            if self.standalone:
+                if local:
+                    self.valid.add(asset.sha256)
+                    return "ephemeral"
+            else:
+                if self.existing(asset, None if local else target, verified_local=local):
+                    return self.volume.mode + ("+local" if local else "")
+                self.require_write(asset)
             if local:
                 source = "local"
             elif asset.url.startswith("manifest:"):
@@ -337,17 +366,25 @@ class Store:
                     self.volume.check()
                     http.download(target, token, progress, asset)
                 source = "origin"
-            self.publish(asset, target)
+            if self.standalone:
+                # Downloads and source imports already checked SHA-256 during transfer.
+                if source == "manifest" and not http.verified(target, progress, asset):
+                    raise OSError("ตรวจ manifest บน Pod ไม่ผ่าน")
+                self.valid.add(asset.sha256)
+            else:
+                self.publish(asset, target)
             return source
 
     def audit(self, migrate=False):
+        if self.standalone:
+            raise ValueError("ต้องระบุ Volume เพื่อตรวจหรือย้าย")
         copied = 0
         for digest, asset in self.assets.items():
             group = next(k for k, rows in self.groups.items() if asset in rows)
             self.begin(asset, group)
             with model_lock(digest):
                 if self.existing(asset):
-                    print("ใช้ Global เดิม", asset.path, asset.size)
+                    print(f"ใช้ {self.label} เดิม", asset.path, asset.size)
                     continue
                 if migrate and (path := self.sources.find(asset)):
                     self.publish(asset, path)
@@ -404,12 +441,12 @@ def prepare(store, profile, reserve, token=""):
             else:
                 source = store.ensure(asset, token if asset.url.startswith("https://huggingface.co/") else "")
                 seen[asset.sha256] = (store.local / asset.path, source)
-            hits &= source.startswith("global")
+            hits &= source.split("+")[0] == store.volume.mode
             print(f"{group} {asset.path} {asset.size} bytes {source} {time.monotonic()-start:.3f}s")
         store.volume.check()
         if hits:
             reused.append(group)
-            print("ใช้โมเดลเดิมจาก Global Volume", group)
+            print(f"ใช้โมเดลเดิมจาก {store.label}", group)
         completed.append(group)
         report.update(verified=completed.copy(), reused=reused.copy())
     store.status()

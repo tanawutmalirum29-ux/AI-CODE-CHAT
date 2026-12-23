@@ -94,3 +94,13 @@ test('Global Volume status exposes bounded names, byte counts and probe results 
   assert.deepEqual(installationStatus({installation:{mode:'global',mountPath:'/../../secret',
     volumeId:key,storageError:token}}),{status:'online',mode:'global'});
 });
+
+test('temporary and network model status never borrow a Global Volume identity',async()=>{
+  const {installationStatus}=await import('../runpod-pair.mjs');
+  const payload={status:'installing',mode:'ephemeral',reused:['image'],inventory:{image:{bytes:42,complete:true}}};
+  assert.deepEqual(installationStatus({...payload,connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',
+    mountPath:'/private',token}),payload);
+  const net={...payload,mode:'network',volumeId:'vol_123',mountPath:'/shared',connected:true};
+  assert.deepEqual(installationStatus(net),net);
+  assert.equal(installationStatus({...net,volumeId:key}).volumeId,undefined);
+});

@@ -39,7 +39,17 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
 ```
 
-## Global Volume ที่ต้องแนบ
+## เลือกที่เก็บโมเดล
+
+ตัวติดตั้งทุกชุดใช้ `auto` เป็นค่าเริ่มต้น คำสั่งเดิมจะใช้ Global ก่อน ตามด้วย [Network Volume](https://docs.runpod.io/storage/network-volumes) เมื่อไม่ได้แนบ Global หาก API ยืนยันว่าไม่มีทั้งสองอย่าง ระบบจะเตือนแล้วใช้ container disk ใน Pod รวมถึงกรณีมีเพียง volume disk ปกติของ Pod ไฟล์ใน container disk อาจหายเมื่อหยุดหรือเปลี่ยน Pod
+
+- `bash -s -- --local` ต่อจากท่อของ bootstrap.sh ใช้ดิสก์ใน Pod โดยตรง ไม่ต้องมีคีย์อ่านข้อมูลการแนบ และไม่สร้างสำเนาโมเดลอีกชุด การตรวจ SHA-256 และดาวน์โหลดต่อยังทำงาน
+- `bash -s -- --global` บังคับใช้ Global ที่กำหนด ส่วน `bash -s -- --network` บังคับใช้ Network เลือกโปรไฟล์เพิ่มเติมได้ เช่น `bash -s -- --local combo`
+- หาก API ติดต่อไม่ได้ ยืนยัน ID ไม่ได้ มีการแจ้งว่าแนบไว้แต่ไม่พบ mount จริง ทดสอบเขียนไม่ผ่าน หรือที่เก็บเปลี่ยนระหว่างติดตั้ง ระบบจะหยุดก่อนดาวน์โหลดต่อ ให้ตรวจการแนบใน Console ถ้าตั้งใจใช้ดิสก์ชั่วคราวให้เลือก `--local` เอง
+- Network ใช้ ID และ path ของ `mounts.network[]` จาก API ตรวจการอ่านเขียน ใช้คลัง `aicc-models-v1` บน mount เช่นเดียวกับ Global หากมีหลาย Network ให้ระบุ `AICC_VOLUME` ให้ตรงกับ path ที่เลือกใน Console ต้องแนบ Network เดิมในศูนย์ข้อมูลเดิมเมื่อต้องการอ่านซ้ำ
+- `--volume` และ `--migrate` ต้องมี Volume เสมอ ค่าเริ่มต้นของสองคำสั่งนี้เป็น Global ตั้ง `AICC_STORAGE=network` ก่อน `bash` ได้เมื่อต้องการทำงานกับ Network
+
+### การใช้ Global Volume
 
 เลือก **Storage → limited_lime_tiglon → Configure Pod with volume** ใน Runpod Console หรือเพิ่ม Global Volume ID `cmxxeunli000007kx7du8h9ye` ในขั้น Deploy ใช้ PyTorch template ที่ติดตั้ง runtime บนดิสก์ใน Pod หลีกเลี่ยง template ที่ติดตั้ง venv ในโฟลเดอร์ Global
 
@@ -52,14 +62,14 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ## ตรวจและย้ายโมเดล
 
-ใช้[คำสั่งตรวจ ค้นหา และย้ายใน README](../README.md#ตรวจและย้ายโมเดลเดิม) ไม่ต้องมี GPU สำหรับสามคำสั่งนี้ คำสั่งตรวจและย้ายต้องอ่านไฟล์บน Global จึงมีค่าคำขอ คำสั่ง `--scan` ค้นหาไฟล์เดิมโดยไม่ต้องแนบ Global ตัวติดตั้งยังต้องดึงซอร์สผ่าน Git
+ใช้[คำสั่งตรวจ ค้นหา และย้ายใน README](../README.md#ตรวจและย้ายโมเดลเดิม) ไม่ต้องมี GPU สำหรับสามคำสั่งนี้ คำสั่งตรวจและย้ายอ่านไฟล์จริงบน Volume ที่เลือก การอ่านบน Global มีค่าคำขอ คำสั่ง `--scan` ค้นหาไฟล์เดิมโดยไม่ต้องแนบ Global ตัวติดตั้งยังต้องดึงซอร์สผ่าน Git
 
 สแกนจาก home เดิมและ runtime รวม Hugging Face blobs, Ollama, ModelScope, PyTorch, ComfyUI, FaceFusion, มะลิ, Coder, Qwen4 และ Network ที่แนบตามข้อมูล API ขณะย้าย อ่านไฟล์จริง ไม่เดินตาม symlink ใช้ขนาดกรองก่อนคำนวณ SHA-256 เก็บเฉพาะไฟล์ที่ตรงกับรายการที่ตรึงไว้ ไม่คัดลอกคีย์ โค้ด คิว และไฟล์อื่นทั้งโฟลเดอร์ ไม่ลบต้นฉบับ รุ่นอื่นหรือไฟล์ที่ยังไม่มี digest ใน catalog ต้องเพิ่มรายการและตรวจแหล่งที่มาก่อน
 
 | ตัวแปรก่อน `bash` | ความหมาย |
 |---|---|
-| `AICC_VOLUME` | ใช้เพื่อเช็กความตรงกันเพิ่มเติมเท่านั้น ปกติเว้นว่าง |
-| `AICC_STORAGE` | ใช้ Global เสมอ รับค่าเดิม `auto` หรือ `global` ปฏิเสธ `network` และ `ephemeral` |
+| `AICC_VOLUME` | ตรวจพาธของ Global หรือเลือก Network ที่ต้องการเมื่อมีหลายชุด ปกติเว้นว่าง |
+| `AICC_STORAGE` | `auto` เลือกตามการแนบจริง หรือระบุ `global`, `network`, `ephemeral` (ชื่อย่อ `local`) |
 | `AICC_IMPORT_DIRS` | พาธโฟลเดอร์โมเดลเก่า คั่นด้วย `:` ใช้เฉพาะแหล่งที่เชื่อถือได้ |
 | `AICC_IMPORT_NETWORK` | เลือก mount ของ Network เดิมสำหรับอ่าน หรือ `off` เพื่อไม่ค้นหา Network อัตโนมัติ |
 | `AICC_WRITER_POD` | ไม่ต้องตั้งสำหรับ Pod เดียว เครื่องอื่นตรวจและใช้ของเดิมได้ แต่จะหยุดเมื่อขาดไฟล์ ทุกเครื่องยังต้องเขียน probe ได้ |
@@ -76,9 +86,9 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 1. ตรวจ GPU, VRAM, RAM และพื้นที่ว่าง ใช้ NVIDIA Ampere ขึ้นไปสำหรับภาพ ต้องมี VRAM รวมอย่างน้อย 15,000 MiB ว่าง 12,000 MiB และ RAM ว่าง 24 GiB ตรวจ kernel CUDA, PyTorch FP8 และ torchvision ก่อนใช้ ComfyUI รุ่น v0.49.3 ที่ตรึง commit ถ้าไม่มี git, ss, flock, zstd หรือ ffmpeg ที่ชุดนั้นต้องใช้ จะพยายามติดตั้งบน Debian/Ubuntu เมื่อเป็น root
 2. ใช้ Pod ส่วนตัวเท่านั้น ทุกชุดรวมถึงการเตรียม Wan จะหยุดบริการ AI และงาน GPU ที่ระบุได้ใน Pod โดยไม่รอคิว ยกเลิกงานภาพและวิดีโอที่ยังไม่เสร็จ เก็บไฟล์โมเดลและผลงานที่เสร็จแล้วไว้ ไม่ต้องตั้งค่าเพิ่ม โหมด `AICC_PLAN=1` ตรวจแผนอย่างเดียว
-3. สำรวจรายการบน Global ก่อน ถ้าสำเนา Pod ผ่าน SHA-256 และ metadata ของวัตถุตรงกับผลอ่านกลับบน Pod และ mount เดิม จะไม่อ่านข้อมูลก้อนใหญ่ซ้ำ การตรวจด้วย `--volume` จะอ่านวัตถุใหม่เสมอ เมื่อเปลี่ยนเครื่องจะอ่านจาก `<mount>/aicc-models-v1` พร้อมตรวจขนาดและ SHA-256 ระหว่างคัดลอก ถ้าไม่มีสำเนาที่ถูกต้องจึงดาวน์โหลดจากผู้เผยแพร่ ตรวจ [manifest](manifests/assets.json) และ [v23](qwen_download.py) ตามเวอร์ชันใน Git โดยไม่เชื่อข้อมูลจาก Volume ติดตั้งเฉพาะชุดที่เลือก Ollama ใช้ native manifest กับ blobs ในเครื่อง ComfyUI และ FaceFusion อ่านจากดิสก์ในเครื่อง การอ่านตรงจาก Global สำหรับ mmap และการเปิดโมเดลซ้ำยังไม่ได้ยืนยัน
+3. สำรวจรายการบน Volume ที่เลือก หรือไฟล์เดิมใน Pod เมื่อใช้ดิสก์ชั่วคราว ถ้าสำเนา Pod ผ่าน SHA-256 และ metadata ของวัตถุตรงกับผลอ่านกลับบน Pod และ mount เดิม จะไม่อ่านข้อมูลก้อนใหญ่ซ้ำ การตรวจด้วย `--volume` จะอ่านวัตถุใหม่เสมอ เมื่อเปลี่ยนเครื่องจะอ่านจาก `<mount>/aicc-models-v1` พร้อมตรวจขนาดและ SHA-256 ระหว่างคัดลอก ถ้าไม่มีสำเนาที่ถูกต้องจึงดาวน์โหลดจากผู้เผยแพร่ ตรวจ [manifest](manifests/assets.json) และ [v23](qwen_download.py) ตามเวอร์ชันใน Git โดยไม่เชื่อข้อมูลจาก Volume ติดตั้งเฉพาะชุดที่เลือก Ollama ใช้ native manifest กับ blobs ในเครื่อง ComfyUI และ FaceFusion อ่านจากดิสก์ในเครื่อง การอ่านตรงจาก Global สำหรับ mmap และการเปิดโมเดลซ้ำยังไม่ได้ยืนยัน
 4. หากเน็ตหลุด รันคำสั่งเดิมใน Pod เดิมเพื่อใช้ `.part` และจุดต่อใน `.ranges` ถ้าต้นทางไม่รองรับ Range อาจเริ่มใหม่ ไฟล์เสียที่มีอยู่จะถูกแยกไว้ในเครื่อง ตรวจไฟล์ `.invalid-*` และพื้นที่คงเหลือเอง หากใช้ HF_TOKEN ให้เก็บใน Runpod Secrets เท่านั้น
-5. เก็บไฟล์ที่ตรวจแล้วบน Global ก่อนเริ่ม runtime น้ำหนักที่โหลดเสร็จแต่เขียนหรืออ่านกลับไม่ได้จะคงไว้ใน Pod เพื่อให้รันใหม่โดยไม่ต้องโหลดซ้ำ การ resume รายช่วงต้องใช้ Pod เดิม เมื่อเปลี่ยนเครื่องจะกู้คืนเป็นรายไฟล์ที่ตรวจผ่านเท่านั้น
+5. หากใช้ Volume ให้เก็บไฟล์ที่ตรวจแล้วบน Volume ก่อนเริ่ม runtime น้ำหนักที่โหลดเสร็จแต่เขียนหรืออ่านกลับไม่ได้จะคงไว้ใน Pod เพื่อให้รันใหม่โดยไม่ต้องโหลดซ้ำ การ resume รายช่วงต้องใช้ Pod เดิม เมื่อเปลี่ยนเครื่องจะกู้คืนเป็นรายไฟล์ที่ตรวจผ่านเท่านั้น
 6. สร้าง runtime, venv, logs, SQLite, ไฟล์งานและคีย์ใต้ `/opt/aicc` ใน Pod ใช้ cache ของ pip และตรวจ dependency ก่อนติดตั้ง ComfyUI ซ้ำ
 7. ตรวจการปฏิเสธคำขอที่ไม่มีคีย์และรายชื่อโมเดลผ่าน API ทั้งในเครื่องและ RunPod Proxy จากนั้นออก QR เดียวพร้อมไฟล์ใน `/workspace` ทุกชุดที่เปิดบริการ ชุดรวมเปิด Ollama และ ComfyUI เฉพาะ 127.0.0.1 บนพอร์ตภายในที่ไม่ชนกัน ใช้คิว GPU ร่วมและ HTTP ภายนอกพอร์ตเดียว ส่วน `install-wan-video-model.sh` เดิมเตรียมเฉพาะไฟล์ ถ้าต้องการเปิดบริการพร้อม QR ให้ใช้ `AICC_MODEL=video`
 8. HyperSwap ใช้ `hyperswap_1a_256` และ pixel boost 512×512 ผ่าน FaceFusion 3.10.1 ใช้เฉพาะภาพที่ได้รับอนุญาต ถ้าต้องการทดสอบจริงตอนติดตั้ง กำหนด `AICC_SWAP_CONSENT=1 AICC_SWAP_SOURCE=/path/source.png AICC_SWAP_TARGET=/path/target.png` ภาพละไม่เกิน 8 MiB ผลทดสอบประมวลผลใน Pod ไม่จัดเก็บบน Volume เว็บใช้ POST `/v1/images/face-swap` พร้อมคีย์และ consent ทุกครั้ง

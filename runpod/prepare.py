@@ -26,9 +26,7 @@ def main(action):
     if action in ("--ready", "--unverified", "--failed"):
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
         if action != "--failed":
-            mount = storage.mounts().get(Path(state.get("mountPath", "/")))
-            if not mount or mount.readonly or mount.number != state.get("mountId"):
-                raise RuntimeError("Global Volume หลุดก่อนเริ่มบริการ")
+            global_volume.check_runtime(root, state)
         storage.Report(root, **state).update(phase=action[2:])
         # Keep cached model files unless the operator explicitly requests removal.
         return
@@ -44,10 +42,12 @@ def main(action):
     assets = storage.catalog()
     if action == "--plan":
         sizes = {a.sha256: a.size for name in storage.selection(profile) for a in assets[name]}
-        print(f"{profile} global {global_volume.VOLUME_ID} {sum(sizes.values())} bytes (plan only)")
+        mode = global_volume.requested(env)
+        label = f"global {global_volume.VOLUME_ID}" if mode == "global" else mode
+        print(f"{profile} {label} {sum(sizes.values())} bytes (plan only)")
         return
     if action == "--scan":
-        legacy = [p for p, m in storage.mounts().items() if m.fs in {"nfs", "nfs4", "ceph", "fuse.juicefs"}]
+        legacy = [p for p, m in storage.mounts().items() if m.fs in global_volume.NETWORK_FS]
         sources = storage.Sources(storage.folders(root, legacy), [a for rows in assets.values() for a in rows], verbose=True)
         for group, rows in assets.items():
             for a in rows:
@@ -61,21 +61,27 @@ def main(action):
         raise ValueError("runtime ต้องอยู่บน container disk นอกทุก Volume")
     if action == "--runtime":
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
-        mount = storage.mounts().get(Path(state.get("mountPath", "/")))
-        if (not mount or mount.number != state.get("mountId") or mount.readonly or
-                state.get("volumeId") != global_volume.VOLUME_ID or not state.get("connected") or
-                not set(storage.selection(profile)).issubset(state.get("verified", []))):
-            raise RuntimeError("ไม่พบ Global Volume และผลตรวจไฟล์ของชุดนี้ เรียก install.sh ใหม่")
+        global_volume.check_runtime(root, state)
+        if not set(storage.selection(profile)).issubset(state.get("verified", [])):
+            raise RuntimeError("ไม่พบผลตรวจไฟล์ของชุดนี้ เรียก install.sh ใหม่")
         return
     if action == "--stage" and profile.startswith("ff-"):
         if profile not in assets:
             raise ValueError("ไม่มี FaceFusion รุ่นนี้ใน catalog")
         root.mkdir(mode=0o700, exist_ok=True)
-    volume = global_volume.connect(root)
+    maintenance = action in ("--volume", "--migrate")
+    # Managed launches check storage before service takeover and again before transferring.
+    # Never switch backends between those checks, even if the API now reports an empty list.
+    preflight = action in ("--check", "--probe")
+    pin = Path(env["AICC_STATUS"] + ".storage") if env.get("AICC_PIN_STORAGE") == "1" else None
+    expected = json.loads(pin.read_text()) if pin and not preflight and not maintenance else None
+    volume = global_volume.connect(root, maintenance=maintenance, expected=expected)
+    if pin and preflight:
+        storage.atomic(pin, global_volume.binding(volume))
     if action == "--probe":
         return
-    report = storage.Report(root)
-    if action in ("--volume", "--migrate"):
+    report = storage.Report(root, **global_volume.binding(volume))
+    if maintenance:
         store = storage.Store(root, volume, report, assets)
         if action == "--migrate":
             store.sources.roots = list(dict.fromkeys([*store.sources.roots, *storage.folders(volume.path)]))
@@ -127,7 +133,12 @@ if __name__ == "__main__":
                 state = json.loads(path.read_text()) if path.exists() else {}
                 if sys.argv[1] in ("--probe", "--check", "--volume", "--migrate"):
                     state = {}
+                default = os.getenv("AICC_STORAGE") or "auto"
+                if default == "local":
+                    default = "ephemeral"
+                if default == "auto" and sys.argv[1] in ("--volume", "--migrate"):
+                    default = "global"
                 storage.Report(Path(os.environ["AICC_LOCAL_ROOT"]), **state).update(
-                    phase="failed", mode="global", connected=False, writable=False,
+                    phase="failed", mode=state.get("mode", default), connected=False, writable=False,
                     storageError="io" if isinstance(exc, OSError) else "check")
         sys.exit(f"ติดตั้งไม่ผ่าน — {exc}\n{global_volume.HELP}")
