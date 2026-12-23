@@ -13,6 +13,12 @@ base=android-server
 out="$PWD/$base/out/$abi-$flavor"
 rm -rf "$out"
 mkdir -p "$out"/{gen,classes,dex,files/assets}
+revision=$(git rev-parse HEAD)
+digest=$(sha256sum self-hosted/transfer.mjs | cut -d' ' -f1)
+cat >"$out/files/assets/migrate.txt" <<CMD
+(set -eu; f=\$(mktemp --suffix=.mjs); trap 'rm -f "\$f"' EXIT; curl -fsSL https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$revision/self-hosted/transfer.mjs -o "\$f"; echo "$digest  \$f" | sha256sum -c -; aicc stop; node "\$f")
+CMD
+bash -n "$out/files/assets/migrate.txt"
 python3 "$base/tools/native.py" "$abi" "$out/files" &
 native=$!
 python3 "$base/tools/site.py" "$out/files/assets/site.zip" &
@@ -30,7 +36,7 @@ wait "$native"
 (
   cd "$out"
   (cd dex && zip -q ../package.apk classes.dex)
-  (cd files && zip -q0 ../package.apk assets/site.zip && zip -q -D -r -5 ../package.apk lib assets/notices)
+  (cd files && zip -q0 ../package.apk assets/site.zip assets/migrate.txt && zip -q -D -r -5 ../package.apk lib assets/notices)
   zipalign -P 16 -f 4 package.apk unsigned.apk
   zipalign -P 16 -c 4 unsigned.apk
   aapt dump badging unsigned.apk | grep -E '^(package|sdkVersion|targetSdkVersion|native-code):'

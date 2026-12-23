@@ -77,3 +77,23 @@ test('real gateway, web assets, SQLite, login, supervisor loss and restart', {ti
   assert.equal(read('credentials.json').ADMIN_PASSWORD,password);
   await next.exit();
 });
+
+test('APK GitHub import limits streamed size and never sends a token to a redirect',async()=>{
+  const {downloadArchive}=await import('../../self-hosted/clone.mjs');
+  async function get(url,limit) {
+    return downloadArchive('owner/repo','fix/api','fixture',limit,async (target,options)=>{
+      assert.equal(options.redirect,'manual');
+      if (target.startsWith('https://api.github.com/')) {
+        assert.ok(target.endsWith('/fix%2Fapi'));
+        assert.equal(options.headers.authorization,'Bearer fixture');
+        return Response.redirect(url);
+      }
+      assert.equal(target,'https://codeload.github.com/test');
+      assert.equal(options.headers,undefined);
+      return new Response('example');
+    });
+  }
+  await assert.rejects(get('https://example.com/archive',100),/host/);
+  await assert.rejects(get('https://codeload.github.com/test',5),/large/);
+  assert.equal((await get('https://codeload.github.com/test',100)).toString(),'example');
+});

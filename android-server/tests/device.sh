@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 pkg=dev.aicc.server.preview
+diagnose() {
+  adb exec-out screencap -p > dashboard.png || true
+  adb shell 'logcat -d -b crash -t 30' || true
+  adb shell 'ps -A | grep -E "aicc|libnode"' || true
+  adb shell run-as "$pkg" ls -al no_backup/state || true
+}
+trap diagnose ERR
+adb shell wm dismiss-keyguard
 adb install -r -g "${1:?preview apk}"
 adb shell am start -W -n "$pkg/dev.aicc.server.Dashboard"
 tap() {
   local xy
   for attempt in {1..10}; do
-    adb shell uiautomator dump /data/local/tmp/aicc.xml >/dev/null
+    adb shell uiautomator dump /data/local/tmp/aicc.xml >/dev/null || continue
     xy=$(adb exec-out cat /data/local/tmp/aicc.xml | python3 -c '
 import sys, re, xml.etree.ElementTree as et
 for el in et.parse(sys.stdin).iter("node"):
@@ -18,7 +26,7 @@ for el in et.parse(sys.stdin).iter("node"):
     sleep 2
   done
   echo "Cannot find enabled control: $1" >&2
-  exit 1
+  return 1
 }
 tap 'เริ่มเซิร์ฟเวอร์'
 for attempt in {1..60}; do
@@ -35,9 +43,11 @@ check() {
 ready() {
   for attempt in {1..60}; do if check; then return; fi; sleep 1; done
   echo 'Phone gateway did not become ready' >&2
-  exit 1
+  return 1
 }
 ready
+sleep 4
+adb exec-out screencap -p > dashboard.png
 adb shell input keyevent KEYCODE_SLEEP
 sleep 15
 adb shell dumpsys power | grep 'aicc:server' >/dev/null

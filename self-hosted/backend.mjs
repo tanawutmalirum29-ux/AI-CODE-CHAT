@@ -3,7 +3,7 @@ import { readFileSync, statfsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createQueue } from './jobs.mjs';
 import { protectNetwork } from './network.mjs';
-import { cloneArchive } from './clone.mjs';
+import { cloneArchive, downloadArchive } from './clone.mjs';
 
 process.umask(0o077);
 if (!process.send) throw Error('Start with the gateway');
@@ -26,7 +26,7 @@ let cloning = false;
 async function clone(...args) {
   if (!settings.online || cloning) throw Error('Unavailable');
   cloning = true;
-  try { return await cloneArchive(...args); } finally { cloning = false; }
+  try { return await (process.env.AICC_APK ? downloadArchive : cloneArchive)(...args); } finally { cloning = false; }
 }
 function control(action, body) {
   if (action === 'recover') queue.recover();

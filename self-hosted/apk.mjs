@@ -12,6 +12,11 @@ const send = data => process.stdout.write('AICC ' + JSON.stringify(data) + '\n')
 
 export async function provision(command, pair = pairPhone) {
   const {action} = command;
+  if (action === 'transfer') {
+    const {receive} = await import('./transfer.mjs');
+    await receive(root,command.password);
+    return;
+  }
   if (!['start','local','pair'].includes(action)) throw Error('Invalid mode');
   const fresh = !existsSync(root + '/config.json');
   const config = await initialize(randomBytes(18).toString('base64url'), 'local');
@@ -45,9 +50,10 @@ export async function androidHost() {
         changed?.();
       }
     });
+    if (command.action === 'transfer') send({progress:'transfer'});
     await provision(command);
   } catch {
-    send({error:command?.action === 'pair' ? 'pair' : 'config'});
+    send({error:command?.action === 'pair' ? 'pair' : command?.action === 'transfer' ? 'transfer' : 'config'});
     process.exit(2);
   }
   command = null;

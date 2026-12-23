@@ -82,7 +82,7 @@ public final class Server extends Service {
         running = true;
         prefs(this).edit().putBoolean("running",true).apply();
         holdLocks();
-        String mode = "pair".equals(action) || "local".equals(action) ? action : "start";
+        String mode = "pair".equals(action) || "transfer".equals(action) || "local".equals(action) ? action : "start";
         String password = pairing;
         pairing = null;
         // The thread retains only the launch request until it has sent it.
@@ -116,6 +116,7 @@ public final class Server extends Service {
     }
 
     private volatile long heartbeat;
+    private volatile boolean transferring;
     private volatile String failure;
 
     private void readOutput(Process process) {
@@ -124,9 +125,16 @@ public final class Server extends Service {
             while ((line=reader.readLine()) != null && child == process && !quit) {
                 if (!line.startsWith("AICC ")) continue;
                 JSONObject data = new JSONObject(line.substring(5));
+                if ("transfer".equals(data.optString("progress"))) {
+                    transferring = true;
+                    publish("กำลังย้ายข้อมูลจาก Termux", null);
+                    continue;
+                }
+                transferring = false;
                 if (data.has("error")) {
                     failure = data.optString("error").equals("pair")
-                        ? "จับคู่ไม่สำเร็จ ตรวจรหัสแอดมินและอินเทอร์เน็ต" : "อ่านการตั้งค่าไม่ได้";
+                        ? "จับคู่ไม่สำเร็จ ตรวจรหัสแอดมินและอินเทอร์เน็ต" : data.optString("error").equals("transfer")
+                        ? "ย้ายไม่สำเร็จ ตรวจรหัสและพื้นที่ว่าง" : "อ่านการตั้งค่าไม่ได้";
                     break;
                 }
                 heartbeat = SystemClock.elapsedRealtime();
@@ -149,7 +157,7 @@ public final class Server extends Service {
             firstPassword = null;
             firstMode = "start";
             while (!quit && !restart && !current.waitFor(2,TimeUnit.SECONDS)) {
-                if (SystemClock.elapsedRealtime()-heartbeat > (stats == null ? 120000 : 45000)) break;
+                if (SystemClock.elapsedRealtime()-heartbeat > (transferring ? 600000 : stats == null ? 120000 : 45000)) break;
                 boolean next = onWifi();
                 if (next != connected) {
                     writer.write(next ? "wifi\n" : "mobile\n");
@@ -181,6 +189,7 @@ public final class Server extends Service {
             catch (Exception ignored) {
                 if (child != null) { terminate(child); child = null; }
             }
+            if (transferring && !quit && failure == null) failure = "ย้ายข้อมูลไม่สำเร็จ";
             if (quit || failure != null) break;
             if (restart) { failures = 0; continue; }
             if (SystemClock.elapsedRealtime()-start > 180000) failures = 0;

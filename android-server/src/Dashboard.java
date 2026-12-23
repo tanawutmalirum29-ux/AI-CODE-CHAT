@@ -21,7 +21,7 @@ public final class Dashboard extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView status, details, endpoint, time, memory, load, power, lock, network;
-    private Button toggle, restart, open, copy, password, pair, local;
+    private Button toggle, restart, open, copy, password, pair, local, transfer;
     private String address;
     private boolean paired;
     private final Runnable refresh = new Runnable() {
@@ -144,7 +144,8 @@ public final class Dashboard extends Activity {
         password = button(actions,"รหัสแอดมิน",v -> showPassword());
         network = text(web,"",13,MUTED,false,12);
         pair = button(row(web,11),"เชื่อมกับเว็บเดิม",v -> askPair());
-        local = button(row(web,0),"ใช้เฉพาะในเครื่อง",v -> new AlertDialog.Builder(this)
+        transfer = button(row(web,8),"ย้ายข้อมูลจาก Termux",v -> askTransfer());
+        local = button(row(web,8),"ใช้เฉพาะในเครื่อง",v -> new AlertDialog.Builder(this)
             .setTitle("ยกเลิกการเชื่อม Cloudflare บนเครื่องนี้")
             .setMessage("ระบบจะลบ Tunnel Token และเก็บข้อมูลเว็บบนเครื่องไว้")
             .setPositiveButton("ใช้ในเครื่อง",(d,i)->command("local")).setNegativeButton("ยกเลิก",null).show());
@@ -196,6 +197,7 @@ public final class Dashboard extends Activity {
         network.setText(active ? ("local".equals(tunnel)?"ปิด Cloudflare · เข้าได้เฉพาะเครื่องนี้":
             (ready?"Cloudflare · "+tunnel:"กำลังตรวจการเชื่อมต่อ"))+"\nหยุดเซิร์ฟเวอร์ก่อนเปลี่ยนการเชื่อมต่อ"
             : paired?"ใช้ URL เดิมของ Cloudflare เมื่อเริ่มเซิร์ฟเวอร์":"ใช้ URL เดิมผ่าน Cloudflare ได้หลังจับคู่ครั้งเดียว");
+        transfer.setVisibility(active || RuntimeFiles.home(this).exists()?View.GONE:View.VISIBLE);
         pair.setVisibility(active?View.GONE:View.VISIBLE);
         pair.setText(paired?"จับคู่ Cloudflare ใหม่":"เชื่อมกับเว็บเดิมผ่าน Cloudflare");
         local.setVisibility(!active&&paired?View.VISIBLE:View.GONE);
@@ -250,6 +252,29 @@ public final class Dashboard extends Activity {
                 .setMessage("ใช้รหัสนี้เข้าสู่ระบบหน้า /admin เท่านั้น เก็บเป็นความลับ\n\n"+secret)
                 .setPositiveButton("คัดลอกรหัส",(d,i)->copyText(secret,true)).setNegativeButton("ปิด",null).create());
         } catch (Exception e) { toast("เริ่มเซิร์ฟเวอร์เพื่อสร้างรหัสก่อน"); }
+    }
+    private void askTransfer() {
+        EditText input = new EditText(this);
+        input.setHint("วางรหัสย้ายข้อมูล");
+        input.setSingleLine(true); input.setSaveEnabled(false);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("ย้ายจาก Termux ก่อนเริ่มครั้งแรก")
+            .setMessage("1. คัดลอกคำสั่งไปวางใน Termux เพื่อหยุด aicc ชั่วคราว\n2. วางรหัสที่ได้กลับมาที่นี่ภายใน 5 นาที\n3. เมื่อย้ายแล้วให้ปิดการเริ่ม aicc ของ Termux ตอนบูต\n\nใช้ได้กับโหมดในเครื่องหรือ URL มือถือเดิม ข้อมูลต้นฉบับจะยังอยู่")
+            .setView(input).setNeutralButton("คัดลอกคำสั่ง",null)
+            .setPositiveButton("ย้ายและเริ่ม",(d,i)->{
+                if (input.length()==0) return;
+                Server.pairing = input.getText().toString().trim();
+                input.getText().clear();
+                command("transfer");
+            }).setNegativeButton("ยกเลิก",null).create();
+        secure(dialog);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(getAssets().open("migrate.txt"),"UTF-8"))) {
+                copyText(reader.readLine(),false);
+            } catch (java.io.IOException e) { toast("อ่านคำสั่งไม่ได้"); }
+        });
     }
     private void askPair() {
         EditText input = new EditText(this);

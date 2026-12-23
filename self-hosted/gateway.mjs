@@ -176,7 +176,7 @@ async function start() {
   const current = child = fork(new URL('./backend.mjs', import.meta.url), [], {
     env:{ AICC_HOME:root, AICC_SOCKET:socketPath, PATH:process.env.PATH, HOME:process.env.HOME,
       PREFIX:process.env.PREFIX, TMPDIR:process.env.TMPDIR, LD_PRELOAD:process.env.LD_PRELOAD,
-      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, NODE_OPTIONS:apk?'--use-bundled-ca':undefined, NODE_ENV:'production' },
+      LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH, AICC_APK:apk?'1':undefined, NODE_OPTIONS:apk?'--use-bundled-ca':undefined, NODE_ENV:'production' },
     execArgv:config.mode === 'low' ? ['--max-old-space-size=384'] : [],
     stdio:['ignore','ignore','ignore','ipc']
   });

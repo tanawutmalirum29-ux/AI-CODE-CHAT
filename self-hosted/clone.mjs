@@ -27,3 +27,31 @@ export async function cloneArchive(repository, branch, token, maxBytes) {
       { cwd:join(dir, 'repo'), env, encoding:'buffer', maxBuffer:maxBytes, timeout:60000 })).stdout;
   } finally { await rm(dir, {recursive:true, force:true}); }
 }
+
+// Android packages don't include the Git CLI. Only GitHub's API receives the
+// token. The signed archive URL is short-lived and is never logged or stored.
+export async function downloadArchive(repository, branch, token, maxBytes, send = fetch) {
+  const repo = normalizeGithubRepository(repository);
+  const ref = encodeURIComponent(normalizeGithubBranch(branch));
+  const options = {redirect:'manual',signal:AbortSignal.timeout(180000)};
+  const response = await send('https://api.github.com/repos/'+repo+'/zipball/'+ref,{
+    ...options, headers:{authorization:'Bearer '+token,'user-agent':'ai-code-chat-server'}
+  });
+  await response.body?.cancel();
+  if (response.status!==302) throw Error('Archive unavailable');
+  const url = new URL(response.headers.get('location'));
+  if (url.origin!=='https://codeload.github.com' || url.username || url.password) throw Error('Invalid archive host');
+  const zip = await send(url.href, options);
+  if (!zip.ok || !zip.body || Number(zip.headers.get('content-length'))>maxBytes) {
+    await zip.body?.cancel();
+    throw Error('Archive unavailable or too large');
+  }
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of zip.body) {
+    length += chunk.length;
+    if (length>maxBytes) throw Error('Archive too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,length);
+}
