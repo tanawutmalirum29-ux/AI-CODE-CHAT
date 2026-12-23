@@ -1090,12 +1090,18 @@ app.put('/api/admin/public-config', async (req, res) => {
       if (!mode.providerId) continue;
       const provider = (settings.providers || []).find(item => item.id === mode.providerId);
       if (!provider) return res.status(400).json({ error: `ไม่พบ Provider สำหรับโหมด ${kind}` });
-      const mediaKind = provider.studioModelKinds?.[mode.model] || classifyMediaModel(mode.model);
+      const detail = provider.studioModelMetadata?.find(row => row.id === mode.model);
+      const mediaKind = provider.studioModelKinds?.[mode.model] || classifyMediaModel(detail || mode.model);
+      // An unclassified model may be a valid custom image/video API model.
+      // Explicitly configured modes still require a valid provider and key.
+      const unknownKind = mediaKind === 'other' && !provider.studioModelKinds?.[mode.model] &&
+        !['kind','type','task','modality','modalities','capabilities'].some(key => detail?.[key]) &&
+        !/embedding|whisper|audio|speech|transcrib|\btts\b|\basr\b/i.test(mode.model);
       const swapProvider = ['facefusion', 'replicate', 'fal'].includes(provider.type);
       if (kind === 'swap' && swapBridgeError(provider)) return res.status(400).json({error:swapBridgeError(provider)});
-      if (kind === 'image' && mediaKind !== 'image') return res.status(400).json({ error: 'โหมดภาพต้องเลือกโมเดลภาพ' });
-      if (kind === 'video' && mediaKind !== 'video') return res.status(400).json({ error: 'โหมดวิดีโอต้องเลือกโมเดลวิดีโอ' });
-      if (kind === 'swap' && !swapProvider && mediaKind !== 'image') return res.status(400).json({ error: 'โหมดสลับหน้าต้องเลือก Provider สลับหน้า หรือโมเดลภาพที่รองรับ' });
+      if (kind === 'image' && mediaKind !== 'image' && !unknownKind) return res.status(400).json({ error: 'โหมดภาพต้องเลือกโมเดลภาพ' });
+      if (kind === 'video' && mediaKind !== 'video' && !unknownKind) return res.status(400).json({ error: 'โหมดวิดีโอต้องเลือกโมเดลวิดีโอ' });
+      if (kind === 'swap' && !swapProvider && mediaKind !== 'image' && !unknownKind) return res.status(400).json({ error: 'โหมดสลับหน้าต้องเลือก Provider สลับหน้า หรือโมเดลภาพที่รองรับ' });
       const resolved = resolveProvider({ ...provider, model: mode.model }, settings.providers || []);
       if (!resolved.key) return res.status(400).json({ error: `Provider สำหรับโหมด ${kind} ยังไม่มีคีย์ที่พร้อมใช้` });
       await assertPublic(resolved.base, ALLOW_PRIVATE);

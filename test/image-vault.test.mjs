@@ -361,6 +361,12 @@ test('Picker limits use catalog capabilities and adapter-specific media types',a
   assert.equal(vaultInputs({kind:'chat'}).max,0);
   assert.ok(vaultInputs({kind:'chat',draft:true}).max>0);
   assert.equal(vaultInputs({kind:'chat',draft:true,model:'text-only'}).max,0);
+  assert.equal(vaultInputs({kind:'chat',model:'qwen4-prompt'}).max,0);
+  assert.equal(vaultInputs({kind:'chat',model:'custom',meta:{vision:false}}).max,0);
+  assert.ok(vaultInputs({kind:'chat',model:'custom-unknown'}).max>0);
+  assert.ok(vaultInputs({kind:'chat',model:'qwen3.5-27b'}).max>0);
+  assert.ok(vaultInputs({kind:'chat',model:'custom',meta:{supports_image_input:true}}).max>0);
+  for (const kind of ['image','video','swap']) assert.ok(vaultInputs({kind,model:'custom-unknown',provider:{type:'openai'}}).max>0);
   assert.equal(vaultInputs({kind:'chat',draft:true,meta:{vision:false}}).max,0);
   assert.equal(vaultInputs({kind:'chat',draft:true,meta:{input_modalities:['text']}}).max,0);
   assert.equal(vaultInputs({kind:'chat',draft:true,provider:{type:'facefusion'}}).max,0);

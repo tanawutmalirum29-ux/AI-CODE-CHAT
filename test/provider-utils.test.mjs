@@ -49,7 +49,8 @@ test('keeps a usable fallback for ordinary chat model ids without known family l
 
 test('filters obvious non-chat modalities but keeps text reasoning and flagship models', () => {
   const ranked = rankKobCodingModels(['qwen3-vl-plus', 'deepseek-v4-pro:0813', 'text-embedding-3-large', 'whisper-large', 'anthropic/claude-opus-5.5']);
-  assert.deepEqual(ranked, ['anthropic/claude-opus-5.5', 'deepseek-v4-pro:0813']);
+  assert.deepEqual(ranked, ['anthropic/claude-opus-5.5', 'deepseek-v4-pro:0813', 'qwen3-vl-plus']);
+  assert.deepEqual(rankKobCodingModels(['gemma-4','custom-vision','qwen-omni']), ['custom-vision','gemma-4','qwen-omni']);
 });
 
 test('selects a balanced Sonnet default while keeping Opus and GPT flagships selectable', () => {

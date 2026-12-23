@@ -1,4 +1,4 @@
-const KOB_NON_CHAT = /embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard|search|exp\b|robotics|live|veo|imagen|aqa|computer-use|learnlm|gemma|vision|(?:^|[-_/])vl(?:[-_/]|$)|omni/i;
+const KOB_NON_CHAT = /embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard|search|exp\b|robotics|live|veo|imagen|aqa|computer-use|learnlm/i;
 
 // Order is curated from the user's live Kob AI catalog screenshots. Only IDs
 // actually returned by /v1/models can enter the list; names are never invented.

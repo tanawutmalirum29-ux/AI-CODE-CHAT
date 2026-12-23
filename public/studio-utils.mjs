@@ -293,12 +293,16 @@ export function vaultInputs({kind,slot='reference',provider={},model='',meta={},
   const modalities = meta.input_modalities || meta.architecture?.input_modalities;
   const textOnly=meta.supports_image_input===false || (Array.isArray(modalities) && !modalities.includes('image'));
   if (kind==='chat') {
-    const vision = Array.isArray(modalities) ? modalities.includes('image') :
-      (meta.vision ?? meta.supports_vision ?? /gpt-4(?:o|[.][15]|-vision|-turbo)|gpt-5|^o[134](?:-|$)|claude-(?:[34]|opus|sonnet|haiku)|gemini-(?:[123]|pro-vision)|vision|llava|pixtral|qwen.*(?:vl|omni)|llama-4|gemma-3-/i.test(model));
-    // A draft holds only private Vault IDs. Sending still requires a vision model.
-    const pending=draft && !model && !textOnly && meta.vision!==false && meta.supports_vision!==false && !isSwapOnlyType(provider.type);
-    if (pending) note='แนบไว้ก่อนได้ เลือกโมเดลที่รองรับภาพก่อนส่ง';
-    else if (textOnly || !vision || isSwapOnlyType(provider.type)) { max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน'; }
+    // Unknown model names are not evidence that the model is text-only.
+    // Let the configured API answer for unknown capabilities; never drop attachments.
+    const explicitlyTextOnly = textOnly || meta.vision===false || meta.supports_vision===false ||
+      /^(?:text-only|qwen4-prompt)(?::latest)?$/i.test(model);
+    if (explicitlyTextOnly || isSwapOnlyType(provider.type) || (!model && !draft)) {
+      max=0; note='เลือกโมเดลแชทที่รองรับการวิเคราะห์ภาพก่อน';
+    } else if (!model) note='แนบไว้ก่อนได้ เลือกโมเดลก่อนส่ง';
+    else if (!Array.isArray(modalities) && meta.vision!==true && meta.supports_vision!==true && meta.supports_image_input!==true) {
+      note='ยังไม่ทราบความสามารถด้านภาพของโมเดลนี้ ระบบจะส่งภาพให้ API ตรวจสอบ';
+    }
     maxBytes=(provider.type==='anthropic'?5:12)*1024*1024;
   } else if (textOnly || /imagen|dall-e-3/i.test(model) || provider.type==='anthropic') {
     max=0; note='โมเดลนี้ไม่รองรับภาพอ้างอิง';

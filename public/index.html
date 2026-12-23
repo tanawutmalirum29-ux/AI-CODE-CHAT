@@ -1521,7 +1521,7 @@ function isKobForm() {
   try { return new URL($('#pUrl').value.trim()).hostname.toLowerCase().replace(/^www\./, '') === 'kob-ai.dev'; }
   catch { return false; }
 }
-const KOB_NON_CHAT_MODEL = /embed|whisper|tts|dall[-_/]?e|image|moderation|realtime|audio|transcribe|rerank|guard|search|vision|(?:^|[-_/])vl(?:[-_/]|$)|omni|veo|imagen|aqa|computer-use|learnlm|gemma/i;
+const KOB_NON_CHAT_MODEL = /embed|whisper|tts|dall[-_/]?e|image|moderation|realtime|audio|transcribe|rerank|guard|search|veo|imagen|aqa|computer-use|learnlm/i;
 const KOB_MODEL_PRIORITY = [
   /claude.*opus.*5[._-]?5/i,
   /gpt.*6[._-]?1.*sol.*pro/i,
@@ -1566,9 +1566,8 @@ function modelChoicesForProvider(p, models = null) {
     });
   if (!isKobProvider(p)) return all;
   const ranked = rankKobClientModels([...(p?.recommendedModels || []), ...all]);
-  const choices = ranked.slice(0, 10);
-  if (p?.model && !choices.includes(p.model)) return [p.model, ...choices.slice(0, 9)];
-  return choices;
+  if (p?.model && !ranked.includes(p.model)) return [p.model, ...ranked];
+  return ranked;
 }
 const hasPodPlaceholder = url => /YOUR_POD_ID/i.test(String(url || ''));
 const POD_ID_MSG = 'Base URL ยังมี YOUR_POD_ID — แทนด้วย Pod ID จริงจากหน้า RunPod ก่อน';
@@ -3177,7 +3176,8 @@ function stModelOverrideDraw() {
 function stFillModel() {
   const p = stProv(), models = stDatalist(), all = stCatalogFor(p), overrides = stOverridesFor(p);
   let m = ls(stModelKey(), '');
-  if (isRunPodBase(p?.baseUrl) && !models.includes(m)) m = '';
+  // Preserve a manually chosen model even when the catalog cannot classify it.
+  // The provider, not the name heuristic, decides whether the selected operation works.
   if (!m) m = st.kind === 'swap' ? (p ? pickSwapModel(p.type, all) : '') : (pickStudioModel(st.kind, all, overrides) || (p && !isRunPodBase(p.baseUrl) ? STUDIO_FALLBACK_MODELS[p.type]?.[st.kind] || '' : ''));
   $('#stModel').value = m;
   stModelOverrideDraw(); stModelDefaults();
