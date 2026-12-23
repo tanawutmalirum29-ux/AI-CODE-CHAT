@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Text-only image prompt assistant. No ComfyUI or external model invocation.
+# Multimodal prompt assistant with a verified base vision projector.
 set -Eeuo pipefail
 umask 077
 cd "$AICC_HOME"
@@ -28,6 +28,7 @@ prefix=Qwen4-35B-A3B-Uncensored
 first="$prefix-AD-IQ3_S-00001-of-00002.gguf"
 second="$prefix-AD-IQ3_S-00002-of-00002.gguf"
 lora="$prefix-Repair-LoRA.gguf"
+mmproj=mmproj-Qwen4-35B-A3B-F16.gguf
 repo=https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve
 # Check actual SHA256 before reusing a completed file. Download to a partial file.
 download() {
@@ -54,15 +55,16 @@ rm -f -- "$AICC_STATUS"
 # Reserve 36 GB for the weights, plus 12 GB for the build and runtime.
 free="$(df -PB1 "$root" | awk 'END {print $4}')"
 cached=0
-for name in "$first" "$second" "$lora"; do
+for name in "$first" "$second" "$lora" "$mmproj"; do
   if [[ -f "$root/models/$name" && ! -L "$root/models/$name" ]]; then
     cached=$((cached + $(stat -c %s "$root/models/$name")))
   fi
 done
-(( free + cached >= 48000000000 )) || { echo 'พื้นที่ดิสก์ไม่พอ (แนะนำ Container Disk 64 GB)' >&2; exit 1; }
+(( free + cached >= 49000000000 )) || { echo 'พื้นที่ดิสก์ไม่พอ (แนะนำ Container Disk 64 GB)' >&2; exit 1; }
 download "$first" v6 62aff77b4b3e26b23c6e1e50c3e9eb6f185585a4b9d5f2361789377de966d0dc
 download "$second" v6 49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089
 download "$lora" main 3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae
+download "$mmproj" v6 2cbab98319622627295d8bc182e79e504e5417c868633119fe1c0037561f1855
 src="$root/llama-b13005"
 build="$root/build-b13005-$arch"
 if [[ ! -d "$src/.git" ]]; then
@@ -93,7 +95,7 @@ stop_attempt() {
 }
 probe_context() {
 python3 - "$local_port" "$model" <<'PY'
-import json, sys, urllib.request
+import base64, json, re, struct, sys, urllib.request, zlib
 port, model = sys.argv[1:]
 with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as response:
     context = json.load(response)["default_generation_settings"]["n_ctx"]
@@ -106,6 +108,29 @@ with urllib.request.urlopen(req, timeout=180) as response:
 if not isinstance(content, str) or not content.strip():
     raise SystemExit("Qwen4 inference returned no text")
 print(f"Qwen4 text inference OK; context={context} tokens")
+# Two distinct generated PNGs with identical questions verify visual grounding,
+# not merely HTTP acceptance. No external images or dependencies are required.
+def chunk(kind, payload):
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+
+for expected, rgb in (("red", (255, 0, 0)), ("blue", (0, 0, 255))):
+    side = 224
+    raw = (b"\x00" + bytes(rgb) * side) * side
+    png = (b"\x89PNG\r\n\x1a\n" +
+           chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    body["messages"] = [{"role": "user", "content": [
+        {"type": "text", "text": "What is the dominant color in this image? Answer with a single English color word."},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}}
+    ]}]
+    body["temperature"] = 0
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as response:
+        answer = json.load(response)["choices"][0]["message"].get("content") or ""
+    colors = set(re.findall(r"\b(?:red|blue)\b", answer.lower()))
+    if colors != {expected}:
+        raise SystemExit(f"Qwen4 vision test failed: expected {expected}, got {answer[:120]!r}")
+print("Qwen4 VISION OK (red/blue image tests)")
 PY
 }
 selected=0
@@ -115,7 +140,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   args=(--fit on --fit-target "$target" --fit-ctx 4096)
   echo "Qwen4: testing context $context (VRAM fitting)"
   nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1 \
-    --model "$root/models/$first" --lora "$root/models/$lora" --alias "$model" --n-gpu-layers all "${args[@]}" \
+    --model "$root/models/$first" --lora "$root/models/$lora" --mmproj "$root/models/$mmproj" --alias "$model" --n-gpu-layers all "${args[@]}" \
     >"$root/llama-$context.log" 2>&1 </dev/null &
   pid=$!
   echo "$pid" > "$pids/qwen4-model.pid"
@@ -138,6 +163,7 @@ for context in auto reserve3072 reserve4096 reserve6144 reserve8192; do
   stop_attempt
 done
 (( selected == 1 )) || { echo "No safe context found; inspect $root/llama.log" >&2; exit 1; }
+export AICC_QWEN4_VISION=1
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 "$AICC_LOCAL_ROOT/runpod/chat-gateway/venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" chat
 trap - ERR

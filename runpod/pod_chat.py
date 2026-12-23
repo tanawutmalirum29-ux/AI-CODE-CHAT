@@ -85,7 +85,7 @@ def create_app(port, upstream, model, key):
         if model not in available and model + ":latest" not in available:
             raise HTTPException(503, "Model unavailable")
         return {"object": "list", "data": [{"id": model, "type": "chat", "object": "model",
-                "vision": model == "wut-friend", "owned_by": "llama.cpp" if llama else "ollama",
+                "vision": model == "wut-friend" or (model == "qwen4-prompt" and os.environ.get("AICC_QWEN4_VISION") == "1"), "owned_by": "llama.cpp" if llama else "ollama",
                 "gpu": await asyncio.to_thread(gpu_memory), **limits}]}
 
     @app.post("/v1/chat/completions")
@@ -112,6 +112,7 @@ def create_app(port, upstream, model, key):
             instruction = ("You write image-generation prompts from the user\u0027s description. "
                            "Preserve the requested subject, setting and details. Return only the ready-to-copy "
                            "prompt in English unless the user requests another language. "
+                           "If the user asks to analyze an attached image instead, answer that question directly, grounding your answer in the visible image. "
                            "Do not claim to generate images or add unrelated commentary.")
             messages = body["messages"]
             if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
