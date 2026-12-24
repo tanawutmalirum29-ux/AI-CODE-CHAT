@@ -2,6 +2,8 @@
 # Called under the per-Pod bootstrap lock held by install.sh.
 set -Eeuo pipefail
 umask 077
+# Always use the Pod itself, even when called without the entry wrapper.
+export AICC_POD_DISK_ONLY=1 AICC_STORAGE=local AICC_DIRECT_MODELS=0 AICC_WORKSPACE_QR=0
 cd "$AICC_HOME"
 if [[ "${AICC_ELECTION:-}" == 1 ]]; then flock -u 6; exec 6>&-; fi
 export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json"
@@ -16,7 +18,8 @@ if [[ "${AICC_STARTED:-}" =~ ^[0-9]+$ ]]; then
 fi
 case "$profile" in
   clean-retired) exec python3 -u clean_retired.py ;;
-  volume|scan|migrate)
+  volume|migrate) echo "ยกเลิกการตรวจ/ย้าย Volume แล้ว ไม่มีการแก้ไฟล์บน Volume" >&2; exit 2 ;;
+  scan)
     if [[ "${AICC_PLAN:-0}" == 1 ]]; then echo "plan only • $profile"; exit 0; fi
     export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/volume.json"
     exec python3 -u prepare.py "--$profile" ;;

@@ -1,4 +1,5 @@
 # The managed checkout always lives in LOCAL/runpod/source/runpod.
+export AICC_POD_DISK_ONLY=1 AICC_STORAGE=local AICC_DIRECT_MODELS=0 AICC_WORKSPACE_QR=0
 if [[ "$SCRIPT_DIR" == */runpod/source/runpod ]]; then
   export AICC_LOCAL_ROOT="${SCRIPT_DIR%/runpod/source/runpod}"
 fi

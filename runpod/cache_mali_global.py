@@ -130,11 +130,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except urllib.error.HTTPError as exc:
-        sys.exit(f"ดาวน์โหลดไม่สำเร็จ HTTP {exc.code} ตรวจสิทธิ์และการเชื่อมต่อ")
-    except (OSError, http.client.HTTPException) as exc:
-        sys.exit(f"ดาวน์โหลดหรือเขียน Global ไม่สำเร็จ ({type(exc).__name__}) ตรวจ Volume และการเชื่อมต่อ")
-    except (ValueError, RuntimeError) as exc:
-        sys.exit("ยืนยัน Global Volume ไม่ได้ ตรวจสิทธิ์อ่าน Pod และการเชื่อมต่อ" if "--local" in str(exc) else str(exc))
+    sys.exit("เลิกใช้ Global Volume แล้ว ใช้ runpod/install.sh qwen4 เพื่อติดตั้งบน Pod Disk")

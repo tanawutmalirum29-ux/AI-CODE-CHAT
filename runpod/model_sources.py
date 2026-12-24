@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import stat
 
-from global_volume import DIRECTORY
+from global_volume import DIRECTORY, mounts, pod_disk_only
 from qwen_download import CHUNK
 
 
@@ -40,6 +40,7 @@ class Sources:
         self.exclude = exclude
         self.verbose = verbose
         self.scanned = False
+        self.local_only = pod_disk_only()
         self.errors = 0
 
     def warn(self, error):
@@ -48,9 +49,14 @@ class Sources:
 
     def scan(self):
         seen = set()
+        # Do not even enter mounted roots, including external caches nested in home.
+        blocked = [p for p in mounts() if p != Path("/")] if self.local_only else []
+        def on_mount(path):
+            return any(path.is_relative_to(p) for p in blocked)
+
         for root in self.roots:
             try:
-                if (not root.is_absolute() or root == Path("/") or root.resolve() != root or
+                if (not root.is_absolute() or root == Path("/") or on_mount(root) or root.resolve() != root or
                         self.exclude and root.is_relative_to(self.exclude) or not root.is_dir()):
                     continue
             except OSError as error:
@@ -61,9 +67,11 @@ class Sources:
             for base, dirs, files in os.walk(root, onerror=self.warn):
                 folder = Path(base)
                 dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "venvs"}
-                           and folder / d != self.exclude]
+                           and folder / d != self.exclude and not on_mount(folder / d)]
                 for name in files:
                     path = folder / name
+                    if on_mount(path):
+                        continue
                     if name.endswith((".part", ".ranges", ".incomplete")):
                         continue
                     try:
@@ -87,6 +95,8 @@ class Sources:
         while paths and asset.sha256 not in self.found:
             path = paths.pop()
             try:
+                if self.local_only and any(path.is_relative_to(p) for p in mounts() if p != Path("/")):
+                    continue
                 if path.resolve() != path:
                     continue
                 digest = hashlib.sha256()

@@ -72,7 +72,7 @@ def main(action):
         print(f"{profile} {label} {sum(sizes.values())} bytes (plan only)")
         return
     if action == "--scan":
-        legacy = [p for p, m in storage.mounts().items() if m.fs in global_volume.NETWORK_FS]
+        legacy = [] if global_volume.pod_disk_only(env) else [p for p, m in storage.mounts().items() if m.fs in global_volume.NETWORK_FS]
         sources = storage.Sources(storage.folders(root, legacy), [a for rows in assets.values() for a in rows], verbose=True)
         for group, rows in assets.items():
             for a in rows:
@@ -176,6 +176,9 @@ def main(action):
 
 
 if __name__ == "__main__":
+    global_volume.force_pod_disk()
+    if sys.argv[1] in ("--volume", "--migrate"):
+        sys.exit("เลิกใช้การตรวจ/ย้าย Volume แล้ว ไม่แตะไฟล์เดิม")
     try:
         main(sys.argv[1])
     except image_install.HardwareError as exc:
@@ -195,4 +198,4 @@ if __name__ == "__main__":
                 storage.Report(Path(os.environ["AICC_LOCAL_ROOT"]), **state).update(
                     phase="failed", mode=state.get("mode", default), connected=False, writable=False,
                     storageError="io" if isinstance(exc, OSError) else "check")
-        sys.exit(f"ติดตั้งไม่ผ่าน — {exc}\n{global_volume.HELP}")
+        sys.exit(f"ติดตั้งไม่ผ่าน — {exc}\nตรวจพื้นที่ว่างของ Pod Disk (/opt/aicc) ไม่ใช้ Volume")

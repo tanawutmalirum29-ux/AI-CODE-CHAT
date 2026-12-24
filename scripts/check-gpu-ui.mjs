@@ -175,7 +175,8 @@ try {
   }
   await page.selectOption('#shareInstall','qwen4');
   assert.ok(await page.isHidden('#shareReopenCopy'));
-  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr qwen4$/);
+  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local qwen4$/);
+  assert.deepEqual(await page.locator('#shareStorage option').evaluateAll(xs=>xs.map(x=>x.value)),['local']);
   await page.selectOption('#shareContext','16384');
   assert.match(await page.inputValue('#shareCommand'),/--context=16384 qwen4$/);
   await page.selectOption('#shareContext','custom');

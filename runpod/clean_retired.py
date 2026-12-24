@@ -179,6 +179,7 @@ def main():
 
 
 if __name__ == "__main__":
+    global_volume.force_pod_disk()
     try:
         main()
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:

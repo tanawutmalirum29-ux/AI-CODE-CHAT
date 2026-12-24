@@ -23,7 +23,20 @@ def valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", value) is not None
 
 
+def pod_disk_only(env=os.environ):
+    return env.get("AICC_POD_DISK_ONLY") == "1"
+
+
+def force_pod_disk(env=os.environ):
+    env.update(AICC_POD_DISK_ONLY="1", AICC_STORAGE="local",
+               AICC_DIRECT_MODELS="0", AICC_WORKSPACE_QR="0")
+
+
 def requested(env, *, maintenance=False):
+    if pod_disk_only(env):
+        if maintenance:
+            raise ValueError("เลิกใช้การตรวจ/ย้าย Volume แล้ว ไม่แตะไฟล์เดิม")
+        return "ephemeral"
     mode = env.get("AICC_STORAGE") or "auto"
     if mode == "local":
         mode = "ephemeral"

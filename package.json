@@ -1,6 +1,6 @@
 {
   "name": "ai-code-chat",
-  "version": "1.68.0",
+  "version": "1.68.1",
   "androidBootstrapVersion": "1.64.0",
   "type": "module",
   "scripts": {
