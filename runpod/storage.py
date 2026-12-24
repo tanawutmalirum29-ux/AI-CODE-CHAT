@@ -64,11 +64,14 @@ def selection(profile):
             "sulphur": ["image", "moderation", "sulphur"]}.get(profile, [profile])
 
 
-DIRECT_GROUPS = {"qwen4", "qwen3-coder-30b", "qwen25-coder-14b"}
+DIRECT_GROUPS = {"qwen4", "image", "moderation", "qwen3-coder-30b", "qwen25-coder-14b"}
 
 
 def direct_enabled(volume):
-    return os.getenv("AICC_DIRECT_MODELS") == "1" and volume.mode == "global"
+    setting = os.getenv("AICC_DIRECT_MODELS", "auto")
+    if setting not in ("auto", "0", "1"):
+        raise ValueError("AICC_DIRECT_MODELS must be auto, 0 or 1")
+    return volume.mode == "global" and setting != "0"
 
 
 def alias_path(root, asset):
@@ -78,9 +81,9 @@ def alias_path(root, asset):
 
 
 def model_path(root, asset):
-    """Return the verified replica, or the selected read-only GGUF alias."""
-    status = os.getenv("AICC_STATUS")
-    if not status or not Path(status).is_file():
+    """Return the verified replica, or a selected read-only model alias."""
+    status = os.getenv("AICC_STATUS") or root / "runpod/install.json"
+    if not Path(status).is_file():
         return checked(root, asset.path)
     state = json.loads(Path(status).read_text())
     record = state.get("directModels", {}).get(asset.path)
@@ -102,6 +105,20 @@ def model_path(root, asset):
     if not alias.is_symlink() or alias.resolve() != source:
         raise RuntimeError("direct model alias changed; rerun installer")
     return alias
+
+
+def comfy_paths(root, state):
+    """Prepend only the managed v23 subtree. Leave older ComfyUI files intact."""
+    asset = http.image_asset()
+    if asset.path not in state.get("directModels", {}):
+        return ""
+    alias = model_path(root, asset)
+    config = checked(root, "runpod/direct-checkpoints.yaml")
+    directory = alias.parents[len(Path(http.CHECKPOINT).parts)-1]
+    # JSON is a YAML subset. The default path must take precedence over any
+    # previous local checkpoint of the same name, without changing that file.
+    atomic(config, {"aicc": {"is_default": True, "checkpoints": str(directory)}})
+    return str(config)
 
 
 def checked(root, relative):
@@ -140,8 +157,11 @@ class Report:
         self.last = 0
 
     def update(self, **fields):
+        disk = shutil.disk_usage(self.local)
+        delta = int(os.environ.get("AICC_DISK_START", disk.free)) - disk.free
         self.state.update(fields, seconds=max(0, int(time.time() - self.start)),
-                          localFree=shutil.disk_usage(self.local).free)
+                          localFree=disk.free, diskDelta=delta, diskUsed=getattr(disk, "used", None),
+                          observedPeakDelta=max(self.state.get("observedPeakDelta", 0), delta))
         atomic(self.path, self.state)
 
     def progress(self, phase, position):
@@ -177,6 +197,9 @@ class Store:
         self.bad = set()
         self.direct = direct_enabled(volume)
         self.direct_models = {}
+        self.hits, self.hashed = set(), set()
+        self.transferred = {"download": 0, "verify": 0, "restore": 0, "publish": 0}
+        self.stats = {"files": []}
         self.writer = self.standalone or os.getenv("AICC_WRITER_POD", "") in ("", os.getenv("RUNPOD_POD_ID"))
         self.limit = None
         if not self.standalone and "AICC_MAX_BYTES" in os.environ:
@@ -254,9 +277,16 @@ class Store:
         if not position or now - self.checked_at >= 2:
             self.volume.check_live()
             self.checked_at = now
+        if phase in ("verify", "restore"):
+            self.hashed.add(self.active)
+        if phase in self.transferred and phase == self.previous_phase:
+            self.transferred[phase] += max(0, position - self.previous_position)
+        self.previous_phase, self.previous_position = phase, position
         self.report.progress(phase, position)
 
     def begin(self, asset, group):
+        self.active = asset.sha256
+        self.previous_phase, self.previous_position = "", 0
         self.report.size = asset.size
         self.report.offset = 0
         self.report.since = time.monotonic()
@@ -302,16 +332,6 @@ class Store:
             finally:
                 stage.unlink(missing_ok=True)
 
-    def receipt(self, path):
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("ไฟล์บน Volume ไม่ปลอดภัย")
-        return [self.volume.volume_id, os.environ.get("RUNPOD_POD_ID"), self.volume.mount.number, path.name,
-                info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
-
-    def receipt_path(self, asset):
-        return checked(self.local, f"runpod/verified/{asset.sha256}.json")
-
     def local_receipt_path(self, asset):
         key = hashlib.sha256(asset.path.encode()).hexdigest()
         return checked(self.local, f"runpod/verified/local-{key}.json")
@@ -322,6 +342,7 @@ class Store:
         if info and os.getenv("AICC_VERIFY_FULL") != "1":
             try:
                 if json.loads(receipt.read_text()) == info:
+                    self.hits.add(asset.sha256)
                     print("[model] local metadata HIT", asset.path)
                     return True
             except (OSError, ValueError):
@@ -334,70 +355,107 @@ class Store:
             atomic(receipt, info)
         return True
 
-    def ensure_direct(self, asset, token):
-        # Preserve all existing files. Direct reads are experimental, only
-        # for GGUF consumers that accept the original shard filenames.
+    def link(self, asset, source, before):
+        if model_receipts.metadata(self.volume, source, asset) != before:
+            raise RuntimeError("model changed before direct handoff")
+        alias = alias_path(self.local, asset)
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        if alias.exists() and not alias.is_symlink():
+            raise ValueError("model alias would overwrite a local file")
+        temp = alias.with_name(".link-" + secrets.token_hex(16))
+        try:
+            temp.symlink_to(source)
+            temp.replace(alias)
+        finally:
+            temp.unlink(missing_ok=True)
+        self.direct_models[asset.path] = before
+        self.valid.add(asset.sha256)
+        return "global+direct"
+
+    def direct_hit(self, asset):
         self.volume.check()
         self.refresh(asset)
-        for source in self.index.get(asset.sha256, []).copy():
+        # Check committed generations first. A preserved corrupt original
+        # must not trigger another 28 GB read after a repair.
+        for source in reversed(self.index.get(asset.sha256, [])):
             before = model_receipts.metadata(self.volume, source, asset)
-            if not model_receipts.valid(self.volume, before):
-                if not http.verified(source, self.progress, asset):
-                    self.bad.add(source)
-                    continue
-                if model_receipts.metadata(self.volume, source, asset) != before:
-                    raise RuntimeError("model changed during verification")
-                if self.writer:
-                    model_receipts.save(self.volume, before)
-            else:
+            if model_receipts.valid(self.volume, before):
+                self.hits.add(asset.sha256)
                 print("[model] Global verification receipt HIT", source.name)
-            alias = alias_path(self.local, asset)
-            alias.parent.mkdir(parents=True, exist_ok=True)
-            if alias.exists() and not alias.is_symlink():
-                raise ValueError("model alias would overwrite a local file")
-            temp = alias.with_name(".link-" + secrets.token_hex(16))
-            try:
-                temp.symlink_to(source)
-                temp.replace(alias)
-            finally:
-                temp.unlink(missing_ok=True)
-            self.direct_models[asset.path] = before
-            self.valid.add(asset.sha256)
-            self.report.update(directModels=dict(self.direct_models))
-            print("[model] direct Global read (no Pod replica)", asset.path)
-            return "global+direct"
-        # Missing or corrupt object: retain the ordinary verified import/
-        # download-and-publish workflow. Do not silently trust a partial file.
-        return self.ensure(asset, token)
+                return self.link(asset, source, before)
 
-    def existing(self, asset, target=None, *, verified_local=False):
+    def verify_object(self, source, asset, target=None):
+        before = model_receipts.metadata(self.volume, source, asset)
+        # On coarse object clocks let the write tick end before taking the
+        # initial proof. Reused receipts never incur this wait.
+        if self.writer and not model_receipts.reusable(before):
+            delay = (max(before["mtime"], before["ctime"]) + 10**9 - time.time_ns()) / 10**9
+            if 0 < delay <= 1:
+                time.sleep(delay)
+                before = model_receipts.metadata(self.volume, source, asset)
+        reusable = model_receipts.reusable(before)
+        if not self.restore(source, asset, target):
+            self.bad.add(source)
+            return None
+        if model_receipts.metadata(self.volume, source, asset) != before:
+            raise RuntimeError("model changed during verification")
+        if self.writer and reusable:
+            model_receipts.save(self.volume, before)
+        return before
+
+    def ensure_direct(self, asset, token):
+        hit = self.direct_hit(asset)
+        if hit:
+            return hit
+        with model_lock(asset.sha256), model_receipts.writer_lock(self.volume, asset, self.writer):
+            hit = self.direct_hit(asset)
+            if hit:
+                return hit
+            for source in reversed(self.index.get(asset.sha256, [])):
+                before = self.verify_object(source, asset)
+                if before:
+                    return self.link(asset, source, before)
+                print("[model] SHA-256 failed, preserving original", source.name)
+            self.require_write(asset)
+            # Import in place, or stage exactly ONE resumable transfer. Never
+            # repurpose a user file as a part, nor move an old Pod replica.
+            local = checked(self.local, asset.path)
+            source = local if self.verified_local(local, asset) else self.sources.find(asset)
+            stage = staging(self.local, asset)
+            if not source:
+                stage.parent.mkdir(parents=True, exist_ok=True)
+                self.download(stage, token, asset)
+                source = stage
+            try:
+                path, record = self.publish(asset, source)
+            except FileExistsError:
+                # Some object mounts implement exclusive create but no flock.
+                # Never adopt the competing generation before verifying it.
+                self.refresh(asset)
+                path = self.canonical(asset)
+                record = self.verify_object(path, asset)
+                if not record:
+                    raise RuntimeError("incomplete concurrent publication, retry install")
+            result = self.link(asset, path, record)
+            if source == stage:
+                stage.unlink()
+            return result + ("+origin" if source == stage else "+import")
+
+    def existing(self, asset, target=None, *, verified_local=False, reuse=False):
         self.volume.check()
         self.refresh(asset)
         files = self.index.get(asset.sha256, [])
-        for source in files.copy():
-            # Only use a previous readback on the same Pod, after hashing the local replica.
-            # A new Pod, metadata change, audit or migration always reads the actual object.
-            receipt = self.receipt_path(asset)
-            if verified_local and os.getenv("AICC_VERIFY_FULL") != "1" and receipt.is_file():
-                try:
-                    if json.loads(receipt.read_text()) == self.receipt(source):
-                        print(f"สำเนา Pod ผ่าน SHA-256 และ metadata ตรงกับผลตรวจ {self.label} ครั้งก่อน")
-                        self.valid.add(asset.sha256)
-                        return True
-                except (ValueError, FileNotFoundError):
-                    pass
-            before = model_receipts.metadata(self.volume, source, asset)
-            if self.restore(source, asset, target):
-                if model_receipts.metadata(self.volume, source, asset) != before:
-                    raise RuntimeError("model changed during verification")
-                atomic(receipt, self.receipt(source))
-                if self.writer:
-                    model_receipts.save(self.volume, before)
+        for source in reversed(files.copy()):
+            if (verified_local or reuse and target is None) and model_receipts.valid(self.volume, model_receipts.metadata(self.volume, source, asset)):
+                self.hits.add(asset.sha256)
+                self.valid.add(asset.sha256)
+                return True
+            # Replica creation hashes while copying. Audits always read the object.
+            if self.verify_object(source, asset, target):
                 self.valid.add(asset.sha256)
                 return True
             print(self.label, "SHA-256 ไม่ผ่าน เก็บต้นฉบับไว้", source.name)
             files.remove(source)
-            self.bad.add(source)
         return False
 
     def require_write(self, asset):
@@ -429,13 +487,22 @@ class Store:
                 break
             self.volume.check_live()
             time.sleep(delay)
-        if count != asset.size or not http.verified(path, progress, asset):
+        record = self.verify_object(path, asset) if count == asset.size else None
+        if not record:
             raise OSError(f"{self.label} อ่านกลับแล้ว SHA-256 หรือขนาดไม่ตรง เก็บต้นฉบับไว้")
         self.record(path)
-        atomic(self.receipt_path(asset), self.receipt(path))
-        model_receipts.save(self.volume, model_receipts.metadata(self.volume, path, asset))
         self.valid.add(asset.sha256)
         print(self.label, "เขียนและตรวจ SHA-256 แล้ว", path.name)
+        return path, record
+
+    def download(self, target, token, asset):
+        try:
+            http.download(target, token, self.progress, asset)
+        except RuntimeError as exc:
+            if "SHA-256" not in str(exc):
+                raise
+            self.volume.check()
+            http.download(target, token, self.progress, asset)
 
     def ensure(self, asset, token):
         target = checked(self.local, asset.path)
@@ -458,13 +525,7 @@ class Store:
                 source = "import"
             else:
                 self.volume.check()
-                try:
-                    http.download(target, token, progress, asset)
-                except RuntimeError as exc:
-                    if "SHA-256" not in str(exc):
-                        raise
-                    self.volume.check()
-                    http.download(target, token, progress, asset)
+                self.download(target, token, asset)
                 source = "origin"
             if self.standalone:
                 # Downloads and source imports already checked SHA-256 during transfer.
@@ -502,23 +563,49 @@ class Store:
             raise RuntimeError("พบไฟล์เสียหรือไม่ครบ ตรวจรายการด้านบน ไม่มีการลบไฟล์")
 
 
-def check_capacity(local, models, groups, reserve, *, reclaim=0, direct_digests=()):
+def staging(local, asset):
+    return checked(local, f"runpod/model-staging/{asset.sha256}.download")
+
+
+def check_capacity(local, models, groups, reserve, *, reclaim=0, direct_digests=(), direct=False):
     unique = {a.sha256: a for group in models for a in groups[group]}
-    need = 0
+    eligible = {a.sha256 for name in models if direct and name in DIRECT_GROUPS for a in groups[name]}
+    need = peak = 0
     for asset in unique.values():
         if asset.sha256 in direct_digests:
             continue
         path = checked(local, asset.path)
+        if asset.sha256 in eligible:
+            if http.length(path) == asset.size:
+                continue  # candidate for import; checked against SHA-256 before use
+            path = staging(local, asset)
         if http.length(path) != asset.size:
             partial = http.length(path.with_name(path.name + ".part"))
             ranges = path.with_name(path.name + ".part.ranges")
             if ranges.exists():
                 state = json.loads(ranges.read_text())
                 partial = asset.size - sum(b-p for p,b in zip(state["offsets"], state["bounds"][1:]))
-            need += asset.size - (partial if partial <= asset.size else 0)
+            remaining = asset.size - (partial if 0 <= partial <= asset.size else 0)
+            if asset.sha256 in eligible:
+                peak = max(peak, remaining)
+            else:
+                need += remaining
     print(f"เลือก {models} รวม {sum(a.size for a in unique.values())} bytes ก่อนหักไฟล์เดิม")
     # Only the first preflight credits removable bytes. prepare() checks actual free space again.
-    http.check_space(local, max(0, need + reserve - reclaim), 0)
+    # Preserve the previous runtime envelope. For Duo, report the planning
+    # allowances separately from the measured free-space deltas.
+    gib = 1024**3
+    safety = min(2 * gib, reserve)
+    cache = min(2 * gib, reserve - safety)
+    temp = min(2 * gib, reserve - safety - cache)
+    plan = dict(replicas=need, staging=peak, runtime=reserve-safety-cache-temp,
+                cache=cache, temporary=temp, headroom=safety)
+    print("[disk] GiB", " ".join(f"{key}={value/gib:.2f}" for key, value in plan.items()))
+    # Completed staging files are released before setup builds or extracts
+    # runtimes. Reserve free space for the larger phase, not both at once.
+    plan["required"] = max(0, need + max(reserve, peak + safety) - reclaim)
+    http.check_space(local, plan["required"], 0)
+    return plan
 
 
 def prepare(store, profile, reserve, token=""):
@@ -526,7 +613,11 @@ def prepare(store, profile, reserve, token=""):
     models = selection(profile)
     direct_digests = {a.sha256 for group in models if group in DIRECT_GROUPS for a in groups[group]
                       if store.direct and store.index.get(a.sha256)}
-    check_capacity(store.local, models, groups, reserve, direct_digests=direct_digests)
+    started = time.monotonic()
+    store.stats["mode"] = "direct" if store.direct and DIRECT_GROUPS.intersection(models) else "replica"
+    print("[model]", store.stats["mode"], store.label)
+    store.stats["diskPlan"] = check_capacity(store.local, models, groups, reserve,
+                                             direct_digests=direct_digests, direct=store.direct)
     seen = {}
     completed, reused = [], []
     for group in models:
@@ -545,18 +636,30 @@ def prepare(store, profile, reserve, token=""):
             else:
                 ensure = store.ensure_direct if store.direct and group in DIRECT_GROUPS else store.ensure
                 source = ensure(asset, token if asset.url.startswith("https://huggingface.co/") else "")
-                if source != "global+direct":
+                if not source.startswith("global+direct"):
                     seen[asset.sha256] = (store.local / asset.path, source)
                     info = model_receipts.local_metadata(store.local / asset.path, asset)
                     if info:
                         atomic(store.local_receipt_path(asset), info)
-            hits &= source.split("+")[0] == store.volume.mode
+            hits &= source.split("+")[0] == store.volume.mode and not source.endswith(("+origin", "+import"))
+            store.stats["files"].append(dict(path=asset.path, source=source, bytes=asset.size,
+                                              seconds=round(time.monotonic()-start, 4)))
             print(f"{group} {asset.path} {asset.size} bytes {source} {time.monotonic()-start:.3f}s")
         store.volume.check()
         if hits:
             reused.append(group)
             print(f"ใช้โมเดลเดิมจาก {store.label}", group)
         completed.append(group)
-        report.update(verified=completed.copy(), reused=reused.copy())
+        report.update(verified=completed.copy(), reused=reused.copy(), directModels=dict(store.direct_models))
     store.status()
-    report.update(phase="setup", model="", bytesPerSecond=0, percent=0)
+    stats = store.stats
+    if store.direct and reserve:
+        # A resumed partial or a concurrently changed object can invalidate
+        # estimates. Recheck real free space before any runtime extraction.
+        http.check_space(store.local, 0, reserve)
+    stats.update(receiptHits=len(store.hits), skipped=len(store.hits - store.hashed), rechecked=len(store.hashed),
+                 downloadedBytes=store.transferred["download"], verifiedBytes=store.transferred["verify"] + store.transferred["restore"],
+                 copiedBytes=store.transferred["restore"], publishedBytes=store.transferred["publish"],
+                 seconds=round(time.monotonic()-started, 4))
+    print("[model] " + " ".join(f"{k}={v}" for k, v in stats.items() if k not in ("files", "diskPlan")))
+    report.update(phase="setup", model="", bytesPerSecond=0, percent=0, modelStats=stats)

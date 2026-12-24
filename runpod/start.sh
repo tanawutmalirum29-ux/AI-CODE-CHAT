@@ -136,13 +136,14 @@ start_service() {
   SERVICE_STARTED=1
   printf '%s\n' "$pid" > "$file"
   chmod 600 "$file"
-  sleep 1
+  sleep 0.2
   kill -0 "$pid" 2>/dev/null || die "$name ปิดตัวทันที ตรวจ $log_file"
 }
 
 wait_http() {
   local name="$1" url="$2" expected="$3" attempts="${4:-60}" i body
-  for ((i=1; i<=attempts; i++)); do
+  # Probe promptly while preserving the full timeout on cold starts.
+  for ((i=1; i<=attempts+5; i++)); do
     if ! service_running "$name"; then
       die "$name หยุดก่อน Health check ผ่าน ตรวจ $LOG_DIR/${name}.log"
     fi
@@ -169,7 +170,7 @@ PY
         return 0
       fi
     fi
-    sleep 2
+    if (( i <= 6 )); then sleep 0.4; else sleep 2; fi
   done
   die "$name Health check timeout ที่ $url — ตรวจ $LOG_DIR/${name}.log"
 }
@@ -257,7 +258,7 @@ if (( need_image )); then
       --mode "$BRIDGE_MEMORY_MODE" --output "$GPU_RUNTIME_PROFILE")
     if [[ "${IMAGE_CPU_VAE:-0}" == "1" ]]; then RESOURCE_ARGS+=(--cpu-vae); fi
     # The installed ComfyUI --help is authoritative; unsupported/conflicting CLI flags are never guessed.
-    "$BRIDGE_VENV/bin/python" "$BRIDGE_DIR/resource_manager.py" "${RESOURCE_ARGS[@]}" || die "Adaptive resource preflight ไม่ผ่าน"
+    PYTHONPATH="$SCRIPT_DIR" "$BRIDGE_VENV/bin/python" "$BRIDGE_DIR/resource_manager.py" "${RESOURCE_ARGS[@]}" || die "Adaptive resource preflight ไม่ผ่าน"
     COMFY_ARGS_TEXT="$("$BRIDGE_VENV/bin/python" - "$GPU_RUNTIME_PROFILE" "$COMFYUI_TEMP_DIR" "$COMFYUI_PATH" <<'PY'
 import json,sys
 from pathlib import Path
@@ -281,6 +282,9 @@ PY
       mapfile -t approved < "$STORAGE_PATH/runpod/comfy-nodes.txt"
       COMFY_MEMORY_ARGS+=(--whitelist-custom-nodes "${approved[@]}")
     fi
+  fi
+  if [[ -n "${AICC_COMFY_MODEL_PATHS:-}" ]]; then
+    COMFY_MEMORY_ARGS+=(--extra-model-paths-config "$AICC_COMFY_MODEL_PATHS")
   fi
   start_service comfyui "$LOG_DIR/comfyui.log" env CUDA_VISIBLE_DEVICES="$GPU_INDEX" \
     "$COMFY_VENV/bin/python" "$COMFYUI_PATH/main.py" --listen 127.0.0.1 --port "$COMFYUI_PORT" \

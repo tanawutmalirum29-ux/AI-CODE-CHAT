@@ -62,6 +62,7 @@ export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1 GIT_TERMINAL_PROMPT=0
 "$PYTHON_BIN" -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12)' || die "ต้องใช้ Python 3.11–3.12"
 base="$("$PYTHON_BIN" -c 'import sys, torch; print(sys.version, sys.prefix, torch.__version__, torch.version.cuda)')" ||
   die "ใช้ RunPod PyTorch template ที่ติดตั้ง CUDA และ torchvision แล้ว"
+export AICC_TEMPLATE_CUDA="${base##* }"
 source "$SCRIPT_DIR/venv-path.sh" prepare
 log "Python environments: $VENV_DIR"
 mkdir -p "$VENV_DIR" "$STORAGE_PATH/logs" "$STORAGE_PATH/runpod/pids" "$HF_HOME"
@@ -126,7 +127,12 @@ install_env() {
       lib="$("$venv/bin/python" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')" || return 1
       "$PYTHON_BIN" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$lib/runpod-base.pth" || return 1
     elif [[ "$name" == comfyui-cu130 ]]; then
-      "$venv/bin/python" -m pip install --no-compile --retries 2 --index-url https://download.pytorch.org/whl/cu130 \
+      # The validated runtime archive is the durable cache for these large CUDA wheels.
+      local cache_args=()
+      if [[ ! -d "$PIP_CACHE_DIR/http-v2" && "${AICC_RUNTIME_CACHE:-}" != off ]]; then
+        cache_args+=(--no-cache-dir)
+      fi
+      "$venv/bin/python" -m pip install "${cache_args[@]}" --no-compile --retries 2 --index-url https://download.pytorch.org/whl/cu130 \
         torch==2.9.1+cu130 torchvision==0.24.1+cu130 torchaudio==2.9.1+cu130 || return 1
     fi
     "$PYTHON_BIN" "$SCRIPT_DIR/install_packages.py" "$name" "$venv/bin/python" "$req" "${extra[@]}" || return 1

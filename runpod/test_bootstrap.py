@@ -257,8 +257,10 @@ def test_duo_a40_checks_capacity_before_takeover_and_free_memory_after(tmp_path,
     monkeypatch.setenv("AICC_PIN_STORAGE", "1")
     monkeypatch.setattr(prepare.storage, "mounts", lambda: {})
     binding = {"mode": "global", "connected": True, "volumeId": "fixture"}
-    monkeypatch.setattr(prepare.global_volume, "connect", lambda *a, **kw: binding)
-    monkeypatch.setattr(prepare.global_volume, "binding", lambda volume: volume)
+    from types import SimpleNamespace
+    volume = SimpleNamespace(mode="global", directory=tmp_path)
+    monkeypatch.setattr(prepare.global_volume, "connect", lambda *a, **kw: volume)
+    monkeypatch.setattr(prepare.global_volume, "binding", lambda _: binding)
     calls = []
     monkeypatch.setattr(prepare.storage, "check_capacity", lambda *a, **kw: calls.append("disk"))
     monkeypatch.setattr(prepare.storage, "Store", lambda *a: object())

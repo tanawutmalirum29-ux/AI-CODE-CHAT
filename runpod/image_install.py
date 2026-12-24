@@ -164,6 +164,8 @@ def ready(base, key=None):
             raise RuntimeError("Bridge ไม่พบ Qwen v23 หรือโหนดไม่พร้อม")
         if os.environ.get("AICC_PROFILE") == "sulphur" and "sulphur-2-ltx-2.3" not in {m["id"] for m in catalog.get("data", [])}:
             raise RuntimeError("Bridge ไม่พบ Sulphur 2 หรือโหนด LTX AV ไม่พร้อม")
+        if os.environ.get("AICC_PROFILE") == "duo" and "qwen4-prompt" not in {m["id"] for m in catalog.get("data", [])}:
+            raise RuntimeError("Combined Bridge does not list qwen4-prompt")
 
 
 def check_proxy(base):
@@ -243,13 +245,13 @@ def preflight(gpu=None, ram=None):
     if not (3, 11) <= sys.version_info[:2] <= (3, 12):
         raise HardwareError("เลือก RunPod PyTorch template ที่ใช้ Python 3.11–3.12")
     sys.path.insert(0, str(HERE / "bridge"))
-    from resource_manager import gpu_info, memory_info, probe_torch, image_admission_mib
+    from resource_manager import gpu_info, memory_info, startup_torch, image_admission_mib
     index = os.environ.get("GPU_INDEX", "0")
     if gpu is None:
         gpu = gpu_info(index)
     if ram is None:
         ram = memory_info()
-    torch = probe_torch(sys.executable, index)
+    torch = startup_torch(sys.executable, index)
     if not gpu.get("available") or not torch.get("cudaKernelReady") or not torch.get("fp8StorageAvailable"):
         raise HardwareError("ตรวจ NVIDIA GPU / CUDA kernel / PyTorch FP8 ไม่ผ่าน ตรวจ driver และ PyTorch template")
     print(f"Python {sys.version.split()[0]} torch {torch['version']} CUDA {torch['cudaVersion']} "
@@ -290,7 +292,8 @@ def main():
         raise RuntimeError("ไม่พบ RUNPOD_POD_ID ที่ถูกต้อง ให้รันใน Terminal ของ RunPod")
     os.environ.update(IMAGE_BOOTSTRAP="1", PYTHON_BIN=sys.executable, ENV_FILE=str(HERE / ".env"))
     print("[2/6] ตรวจ GPU, CUDA, RAM, Volume และพอร์ต")
-    target = ROOT / "ComfyUI/models/checkpoints" / weights.CHECKPOINT
+    import storage
+    target = storage.model_path(ROOT, weights.image_asset())
     for folder in (STATE, ROOT / "venvs", ROOT / ".cache", target.parent):
         if not folder.resolve().is_relative_to(ROOT):
             raise RuntimeError("ตำแหน่งไฟล์อยู่นอก ดิสก์ใน Pod")
@@ -311,7 +314,7 @@ def main():
     runtime = preflight()
     stamp = STATE / "image-runtime.sha256"
     revision = None if fresh else fingerprint(runtime)
-    if weights.length(target) != weights.SIZE or not os.environ.get("AICC_STATUS"):
+    if weights.length(target.resolve()) != weights.SIZE or not os.environ.get("AICC_STATUS"):
         raise RuntimeError("ใช้ runpod/install.sh เพื่อตรวจ SHA-256 ก่อนติดตั้ง")
     progress = Progress()
     if fresh:
@@ -342,10 +345,6 @@ def main():
     duo = os.environ.get("AICC_PROFILE") == "duo"
     if duo:
         chat = "qwen4-prompt"
-        for base in bases:
-            catalog = get(base + "/v1/models", key)
-            if not {chat, MODEL}.issubset({m["id"] for m in catalog.get("data", [])}):
-                raise RuntimeError(f"Combined Bridge does not list {chat} and {MODEL}")
         print(f"  Shared authenticated model catalog verified (image + {chat})")
     if os.environ.get("AICC_TEST_INFERENCE") == "1":
         python = ROOT / "venvs/bridge/bin/python"

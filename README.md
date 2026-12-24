@@ -30,7 +30,7 @@
 
 ### มะลิ + พู่กัน · สร้างภาพในแชทเขียนโค้ด
 
-**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU ระดับ 48 GB (รวม A40 ที่รายงาน 45 GiB), RAM รวมอย่างน้อย 32 GiB และแนะนำดิสก์ Pod 100 GB ไฟล์โมเดลรวมประมาณ 60.45 GB ตรวจใช้ไฟล์ชุดเดิมจากที่เก็บที่เลือกก่อนโหลดเพิ่ม
+**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU ระดับ 48 GB (รวม A40 ที่รายงาน 45 GiB), RAM รวมอย่างน้อย 32 GiB ไฟล์โมเดลรวมประมาณ 60.45 GB เมื่อแนบ Global Volume ระบบอ่านตรงเป็นค่าเริ่มต้น [ดูงบดิสก์ 50 GiB ผลวัด และข้อจำกัด](runpod/GLOBAL_REUSE_TH.md) หากสร้างสำเนาครบใน Pod แนะนำดิสก์ 100 GB
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr duo
@@ -321,8 +321,8 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 | `--auto` | ค่าเริ่มต้น ตรวจ GPU ดิสก์และ Volume ที่ mount จริง |
 | `--global`, `--network`, `--local` | เลือก Global Volume, Network Volume หรือดิสก์ Pod |
 | `--share --qr` | เปิดรับงานจากเว็บ พร้อม QR สำรองเมื่อมีพอร์ต HTTP ที่เข้าถึงได้ |
-| `--replica-models` | ค่าเริ่มต้น คัดลอกน้ำหนักจาก Volume ไปยัง Pod พร้อมตรวจ SHA-256 |
-| `--direct-models` | ทดลองใช้ GGUF ของมะลิและ Coder จาก Global ผ่าน symlink บน Pod หากไม่มีไฟล์ที่ตรวจผ่านจะใช้ขั้นตอนนำเข้าหรือดาวน์โหลดเดิม ภาพ วิดีโอและ HyperSwap ยังใช้สำเนา |
+| `--replica-models` | เลือกคัดลอกน้ำหนักจาก Volume ไปยัง Pod พร้อมตรวจ SHA-256 |
+| `--direct-models` | ค่าเริ่มต้นบน Global สำหรับ GGUF ของมะลิและ Coder รวมถึงพู่กัน v23 และไฟล์ตรวจภาพ ส่วนโมเดลวิดีโอและ HyperSwap ยังใช้สำเนา |
 | `--verify-full` | ตรวจโมเดลเต็มอีกครั้งและทดสอบมะลิในชุดคู่ใหม่ |
 | `--no-runtime-cache` | ปิดการใช้แคช Runtime บน Volume |
 | `--rebuild` | ข้ามการกู้ Runtime จาก Volume สร้าง llama.cpp ของมะลิและ venv สื่อใหม่เมื่อใช้ชุดนั้น ส่วนประกอบในเครื่องที่ตรวจผ่านอาจถูกใช้ซ้ำ บันทึกรุ่นใหม่แยกจากรุ่นก่อน |
@@ -333,6 +333,6 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 **หลาย Pod** กำหนด `AICC_RUNTIME_WRITER_POD` หรือ `AICC_WRITER_POD` เมื่อต้องการจำกัด Pod ที่เขียน Global ไม่มี distributed lock การติดตั้งพร้อมกันครั้งแรกอาจทำงานซ้ำ แต่ละรุ่นมีชื่อแยกกันและเขียนใบรับรองการบันทึกหลัง archive เสร็จ ใช้เฉพาะ Volume ที่เชื่อถือผู้เขียนทุกคนเพราะ Runtime และ Custom Nodes รันโค้ดได้
 
-**การตรวจไฟล์และค่าใช้จ่าย** โหมด direct เก็บข้อมูลการตรวจใน `aicc-model-receipts-v1` และอาจข้ามการอ่านซ้ำเมื่อชื่อ ขนาด และเวลาแก้ไขตรงกัน หากไฟล์อาจถูกเปลี่ยนโดยคง metadata ให้ใช้ `--verify-full` ตรวจ [อัตราค่าพื้นที่และคำขออ่านเขียนของ RunPod](https://docs.runpod.io/storage/globalvolume/overview#storage-costs) ก่อนเปรียบเทียบต้นทุน
+**การตรวจไฟล์และค่าใช้จ่าย** ผลตรวจ SHA-256 ใน `aicc-model-receipts-v1` ใช้ข้าม Pod ตาม ID ของ Volume ชื่อวัตถุ ขนาดและเวลาไฟล์ [วิธีตรวจผลและเปรียบเทียบเวลา](runpod/GLOBAL_REUSE_TH.md) หากไฟล์อาจถูกเปลี่ยนโดยคง metadata ให้ใช้ `--verify-full` ตรวจ [อัตราค่าพื้นที่และคำขออ่านเขียนของ RunPod](https://docs.runpod.io/storage/globalvolume/overview#storage-costs) ก่อนเปรียบเทียบต้นทุน
 
 ดู [การเลือก CUDA, Custom Nodes, การวัดความเร็วและข้อจำกัด](runpod/PERFORMANCE_TH.md) ตัวเลขเวลาเป็นเป้าหมายที่ยังไม่ได้ยืนยันบน A40

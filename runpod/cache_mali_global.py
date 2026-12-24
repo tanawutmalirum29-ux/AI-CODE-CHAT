@@ -12,10 +12,10 @@ import urllib.request
 
 # The pipe-to-python command must also work alongside older Phukan installs.
 # Load only the pinned storage helpers, without updating the active checkout.
-REVISION = "6a6d5557c204081aab33944ac70bc4ff2859f12a"
+REVISION = "8d928c19a1712f65783585b8c64d08d87341a1a3"
 BASE = f"https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/{REVISION}/runpod/"
 HELPERS = ("global_volume.py", "pod_ports.py", "port_cleanup.py", "model_sources.py",
-           "qwen_download.py", "storage.py", "manifests/assets.json")
+           "qwen_download.py", "model_receipts.py", "storage.py", "manifests/assets.json")
 
 
 class RemoteWeights:
@@ -98,7 +98,7 @@ def cache(root):
     for i, asset in enumerate(assets, 1):
         print(f"มะลิ {i}/{len(assets)} • {Path(asset.path).name} • {asset.size:,} ไบต์")
         store.begin(asset, "qwen4")
-        if store.existing(asset):
+        if store.existing(asset, reuse=True):
             print("มีไฟล์ที่ตรวจ SHA-256 ผ่านแล้ว ข้ามการดาวน์โหลด")
             continue
         store.publish(asset, RemoteWeights(asset, storage.http))

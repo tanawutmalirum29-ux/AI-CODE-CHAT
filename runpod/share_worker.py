@@ -329,6 +329,8 @@ class Session:
                         if reply.get("action") != "joined" or not UUID.fullmatch(reply["id"]):
                             raise ValueError("unexpected reply")
                         joined = True
+                        if os.getenv("AICC_STARTED", "").isdigit():
+                            print(f"[startup] Share ready {int(time.time()) - int(os.environ['AICC_STARTED'])}s", flush=True)
                         print(f"แชร์ {self.api.profile} กับ {SITE} แล้ว • เครื่อง {reply['id'][:8]} • กด Ctrl+C เพื่อหยุดแชร์",flush=True)
                     task = self.send("poll")
                     if task["action"] == "stop":

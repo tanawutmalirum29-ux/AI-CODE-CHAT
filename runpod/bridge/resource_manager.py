@@ -18,6 +18,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -261,11 +262,16 @@ def model_resource_info(spec, model_roots=None) -> dict:
         return result
     if not name or ".." in Path(name).parts or Path(name).is_absolute() or "\\" in name or ":" in name:
         return result
+    direct = None
+    if os.environ.get("AICC_COMFY_MODEL_PATHS"):
+        import storage as model_store
+        if name == model_store.http.CHECKPOINT:
+            direct = model_store.model_path(Path(os.environ["AICC_LOCAL_ROOT"]), model_store.http.image_asset())
     for root in roots:
         root = Path(root).resolve()
-        path = (root / name).resolve()
-        # Checkpoints may be symlinks supplied by the operator, but never follow outside roots.
-        if not path.is_relative_to(root) or not path.is_file():
+        # Only a catalogued alias bound to this live mount can leave the model root.
+        path = direct or (root / name).resolve()
+        if (not direct and not path.is_relative_to(root)) or not path.is_file():
             continue
         try:
             result.update(found=True, sizeBytes=path.stat().st_size)
@@ -356,6 +362,45 @@ def select_profile(resources: dict, model: dict | None = None, mode: str = "auto
             "restart_required": bool(runtime.get("mode") and mode != runtime["mode"]),
             "recommended_cli_flags": [], "quality_changes": False, "vae_tiling": False,
             "offload_count": None}
+
+
+def startup_probe(kind, key, run):
+    """Reuse immutable probes within this one locked installation only.
+
+    Free memory, live hardware identity and the status of running services
+    must always be sampled afresh.
+    """
+    session = os.getenv("AICC_RUN_ID")
+    if not session or not os.getenv("AICC_LOCAL_ROOT"):
+        return run()
+    path = Path(os.environ["AICC_LOCAL_ROOT"]) / "runpod" / ("startup-" + kind + ".json")
+    identity = [session, key, os.getenv("CUDA_VISIBLE_DEVICES"), os.getenv("LD_LIBRARY_PATH")]
+    try:
+        saved = json.loads(path.read_text())
+        if saved["identity"] == identity:
+            return saved["value"]
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    value = run()
+    if isinstance(value, dict) and value.get("cudaKernelReady") is False:
+        return value
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+            json.dump(dict(identity=identity, value=value), f)
+        os.replace(f.name, path)
+    except OSError:
+        pass
+    return value
+
+
+def startup_torch(python, index):
+    key = [str(python), str(index), Path(python).lstat().st_ctime_ns]
+    return startup_probe("torch", key, lambda: probe_torch(python, index))
+
+
+def startup_flags(python, comfy_path):
+    key = [str(python), str(comfy_path), (comfy_path / "main.py").stat().st_mtime_ns]
+    return set(startup_probe("parser", key, lambda: sorted(probe_comfy_flags(python, comfy_path))))
 
 
 def probe_comfy_flags(python: str, comfy_path: Path) -> set[str]:
@@ -526,8 +571,8 @@ def write_launch_plan(args):
     resources = collect_resources(storage, args.gpu_index)
     model = model_resource_info(models[default], roots)
     plan = select_profile(resources, model, args.mode)
-    supported = probe_comfy_flags(args.python, Path(args.comfy_path))
-    torch_info = probe_torch(args.python, args.gpu_index)
+    supported = startup_flags(args.python, Path(args.comfy_path))
+    torch_info = startup_torch(args.python, args.gpu_index)
     if not torch_info.get("cudaAvailable"):
         raise RuntimeError("CUDA PyTorch is unavailable in the ComfyUI environment")
     if not torch_info.get("cudaKernelReady"):
@@ -538,7 +583,6 @@ def write_launch_plan(args):
     # A small probe on the actual storage path, never touch a checkpoint.
     storage_speed = {}
     try:
-        import tempfile
         payload = os.urandom(4 * MIB)
         with tempfile.TemporaryFile(dir=storage) as probe:
             started = time.perf_counter()

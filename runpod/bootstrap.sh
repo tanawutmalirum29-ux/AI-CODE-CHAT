@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 main() (
   set -Eeuo pipefail
+  export AICC_BOOT_TIME="$(date +%s)"
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT

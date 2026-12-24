@@ -29,7 +29,7 @@ from bridge.pod_pair import Pairing, installation, register_redemption
 TICKET = re.compile(r"images/(?:progress|direct(?:/progress|/content/[0-3])?)")
 MEDIA = re.compile(r"(?:capabilities|diagnostics|moderation|images/(?:generations|edits|direct/(?:grant|claim)"
                    r"|jobs(?:/[a-zA-Z0-9_-]+){0,3})|videos(?:/[a-zA-Z0-9_-]+){0,2})")
-REQUEST_HEADERS = ("x-mali-mode", "x-mali-review", "content-type", "idempotency-key", "x-bridge-owner", "x-studio-progress-origin", "origin", "range")
+REQUEST_HEADERS = ("x-fictional-adult-only", "x-mali-mode", "x-mali-review", "content-type", "idempotency-key", "x-bridge-owner", "x-studio-progress-origin", "origin", "range")
 RESPONSE_HEADERS = ("content-type", "access-control-allow-origin", "vary", "content-range", "retry-after",
                     "content-disposition", "accept-ranges", "location")
 

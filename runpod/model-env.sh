@@ -9,12 +9,14 @@ export OLLAMA_NO_CLOUD=1
 
 verify_media_store() {
   # Direct restarts must also use the store. Managed launches just verified the selected assets.
+  unset AICC_COMFY_MODEL_PATHS
   if [[ -n "${AICC_STATUS:-}" ]]; then
-    python3 "$SCRIPT_DIR/prepare.py" --runtime
+    AICC_COMFY_MODEL_PATHS="$(python3 "$SCRIPT_DIR/prepare.py" --runtime)" || return 1
+    export AICC_COMFY_MODEL_PATHS
   else
     local profile=image
     if [[ "${1:-}" == video ]]; then profile=video; fi
-    AICC_PROFILE="$profile" python3 -u "$SCRIPT_DIR/prepare.py" --stage
+    AICC_DIRECT_MODELS=0 AICC_PROFILE="$profile" python3 -u "$SCRIPT_DIR/prepare.py" --stage
   fi
   unset AICC_RUNPOD_READ_KEY RUNPOD_API_KEY HF_TOKEN HUGGING_FACE_HUB_TOKEN
 }
