@@ -96,7 +96,7 @@ function render({job,data,handoff}) {
   const mismatch=!queue.online||queue.worker.model!==job.model;
   setText('reason',job.reason||(live && mismatch?'รอ Worker ที่ใช้โมเดลนี้':''));
   setText('elapsed',new Date(job.elapsed).toISOString().slice(11,19));
-  setText('turns',job.round+' / '+job.rounds);
+  setText('turns',job.rounds===Number.MAX_SAFE_INTEGER ? String(job.round) : job.round+' / '+job.rounds);
   setText('tokens',(job.partial?'≥ ':'')+job.tokens.toLocaleString('en'));
   setText('cost','$'+job.cost.toFixed(4));
   for (const [id,items,empty] of [['plan',data.plan,'รอแผนงาน'],['files',job.draft ? [...job.paths,job.draft.path+' · ร่าง '+job.draft.offset+' ไบต์ ยังไม่เขียนทับไฟล์จริง'] : job.paths,'ยังไม่มีการแก้ไข']]) {
@@ -104,7 +104,7 @@ function render({job,data,handoff}) {
   }
   const term=$('terminal');
   const follow=term.scrollHeight-term.scrollTop-term.clientHeight<48;
-  setText('terminal',job.log||'รอข้อความจาก Worker');
+  setText('terminal',(job.log||'รอข้อความจาก Worker').replace(/\[(\d+)\/9007199254740991\]/g,'[$1]'));
   if (follow) term.scrollTop=term.scrollHeight;
   setText('diff',(data.diff||'ยังไม่มี diff')+((data.diff||'').length>=120000?'\n… แสดงบางส่วน ดูฉบับเต็มใน PR':''));
   setText('astra',handoff);
@@ -175,7 +175,8 @@ event(form,'submit',async e=>{
   $('start').disabled=true;
   try {
     const body=Object.fromEntries(new FormData(form));
-    for (const k of ['minutes','rounds','rate','budget']) body[k]=Number(body[k]);
+    for (const k of ['rate','budget']) body[k]=Number(body[k]);
+    body.minutes=body.minutes ? Number(body.minutes) : null;
     selected=(await api(prefix+'/jobs',body)).id;
     showTab('terminal');
     await refresh();

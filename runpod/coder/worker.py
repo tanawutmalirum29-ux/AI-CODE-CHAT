@@ -112,7 +112,8 @@ class Run:
         publishing=False
         try:
             work=checkout(root,self.job,lambda:self.call("archive")["url"],self.cancel)
-            agent=Agent(work,self.job,data,self.model,lambda s:self.call("save",data=s),self.log,self.cancel)
+            agent=Agent(work,self.job,data,self.model,lambda s:self.call("save",data=s),self.log,self.cancel,
+                        remaining_seconds=lambda:max(0,self.deadline-time.monotonic()))
             agent.loop()
             self.cancel()
             publishing=True

@@ -45,12 +45,11 @@
       <label>ราคา Pod ($/ชม.)<input name="rate" type="number" min="0.01" max="100" step="0.01" placeholder="กรอกราคาจริง" required></label>
       <label>งบต่องาน ($)<input name="budget" type="number" min="0.01" max="100" step="0.01" value="1" required></label>
     </div>
-    <details><summary>เวลาและจำนวนรอบ</summary>
+    <details><summary>กำหนดเวลาสูงสุด (ไม่บังคับ)</summary>
       <div class="group">
-        <label>เวลา (นาที)<input name="minutes" type="number" min="1" max="240" value="30" required></label>
-        <label>จำนวนรอบ<input name="rounds" type="number" min="2" max="150" value="40" required></label>
+        <label>เวลา (นาที)<input name="minutes" type="number" min="1" placeholder="ไม่กำหนด"></label>
       </div>
-      <small>คิดเฉพาะเวลาที่งานกำลังรัน การหยุดงานไม่ปิด Pod</small>
+      <small>ไม่จำกัดรอบ AI · หยุดเมื่องานเสร็จ ถึงงบที่ระบุ หรือเวลาที่เลือกเอง การหยุดงานไม่ปิด Pod</small>
     </details>
     <small id="policy"></small>
     <button id="start" class="primary"><svg class="icon"><use href="/icons.svg#spark"/></svg>เริ่มงาน</button>

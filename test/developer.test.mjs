@@ -263,3 +263,19 @@ test('interrupted writes fence publication and transient worker recovery is boun
   assert.equal((await api('/jobs/'+id)).job.status,'paused');
   assert.equal(calls.length,0);
 });
+
+
+test('default Coder runs beyond 150 turns and respects user budget without automatic time cap',async t=>{
+  const {api,worker,claim,tick}=await fixture(t);
+  const {id}=await api('/jobs',{...task,rounds:undefined,minutes:null,rate:.5,budget:1});
+  const {job}=await claim();
+  assert.equal(job.rounds,Number.MAX_SAFE_INTEGER);
+  assert.equal(job.remainingMs,7200000);
+  await worker({id,lease:job.lease,action:'save',data:{...snapshot,round:151}});
+  assert.equal((await api('/jobs/'+id)).job.round,151);
+  await api('/jobs/'+id+'/stop',{});
+  await api('/jobs',{...task,rounds:500,minutes:5});
+  const next=(await claim()).job;
+  assert.equal(next.rounds,500);
+  assert.equal(next.remainingMs,300000);
+});

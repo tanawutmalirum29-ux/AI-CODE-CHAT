@@ -387,3 +387,29 @@ def test_site_worker_identifies_itself_and_pair_retries(monkeypatch,tmp_path):
     worker.pair("https://example.test")
     assert seen==["AI-CODE-CHAT-Worker/1.68.1"]*2
     assert json.loads((tmp_path/"connection.json").read_text())["secret"]=="test-only"
+
+
+def test_unlimited_rounds_continue_beyond_150(tmp_path):
+    from agent import UNLIMITED_ROUNDS
+    work=project(tmp_path,{"readme.md":"test"})
+    log=[]
+    agent=Agent(work,{**JOB,"mode":"review","round":150,"rounds":UNLIMITED_ROUNDS},{},
+        Decisions([PLAN,("read",{"path":"readme.md"}),FINISH]),lambda _:None,log.append,lambda:None)
+    assert agent.loop()["round"]==153
+    assert any("[151]" in x for x in log)
+    assert not any(str(UNLIMITED_ROUNDS) in x for x in log)
+
+
+def test_agent_receives_live_remaining_time_and_prioritizes_verified_finish(tmp_path):
+    work=project(tmp_path,{"readme.md":"test"})
+    remaining=[500]
+    agent=Agent(work,{**JOB,"mode":"review"},{},Decisions([]),lambda _:None,lambda _:None,lambda:None,
+                remaining_seconds=lambda:remaining[0])
+    messages,_=agent.messages()
+    assert '"remaining_seconds": 500' in messages[-1]["content"]
+    remaining[0]=95
+    agent.state["plan"]=["Read","Report"]
+    agent.state["inspected"]=True
+    messages,_=agent.messages()
+    assert '"remaining_seconds": 95' in messages[-1]["content"]
+    assert "use finish now with honest results" in messages[-1]["content"]
