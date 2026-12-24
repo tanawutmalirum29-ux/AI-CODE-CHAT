@@ -3,7 +3,8 @@
 install_aicc() (
   set -Eeuo pipefail
   umask 077
-  export GIT_TERMINAL_PROMPT=0 AICC_STARTED="$(date +%s)"
+  export GIT_TERMINAL_PROMPT=0 AICC_STARTED="${AICC_BOOT_TIME:-$(date +%s)}"
+  export AICC_RUN_ID="$BASHPID-$(date +%s%N)"
   local profile="${AICC_MODEL:-}" ref="${AICC_REF:-main}" arg chosen="" storage=""
   export AICC_SHARE=0 AICC_BACKUP=0
   unset AICC_BACKUP_PORTS
@@ -154,11 +155,13 @@ PY
     fi
     flock -w 2 9 || { echo 'กำลังติดตั้งใน Pod นี้' >&2; exit 1; }
   fi
+  AICC_DISK_START="$(python3 -c 'import shutil; print(shutil.disk_usage(".").free)')"
+  export AICC_DISK_START
   src="$root/source"
   git check-ref-format --branch "$ref" >/dev/null
   if [[ ! -e "$src" && ! -L "$src" ]]; then
     temp="$(mktemp -d "$root/.source.XXXXXXXX")"
-    git clone --single-branch --branch "$ref" "$remote" "$temp"
+    git clone --depth 1 --single-branch --branch "$ref" "$remote" "$temp"
     mv -T "$temp" "$src"
   else
     [[ ! -L "$src" && -d "$src/.git" && "$(git -C "$src" config --get remote.origin.url)" == "$remote" ]] ||

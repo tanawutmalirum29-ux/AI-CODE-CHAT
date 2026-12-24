@@ -5,6 +5,14 @@ umask 077
 cd "$AICC_HOME"
 export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json"
 profile="$AICC_PROFILE"
+mark_stage() {
+  printf '[startup] %s %ds\n' "$1" "$((SECONDS - stage_start))"
+  stage_start=$SECONDS
+}
+stage_start=$SECONDS
+if [[ "${AICC_STARTED:-}" =~ ^[0-9]+$ ]]; then
+  echo "[startup] bootstrap $(( $(date +%s) - AICC_STARTED ))s"
+fi
 case "$profile" in
   clean-retired) exec python3 -u clean_retired.py ;;
   volume|scan|migrate)
@@ -56,6 +64,7 @@ case "$profile" in
   hyperswap) command -v ffmpeg >/dev/null; command -v python3.12 >/dev/null ;;
 esac
 python3 prepare.py --check
+mark_stage preflight
 begin_gpu_handoff
 echo 'หยุดบริการ AI และงาน GPU เดิมใน Pod'
 bash stop.sh all
@@ -76,16 +85,19 @@ if [[ "$profile" != wan ]]; then
   rm -f -- "$AICC_LOCAL_ROOT/runpod/.pair-$port.json" "$AICC_LOCAL_ROOT/RunPod-$port.png"
   if [[ "$profile" =~ ^(image|video|duo|sulphur)$ ]]; then python3 prepare.py --ports; fi
 fi
+mark_stage handoff
 python3 -u prepare.py "$port"
+mark_stage storage-and-hardware
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
 source "$AICC_HOME/model-env.sh"
 trap 'python3 prepare.py --failed' ERR
 case "$profile" in
-  duo) bash qwen4-prompt.sh --duo; bash image_quickstart.sh ;;
+  duo) bash qwen4-prompt.sh --duo; mark_stage mali; bash image_quickstart.sh ;;
   image|video|sulphur) bash image_quickstart.sh ;;
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
+mark_stage service
 # Each service checks its local API. Private pairing also requires the authenticated RunPod proxy.
 if [[ "${AICC_SHARE:-0}" != 1 ]]; then
   # Issue exactly one code, including for combo, using the service's own segno venv.

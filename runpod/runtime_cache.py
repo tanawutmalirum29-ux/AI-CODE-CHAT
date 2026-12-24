@@ -55,6 +55,16 @@ def cpu_features():
 
 
 def fingerprint(local, component, relative, recipe):
+    # Cache environment discovery only inside the locked install. Never reuse
+    # a profile across changes in interpreter, hardware session or loader paths.
+    from bridge.resource_manager import startup_probe
+    key = [str(local), sys.executable, sys.prefix, os.getenv("GPU_INDEX", "0"),
+           os.getenv("CUDA_HOME"), os.getenv("CUDA_PATH"), os.getenv("AICC_RUNTIME_TEMPLATE_ID")]
+    base = startup_probe("environment", key, environment)
+    return {**base, "component": component, "path": relative, "root": str(local), "recipe": recipe}
+
+
+def environment():
     # Same compute capability can reuse a build on a different GPU model.
     # Exact driver/toolkit/system ABI matching is deliberately conservative.
     gpu = command("nvidia-smi", "-i", os.environ.get("GPU_INDEX", "0"), "--query-gpu=compute_cap,driver_version",
@@ -66,8 +76,7 @@ def fingerprint(local, component, relative, recipe):
                       for d in importlib.metadata.distributions())
     system = command("dpkg-query", "-W", "-f=${Package}=${Version}\n")
     return {
-        "schema": SCHEMA, "component": component, "path": relative,
-        "root": str(local), "recipe": recipe, "gpu": gpu,
+        "schema": SCHEMA, "gpu": gpu,
         "nvcc": command("nvcc", "--version"), "compiler": command("g++", "--version"),
         "os": Path("/etc/os-release").read_text(), "machine": platform.machine(),
         "libc": platform.libc_ver(), "cpu_flags": sorted(f for f in flags if f.startswith(
@@ -84,6 +93,15 @@ def fingerprint(local, component, relative, recipe):
 def compatible_records(fd, profile):
     key = digest(canonical(profile))
     yield from receipts(fd, key)
+    # Only the location of the same pinned moderation wheel changed. Check
+    # the exact prior recipe as a fallback, retaining every other constraint.
+    if isinstance(profile, dict) and profile.get("component") in ("comfyui-env", "comfyui-cu130-env", "bridge-env"):
+        recipe = profile["recipe"]
+        current = "7fe8fcbf8b8e120c064d9891058940963c556de3aed743323ee340fd6505486d  -"
+        previous = "4106bd6c5dfaaa634f31ba1528f45a6fd14f70783759c354b30bcf4b60dfb490  -"
+        if recipe.endswith(current):
+            prior = {**profile, "recipe": recipe[:-len(current)] + previous}
+            yield from receipts(fd, digest(canonical(prior)))
     # v1 used all CPU flags, including unrelated power-management flags.
     # Retain access to every exact v1 hit after updating the installer.
     if isinstance(profile, dict) and "cpu_flags" in profile:

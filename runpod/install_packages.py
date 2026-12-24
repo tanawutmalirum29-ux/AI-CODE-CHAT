@@ -44,8 +44,9 @@ if __name__ == "__main__":
     if name == "bridge":
         import storage
         asset = storage.catalog()["moderation"][0]
-        wheel = storage.checked(Path(os.environ["AICC_LOCAL_ROOT"]), asset.path)
-        if not storage.http.verified(wheel, lambda *_: None, asset):
+        wheel = storage.model_path(Path(os.environ["AICC_LOCAL_ROOT"]), asset)
+        # model_path checks the alias against the pinned mount and receipt.
+        if not wheel.is_symlink() and not storage.http.verified(wheel, lambda *_: None, asset):
             sys.exit("ตรวจแพ็กเกจโมเดล OpenNSFW ไม่ผ่าน เรียก install.sh ใหม่")
         wheels.append(str(wheel))
     sys.exit(monitor(name, [python, "-m", "pip", "install", "--retries", "5",

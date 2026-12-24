@@ -24,7 +24,7 @@ mkdir -p "$root/models" "$pids"
 options="$(python3 bridge/mali_config.py)"
 mapfile -t args <<< "$options"
 context="${args[1]}"
-read -r vram arch < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap --format=csv,noheader,nounits | tr -d ',.')
+read -r vram arch driver < <(nvidia-smi -i 0 --query-gpu=memory.total,compute_cap,driver_version --format=csv,noheader,nounits | tr -d ',.')
 [[ "$vram" =~ ^[0-9]+$ && "$arch" =~ ^[0-9]+$ ]] || exit 1
 (( vram >= 45000 )) || { echo "มะลิพบ VRAM $vram MiB ต้องมีอย่างน้อย 45000 MiB" >&2; exit 1; }
 if [[ "${1:-}" != --duo ]]; then
@@ -139,11 +139,13 @@ PY
 # Cache successful text and vision checks separately. Still validate the actual server at wake.
 proof="$( { sha256sum "$build/bin/llama-server" bridge/mali_config.py qwen4-prompt.sh
             python3 -c 'import storage; print(*(a.sha256 for a in storage.catalog()["qwen4"]))'
+            printf '%s\n' "$driver"
             printf '%s\n' "$recipe" "$context" "$vram"; } | sha256sum | cut -d' ' -f1 )"
 tested="$root/verified-$proof"
 if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" != 1 && "${AICC_VERIFY_FULL:-}" != 1 && "${AICC_TEST_INFERENCE:-}" != 1 &&
       -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" &&
-      ! -e "$tested" ]] && runtime_restore mali-verified "$tested" "$proof" &&
+      "${AICC_RUNTIME_CACHE:-}" != refresh ]] &&
+      { [[ -f "$tested/passed" ]] || runtime_restore mali-verified "$tested" "$proof"; } &&
       [[ -f "$tested/passed" && "$(<"$tested/passed")" == "$proof" ]]; then
   printf '%s ctx=%s\n' "$arch" "$context" > "$root/duo-fit"
   trap - ERR

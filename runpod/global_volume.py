@@ -325,5 +325,10 @@ def connect(local, *, maintenance=False, expected=None):
     volume = select(local, spec, mounts(), {**os.environ, "AICC_STORAGE": mode})
     if expected is not None and binding(volume) != expected:
         raise RuntimeError("พื้นที่จัดเก็บเปลี่ยนระหว่างติดตั้ง หยุดก่อนดาวน์โหลด")
-    volume.probe()
+    # The authenticated binding and live mount were checked again above.
+    # Do not perform another billable create/read/delete probe on that same mount.
+    if expected is not None:
+        volume.check()
+    else:
+        volume.probe()
     return volume

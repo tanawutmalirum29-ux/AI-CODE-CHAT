@@ -1,5 +1,6 @@
 """Hardware checks, asset staging, and a secret-free installation heartbeat."""
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -27,7 +28,14 @@ def main(action):
         state = json.loads(Path(env["AICC_STATUS"]).read_text())
         if action != "--failed":
             global_volume.check_runtime(root, state)
-        storage.Report(root, **state).update(phase=action[2:])
+        report = storage.Report(root, **state)
+        report.update(phase=action[2:])
+        if action == "--ready":
+            elapsed = report.state["seconds"]
+            print(f"[startup] API ready {elapsed}s • disk delta {report.state['diskDelta']:,} bytes "
+                  f"• observed peak delta {report.state['observedPeakDelta']:,} • free {report.state['localFree']:,} bytes")
+            if state.get("gpuRate"):
+                print(f"[startup] GPU cost at configured rate {elapsed * state['gpuRate'] / 3600:.5f}")
         # Keep cached model files unless the operator explicitly requests removal.
         return
     reclaim = 0
@@ -66,6 +74,8 @@ def main(action):
         global_volume.check_runtime(root, state)
         if not set(storage.selection(profile)).issubset(state.get("verified", [])):
             raise RuntimeError("ไม่พบผลตรวจไฟล์ของชุดนี้ เรียก install.sh ใหม่")
+        if "image" in storage.selection(profile):
+            print(storage.comfy_paths(root, state))
         return
     if action == "--stage" and profile.startswith("ff-"):
         if profile not in assets:
@@ -77,7 +87,11 @@ def main(action):
     preflight = action in ("--check", "--probe")
     pin = Path(env["AICC_STATUS"] + ".storage") if env.get("AICC_PIN_STORAGE") == "1" else None
     expected = json.loads(pin.read_text()) if pin and not preflight and not maintenance else None
-    volume = global_volume.connect(root, maintenance=maintenance, expected=expected)
+    # The control-plane round trip and read-only device query are independent.
+    probing = action == "--check" or action.isdecimal()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sample = pool.submit(gpu_info) if probing else None
+        volume = global_volume.connect(root, maintenance=maintenance, expected=expected)
     if pin and preflight:
         storage.atomic(pin, global_volume.binding(volume))
     if action == "--probe":
@@ -99,7 +113,7 @@ def main(action):
         report.update(phase="unverified")
         return
     models = storage.selection(profile)
-    gpu, ram = gpu_info(), memory_info()
+    gpu, ram = sample.result() if sample else gpu_info(), memory_info()
     try:
         if profile == "duo":
             if action == "--check":
@@ -118,16 +132,16 @@ def main(action):
         raise
     if action == "--check":
         if global_volume.requested(env) != "ephemeral" and storage.direct_enabled(volume):
-            # Only existing exact-size GGUF objects are credited. A checksum
-            # failure later still takes the normal verified download path.
-            candidates = {a.sha256 for group in models if group in storage.DIRECT_GROUPS for a in assets[group]}
+            # Only a disk budget hint. Admission still requires proof in Store.
+            candidates = {a.sha256: a for group in models if group in storage.DIRECT_GROUPS for a in assets[group]}
             present = set()
             for path in volume.directory.iterdir():
                 match = storage.NAME.fullmatch(path.name)
-                if match and match[1] in candidates and not path.is_symlink() and path.is_file():
-                    if path.stat().st_size == int(match[2]):
+                if match and match[1] in candidates and int(match[2]) == candidates[match[1]].size:
+                    if storage.http.length(path) == int(match[2]):
                         present.add(match[1])
-            storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim, direct_digests=present)
+            storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim,
+                                   direct_digests=present, direct=True)
         else:
             storage.check_capacity(root, models, assets, reserve * 1024**3, reclaim=reclaim)
         return

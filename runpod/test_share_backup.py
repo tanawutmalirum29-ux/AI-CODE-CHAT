@@ -173,8 +173,11 @@ def test_media_forwarding_preserves_owner_but_never_upgrades_ticket_privileges(t
             assert calls[0][1]["Authorization"] == "Bearer "+LOCAL
             assert calls[0][1]["X-Bridge-Owner"] == "owner" and calls[0][1]["Idempotency-Key"] == "submit"
             assert calls[0][2] == b"test"
+            headers.update({"X-Mali-Mode": "inpaint", "X-Fictional-Adult-Only": "1"})
+            assert client.post("/v1/images/jobs/mali/choose", headers=headers, content=b"confirmed").status_code == 200
+            assert {k.lower(): v for k, v in calls[-1][1].items()}["x-fictional-adult-only"] == "1"
             assert client.post("/v1/images/direct/progress",content=b"ticket").status_code == 200
-            assert calls[1][1].get("Authorization") is None and calls[1][2] == b"ticket"
+            assert calls[-1][1].get("Authorization") is None and calls[-1][2] == b"ticket"
 
 
 @pytest.mark.parametrize("profile", share.MODELS)

@@ -274,6 +274,13 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         output = subprocess.check_output(["bash"], input=(HERE / (script+".sh")).read_bytes(),
                                          env={**env,"AICC_MODEL":model if script=="install" else "video"})
         assert f"{model} ephemeral ".encode() in output and b"MODEL READY" not in output
+    for options in ([], ["--verify-full"], ["--replica-models"], ["--direct-models"]):
+        trial = dict(env)
+        trial.pop("AICC_STORAGE")
+        output = subprocess.check_output(["bash", "-s", "--", "--share", "--qr", *options, "duo"],
+                                         input=(HERE / "bootstrap.sh").read_bytes(), env=trial).decode()
+        assert "duo auto 60445441918 bytes (plan only)" in output
+        assert "--share • duo" in output and "สำรองด้วย QR" in output
     # Named installers and bootstrap must explicitly request sharing on each invocation.
     env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
     for model, script, args in [
@@ -413,7 +420,10 @@ def test_profile_switch_stops_only_owned_chat(tmp_path):
             proc.wait(timeout=3)
 
 
-def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeypatch):
+@pytest.mark.parametrize("direct", [True, False])
+def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeypatch, direct):
+    if not direct:
+        monkeypatch.setenv("AICC_DIRECT_MODELS", "0")
     # Preserve every registered runtime path, including GGUF shards, VAE, LoRA and Ollama manifests.
     groups = storage.catalog()
     payloads = {}
@@ -440,7 +450,9 @@ def test_each_runtime_round_trips_with_origin_disabled(tmp_path, volume, monkeyp
         assert store.report.state["reused"] == storage.selection(profile)
         for name in storage.selection(profile):
             for a in groups[name]:
-                assert (pod / a.path).read_bytes() == payloads[a.sha256]
+                verified = storage.model_path(pod, a)
+                assert verified.read_bytes() == payloads[a.sha256]
+                assert verified.is_symlink() == (direct and name in storage.DIRECT_GROUPS)
     assert len(list(volume.directory.iterdir())) == len(payloads)
 
 
