@@ -16,7 +16,7 @@ import httpx
 
 from errors import BridgeError
 from mali_watch import available, probe, settle, sample
-from mali_config import context_size, check_context, log_summary
+from mali_config import context_size, check_context, log_summary, check_offload
 from resource_manager import MALI_FREE_MIB, gpu_info
 
 MODEL = "qwen4-prompt"
@@ -160,8 +160,10 @@ class MaliServer:
                             check_context(self.context, props["default_generation_settings"]["n_ctx"], row.get("meta") or {})
                             self.native = (row.get("meta") or {}).get("n_ctx_train")
                             summary = log_summary(self.logfile)
-                            if summary.get("gpuLayers", 0) < summary.get("totalLayers", 0):
-                                raise BridgeError(503, "incomplete_offload", "โหลด Layer ลง GPU ไม่ครบ")
+                            try:
+                                check_offload(summary)
+                            except ValueError as exc:
+                                raise BridgeError(503, "incomplete_offload", str(exc)) from exc
                             if self.comfy:
                                 after = await self.memory()
                                 if after < 1024:
@@ -181,7 +183,9 @@ class MaliServer:
                 if time.monotonic() - started > 5:
                     observed = await asyncio.to_thread(sample, self.child.pid)
                     self.gpu.metrics.update(observed, loadingSeconds=round(time.monotonic()-started, 2))
-                    progress = (observed.get("readBytes"), observed.get("majorFaults"),
+                    # FUSE can leave read_bytes at zero. Count complete MiB
+                    # returned by read() while loading, not tiny health probes.
+                    progress = (observed.get("readChars", 0) >> 20, observed.get("readBytes"), observed.get("majorFaults"),
                                 observed.get("vramFreeMiB"), self.logfile.stat().st_size)
                     if previous != progress:
                         previous, progress_at = progress, time.monotonic()
@@ -292,7 +296,8 @@ def standalone(gpu, base):
         if not hasattr(signal, "pidfd_send_signal"):
             return None
         server.child = InitialServer(int(config["pid"]), server.command)
-        gpu.metrics.update(log_summary(server.logfile), context=server.context)
+        gpu.metrics.update(log_summary(server.logfile), context=server.context, loadCount=1,
+                           loadSeconds=config.get("loadSeconds"))
         return server
     except (KeyError, AttributeError, ValueError, OSError, IndexError) as exc:
         log.warning("Live context control unavailable (%s)", type(exc).__name__)

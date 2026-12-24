@@ -37,9 +37,12 @@ def test_pinned_default_and_custom_context(monkeypatch):
 
 def test_logs_distinguish_unknown_weights_from_mtp_and_scheduled_experts(tmp_path):
     path = tmp_path / "logs"
-    path.write_text("""load_tensors: offloaded 41/41 layers to GPU
+    path.write_text("""print_info: arch = qwen4exp
+print_info: n_layer = 40
+print_info: n_layer_all = 41
+load_tensors: offloaded 41/41 layers to GPU
 load_tensors: layer  12 assigned to device CUDA0, is_swa = 0
-model has unused tensor blk.40.nextn.hnorm.weight (size = 42 bytes) -- ignoring
+model has unused tensor blk.40.nextn.hnorm.weight (size = 32768 bytes) -- ignoring
 model has unused tensor blk.33.attn.weird.weight (size = 42 bytes) -- ignoring
 node #172 (MUL_MAT_ID): ffn_moe_gate-12 ( 2KiB) [CUDA0 1.weight] use=1,c=1:
 llama_model: CPU_Mapped model buffer size =   99.12 MiB
@@ -143,3 +146,36 @@ def test_only_the_verified_standalone_process_can_be_replaced():
         finally:
             if child.poll() is None:
                 child.terminate()
+
+
+def test_pinned_qwen4exp_ple_and_nextn_evidence(tmp_path):
+    args = mc.llama_args(65536)
+    assert args[args.index("--lazy-mode")+1] == "off"
+    assert args[args.index("--load-mode")+1] == "none"
+    assert args[args.index("--override-tensor")+1] == "^per_layer_token_embd[.]weight$=CUDA0"
+    path = tmp_path / "llama.log"
+    header = """print_info: arch = qwen4exp
+print_info: n_layer = 40
+print_info: n_layer_all = 41
+load_tensors: offloaded 42/42 layers to GPU
+load_tensors: CUDA_Host model buffer size = 515.31 MiB
+load_tensors: CUDA0 model buffer size = 28249.58 MiB
+"""
+    lines = "".join(f"model has unused tensor {name} (size = {size} bytes) -- ignoring\n"
+                    for name, size in mc.MTP_BLOCK.items())
+    assert len(mc.MTP_BLOCK) == 30 and sum(".nextn." in name for name in mc.MTP_BLOCK) == 6
+    path.write_text(header + lines)
+    summary = mc.log_summary(path)
+    assert summary["unusedMtp"] == 30 and summary["unusedUnknown"] == 0
+    assert summary["cpuModelMiB"] == 515.31 and summary["cudaModelMiB"] == 28249.58
+    mc.check_offload(summary)
+    path.write_text(header + lines.replace("blk.40.attn_k.", "blk.39.attn_k.").replace("17825792 bytes","1 bytes"))
+    assert mc.log_summary(path)["unusedUnknown"] == 2
+    path.write_text(header.replace("qwen4exp","other") + lines)
+    assert mc.log_summary(path)["unusedUnknown"] == 30
+    # Even full layer offload does not prove the PLE input left lazy CPU mapping.
+    for wrong in ("", header.replace("42/42","40/42"), header.replace("28249.58","17262.98"),
+                  header+"add: tensor per_layer_token_embd.weight (size = 10986 MiB) lazy read enabled\n"):
+        path.write_text(wrong)
+        with pytest.raises(ValueError):
+            mc.check_offload(mc.log_summary(path))

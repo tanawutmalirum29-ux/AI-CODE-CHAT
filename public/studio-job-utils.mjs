@@ -208,12 +208,16 @@ export function formatGpuDiagnostics(payload) {
         ' · ไฟล์ที่แมปไว้ ' + gib(row.rssFileBytes) + ' (รวมอยู่ในยอด Pod แล้ว)');
     }
     if (finite(manager.context)) {
+      if (finite(manager.cudaModelMiB)) detail.push('บัฟเฟอร์โมเดลบน GPU ' + mib(manager.cudaModelMiB) +
+        (manager.pleLazy ? ' · อ่าน PLE ตามต้องการจากไฟล์' : ''));
+      if (manager.unusedMtp) detail.push('ตรงกับบล็อก MTP ที่ไม่ได้เปิดใช้ ' + manager.unusedMtp + ' tensor');
       if (finite(manager.cpuModelMiB)) detail.push('บัฟเฟอร์โมเดลฝั่ง CPU ตาม log ' + mib(manager.cpuModelMiB));
-      if (finite(manager.loadCount)) detail.push('โหลดมะลิ ' + manager.loadCount + ' ครั้ง' + (manager.warmHandoff ? ' · ใช้ตัวที่ทดสอบตอนเปิดเครื่อง' : ''));
+      if (finite(manager.startupSeconds)) detail.push('เปิดชุดถึง Bridge ' + duration(manager.startupSeconds));
+      if (finite(manager.loadCount)) detail.push('โหลดมะลิ ' + manager.loadCount + ' ครั้ง' + (manager.warmHandoff && manager.loadCount===1 ? ' · ใช้ตัวที่ทดสอบตอนเปิดเครื่อง' : ''));
       if (typeof manager.slotBusy==='boolean') detail.push('Slot ' + (manager.slotBusy?'กำลังทำงาน':'ว่าง') +
         ' · โทเคนแรก ' + duration(manager.firstTokenSeconds) + ' · โทเคนล่าสุดหลังเริ่ม ' + duration(manager.lastTokenSeconds));
       if (finite(manager.majorFaults)) detail.push('Major page faults ' + manager.majorFaults +
-        ' · อ่านจากดิสก์ตาม Linux ' + gib(manager.readBytes) + ' (อาจไม่รวมการอ่านผ่าน FUSE)');
+        ' · ข้อมูลที่อ่าน ' + gib(manager.readChars) + ' · อ่านจากดิสก์ตาม Linux ' + gib(manager.readBytes) + ' (อาจไม่รวมการอ่านผ่าน FUSE)');
       detail.push('Context ' + manager.context.toLocaleString('en-US') + ' โทเคน · อ่านพรอมป์ ' +
         speed(manager.promptTps) + ' · ตอบ ' + speed(manager.generationTps));
       if (finite(manager.gpuLayers)) detail.push('เลเยอร์บน GPU ' + manager.gpuLayers + '/' + manager.totalLayers +

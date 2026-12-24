@@ -76,6 +76,7 @@ local_port="$AICC_OLLAMA_PORT"
 trap 'bash "$AICC_HOME/stop.sh" all || true' ERR
 # Use the exact same offload and context settings on every wake.
 unset LLAMA_ARG_CPU_MOE LLAMA_ARG_N_CPU_MOE LLAMA_ARG_OVERRIDE_TENSOR LLAMA_ARG_MOE_CACHE_MIB LLAMA_ARG_DEVICE
+unset LLAMA_ARG_LAZY_MODE LLAMA_ARG_LOAD_MODE
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 stop_attempt() {
   kill -TERM "$pid" 2>/dev/null || true
@@ -89,7 +90,7 @@ stop_attempt() {
 probe_context() {
 python3 - "$local_port" "$model" "$context" "$root/llama.log" <<'PY'
 import base64, json, re, struct, sys, urllib.request, zlib
-from bridge.mali_config import check_context, log_summary
+from bridge.mali_config import check_context, log_summary, check_offload
 port, model, requested, path = sys.argv[1:]
 with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as response:
     context = json.load(response)["default_generation_settings"]["n_ctx"]
@@ -98,8 +99,11 @@ with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=10) as
 check_context(int(requested), context, meta)
 summary = log_summary(path)
 print("Qwen4 runtime", json.dumps(summary))
-if summary.get("gpuLayers", 0) < summary.get("totalLayers", 0):
-    raise SystemExit("Incomplete GPU layer offload, inspect llama.log")
+try:
+    check_offload(summary)
+except ValueError as exc:
+    raise SystemExit(str(exc)) from None
+print("มะลิใช้ VRAM สำหรับตาราง PLE แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
 if summary.get("unusedUnknown"):
     print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
 body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
@@ -165,6 +169,7 @@ python3 "$AICC_HOME/port_cleanup.py" "$local_port"
 server=("$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1
   --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" "${args[@]}")
 baseline="$(python3 "$AICC_HOME/bridge/gpu_control.py" 34816)"
+loading_started=$(date +%s%N)
 nohup "${server[@]}" >"$root/llama-$context.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" > "$pids/qwen4-model.pid"
@@ -173,7 +178,12 @@ ready=0
 deadline=$((SECONDS+240))
 while ((SECONDS < deadline)); do
   kill -0 "$pid" 2>/dev/null || break
-  if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
+  if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then
+    load_ms=$(( ( $(date +%s%N) - loading_started ) / 1000000 ))
+    echo "[startup] โหลดมะลิถึง health ${load_ms} ms กำลังตรวจ inference และ slot"
+    ready=1
+    break
+  fi
   sleep 2
 done
 if (( ready == 1 )) && probe_context &&
@@ -203,8 +213,8 @@ if [[ "${1:-}" == --duo ]]; then
     python3 "$AICC_HOME/bridge/gpu_control.py" 34816
     echo 'คืน VRAM ก่อนเตรียมพู่กัน (trace หรือพื้นที่เหลือน้อย)'
   else
-    python3 -c 'import json,sys,os; print(json.dumps(dict(run=os.environ["AICC_RUN_ID"],pid=int(sys.argv[1]),baseline=int(sys.argv[2]),free=int(sys.argv[3]),command=sys.argv[4:])))' \
-      "$pid" "$baseline" "$free_mib" "${server[@]}" > "$root/warm.tmp"
+    python3 -c 'import json,sys,os; print(json.dumps(dict(run=os.environ["AICC_RUN_ID"],pid=int(sys.argv[1]),baseline=int(sys.argv[2]),free=int(sys.argv[3]),loadSeconds=int(sys.argv[4])/1000,command=sys.argv[5:])))' \
+      "$pid" "$baseline" "$free_mib" "$load_ms" "${server[@]}" > "$root/warm.tmp"
     mv -T "$root/warm.tmp" "$root/warm.json"
     echo 'มะลิผ่านการทดสอบ เก็บไว้ให้ Bridge ใช้ต่อ'
   fi
@@ -217,7 +227,7 @@ if [[ "${1:-}" == --duo ]]; then
   exit 0
 fi
 export AICC_QWEN4_VISION=1
-AICC_MALI_LAUNCH="$(python3 -c 'import json, sys; print(json.dumps(dict(pid=sys.argv[1], baseline=sys.argv[2], command=sys.argv[3:])))' "$pid" "$baseline" "${server[@]}")"
+AICC_MALI_LAUNCH="$(python3 -c 'import json, sys; print(json.dumps(dict(pid=sys.argv[1], baseline=sys.argv[2], loadSeconds=int(sys.argv[3])/1000, command=sys.argv[4:])))' "$pid" "$baseline" "$load_ms" "${server[@]}")"
 export AICC_MALI_LAUNCH
 bash "$AICC_HOME/pair-chat.sh" "$port" "$local_port" "$model" 9>&-
 trap - ERR
