@@ -149,9 +149,9 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
     const manager = payload.gpuManager;
     out.gpuManager = pick(manager, ['state','context','parallel','cache','promptTps','generationTps','loadSeconds',
       'paintTier','paintMode','reserveMiB','residency','loadedMiB','offloadedMiB','tuned','mediaLoadSeconds','queueSeconds','switchSeconds','imageSeconds','lastError','gpuLayers','totalLayers',
-      'cpuModelMiB','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown',
+      'cpuModelMiB','cudaModelMiB','pleLazy','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown',
       'slotBusy','firstTokenSeconds','lastTokenSeconds','idleSeconds','promptProcessed','decoded','recoveries',
-      'loadCount','loadingSeconds','zeroGpuSamples','majorFaults','readBytes','processState','warmHandoff']);
+      'startupSeconds','loadCount','loadingSeconds','zeroGpuSamples','majorFaults','readChars','readBytes','cpuTicks','processState','warmHandoff']);
     out.gpuManager.models = (Array.isArray(manager.models) ? manager.models : []).slice(0, 8)
       .map(row => pick(row, ['model','state','vramMiB','rssAnonBytes','rssFileBytes']));
   }

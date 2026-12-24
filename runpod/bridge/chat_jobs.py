@@ -89,6 +89,8 @@ class Chats:
         if not self.mali or not os.getenv("AICC_RUN_ID"):
             return
         self.control = await asyncio.start_unix_server(self._recover, str(self.mali.home.parent / "mali.sock"))
+        if os.getenv("AICC_STARTED", "").isdigit():
+            self.gpu.metrics["startupSeconds"] = round(time.time()-int(os.environ["AICC_STARTED"]), 2)
         if self.mali.alive:
             async with httpx.AsyncClient(trust_env=False) as client:
                 if await available(self.mali, client):
@@ -107,6 +109,18 @@ class Chats:
             stats = await asyncio.to_thread(sample, mali.child.pid if mali.alive else 0)
             free = stats["vramFreeMiB"]
             say(f"GPU {stats['gpuPercent']}% · VRAM ว่าง {free} MiB · RAM ว่าง {stats['ramAvailableBytes']} ไบต์")
+            from resource_manager import memory_info
+            from gpu_control import resident_memory
+            ram = await asyncio.to_thread(memory_info)
+            if "fileBytes" in ram:
+                say(f"RAM โปรแกรม {ram['anonBytes']/2**30:.2f} GiB · ข้อมูลไฟล์ {ram['fileBytes']/2**30:.2f} GiB"
+                    f" · คาดว่าคืนได้ {ram['inactiveCleanBytes']/2**30:.2f} GiB")
+            if mali.alive:
+                rss = resident_memory(mali.child.pid)
+                if "rssAnonBytes" in rss and "rssFileBytes" in rss:
+                    say(f"มะลิใช้ RAM โปรแกรม {rss['rssAnonBytes']/2**30:.2f} GiB · แมปไฟล์ {rss['rssFileBytes']/2**30:.2f} GiB")
+                if "cudaModelMiB" in self.gpu.metrics:
+                    say(f"บัฟเฟอร์โมเดล GPU {self.gpu.metrics['cudaModelMiB']:.0f} MiB")
             if free is None:
                 say("ตรวจ VRAM ไม่ได้ ยังไม่เปลี่ยนโมเดล")
                 return

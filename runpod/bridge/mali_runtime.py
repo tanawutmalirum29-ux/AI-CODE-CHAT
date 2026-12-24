@@ -166,7 +166,7 @@ class Mali(MaliServer):
             self.baseline = row["baseline"]
             self.gpu.metrics.update(log_summary(self.home / "llama.log"), warmHandoff=True,
                                     maliFootprintMiB=self.baseline-row["free"], footprintContext=self.context,
-                                    loadCount=1)
+                                    loadCount=1, loadSeconds=row.get("loadSeconds"))
 
     async def chat(self, body):
         from pod_chat import qwen_output_budget, qwen_context

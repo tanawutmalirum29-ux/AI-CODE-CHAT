@@ -27,6 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServe
 busy = False
 from pathlib import Path
 assert not os.environ.get("IMAGE_API_KEY")
+assert sys.argv[sys.argv.index("--lazy-mode")+1] == "off"
+assert sys.argv[sys.argv.index("--load-mode")+1] == "none"
+assert sys.argv[sys.argv.index("--override-tensor")+1] == "^per_layer_token_embd[.]weight$=CUDA0"
+print("load_tensors: offloaded 42/42 layers to GPU")
+print("load_tensors: CUDA0 model buffer size = 28249.58 MiB", flush=True)
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body):
         self.send_response(200)
@@ -399,6 +404,13 @@ def test_local_measurement_reads_completed_frames_only(duo):
         second = measure(client, CASES[1])
         assert not first["ready_before"] and second["ready_before"]
         assert first["receipt_seconds"] <= first["first_text_seconds"] <= first["total_seconds"]
+        assert first["loads_during_job"] == 1 and second["loads_during_job"] == 0
+        with pytest.raises(ValueError,match="observed VRAM"):
+            module.compare([first],[first],1)
+        fixture = dict(first,sampled_peak_vram_mib=30000,total_seconds=9)
+        assert module.compare([fixture],[dict(fixture,total_seconds=3)],.6)["estimated_job_cost_saved"] == .001
+        with pytest.raises(ValueError,match="Different"):
+            module.compare([fixture],[dict(fixture,context=65536)],.6)
         assert first["timings"]["prompt_per_second"] == 11
         assert first["timings"]["predicted_n"] is None
         assert "สวัสดี" not in str(first)

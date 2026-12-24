@@ -23,7 +23,7 @@ def sample(pid):
         stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
         io = dict(line.split(": ") for line in (proc / "io").read_text().splitlines())
         result.update(processState=stat[0], majorFaults=int(stat[9]), cpuTicks=int(stat[11])+int(stat[12]),
-                      readBytes=int(io["read_bytes"]))
+                      readBytes=int(io["read_bytes"]), readChars=int(io["rchar"]))
     except (OSError, KeyError, IndexError, ValueError):
         pass
     gpu = gpu_info("0")

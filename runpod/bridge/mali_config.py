@@ -33,6 +33,11 @@ def llama_args(context):
     # Automatic fit can shrink offload *or* increase KV allocation to n_ctx_train.
     # Preserve IQ3_S, projector and LoRA. Fail startup if the requested configuration cannot fit.
     return ["--ctx-size", str(context_size(context)), "--fit", "off", "--n-gpu-layers", "all",
+            # b13005 places INPUT tensors on CPU regardless of -ngl all.
+            # Its lazy decision precedes overrides. Disable it explicitly,
+            # then stream weights at load instead of faulting rows over FUSE.
+            "--load-mode", "none", "--lazy-mode", "off",
+            "--override-tensor", "^per_layer_token_embd[.]weight$=CUDA0",
             "--flash-attn", "auto", "--batch-size", "1024", "--ubatch-size", "512",
             "--cache-type-k", "f16", "--cache-type-v", "f16", "--reasoning", "off", "--slots"]
 
@@ -61,6 +66,37 @@ def check_context(size, runtime, meta):
         raise ValueError(f"Context requested={size}, active={runtime}, trained={native}")
 
 
+# Pinned Qwen4exp IQ3_S @ dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd.
+# GGUF v3 tensor directory: block_count=41, nextn_predict_layers=1.
+# Match both the exact tensor and its byte count, never a name substring.
+MTP_BLOCK = {
+    f"blk.40.{name}.weight": size
+    for size, names in {
+        1114112: "attn_k attn_v ffn_down_shexp ffn_gate_shexp ffn_up_shexp",
+        1024: "attn_k_norm attn_q_norm",
+        8912896: "attn_output nextn.eh_proj",
+        17825792: "attn_q",
+        285212672: "ffn_down_exps ffn_gate_exps ffn_up_exps",
+        2097152: "ffn_gate_inp indexer.q_proj",
+        8192: "ffn_gate_inp_shexp nextn.enorm",
+        2263040: "hc_attn_down_inject hc_ffn_down_inject",
+        32768: "hc_attn_norm hc_ffn_norm nextn.hc_head_norm nextn.hnorm",
+        2228224: "hc_attn_up hc_ffn_up nextn.hc_head_down nextn.hc_head_up",
+        512: "indexer.k_norm indexer.q_norm",
+        524288: "indexer.k_proj",
+    }.items() for name in names.split()
+}
+
+
+def check_offload(summary):
+    if not summary.get("totalLayers") or summary.get("gpuLayers") != summary["totalLayers"]:
+        raise ValueError("ยืนยันการโหลดเลเยอร์มะลิลง GPU ครบไม่ได้")
+    # Pinned weight bytes minus metadata, the skipped MTP block and
+    # token_embd.weight give ~28,250 MiB vs ~17,263 MiB without PLE.
+    if summary.get("pleLazy") or summary.get("cudaModelMiB", 0) < 27000:
+        raise ValueError("ยืนยันการโหลดตาราง PLE ลง GPU ไม่ได้ ตรวจ CUDA0 model buffer และ lazy read ใน log")
+
+
 def log_summary(path):
     # Return fixed fields only. Never forward arbitrary log lines, tensor names or request text.
     try:
@@ -73,17 +109,28 @@ def log_summary(path):
     if match:
         summary.update(gpuLayers=int(match[1]), totalLayers=int(match[2]))
     effective = re.findall(r"flash_attn was auto, set to (enabled|disabled)", text)
-    unused = re.findall(r"model has unused tensor ([\w.-]+) ", text)
+    unused = [line.split("model has unused tensor ", 1)[1] for line in text.splitlines()
+              if "model has unused tensor " in line]
     if unused:
-        # b13005 skips nextn/MTP when speculative decoding is disabled. Other
-        # tensors, including shared names in a last block, need manual review.
-        summary["unusedMtp"] = sum(bool(re.search(r"(?:^|\.)(?:nextn|mtp)[_.]", name)) for name in unused)
-        summary["unusedUnknown"] = len(unused) - summary["unusedMtp"]
+        matched = set()
+        layout = all(re.search(pattern, text) for pattern in (
+            r"\barch\s*=\s*qwen4exp\b", r"\bn_layer\s*=\s*40\b", r"\bn_layer_all\s*=\s*41\b"))
+        if layout:
+            for row in unused:
+                item = re.match(r"([\w.-]+) \(size = (\d+) bytes\) -- ignoring", row)
+                if item and MTP_BLOCK.get(item[1]) == int(item[2]):
+                    matched.add(item[1])
+        summary.update(unusedMtp=len(matched), unusedUnknown=len(unused)-len(matched))
+    summary["pleLazy"] = bool(re.search(r"tensor per_layer_token_embd[.]weight .*lazy read enabled"
+                                        r"|enabling prefetch for 'per_layer_token_embd[.]weight'", text))
+    cuda = re.findall(r"\bCUDA0\s+model buffer size\s*=\s*([\d.]+) MiB", text)
+    if cuda:
+        summary["cudaModelMiB"] = round(sum(map(float, cuda)), 2)
     for field, regex in {
         "flashAttention": r"flash_attn\s*=\s*(on|off|enabled|disabled|auto)",
         "batch": r"n_batch\s*=\s*(\d+)", "microBatch": r"n_ubatch\s*=\s*(\d+)",
         "kvMiB": r"CUDA\d+ KV buffer size\s*=\s*([\d.]+) MiB",
-        "cpuModelMiB": r"CPU(?:_Mapped)?\s+model buffer size\s*=\s*([\d.]+) MiB",
+        "cpuModelMiB": r"(?:CPU(?:_Mapped)?|CUDA_Host)\s+model buffer size\s*=\s*([\d.]+) MiB",
     }.items():
         values = re.findall(regex, text)
         if values:
@@ -102,7 +149,7 @@ def trace_summary(path):
             if layer:
                 layers[int(layer[1])] = layer[2]
             node = re.search(r"node #\s*\d+\s+\(\s*(\w+)\s*\):\s*(\S*)\s+\([^)]*\)\s+\[\s*(\w+)", line)
-            if node and node[1] in {"MUL_MAT_ID", "FLASH_ATTN", "MUL_MAT"}:
+            if node and node[1] in {"MUL_MAT_ID", "FLASH_ATTN", "MUL_MAT", "GET_ROWS"}:
                 kernels.add((node[1], node[3]))
                 if node[1] == "MUL_MAT_ID":
                     block = re.search(r"(?:blk\.|-)(\d+)(?:\.|$)", node[2]) or re.search(r"blk\.(\d+)\.", line)
