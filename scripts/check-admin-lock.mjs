@@ -84,20 +84,12 @@ try {
   }
   await context.request.delete(base+'/api/chats/'+chatId,{headers:{origin:base}});
   const pages = [];
-  let publicPage;
   const errors = [];
-  for (const path of ['/admin', '/admin/studio', '/admin/manga', '/admin/coding', '/']) {
+  for (const path of ['/admin', '/admin/studio', '/admin/manga', '/admin/coding']) {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.stack || error.message));
     await page.goto(base + path);
-    if (path === '/') {
-      publicPage = page;
-      assert.equal(await page.locator('#adminQuickLock,#extraDimToggle').count(), 0);
-    }
-    else {
-      await page.locator('#adminQuickLock').waitFor();
-      pages.push(page);
-    }
+    await page.locator('#adminQuickLock').waitFor();pages.push(page);
   }
   const [admin, studio, manga, coding] = pages;
   await coding.bringToFront();
@@ -113,7 +105,6 @@ try {
     await page.waitForFunction(()=>document.documentElement.hasAttribute('data-extra-dim') &&
       getComputedStyle(document.body,'::after').backgroundColor === 'rgba(0, 0, 0, 0.95)');
   }
-  assert.equal(await publicPage.locator('[data-extra-dim],#extraDimToggle').count(),0);
   await coding.locator('#extraDimDone').tap();
   await coding.setViewportSize({width:768,height:1024});
   await coding.waitForFunction(()=>document.querySelector("#adminQuickLock").getBoundingClientRect().x>360);
@@ -286,7 +277,7 @@ try {
   assert.equal(await moon.isVisible(),false);
   let releaseConfig;
   const configDelayed = new Promise(resolve=>{ releaseConfig=resolve; });
-  await coding.route('**/api/admin/public-config', async route=>{await configDelayed;await route.abort().catch(()=>{});},{times:1});
+  await coding.route('**/api/admin/studio-config', async route=>{await configDelayed;await route.abort().catch(()=>{});},{times:1});
   await coding.locator('#password').fill(password);
   await coding.locator('#loginSubmit').click();
   await coding.locator('#adminQuickLock').waitFor();
@@ -303,7 +294,7 @@ try {
   await coding.locator('#loginForm').waitFor();
   assert.equal((await context.request.get(base + '/api/settings')).status(),401);
   assert.deepEqual(errors,[]);
-  console.log('Extra dim passed: mobile, admin tabs, public isolation, reload, nested preview pixels, offline controls and recovery.');
+  console.log('Extra dim passed: mobile, admin tabs, reload, nested preview pixels, offline controls and recovery.');
   console.log('Admin lock passed: drag, reload, rotation, modal, tap, tabs, offline, delayed network, interrupted logout, reconnect, login and keyboard.');
 } finally {
   await browser?.close();

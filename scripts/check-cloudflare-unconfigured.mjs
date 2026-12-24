@@ -19,11 +19,14 @@ try{
  for(let i=0;i<90;i++){
   if(worker.error)throw worker.error;
   if(worker.child.exitCode!==null||worker.child.signalCode!==null)break;
-  try{const response=await call('/');await response.text();if(response.ok){ready=true;break;}}catch{}
+  try{const response=await call('/admin');await response.text();if(response.ok){ready=true;break;}}catch{}
   await sleep(1000);
  }
  assert.ok(ready,'Worker must boot and serve assets without runtime secrets');
- for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
+ const root=await call('/');
+ assert.equal(root.status,302);
+ assert.equal(new URL(root.headers.get('location'),base).pathname,'/admin');
+ for(const [route,file] of [['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html']]){
   const response=await call(route);
   assert.equal(response.status,200,route);
   assert.equal(await response.text(),await readFile(new URL('../.worker-assets/'+file,import.meta.url),'utf8'));

@@ -1,6 +1,6 @@
 /* Only loaded on /admin/studio. The public studio keeps its device layout. */
 .console .studio-home {display:flex;flex-direction:column}
-.console .studio-home :is(.studio-rail,.mobile-brand,.breadcrumb,.rail-label,.cost-note,.credit-pill,.studio-cover) {display:none}
+.console .studio-home :is(.studio-rail,.mobile-brand,.breadcrumb,.rail-label,.studio-cover) {display:none}
 .console .studio-home .top {position:static;flex:none;background:var(--rail);padding:12px clamp(16px,4vw,52px);height:auto;min-height:64px}
 .console .top .studio-logo {font-size:21px;letter-spacing:-.03em}
 .console .top a {text-decoration:none}

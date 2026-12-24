@@ -83,10 +83,11 @@ test('Run checkpoints persist bounded partial output and status snapshots in cha
   assert.match(stream, /activityState: boundedText\(run\?\.activityState, 40\)/);
 });
 
-test('admin APIs require an admin session while public APIs use signed visitor identity', () => {
+test('admin APIs require a session and visitor APIs are retired', () => {
   assert.doesNotMatch(server, /guest_' \+ crypto\.randomUUID/);
-  assert.match(server, /PUBLIC_API = new Set\(\['\/me', '\/auth\/admin\/login', '\/auth\/password', '\/auth\/logout'\]\)/);
-  assert.match(server, /req\.path\.startsWith\('\/public\/'\)/);
+  assert.match(server, /AUTH_API = new Set\(\['\/me', '\/auth\/admin\/login', '\/auth\/password', '\/auth\/logout'\]\)/);
+  assert.doesNotMatch(server, /visitorIdForRequest|createVisitorId/);
+  assert.match(server, /s \|\| AUTH_API.has/);
   assert.match(server, /status\(401\)\.json\(\{ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' \}\)/);
   assert.match(server, /ADMIN_USERNAME/);
   assert.match(server, /ADMIN_PASSWORD/);

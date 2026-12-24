@@ -16,12 +16,12 @@
     <div class="login-landscape"><span class="studio-logo"><img src="/admin-mark.svg" width="36" height="36" alt="">Studio</span><div><small>STUDIO / ADMIN</small><h1>พื้นที่สร้างสรรค์<br>ของคุณ</h1></div></div>
     <form id="loginForm">
       <span class="signin-symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg></span>
-      <h2>เข้าสู่ระบบแอดมิน</h2><p>จัดการพื้นที่ทำงานและสิทธิ์ผู้ใช้</p>
+      <h2>เข้าสู่ระบบแอดมิน</h2><p>พื้นที่ทำงานส่วนตัวของเจ้าของ</p>
       <label for="password">รหัสผ่าน</label>
       <div class="password-box"><input id="password" type="password" autocomplete="current-password" maxlength="256" placeholder="กรอกรหัสผ่าน" required><button type="button" id="showPassword" aria-label="แสดงรหัสผ่าน" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"></use></svg></button></div>
       <p id="loginError" class="error" role="alert"></p>
       <button id="loginSubmit" class="primary">เข้าสู่ศูนย์ควบคุม <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
-      <a class="return-link" href="/">เปิด Studio สาธารณะ <svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a>
+
     </form>
   </div>
 </section>
@@ -40,13 +40,13 @@
       <p>การจัดการ</p>
       <a class="nav-link" href="/admin/server" id="phoneLink" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>เซิร์ฟเวอร์ส่วนตัว</a>
       <a class="nav-link" href="#providers" data-page="providers"><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg>การเชื่อมต่อ</a>
-      <a class="nav-link" href="#public" data-page="public"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg>โมเดลสาธารณะ</a>
-      <a class="nav-link" href="#safety" data-page="safety"><svg class="icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg>ความปลอดภัยของสื่อ</a>
-      <a class="nav-link" href="#invites" data-page="invites"><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"></use></svg>รหัสเชิญและสิทธิ์</a>
+      <a class="nav-link" href="#studio-models" data-page="studio-models"><svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg>โมเดล Studio ส่วนตัว</a>
+
+
       <a class="nav-link" href="#system" data-page="system"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg>สถานะระบบ</a>
     </nav>
     <div class="sidebar-bottom">
-      <a class="nav-link" href="/" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg>Studio สาธารณะ</a>
+
       <div class="account"><span id="avatar" aria-hidden="true"></span><div><strong id="adminName">แอดมิน</strong><small>ผู้ดูแลระบบ</small></div>
         <button id="logout" title="ออกจากระบบ" aria-label="ออกจากระบบ"><svg class="icon" aria-hidden="true"><use href="/icons.svg#logout"></use></svg></button>
       </div>
@@ -62,7 +62,7 @@
     <div class="page-body">
       <div class="page-heading"><h1 id="pageTitle" tabindex="-1">พื้นที่ทำงาน</h1>
         <span id="today"><svg class="icon" aria-hidden="true"><use href="/icons.svg#date"></use></svg><time></time></span>
-        <a class="button primary" href="#invite-new" id="newInvite" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg>สร้างรหัสเชิญ</a>
+
       </div>
       <div id="message" class="message" role="status" aria-live="polite" hidden></div>
       <section data-section="overview">
@@ -90,24 +90,24 @@
         </div>
         <div class="overview-grid">
           <article class="panel">
-            <div class="section-head"><h2>ความพร้อมของบริการ</h2><a href="#public">ตั้งค่าโมเดล <svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a></div>
+            <div class="section-head"><h2>ความพร้อมของบริการ</h2><a href="#studio-models">ตั้งค่าโมเดล <svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a></div>
             <div id="checklist" class="rows" aria-live="polite">กำลังอ่านสถานะ…</div>
           </article>
           <article class="panel">
             <div class="section-head"><h2>จัดการด่วน</h2></div>
             <div class="rows">
-              <a class="item" href="#invite-new"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg></span><div><strong>สร้างรหัสเชิญ</strong><small>กำหนดเครดิตและสิทธิ์</small></div><svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
+
               <a class="item" href="#providers"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#link"></use></svg></span><div><strong>การเชื่อมต่อ</strong><small id="providerTotal">จัดการผู้ให้บริการ AI</small></div><svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
               <a class="item" href="/admin/coding#gpu"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#gpu"></use></svg></span><div><strong>ตั้งค่า GPU</strong><small>เชื่อมต่อ RunPod และ FaceFusion</small></div><svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
               <a class="item" href="/admin/developer"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#spark"></use></svg></span><div><strong>นักพัฒนา AI</strong><small>มอบหมายงานโค้ดและติดตาม Pull Request</small></div><svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
-              <a class="item" href="#invites"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"></use></svg></span><div><strong>รหัสเชิญและสิทธิ์</strong><small id="inviteTotal">จัดการสิทธิ์ที่ออกแล้ว</small></div><svg class="icon" aria-hidden="true"><use href="/icons.svg#right"></use></svg></a>
+
             </div>
           </article>
         </div>
         <footer><a href="#system"><svg class="icon" aria-hidden="true"><use href="/icons.svg#pulse"></use></svg><span id="lastSync">กำลังตรวจสอบระบบ…</span></a><span id="versionLabel"></span></footer>
       </section>
-      <section data-section="public" hidden>
-        <p class="lead">เลือกผู้ให้บริการและโมเดลที่ผู้มีรหัสเชิญใช้งานได้ในแต่ละโหมด</p>
+      <section data-section="studio-models" hidden>
+        <p class="lead">เลือกผู้ให้บริการและโมเดลสำหรับ Studio ส่วนตัวในแต่ละโหมด</p>
         <article class="panel config">
           <div class="segments" id="modeTabs" role="group" aria-label="ประเภทงาน">
             <button type="button" data-mode="image" aria-pressed="true" aria-controls="modeSettings"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg>สร้างภาพ</button>
@@ -117,19 +117,7 @@
           <div id="modeSettings"></div>
           <div class="save-bar"><span id="savedState" role="status"></span><button id="saveConfig" class="primary" disabled>บันทึกโมเดล</button></div>
         </article>
-        <p class="tip">เว้นว่างทั้งสองช่องหากยังไม่ให้บริการโหมดนั้น การให้สิทธิ์แต่ละโหมดทำได้ที่ <a href="#invites">รหัสเชิญและสิทธิ์</a></p>
-      </section>
-      <section data-section="safety" hidden>
-        <p class="lead">ตรวจภาพและวิดีโอก่อนเก็บไฟล์อ้างอิงและก่อนส่งผลงานให้ผู้ใช้ทั่วไป</p>
-        <article class="panel config">
-          <div class="section-head"><h2>ตัวตรวจความปลอดภัย</h2></div>
-          <label>ผู้ให้บริการตรวจสื่อ<select id="scannerProvider" data-native="1"></select></label>
-          <p>ต้องรองรับ POST /v1/moderation ระบบจะใช้ภาพตัวอย่างในการทดสอบ</p>
-          <button id="verifyScanner" disabled><svg class="icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg>ทดสอบตัวตรวจ</button>
-          <p id="scannerResult" role="status"></p>
-          <div class="save-bar"><span id="scannerState" role="status"></span><button class="primary" id="saveScanner" disabled>บันทึกตัวตรวจ</button></div>
-        </article>
-        <p class="tip">หากตัวตรวจไม่พร้อม ผู้ไม่มีสิทธิ์ NSFW จะส่งงานไม่ได้และไม่ถูกหักเครดิต</p>
+        <p class="tip">เว้นว่างทั้งสองช่องหากยังไม่ใช้โหมดนั้น</p>
       </section>
       <section data-section="providers" hidden>
         <p class="lead">ตรวจคีย์ฝั่งเซิร์ฟเวอร์และดูโมเดลที่บันทึกไว้สำหรับแต่ละการเชื่อมต่อ</p>
@@ -141,45 +129,14 @@
         </div>
         <div class="panel rows" id="providerList"></div>
       </section>
-      <section data-section="invites" hidden>
-        <p class="lead">ดูจำนวนครั้งที่ใช้และสิทธิ์ของแต่ละรหัส การปิดหรือลบรหัสจะเพิกถอนสิทธิ์ที่ให้ไว้ทันที</p>
-        <div class="filters">
-          <label class="filter-field"><svg class="icon" aria-hidden="true"><use href="/icons.svg#search"></use></svg><input type="search" id="inviteSearch" placeholder="ค้นหาชื่อรหัส" aria-label="ค้นหาชื่อรหัส"></label>
-          <select data-native="1" id="inviteFilter" aria-label="กรองสถานะรหัส"><option value="">ทุกสถานะ</option><option value="active">ยังรับได้</option><option value="full">ใช้ครบแล้ว</option><option value="expired">หมดเวลาใช้รหัส</option><option value="disabled">ปิดแล้ว</option></select>
-        </div>
-        <div id="inviteList" class="panel rows"></div>
-      </section>
-      <section data-section="invite-new" hidden>
-        <form id="inviteForm" class="panel config">
-          <label>ชื่อรหัส<input id="inviteLabel" maxlength="80" placeholder="เช่น กลุ่มทดลองใช้งาน" required></label>
-          <div class="form-grid">
-            <label>เครดิตต่อวัน<input id="inviteBonus" type="number" min="0" max="300" value="15" required></label>
-            <label>อายุสิทธิ์ (ชั่วโมง)<input id="inviteDuration" type="number" min="1" max="8760" value="24" required></label>
-            <label>รับรหัสภายใน (ชั่วโมง)<input id="inviteRedeemHours" type="number" min="1" max="8760" value="168" required></label>
-            <label>จำนวนครั้งที่ใช้ได้<input id="inviteMaxUses" type="number" min="1" placeholder="ไม่จำกัด"></label>
-          </div>
-          <fieldset><legend>เลือกสิทธิ์ที่ต้องการให้</legend>
-            <label class="check"><input id="inviteImage" type="checkbox">สร้างภาพ</label>
-            <label class="check"><input id="inviteVideo" type="checkbox">สร้างวิดีโอ</label>
-            <label class="check"><input id="inviteSwap" type="checkbox">สลับหน้า</label>
-            <label class="check"><input id="inviteNsfw" type="checkbox">NSFW เฉพาะภาพและวิดีโอ</label>
-          </fieldset>
-          <div class="save-bar"><a href="#invites">กลับไปรายการรหัส</a><button class="primary" id="inviteCreate"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg>สร้างรหัสเชิญ</button></div>
-        </form>
-        <div id="createdCode" class="panel config" hidden>
-          <h2 tabindex="-1">สร้างรหัสเชิญแล้ว</h2><p>รหัสนี้แสดงเพียงครั้งเดียว คัดลอกก่อนออกจากหน้านี้</p>
-          <code id="codeText"></code><button id="copyCode" class="primary">คัดลอกรหัส</button>
-          <div class="save-bar"><a href="#invites">ดูรายการรหัส</a><button id="createAnother">สร้างรหัสถัดไป</button></div>
-        </div>
-      </section>
       <section data-section="system" hidden>
         <div class="overview-grid">
           <article class="panel"><h2>เซิร์ฟเวอร์</h2>
             <dl><dt>เวลาทำงาน</dt><dd id="uptime">—</dd><dt>ที่เก็บข้อมูล</dt><dd id="storage">—</dd><dt>เวอร์ชัน</dt><dd id="appBuild">—</dd><dt>สภาพแวดล้อม</dt><dd id="runtime">—</dd></dl>
             <p id="storageNote"></p>
           </article>
-          <article class="panel"><h2>บริการสาธารณะ</h2>
-            <dl><dt>สถานะหน้าเว็บ</dt><dd id="overviewEnabled">—</dd><dt>โหมดที่ตั้งค่าครบ</dt><dd id="overviewModes">—</dd><dt>ภาพและสลับหน้า</dt><dd>5 เครดิตต่อภาพ</dd><dt>วิดีโอ</dt><dd>5 เครดิตต่อ 5 วินาที</dd><dt>เก็บผลงาน</dt><dd>15 นาที</dd></dl>
+          <article class="panel"><h2>Studio ส่วนตัว</h2>
+            <dl><dt>สถานะหน้าเว็บ</dt><dd id="overviewEnabled">—</dd><dt>โหมดที่ตั้งค่าครบ</dt><dd id="overviewModes">—</dd><dt>สิทธิ์เข้าใช้</dt><dd>เฉพาะเจ้าของ</dd></dl>
           </article>
         </div>
       </section>
@@ -189,7 +146,7 @@
       <a href="/admin/studio"><svg class="icon" aria-hidden="true"><use href="/icons.svg#image"></use></svg>Studio</a>
       <a href="/admin/manga"><svg class="icon" aria-hidden="true"><use href="/icons.svg#book"></use></svg>มังงะ</a>
       <a href="/admin/coding"><svg class="icon" aria-hidden="true"><use href="/icons.svg#code"></use></svg>โค้ด</a>
-      <a href="#invites"><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"></use></svg>สิทธิ์</a>
+      <a href="/admin/developer"><svg class="icon" aria-hidden="true"><use href="/icons.svg#spark"></use></svg>นักพัฒนา AI</a>
     </nav>
   </main>
 </div>

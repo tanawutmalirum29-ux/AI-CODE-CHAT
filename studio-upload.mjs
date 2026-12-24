@@ -22,14 +22,14 @@ export function uploadBody(req) {
   };
 }
 
-export function parseUpload(body, isPublic) {
+export function parseUpload(body) {
   const { data, slot = '', requestId } = body;
   if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(requestId))) {
     throw new UploadError('รหัสอัปโหลดไม่ถูกต้อง', 400, 'UPLOAD_ID');
   }
-  const imageLimit = isPublic ? STUDIO_LIMITS.maxUploadBytes : STUDIO_LIMITS.maxAdminUploadBytes;
+  const imageLimit = STUDIO_LIMITS.maxAdminUploadBytes;
   const videoSlot = ['chat','reference','face','target','mask'].includes(slot);
-  const limit = videoSlot && !isPublic ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
+  const limit = videoSlot ? STUDIO_LIMITS.maxSwapVideoBytes : imageLimit;
   const tooLarge = max => new UploadError('ไฟล์ใหญ่เกิน ' + max / 1048576 + ' MiB', 413, 'UPLOAD_TOO_LARGE');
   let bytes = data, declared = body.mime;
   if (!Buffer.isBuffer(data)) {
@@ -65,7 +65,7 @@ export function parseUpload(body, isPublic) {
   if (requestId) {
     record.uploadRequestId = requestId;
     record.uploadFingerprint = crypto.createHash('sha256')
-      .update(JSON.stringify([slot, name, mime, isPublic, body.nsfwAllowed === true])).update(bytes).digest('hex');
+      .update(JSON.stringify([slot, name, mime, false, body.nsfwAllowed === true])).update(bytes).digest('hex');
   }
   return { record, bytes };
 }

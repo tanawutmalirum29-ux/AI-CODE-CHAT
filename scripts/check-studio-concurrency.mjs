@@ -18,7 +18,7 @@ export async function checkStudioConcurrency(browser, base, storageState, png) {
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(15000);
   try {
-    await page.route('**/api/admin/public-config',r=>r.fulfill({json:{
+    await page.route('**/api/admin/studio-config',r=>r.fulfill({json:{
       config:{modes:{image:{providerId:'gpu',model:'example'}}},
       providers:[{type:'openai',id:'gpu',baseUrl:gpu,hasKey:true}]
     }}));

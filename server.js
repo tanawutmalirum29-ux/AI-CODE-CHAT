@@ -32,21 +32,14 @@ import { sseData } from './provider-stream.mjs';
 import { retiredModel, visibleProvider } from './public/share-profiles.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './github-settings.mjs';
-import { UploadError } from './studio-upload.mjs';
 import { paintSettings } from './public/paint-settings.mjs';
 import { registerMaliPaint } from './mali-paint.mjs';
 import { registerStudioRoutes } from './studio.js';
 import { registerGameStudio, GAME_TOOLS } from './game-studio.mjs';
 import { registerMangaRoutes } from './manga-studio.mjs';
-import {
-  createPublicAccessState, normalizePublicAccessState, createVisitorId, signVisitorCookie,
-  verifyVisitorCookie, hashVisitorId, hashInviteCode, generateInviteCode, publicEntitlements,
-  publicCreditBalance, createPublicInvite, redeemPublicInvite, disablePublicInvite,
-  reservePublicCredits, bindPublicOutputs, settleDeliveredPublicOutput, releasePublicReservation,
-  checkPublicPrompt, PUBLIC_CREDIT_POLICY
-} from './public-access.mjs';
+import {createLegacyStudioSettings, normalizeLegacyStudioSettings} from './owner-studio-settings.mjs';
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './diagnostics.js';
-import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, moderationEndpointFor, isPodHyperSwap } from './public/studio-utils.mjs';
+import { SWAP_MODELS, FACEFUSION_MODELS, isSwapOnlyType, classifyMediaModel, isRunPodBase, isPodHyperSwap } from './public/studio-utils.mjs';
 
 // Runtime-dependent state is deliberately constructed after binding validation
 // in Workers; uploading a Worker must not require database or auth secrets.
@@ -80,7 +73,7 @@ app.set('trust proxy', 1);
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
   const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/developer.html' || p === '/game.html' || p === '/manga.html' || p === '/index.html';
-  const privateApi = p.startsWith('/api/') && !p.startsWith('/api/public/') && !['/api/me','/api/meta/version'].includes(p);
+  const privateApi = p.startsWith('/api/')  && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
   if (privateApi) {
@@ -90,8 +83,13 @@ app.use((req, res, next) => {
   }
   next();
 });
-// Anonymous endpoints accept only small prompts/codes, except public image uploads.
-app.use('/api/public', (req, res, next) => express.json({ limit: req.path === '/studio/upload' ? '18mb' : '32kb' })(req, res, next));
+// Retired visitor endpoints are deliberately absent on all deployment targets.
+app.use((req,res,next)=>{
+  let pathname; try{pathname=decodeURIComponent(req.path).toLowerCase();}catch{return res.sendStatus(400);}
+  if (/^\/api\/(?:public(?:\/|$)|admin\/(?:invites|public-config)(?:\/|$))/.test(pathname))
+    return res.status(404).set('Cache-Control','no-store').json({error:'ไม่พบเส้นทาง'});
+  next();
+});
 app.use('/api/developer', express.json({limit:'2mb'}));
 const localShares = isWorker ? null : createSharePool();
 const sharePool = isWorker ? workerSharePool : () => localShares;
@@ -102,11 +100,11 @@ app.post('/api/ai/worker', express.json({limit:'256kb'}), workerHandler(aiDispat
 app.use(['/api/runpod/pair','/api/ai/pair'], express.json({limit:'1kb'}));
 app.use('/api/auth', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: runtimeEnv.JSON_BODY_LIMIT || '768mb' }));
-const PUBLIC_HOME_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
+const PRIVATE_STUDIO_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/home.html', import.meta.url));
 const ADMIN_PAGE_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/admin.html', import.meta.url));
 const ADMIN_CODING_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/index.html', import.meta.url));
 const ADMIN_MANGA_FILE = isWorker ? '/tmp/unused.html' : fileURLToPath(new URL('./public/manga.html', import.meta.url));
-app.get('/index.html', (_req, res) => res.redirect(302, '/'));
+app.get(['/index.html','/home.html'], (_req, res) => res.redirect(302, '/admin'));
 if (!isWorker) {
   app.use(express.static('public', { index: false }));
   app.get('/vendor/jsQR.js', (_req,res) => res.type('application/javascript').sendFile(fileURLToPath(new URL('./node_modules/jsqr/dist/jsQR.js', import.meta.url))));
@@ -114,11 +112,11 @@ if (!isWorker) {
   app.get('/vendor/heic-to.mjs', (_req,res) => res.type('application/javascript').sendFile(fileURLToPath(new URL('./node_modules/heic-to/dist/csp/heic-to.js', import.meta.url))));
   app.get('/vendor/heic-to.LICENSE.txt', (_req,res) => res.sendFile(fileURLToPath(new URL('./node_modules/heic-to/LICENSE', import.meta.url))));
 }
-app.get('/', (_req, res) => res.sendFile(PUBLIC_HOME_FILE));
+app.get('/', (_req, res) => res.redirect(302, '/admin'));
 if (host) app.get('/admin/server', (_req, res) => res.sendFile(fileURLToPath(new URL('./public/server.html', import.meta.url))));
 app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
-app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PUBLIC_HOME_FILE));
+app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PRIVATE_STUDIO_FILE));
 app.get('/admin/developer', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/developer.html',import.meta.url))));
 app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
@@ -142,7 +140,7 @@ const SECRET = isWorker ? runtimeEnv.SESSION_SECRET.trim() : loadSessionSecret({
 const { seal, unseal } = createDataCrypto({ dataKey: runtimeEnv.DATA_KEY || '', sessionSecret: SECRET });
 function fileStore() { // โหมดติดตั้งง่าย: ไม่ต้องมี PostgreSQL; ใช้ไฟล์ใน DATA_DIR และควรใช้ EB แบบ Instance เดียว
   const dir = runtimeEnv.DATA_DIR || './data', f = dir + '/db.json';
-  let d = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createPublicAccessState() }, t = null;
+  let d = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createLegacyStudioSettings() }, t = null;
   try { d = { ...d, ...JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch (error) { if (host && error.code !== 'ENOENT') throw error; }
   const flush = () => { t = null; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(d), { mode: 0o600, flush:Boolean(host) }); fs.renameSync(f + '.tmp', f); try { fs.chmodSync(f, 0o600); } catch {} };
   const touch = (durable = false) => { if (durable || host) { if (t) clearTimeout(t); flush(); } else if (!t) t = setTimeout(flush, 500); };
@@ -159,9 +157,9 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
       if (revoked[key] !== expires) { revoked[key] = expires; touch(true); }
     },
     async getSettings(l) { return d.settings[l] || null; }, async putSettings(l, v) { d.settings[l] = v; touch(); },
-    async getPublicAccess() { return normalizePublicAccessState(structuredClone(d.publicAccess || createPublicAccessState())); },
-    async updatePublicAccess(mutator) {
-      const next = normalizePublicAccessState(structuredClone(d.publicAccess || createPublicAccessState()));
+    async getStudioSettings() { return normalizeLegacyStudioSettings(structuredClone(d.publicAccess || createLegacyStudioSettings())); },
+    async updateStudioSettings(mutator) {
+      const next = normalizeLegacyStudioSettings(structuredClone(d.publicAccess || createLegacyStudioSettings()));
       const result = mutator(next);
       d.publicAccess = next;
       touch(true);
@@ -290,16 +288,16 @@ async function pgStore(url) {
     },
     async getSettings(l) { return (await q('select data from settings where login=$1', [l]))[0]?.data || null; },
     async putSettings(l, v) { await q('insert into settings(login,data) values($1,$2) on conflict(login) do update set data=excluded.data', [l, v]); },
-    async getPublicAccess() {
+    async getStudioSettings() {
       const row = (await q("select data from public_access_state where id='main'"))[0];
-      return normalizePublicAccessState(row?.data || createPublicAccessState());
+      return normalizeLegacyStudioSettings(row?.data || createLegacyStudioSettings());
     },
-    async updatePublicAccess(mutator) {
+    async updateStudioSettings(mutator) {
       const client = await pool.connect();
       try {
         await client.query('begin');
         const row = await client.query("select data from public_access_state where id='main' for update");
-        const next = normalizePublicAccessState(row.rows[0]?.data || createPublicAccessState());
+        const next = normalizeLegacyStudioSettings(row.rows[0]?.data || createLegacyStudioSettings());
         const result = mutator(next);
         await client.query("update public_access_state set data=$1::jsonb where id='main'", [JSON.stringify(next)]);
         await client.query('commit');
@@ -726,16 +724,7 @@ const setCookie = (req, res, n, v, age) => res.append('Set-Cookie', `${n}=${v}; 
 const codingAgent=developer({store:store.developer,login:SHARED_LOGIN,loadSettings,env:runtimeEnv});
 // Isolated Pod protocol authenticates a single worker token, never an admin session.
 app.post('/api/developer/worker',codingAgent.worker);
-const PUBLIC_API = new Set(['/me', '/auth/admin/login', '/auth/password', '/auth/logout']);
-const visitorIdForRequest = (req, res) => {
-  let id = verifyVisitorCookie(cookieOf(req, 'vid'), SECRET);
-  if (!id) {
-    id = createVisitorId();
-    setCookie(req, res, 'vid', signVisitorCookie(id, SECRET), 365 * 86400);
-  }
-  req.publicVisitorId = hashVisitorId(id, SECRET);
-  return req.publicVisitorId;
-};
+const AUTH_API = new Set(['/me', '/auth/admin/login', '/auth/password', '/auth/logout']);
 const privacySafeIpKey = req => hmac(`public-ip:${new Date().toISOString().slice(0, 10)}:${req.ip || 'unknown'}`);
 app.use('/api', async (req, res, next) => {
   let s = readSession(req);
@@ -751,9 +740,7 @@ app.use('/api', async (req, res, next) => {
     } catch { return res.status(503).json({error:'ตรวจสอบเซสชันไม่ได้ กรุณาลองใหม่'}); }
   }
   if (s) { req.login = s.login; req.admin = true; req.adminName = s.name || ADMIN_USERNAME; }
-  if (req.path.startsWith('/public/')) visitorIdForRequest(req, res);
-  if (req.path === '/me' && !s) visitorIdForRequest(req, res);
-  if (s || PUBLIC_API.has(req.path) || req.path.startsWith('/public/')) return next();
+  if (s || AUTH_API.has(req.path)) return next();
   if (!adminConfigured) return res.status(503).json({ error: adminConfigurationError(), configurationRequired: true });
   res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมิน', needLogin: true, role: 'admin' });
 });
@@ -777,20 +764,19 @@ if (isWorker) {
   app.post('/api/studio/storage/verify',storage('verify'));
 }
 if (isWorker) app.use('/api', async (req,res,next) => {
-  const studioPath=/^\/(?:public\/)?studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
+  const studioPath=/^\/studio(?:\/|$)/.test(req.path),mangaPath=/^\/manga(?:\/|$)/.test(req.path);
   // Vault routes check the admin session. Import takes its own short write
   // transaction after validating the original, without hydrating Studio/Manga.
   if (/^\/studio\/(?:vault|duo|gpu)\//i.test(req.path)) return next();
-  // Private uploads append atomically. Public uploads acquire the media lock
-  // only after the required permission, file and moderation checks.
-  if (req.method === 'POST' && /^\/(?:public\/)?studio\/upload\/?$/i.test(req.path)) return next();
+  // Private uploads append atomically without hydrating the whole workspace.
+  if (req.method === 'POST' && /^\/studio\/upload\/?$/i.test(req.path)) return next();
   if(!studioPath&&!mangaPath&&req.path!=='/diagnostics/report')return next();
   try {
-    const login=req.path.startsWith('/public/')?'public:'+req.publicVisitorId:req.login;
+    const login=req.login;
     if(!login)return res.status(401).json({error:'ไม่พบสิทธิ์ผู้ใช้'});
     const mediaId = ['GET','HEAD'].includes(req.method) && /^\/studio\/media\/([0-9a-f-]{36})$/.exec(req.path)?.[1];
     const listing=req.method==='GET' && req.path==='/studio/items';
-    const deleting=req.method==='DELETE' && /^\/(?:public\/)?studio\/(?:items(?:\/[^/]+)?|threads\/[^/]+)\/?$/.test(req.path);
+    const deleting=req.method==='DELETE' && /^\/studio\/(?:items(?:\/[^/]+)?|threads\/[^/]+)\/?$/.test(req.path);
     await prepareMedia(login,mediaId,{listing,deleting,snapshot:listing && req.query.snapshot==='1',diagnostics:req.path==='/diagnostics/report'});
     next();
   }catch(e){res.status(e.status||503).json({error:e.message});}
@@ -804,7 +790,7 @@ app.use('/api', (req, res, next) => {
 app.get('/api/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (req.admin) return res.json({ login: req.adminName || ADMIN_USERNAME, loggedIn: true, role: 'admin', ...(backgroundJobs ? { backgroundGithub: true } : {}), ...(host ? { selfHosted: hmac('server-id:' + adminCredentialVersion()) } : {}), ...(usingStudioR2() ? {studioStorage:'r2'} : {}) });
-  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'public' });
+  res.json({ loggedIn: false, configured: adminConfigured, totpRequired: false, configurationError: adminConfigured ? undefined : adminConfigurationError(), role: 'anonymous' });
 });
 const authThrottle = (req, res) => {
   const now = Date.now();
@@ -847,38 +833,10 @@ if (!isWorker) setInterval(() => {
   const cutoff = Date.now() - 60000;
   for (const [key, hits] of heavyHits) { const keep = hits.filter(t => t > cutoff); if (keep.length) heavyHits.set(key, keep); else heavyHits.delete(key); }
 }, 60000).unref();
-const publicRateHits = new Map();
-function takePublicRateSlot(req, name, limit, windowMs) {
-  const key = `${name}:${privacySafeIpKey(req)}`, now = Date.now();
-  const hits = (publicRateHits.get(key) || []).filter(t => now - t < windowMs);
-  if (hits.length >= limit) {
-    publicRateHits.set(key, hits);
-    return Math.max(1, Math.ceil((windowMs - (now - hits[0])) / 1000));
-  }
-  hits.push(now); publicRateHits.set(key, hits); return 0;
-}
-if (!isWorker) setInterval(() => {
-  const cutoff = Date.now() - 60 * 60 * 1000;
-  for (const [key, hits] of publicRateHits) { const keep = hits.filter(t => t > cutoff); if (keep.length) publicRateHits.set(key, keep); else publicRateHits.delete(key); }
-}, 60000).unref();
-app.use('/api/public/studio/generate', (req, res, next) => {
-  if (req.method !== 'POST') return next();
-  const wait = takePublicRateSlot(req, 'generation', 12, 10 * 60 * 1000);
-  if (wait) { res.set('Retry-After', String(wait)); return res.status(429).json({ error: `ส่งคำขอเจนภาพถี่เกินไป — รอ ${wait} วินาที` }); }
-  next();
-});
-app.use('/api/public/studio/upload', (req, res, next) => {
-  if (req.method !== 'POST') return next();
-  const wait = takePublicRateSlot(req, 'upload', 20, 10 * 60 * 1000);
-  if (wait) { res.set('Retry-After', String(wait)); return res.status(429).json({ error: `อัปโหลดภาพถี่เกินไป — รอ ${wait} วินาที` }); }
-  next();
-});
-// Raw uploads avoid Base64's extra memory. Auth, origin checks and public
-// throttling run first. JSON uploads remain supported for older pages.
+// Private raw uploads avoid Base64 overhead. Authentication runs first.
 const imageTypes = ['image/png','image/jpeg','image/webp'];
 app.post('/api/studio/upload', express.raw({type:[...imageTypes,'video/mp4','video/webm'], limit:isWorker?'24mb':'128mb', inflate:false}));
-app.post('/api/public/studio/upload', express.raw({type:[...imageTypes,'video/mp4','video/webm'], limit:'12mb', inflate:false}));
-app.use(['/api/studio/upload','/api/public/studio/upload'], (err,req,res,next) => {
+app.use('/api/studio/upload', (err,req,res,next) => {
   if (!['entity.too.large','entity.parse.failed','encoding.unsupported','request.size.invalid'].includes(err.type)) return next(err);
   const large = err.type === 'entity.too.large';
   res.status(large ? 413 : 400).set('Cache-Control','no-store').json({
@@ -886,132 +844,21 @@ app.use(['/api/studio/upload','/api/public/studio/upload'], (err,req,res,next) =
     code: large ? 'UPLOAD_TOO_LARGE' : 'UPLOAD_ENCODING', retryable:false
   });
 });
-app.use('/api/public/studio', async (req, res, next) => {
-  if (req.method !== 'POST' || req.path !== '/generate') return next();
+app.get('/api/admin/studio-config', async (req, res) => {
   try {
     const settings = await loadSettings(SHARED_LOGIN);
-    await store.updatePublicAccess(state => {
-      state.config = publicConfigWithDefaults(state.config, settings);
-    });
-    next();
-  } catch { res.status(503).json({ error: 'อ่านการเชื่อมต่อ Studio ไม่สำเร็จ — ไม่ส่งงานและไม่หักเครดิต' }); }
-});
-const publicInviteSummary = invite => ({
-  id: invite.id, label: invite.label, enabled: !!invite.enabled, nsfw: !!invite.nsfw,
-  permissions: {
-    image: invite.permissions?.image === true,
-    video: invite.permissions?.video === true,
-    swap: invite.permissions?.swap === true,
-    nsfw: invite.permissions?.nsfw === true || invite.nsfw === true
-  },
-  dailyBonusCredits: Number(invite.dailyBonusCredits) || 0,
-  durationMs: Number(invite.durationMs) || 0, redeemUntil: Number(invite.redeemUntil) || 0,
-  maxUses: invite.maxUses == null ? null : Number(invite.maxUses), useCount: Number(invite.useCount) || 0,
-  createdAt: Number(invite.createdAt) || 0
-});
-app.get('/api/public/me', async (req, res) => {
-  try {
-    const visitorId = req.publicVisitorId, settings = await loadSettings(SHARED_LOGIN);
-    const result = await store.updatePublicAccess(state => {
-      state.config = publicConfigWithDefaults(state.config, settings);
-      const entitlements = publicEntitlements(state, visitorId);
-      return {
-        config: {
-        enabled: true,
-        modes: Object.fromEntries(['image', 'video', 'swap'].map(kind => {
-          const mode = state.config.modes?.[kind] || (kind === 'image' ? state.config : null);
-          const provider = settings.providers?.find(p => p.id === mode?.providerId);
-          const configured = !!(mode?.providerId && mode?.model && provider);
-          return [kind, { enabled: configured && entitlements[kind] === true, configured, authorized: entitlements[kind] === true }];
-        }))
-      },
-      credits: publicCreditBalance(state, visitorId),
-      entitlements
-      };
-    });
-    res.set('Cache-Control', 'no-store').json(result);
-  } catch (e) { res.status(500).json({ error: 'โหลดข้อมูลผู้ใช้ทั่วไปไม่สำเร็จ' }); }
-});
-app.post('/api/public/invite/redeem', async (req, res) => {
-  const wait = takePublicRateSlot(req, 'invite', 8, 15 * 60 * 1000);
-  if (wait) { res.set('Retry-After', String(wait)); return res.status(429).json({ error: `ลองรหัสเชิญถี่เกินไป — รอ ${wait} วินาที` }); }
-  const codeHash = hashInviteCode(req.body?.code, SECRET);
-  if (!codeHash) return res.status(400).json({ error: 'รูปแบบรหัสเชิญไม่ถูกต้อง' });
-  try {
-    const result = await store.updatePublicAccess(state => redeemPublicInvite(state, {
-      visitorId: req.publicVisitorId, codeHash, now: Date.now()
-    }));
-    if (!result.ok) {
-      const message = result.reason === 'already_redeemed' ? 'อุปกรณ์นี้ใช้รหัสเชิญนี้แล้ว'
-        : result.reason === 'exhausted' ? 'รหัสเชิญถูกใช้ครบแล้ว' : 'รหัสเชิญใช้ไม่ได้หรือหมดอายุ';
-      return res.status(400).json({ error: message });
-    }
-    res.set('Cache-Control', 'no-store').json({ ok: true, creditApplied: result.creditApplied !== false, entitlements: result.entitlements });
-  } catch { res.status(500).json({ error: 'ใช้รหัสเชิญไม่สำเร็จ' }); }
-});
-app.get('/api/admin/invites', async (req, res) => {
-  try {
-    const state = await store.getPublicAccess();
-    res.set('Cache-Control', 'no-store').json({ invites: Object.values(state.invites).map(publicInviteSummary).sort((a, b) => b.createdAt - a.createdAt) });
-  } catch { res.status(500).json({ error: 'โหลดรายการรหัสเชิญไม่สำเร็จ' }); }
-});
-app.post('/api/admin/invites', async (req, res) => {
-  const body = req.body || {}, now = Date.now();
-  const durationHours = Math.max(1, Math.min(8760, Math.floor(Number(body.durationHours) || 24)));
-  const redeemHours = Math.max(1, Math.min(8760, Math.floor(Number(body.redeemHours) || 24)));
-  const dailyBonusCredits = Math.max(0, Math.min(PUBLIC_CREDIT_POLICY.maxDailyBonusCredits, Math.floor(Number(body.dailyBonusCredits) || 0)));
-  const maxUses = body.maxUses == null || body.maxUses === '' ? null : Math.max(1, Math.min(100000, Math.floor(Number(body.maxUses) || 1)));
-  const code = generateInviteCode(), id = crypto.randomUUID();
-  try {
-    const result = await store.updatePublicAccess(state => createPublicInvite(state, {
-      id, codeHash: hashInviteCode(code, SECRET), label: body.label,
-      nsfw: body.nsfw === true || body.permissions?.nsfw === true,
-      permissions: body.permissions,
-      dailyBonusCredits,
-      durationMs: durationHours * 60 * 60 * 1000,
-      redeemUntil: now + redeemHours * 60 * 60 * 1000,
-      maxUses, createdAt: now
-    }));
-    if (!result.ok) return res.status(400).json({ error: 'สร้างรหัสเชิญไม่สำเร็จ' });
-    res.status(201).set('Cache-Control', 'no-store').json({ invite: publicInviteSummary(result.invite), code });
-  } catch { res.status(500).json({ error: 'สร้างรหัสเชิญไม่สำเร็จ' }); }
-});
-app.patch('/api/admin/invites/:id', async (req, res) => {
-  const id = String(req.params.id || '');
-  try {
-    const updated = await store.updatePublicAccess(state => {
-      const invite = state.invites[id];
-      if (!invite) return null;
-      if (req.body?.enabled === false) disablePublicInvite(state, id);
-      else if (req.body?.enabled === true) invite.enabled = true;
-      return publicInviteSummary(state.invites[id]);
-    });
-    if (!updated) return res.status(404).json({ error: 'ไม่พบรหัสเชิญ' });
-    res.json({ invite: updated });
-  } catch { res.status(500).json({ error: 'อัปเดตรหัสเชิญไม่สำเร็จ' }); }
-});
-app.delete('/api/admin/invites/:id', async (req, res) => {
-  try {
-    const removed = await store.updatePublicAccess(state => disablePublicInvite(state, req.params.id, { remove: true }));
-    if (!removed) return res.status(404).json({ error: 'ไม่พบรหัสเชิญ' });
-    res.json({ ok: true });
-  } catch { res.status(500).json({ error: 'ลบรหัสเชิญไม่สำเร็จ' }); }
-});
-app.get('/api/admin/public-config', async (req, res) => {
-  try {
-    const settings = await loadSettings(SHARED_LOGIN);
-    const state = await store.getPublicAccess();
+    const state = await store.getStudioSettings();
     res.set('Cache-Control', 'no-store').json({
-      config: publicConfigWithDefaults(state.config, settings),
+      config: ownerConfigWithDefaults(state.config, settings),
       providers: publicSettings(settings).providers.filter(p => p.type !== 'anthropic')
     });
-  } catch { res.status(500).json({ error: 'โหลดการตั้งค่าหน้าสาธารณะไม่สำเร็จ' }); }
+  } catch { res.status(500).json({ error: 'โหลดการตั้งค่า Studio ไม่สำเร็จ' }); }
 });
 app.get('/api/admin/system-status', async (_req, res) => {
   try {
     const settings = await loadSettings(SHARED_LOGIN);
-    const state = await store.getPublicAccess();
-    const config = publicConfigWithDefaults(state.config, settings);
+    const state = await store.getStudioSettings();
+    const config = ownerConfigWithDefaults(state.config, settings);
     const providers = settings.providers || [];
     const summarizeMode = kind => {
       const mode = config.modes?.[kind] || (kind === 'image' ? config : {});
@@ -1025,11 +872,6 @@ app.get('/api/admin/system-status', async (_req, res) => {
         model: mode.model || ''
       };
     };
-    const scannerInput = providers.find(item => item.id === config.moderationProviderId) ||
-      providers.find(item => item.id === config.providerId);
-    const scannerResolved = scannerInput
-      ? resolveProvider({ ...scannerInput, model: scannerInput.model || config.model }, providers)
-      : null;
     res.set('Cache-Control', 'no-store').json({
       version: getAppVersionInfo(),
       server: {
@@ -1039,14 +881,9 @@ app.get('/api/admin/system-status', async (_req, res) => {
         databaseConfigured: !!runtimeEnv.DATABASE_URL,
         adminCredentialsConfigured: adminConfigured
       },
-      publicStudio: {
-        enabled: true,
+      ownerStudio: {
+        privateOnly: true,
         modes: Object.fromEntries(['image', 'video', 'swap'].map(kind => [kind, summarizeMode(kind)])),
-        scanner: {
-          configured: !!scannerInput,
-          ready: !!scannerResolved?.key,
-          providerName: scannerInput?.name || scannerInput?.type || ''
-        },
         providerCount: providers.length
       }
     });
@@ -1054,36 +891,8 @@ app.get('/api/admin/system-status', async (_req, res) => {
     res.status(500).json({ error: 'อ่านสถานะระบบไม่สำเร็จ' });
   }
 });
-app.post('/api/admin/public-config/verify-moderation', async (req, res) => {
-  const providerId = String(req.body?.providerId || '').slice(0, 80);
-  try {
-    const settings = await loadSettings(SHARED_LOGIN);
-    const state = await store.updatePublicAccess(access => {
-      access.config = publicConfigWithDefaults(access.config, settings);
-      return access;
-    });
-    const selectedId = providerId || state.config?.moderationProviderId || state.config?.providerId;
-    const source = (settings.providers || []).find(item => item.id === selectedId);
-    if (!source) return res.status(400).json({ error: 'เลือก Provider สำหรับตรวจความปลอดภัยก่อน' });
-    const provider = resolveProvider({ ...source, model: source.model || state.config?.model || 'gpt-image-1' }, settings.providers || []);
-    if (!provider.key) return res.status(400).json({ error: 'Provider ตัวตรวจไม่มีคีย์ที่พร้อมใช้' });
-    await assertPublic(provider.base, ALLOW_PRIVATE);
-    const sample = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mOsWHCCgYGBiYGBgYGBAQAWWgHks5ChOwAAAABJRU5ErkJggg==', 'base64');
-    const verdict = await moderatePublicOutput(sample, { provider, mime: 'image/png', purpose: 'admin-check' });
-    res.set('Cache-Control', 'no-store').json({
-      reachable: true, safe: verdict.allowed === true,
-      message: verdict.allowed === true ? 'ตัวตรวจตอบกลับและยอมรับภาพทดสอบ' : 'ตัวตรวจตอบกลับ แต่จัดภาพทดสอบเป็นภาพที่ไม่ปลอดภัย'
-    });
-  } catch (error) {
-    res.status(error.status || 502).json({
-      reachable: false,
-      error: String(error?.message || 'ทดสอบตัวตรวจไม่สำเร็จ').slice(0, 240)
-    });
-  }
-});
-app.put('/api/admin/public-config', async (req, res) => {
+app.put('/api/admin/studio-config', async (req, res) => {
   const body = req.body || {};
-  const enabled = true;
   const sourceModes = body.modes && typeof body.modes === 'object' ? body.modes : {
     image: { providerId: body.providerId, model: body.model }
   };
@@ -1091,9 +900,7 @@ app.put('/api/admin/public-config', async (req, res) => {
     const value = sourceModes[kind] && typeof sourceModes[kind] === 'object' ? sourceModes[kind] : {};
     return [kind, { providerId: String(value.providerId || '').slice(0, 80), model: String(value.model || '').trim().slice(0, 160) }];
   }));
-  const scannerOnly = body.scope === 'scanner';
-  const moderationProviderId = String(body.moderationProviderId || modes.image.providerId || '').slice(0, 80);
-  const changedModes = scannerOnly ? [] : Object.entries(modes);
+  const changedModes = Object.entries(modes);
   for (const [kind, mode] of changedModes) {
     if ((mode.providerId && !mode.model) || (!mode.providerId && mode.model)) return res.status(400).json({ error: `เลือก Provider และโมเดลของโหมด${kind}ให้ครบ หรือเว้นว่างทั้งคู่` });
   }
@@ -1107,31 +914,12 @@ app.put('/api/admin/public-config', async (req, res) => {
       if (!resolved.key) return res.status(400).json({ error: `Provider สำหรับโหมด ${kind} ยังไม่มีคีย์ที่พร้อมใช้` });
       await assertPublic(resolved.base, ALLOW_PRIVATE);
     }
-    if (moderationProviderId) {
-      const moderationProviderInput = (settings.providers || []).find(item => item.id === moderationProviderId);
-      if (!moderationProviderInput) return res.status(400).json({ error: 'ไม่พบ Provider สำหรับตรวจความปลอดภัย' });
-      const moderationProvider = resolveProvider({
-        ...moderationProviderInput, model: moderationProviderInput.model || modes.image.model
-      }, settings.providers || []);
-      if (!moderationProvider.key) return res.status(400).json({ error: 'Provider ตัวตรวจความปลอดภัยยังไม่มี API key ที่พร้อมใช้' });
-      await assertPublic(moderationProvider.base, ALLOW_PRIVATE);
-    }
-    const config = await store.updatePublicAccess(state => {
-      // Repair a missing scanner without validating or overwriting unrelated
-      // generation settings, including a model whose provider was removed.
-      if (scannerOnly) {
-        state.config.moderationProviderId = moderationProviderId || state.config.modes.image.providerId;
-        return state.config;
-      }
-      const savedModes = modes;
-      state.config = {
-        enabled, providerId: savedModes.image.providerId, model: savedModes.image.model,
-        moderationProviderId, modes: savedModes
-      };
+    const config = await store.updateStudioSettings(state => {
+      state.config = { ...state.config, enabled:false, providerId:modes.image.providerId, model:modes.image.model, modes };
       return state.config;
     });
     res.set('Cache-Control', 'no-store').json({ config });
-  } catch (e) { res.status(e.status || 400).json({ error: e.message || 'บันทึกการตั้งค่าหน้าสาธารณะไม่สำเร็จ' }); }
+  } catch (e) { res.status(e.status || 400).json({ error: e.message || 'บันทึกการตั้งค่า Studio ไม่สำเร็จ' }); }
 });
 app.use('/api', (req, res, next) => {
   if (!HEAVY_OPS_PER_MINUTE || !HEAVY_ROUTES.some(([method, pattern]) => method === req.method && pattern.test(req.path))) return next();
@@ -2184,7 +1972,7 @@ function resolveProvider(p = {}, saved = []) {
     stepsMax: Math.max(1, Math.min(Number(savedRecord?.studioStepsMax) || 150, 1000)), cfgMax: Math.max(0, Math.min(Number(savedRecord?.studioCfgMax) || 100, 1000)),
     secondsMax: Math.max(1, Math.min(Number(savedRecord?.studioSecondsMax) || 180, 600)) };
 }
-function defaultPublicImageMode(settings) {
+function defaultOwnerImageMode(settings) {
   const providers = Array.isArray(settings?.providers) ? settings.providers : [];
   const activeIndex = Number.isInteger(Number(settings?.cur)) ? Number(settings.cur) : 0;
   const active = providers[activeIndex];
@@ -2209,11 +1997,11 @@ function defaultPublicImageMode(settings) {
   }
   return null;
 }
-function publicConfigWithDefaults(config = {}, settings = {}) {
-  const next = { ...config, enabled: true, modes: { ...(config.modes || {}) } };
+function ownerConfigWithDefaults(config = {}, settings = {}) {
+  const next = { ...config, enabled: false, modes: { ...(config.modes || {}) } };
   const image = { ...(next.modes.image || {}) };
   if (!image.providerId && !image.model) {
-    const fallback = defaultPublicImageMode(settings);
+    const fallback = defaultOwnerImageMode(settings);
     if (fallback) Object.assign(image, fallback);
   }
   next.modes.image = image;
@@ -2226,56 +2014,10 @@ function publicConfigWithDefaults(config = {}, settings = {}) {
 }
 
 // ---------- Studio: แชทเจนภาพ / เจนวิดีโอ / ภาพอ้างอิง ----------
-async function moderatePublicOutput(buffer, { provider, mime = 'image/png', purpose } = {}) {
-  if (!provider?.base || !provider?.key) throw new Error('Provider นี้ไม่มีตัวตรวจภาพที่พร้อมใช้งาน');
-  const isVideo = String(mime).startsWith('video/');
-  const maxBytes = isVideo ? 40 * 1024 * 1024 : 20 * 1024 * 1024;
-  if (buffer.length > maxBytes) throw new Error(`${isVideo ? 'วิดีโอ' : 'ภาพ'}ใหญ่เกินขนาดที่ตัวตรวจความปลอดภัยรองรับ`);
-  const endpoint = moderationEndpointFor(provider.base);
-  await assertPublic(endpoint, ALLOW_PRIVATE);
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { authorization: `Bearer ${provider.key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(isVideo
-        ? { media_type: mime, video: buffer.toString('base64') }
-        : { media_type: mime, image: buffer.toString('base64') })
-    });
-  } catch {
-    if (purpose === 'upload') throw new UploadError('ติดต่อบริการตรวจภาพไม่ได้ จึงยังไม่บันทึกไฟล์', 503, 'UPLOAD_SCANNER_UNAVAILABLE', true);
-    throw new Error('เรียกตัวตรวจภาพที่ Provider ไม่ได้ — ต้องอัปเดต RunPod Bridge ก่อนเปิดเจนภาพสาธารณะ');
-  }
-  if (!response.ok && purpose === 'upload') {
-    await response.body?.cancel().catch(()=>{});
-    const transient = [408,429,500,502,503,504,522,524].includes(response.status);
-    const reason = [401,403].includes(response.status) ? 'ตัวตรวจภาพปฏิเสธสิทธิ์ ให้แอดมินตรวจคีย์'
-      : response.status === 404 ? 'ไม่พบ API ตรวจภาพ ให้แอดมินตรวจปลายทาง'
-      : 'บริการตรวจภาพไม่พร้อม จึงยังไม่บันทึกไฟล์';
-    const problem = new UploadError(reason + ' (HTTP ' + response.status + ')', 503, transient ? 'UPLOAD_SCANNER_UNAVAILABLE' : 'UPLOAD_SCANNER_CONFIG', transient);
-    const hint = response.headers.get('retry-after');
-    if (hint && /^\d{1,6}$/.test(hint)) problem.retryAfter = hint;
-    throw problem;
-  }
-  if (!response.ok && response.status === 404) {
-    throw new Error(isRunPodBase(provider.base)
-      ? 'RunPod ตอบ HTTP 404: Bridge ที่ URL นี้ยังไม่มี POST /v1/moderation — ตรวจว่า Provider ชี้ไปพอร์ต HTTP ที่ตัวติดตั้งเลือก แล้วอัปเดตเฉพาะ Bridge ด้วย bash runpod/update-bridge.sh'
-      : 'Provider ตัวตรวจนี้ไม่มี POST /moderation — เลือก RunPod Bridge ที่มี /v1/moderation แทน Provider สร้างภาพทั่วไป');
-  }
-  if (!response.ok) throw new Error(`ตัวตรวจภาพไม่พร้อมหรือส่งข้อผิดพลาด HTTP ${response.status}`);
-  const result = await response.json().catch(() => null);
-  const score = result?.nsfw_probability;
-  if (typeof result?.safe !== 'boolean' || !Number.isFinite(score) || score < 0 || score > 1) {
-    if (purpose === 'upload') throw new UploadError('ผลตรวจภาพไม่ถูกต้อง จึงยังไม่บันทึกไฟล์', 502, 'UPLOAD_SCANNER_RESPONSE');
-    throw new Error('ตัวตรวจภาพส่งผลลัพธ์ไม่ถูกต้อง — ภาพไม่ถูกส่งและไม่หักเครดิต');
-  }
-  return { allowed: result.safe === true, probability: Number(result.nsfw_probability), threshold: Number(result.threshold) || null };
-}
-registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic,secret:SECRET});
 const studioDiagnostics = registerStudioRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', resolveProvider, loadSettings, assertPublic,
-  allowPrivate: ALLOW_PRIVATE, publicAccessStore: store, publicSettingsLogin: SHARED_LOGIN,
-  moderatePublicOutput, bridgeOwnerNamespace: SECRET, imageVaultService: runtimeEnv.IMAGE_VAULT, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
+  allowPrivate: ALLOW_PRIVATE,
+ bridgeOwnerNamespace: SECRET, imageVaultService: runtimeEnv.IMAGE_VAULT, imageVaultUrl: runtimeEnv.IMAGE_VAULT_URL, imageVaultToken: runtimeEnv.IMAGE_VAULT_TOKEN
 });
 registerMangaRoutes(app, {
   dataDir: runtimeEnv.DATA_DIR || './data', studio: studioDiagnostics, loadSettings

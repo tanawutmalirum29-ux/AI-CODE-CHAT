@@ -3,7 +3,7 @@ import {duoModes,needsFocus,validFocusInput} from './duo-focus-input.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import express from 'express';
 import {shareProfiles, shareKinds} from './public/share-profiles.mjs';
-import {checkPublicPrompt} from './public-access.mjs';
+import {checkSharePrompt} from './share-prompt-policy.mjs';
 
 const MiB = 1024 * 1024;
 const base = '/api/runpod/share';
@@ -28,7 +28,7 @@ function checkedInput(body) {
       images.length !== (kind === 'swap' ? 2 : kind === 'vision' || reference ? 1 : 0))
     fail(400,'ตรวจประเภทงาน ข้อความ และจำนวนภาพ');
   if (kind === 'swap' && body.faceConsent !== true) fail(400,'ต้องได้รับอนุญาตจากบุคคลในภาพ');
-  if (kind !== 'swap' && !checkPublicPrompt(prompt).allowed) fail(400,'ตรวจข้อความสำหรับงานที่แบ่งปัน');
+  if (kind !== 'swap' && !checkSharePrompt(prompt).allowed) fail(400,'ตรวจข้อความสำหรับงานที่แบ่งปัน');
   for (const image of images) {
     if (typeof image !== 'string' || image.length > 1400000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image))
       fail(400,'ใช้ภาพ JPEG ขนาดไม่เกิน 1 MB');

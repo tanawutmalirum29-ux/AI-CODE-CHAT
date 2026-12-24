@@ -42,7 +42,7 @@ try{
  let ready=false;
  for(let i=0;i<90;i++){if(worker.error)throw worker.error;if(child.exitCode!==null||child.signalCode!==null)break;try{const r=await fetch(base+'/api/meta/version',{signal:AbortSignal.timeout(1500)});if(r.ok){await r.text();ready=true;break;}}catch{}await sleep(1000);}
  assert.ok(ready,'Worker startup failed');
- for(const [route,file] of [['/','home.html'],['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html'],['/admin/developer','developer.html']]){
+ for(const [route,file] of [['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html'],['/admin/developer','developer.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../.worker-assets/'+file,import.meta.url),'utf8'),route+' must serve the versioned file byte-for-byte');
  }
  for(const file of ['studio-upload.mjs','vendor/heic-to.mjs','runpod-share-ui.mjs','share-profiles.mjs']){
@@ -84,11 +84,12 @@ try{
  await jsonCall('/api/developer/disconnect','POST',{},cookie);
  const me=await call('/api/me','GET',undefined,cookie);assert.equal((await me.json()).loggedIn,true);
  const settings=await call('/api/settings','GET',undefined,cookie);assert.equal(settings.status,200,await settings.clone().text());assert.ok(Array.isArray((await settings.json()).providers));
- const publicMe=await call('/api/public/me');assert.equal(publicMe.status,200,await publicMe.clone().text());
- const visitor=publicMe.headers.getSetCookie().find(x=>x.startsWith('vid=')).split(';')[0];
+ assert.equal((await call('/')).status,302);
+ const visitor='vid=retired-fixture';
+ assert.equal((await call('/api/public/me')).status,404);
  assert.equal((await call('/api/studio/generate','POST',{},visitor)).status,401);
- assert.equal((await call('/api/public/studio/generate','POST',{kind:'image',prompt:'garden'},visitor)).status,403);
- assert.deepEqual((await jsonCall('/api/public/studio/items','GET',undefined,visitor)).items,[]);
+ assert.equal((await call('/api/public/studio/generate','POST',{kind:'image',prompt:'garden'},visitor)).status,404);
+ assert.equal((await call('/api/public/studio/items','GET',undefined,visitor)).status,404);
  const threadList=await call('/api/studio/items','GET',undefined,cookie);assert.equal(threadList.status,200,await threadList.clone().text());
  const first=(await threadList.json()).threads[0].id;
  const next=await call('/api/studio/items','GET',undefined,cookie);assert.equal(next.status,200,await next.clone().text());assert.equal((await next.json()).threads[0].id,first);
@@ -194,7 +195,7 @@ try{
  assert.equal(replay.item.id,done.id);
  assert.equal(replay.item.status,'done');
  assert.equal((await call('/api/studio/media/'+done.outputs[0].id,'GET',undefined,visitor)).status,401);
- assert.deepEqual((await jsonCall('/api/public/studio/items','GET',undefined,visitor)).items,[]);
+ assert.equal((await call('/api/public/studio/items','GET',undefined,visitor)).status,404);
  assert.equal(fixture.calls.filter(call=>call.path==='/v1/images/jobs'&&call.method==='POST').length,1,'Recovery must not submit another GPU job.');
  // The GPU is still inside a live generate request, not merely between polls.
  // Neither deleting an unrelated result nor archiving an upload can wait on it.

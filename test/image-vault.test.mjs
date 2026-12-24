@@ -119,10 +119,10 @@ test('Archive retry after upstream saved bytes then timed out; concurrent duplic
   const count=h.calls.length;const pair=await Promise.all([h.invoke(img.id),h.invoke(img.id)]);assert.deepEqual(pair.map(r=>r.statusCode),[200,200]);assert.equal(h.calls.length,count+1);assert.equal(h.objects.size,1);
 });
 test('Archive route requires admin and owned UUID; ignores browser owner, endpoint and filename',async t=>{
-  const h=setup(t);const img=await upload(h.studio);const other=await upload(h.studio,PNG,'public:other');
+  const h=setup(t);const img=await upload(h.studio);const other=await upload(h.studio,PNG,'owner-other');
   assert.equal((await h.invoke(img.id,{admin:false})).statusCode,403);assert.equal((await h.invoke(img.id,{login:''})).statusCode,403);
   assert.equal((await h.invoke(other.id)).statusCode,404);assert.equal((await h.invoke('../state.json')).statusCode,404);assert.equal(h.calls.length,0);
-  assert.equal((await h.invoke(img.id,{body:{login:'public:other',url:'https://attacker.test',name:'changed'}})).statusCode,200);
+  assert.equal((await h.invoke(img.id,{body:{login:'owner-other',url:'https://attacker.test',name:'changed'}})).statusCode,200);
   assert.equal(h.calls[0].url,`${URL}/internal/v1/users/${OWNER}/images/${img.id}`);
 });
 test('Archive Worker failure or invalid confirmation never reveals secrets and keeps local bytes',async t=>{

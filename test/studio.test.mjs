@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createStudio } from '../studio.js';
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, openaiImageSize, openaiVideoSize, normalizeAspect, normalizeCustomSize, sniffMedia, STUDIO_LIMITS } from '../public/studio-utils.mjs';
-import { createPublicAccessState, createPublicInvite, redeemPublicInvite } from '../public-access.mjs';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypmp42'), Buffer.alloc(32, 2)]);
@@ -340,93 +339,7 @@ test('routes: upload/items/media/generate/delete work through the express handle
   assert.equal(del.body.ok, true);
 });
 
-test('public image generation and media access require active mode rights and moderation', async () => {
-  const { registerStudioRoutes } = await import('../studio.js');
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-studio-route-'));
-  const routes = {};
-  const app = ['get', 'post', 'delete'].reduce((a, method) => (a[method] = (url, handler) => { routes[method.toUpperCase() + ' ' + url] = handler; }, a), {});
-  let publicState = createPublicAccessState();
-  publicState.config = {
-    enabled: true, moderationProviderId: 'missing-scanner',
-    modes: { image: { providerId: 'generator', model: 'gpt-image-1' }, video: {}, swap: {} }
-  };
-  // ผู้ใช้ทั่วไปเริ่มที่ 0 เครดิต: visitor-1 ได้เครดิตจากรหัสเชิญของแอดมิน
-  createPublicInvite(publicState, {
-    id: 'credit-invite', codeHash: 'd'.repeat(43), dailyBonusCredits: 15,
-    permissions: { image: true }, durationMs: 3_600_000, redeemUntil: Date.now() + 60_000
-  });
-  redeemPublicInvite(publicState, { visitorId: 'visitor-1', codeHash: 'd'.repeat(43) });
-  let moderationCalls = 0;
-  const generationCalls = [];
-  registerStudioRoutes(app, {
-    dataDir, allowPrivate: false, publicSettingsLogin: 'admin',
-    publicAccessStore: {
-      getPublicAccess: async () => structuredClone(publicState),
-      updatePublicAccess: async mutate => mutate(publicState)
-    },
-    moderatePublicOutput: async () => { moderationCalls++; return { allowed: true }; },
-    loadSettings: async () => ({ providers: [
-      { id: 'generator', name: 'Generator', type: 'openai', model: 'gpt-image-1', apiKey: 'generator-test-key' }
-    ] }),
-    resolveProvider: p => ({ ...p, base: `https://${p.id}.example/v1`, key: p.apiKey }),
-    fetchImpl: async (url, init = {}) => {
-      generationCalls.push({ url: String(url), init });
-      return json({ data: [{ b64_json: PNG.toString('base64') }] });
-    },
-    assertPublic: async () => {}
-  });
-  const call = (key, req) => new Promise(resolve => {
-    const res = {
-      code: 200, headers: {},
-      set(h, v) { Object.assign(this.headers, typeof h === 'string' ? { [h]: v } : h); return this; },
-      status(c) { this.code = c; return this; },
-      json(body) { resolve({ code: this.code, body, headers: this.headers }); return this; },
-      once() { return this; },
-      attachment() { return this; },
-      sendFile(file) { resolve({ code: 200, file, headers: this.headers }); }
-    };
-    Promise.resolve(routes[key]({ body: {}, params: {}, query: {}, ...req }, res)).catch(error => resolve({ error }));
-  });
-  const upload = await call('POST /api/public/studio/upload', {
-    publicVisitorId: 'visitor-1', body: { name: 'reference.png', slot: 'reference', data: PNG.toString('base64') }
-  });
-  assert.equal(upload.code, 201);
-  assert.equal(moderationCalls, 1);
-  const generation = await call('POST /api/public/studio/generate', {
-    publicVisitorId: 'visitor-1',
-    body: { kind: 'image', prompt: 'edit using the reference', refIds: [upload.body.id] }
-  });
-  assert.equal(generation.code, 200);
-  let item;
-  for (let i = 0; i < 100; i++) {
-    const items = await call('GET /api/public/studio/items', { publicVisitorId: 'visitor-1' });
-    item = items.body.items.find(row => row.id === generation.body.item.id);
-    if (item?.status !== 'running') break;
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  assert.equal(item.status, 'done', item.error);
-  assert.equal(generationCalls.length, 1);
-  assert.match(generationCalls[0].url, /\/images\/edits$/);
-  assert.ok(generationCalls[0].init.body instanceof FormData);
-  assert.equal(moderationCalls, 2);
-  const visibleToOwner = await call('GET /api/public/studio/media/:id', {
-    publicVisitorId: 'visitor-1', params: { id: item.outputs[0].id }
-  });
-  assert.equal(visibleToOwner.code, 200);
-  const hiddenFromOtherVisitor = await call('GET /api/public/studio/media/:id', {
-    publicVisitorId: 'visitor-2', params: { id: item.outputs[0].id }
-  });
-  assert.equal(hiddenFromOtherVisitor.code, 404);
-  publicState.visitors['visitor-1'].grants['credit-invite'].permissions.image = false;
-  const revokedOutput = await call('GET /api/public/studio/media/:id', {
-    publicVisitorId: 'visitor-1', params: { id: item.outputs[0].id }
-  });
-  assert.equal(revokedOutput.code, 403);
-  const revokedUpload = await call('GET /api/public/studio/media/:id', {
-    publicVisitorId: 'visitor-1', params: { id: upload.body.id }
-  });
-  assert.equal(revokedUpload.code, 403);
-});
+
 
 // ---------- v1.30: โหมดสลับหน้า ----------
 import { swapProfileFor, swapModelsOf, buildSwapPrompt, isSwapOnlyType } from '../public/studio-utils.mjs';
@@ -900,7 +813,7 @@ test('removeAll skips jobs that are still running', async () => {
   assert.equal(studio.list('u1').length, 1);
 });
 
-test('routes: admin and public visitors can delete one item or clear all, scoped to their own login', async () => {
+test('routes: only private owners can delete items, obsolete visitor routes are absent', async () => {
   const { registerStudioRoutes } = await import('../studio.js');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-del-routes-'));
   const routes = {};
@@ -912,15 +825,16 @@ test('routes: admin and public visitors can delete one item or clear all, scoped
     resolveProvider: p => ({ type: 'openai', base: 'https://api.example.com/v1', key: 'sk-route-test-key', model: p.model }),
     assertPublic: async () => {}
   });
-  for (const key of ['DELETE /api/studio/items', 'DELETE /api/studio/items/:id', 'DELETE /api/public/studio/items', 'DELETE /api/public/studio/items/:id']) assert.equal(typeof routes[key], 'function', key);
+  for (const key of ['DELETE /api/studio/items', 'DELETE /api/studio/items/:id']) assert.equal(typeof routes[key], 'function', key);
+  assert.equal(Object.keys(routes).some(key=>key.includes('/api/public/')),false);
   const call = (key, req) => new Promise(resolve => {
     const res = { code: 200, set() { return this; }, status(c) { this.code = c; return this; }, json(b) { resolve({ code: this.code, body: b }); return this; } };
     Promise.resolve(routes[key]({ login: 'admin_1', body: {}, params: {}, query: {}, ...req }, res)).catch(e => resolve({ error: e }));
   });
-  const visitor = { publicVisitorId: 'visitor-1' }, other = { publicVisitorId: 'visitor-2' };
   const gen = async (login, prompt) => { const item = await studio.generate(login, { kind: 'image', prompt, model: 'gpt-image-1', provider: {} }); return waitDone(studio, login, item.id); };
   const adminA = await gen('admin_1', 'a'), adminB = await gen('admin_1', 'b');
-  const mine = await gen('public:visitor-1', 'm'), theirs = await gen('public:visitor-2', 't');
+  const theirs = await gen('admin_2', 't');
+  await assert.rejects(()=>studio.generate('public:visitor-1',{kind:'image',prompt:'blocked',model:'gpt-image-1',provider:{}}),{status:403});
 
   assert.equal((await call('DELETE /api/studio/items/:id', { params: { id: adminA.id } })).body.ok, true);
   assert.deepEqual(studio.list('admin_1').map(i => i.id), [adminB.id]);
@@ -928,13 +842,9 @@ test('routes: admin and public visitors can delete one item or clear all, scoped
   assert.equal(adminAll.body.removed, 1);
   assert.equal(studio.list('admin_1').length, 0);
 
-  const forbidden = await call('DELETE /api/public/studio/items/:id', { ...visitor, params: { id: theirs.id } });
-  assert.equal(forbidden.code, 404, 'a visitor cannot delete another visitor\'s item');
-  assert.equal(studio.list('public:visitor-2').length, 1);
-  assert.equal((await call('DELETE /api/public/studio/items/:id', { ...visitor, params: { id: mine.id } })).body.ok, true);
-  assert.equal(studio.list('public:visitor-1').length, 0);
-  assert.equal((await call('DELETE /api/public/studio/items', other)).body.removed, 1);
-  assert.equal(studio.list('public:visitor-2').length, 0);
+  const forbidden=await call('DELETE /api/studio/items/:id',{params:{id:theirs.id}});
+  assert.equal(forbidden.code,404);
+  assert.equal(studio.list('admin_2').length,1);
 });
 
 test('swap forwards both inputs to RunPod and surfaces the remote API rejection', async () => {

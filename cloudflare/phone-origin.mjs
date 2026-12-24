@@ -12,7 +12,7 @@ export async function phoneOrigin(request, origin, send = fetch) {
   for (const key of ['host','forwarded','x-forwarded-host','x-forwarded-for','x-forwarded-proto','x-real-ip','authorization','cookie','x-aicc-pair-origin'])
     headers.delete(key);
   if (url.pathname === '/api/developer/worker' && request.headers.has('authorization')) headers.set('authorization',request.headers.get('authorization'));
-  // On this opt-in deployment the phone is the API for the public site.
+  // On this opt-in deployment the phone is the API for the owner site.
   // Bind the QR proof to the browser's site, never to a client-supplied header.
   if (url.pathname === '/api/ai/pair') headers.set('x-aicc-pair-origin',url.origin);
   if (url.pathname === '/api/ai/worker') {
@@ -21,7 +21,7 @@ export async function phoneOrigin(request, origin, send = fetch) {
       return new Response(null,{status:401});
     headers.set('authorization',auth);
   }
-  const cookies = (request.headers.get('cookie') || '').split(/;\s*/).filter(v=>/^(sid|admin_locked|vid)=/.test(v));
+  const cookies = (request.headers.get('cookie') || '').split(/;\s*/).filter(v=>/^(sid|admin_locked)=/.test(v));
   if (cookies.length) headers.set('cookie',cookies.join('; '));
   if (headers.has('origin')) headers.set('origin',origin);
   try {

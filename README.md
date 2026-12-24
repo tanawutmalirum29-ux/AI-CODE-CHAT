@@ -1,8 +1,8 @@
 # AI Code Chat
 
-**เว็บและ RunPod รุ่น 1.69.0** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
+**เว็บและ RunPod รุ่น 1.70.0** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
 
-แชตกับ AI วิเคราะห์ภาพ เขียนโค้ด และสร้างภาพหรือวิดีโอใน Studio เลือกใช้เครื่อง RunPod หรือเชื่อมโมเดลบนเครื่องของคุณ
+พื้นที่ทำงาน AI ส่วนตัวสำหรับเจ้าของเท่านั้น เข้าสู่ระบบที่หน้าแอดมินเพื่อใช้ AI Code Chat, นักพัฒนา AI, Media Studio, Game Studio และ Manga Studio ระบบสร้างสื่อและรหัสเชิญสาธารณะถูกยกเลิกแล้ว ไม่ลบข้อมูลหรือ Provider เดิม
 
 [มะลิ + พู่กัน](#duo) · [มะลิ](#mali) · [คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
 

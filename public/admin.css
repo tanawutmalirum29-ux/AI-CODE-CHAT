@@ -131,9 +131,9 @@ legend {padding-inline:5px}
 .filter-field {flex:1;max-width:410px;color:var(--quiet);margin-right:auto}
 .filters select {width:auto}
 .panel.rows {padding-block:9px 20px}
-.invite-item,.provider-item {flex-wrap:wrap;gap:18px}
-.invite-item strong,.provider-item strong {white-space:normal}
-.invite-item .action-row button,.provider-item button {font-size:13px}
+.provider-item {flex-wrap:wrap;gap:18px}
+.provider-item strong {white-space:normal}
+.provider-item button {font-size:13px}
 .empty-note {text-align:center;padding:52px 4px}
 #codeText {font-size:18px;padding:16px;background:var(--field);border-radius:10px;user-select:all}
 dl {display:grid;grid-template-columns:1fr 1fr;gap:0 8px;margin-block:14px}
@@ -171,7 +171,6 @@ dd {text-align:right}
   .launch img {object-position:55% center}
   .filters .filter-field {min-width:100%}
   .action-row {flex-wrap:wrap}
-  .invite-item .action-row {width:100%}
 }
 @media (max-width:700px) {
   .toolbar {padding:max(10px,env(safe-area-inset-top)) 14px 10px;min-height:64px;gap:6px}
