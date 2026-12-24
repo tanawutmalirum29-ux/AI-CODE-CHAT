@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="theme-color" content="#141514">
-  <meta name="description" content="เมื่อมีสิทธิ์จากรหัสเชิญ คุณสร้างภาพได้ทันที ไม่ต้องสร้างบัญชี พร้อมเครื่องมือวิดีโอและสลับหน้าใน Studio">
+  <meta name="description" content="Media Studio ส่วนตัวของเจ้าของ">
   <title>Studio · แชตภาพ วิดีโอ และสลับหน้า</title>
   <script>
     const studioSession = /^\/admin\/studio\/?$/.test(location.pathname)
@@ -62,7 +62,7 @@
     <div class="mobile-brand"><span class="studio-logo"><img src="/studio-mark.svg" width="34" height="34" alt="">Studio</span></div>
     <div class="breadcrumb"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg><span>พื้นที่ทำงาน</span><span class="crumb-slash" aria-hidden="true">/</span><strong id="routeName">สร้างภาพ</strong></div>
     <div class="top-actions"><a id="adminBack" class="hidden" href="/admin">ศูนย์ควบคุม</a>
-      <div class="credit-pill"><svg class="icon" aria-hidden="true"><use href="/icons.svg#credit"></use></svg><span id="credits">กำลังโหลดเครดิต…</span><button id="inviteToggle" class="credit-add hidden" type="button" aria-label="เติมเครดิตด้วยรหัสเชิญ" title="เติมเครดิตด้วยรหัสเชิญ" aria-haspopup="dialog" aria-controls="inviteDialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></button></div>
+      <span class="mode-tag">พื้นที่ส่วนตัว</span>
     </div>
   </header>
   <div class="home-main" id="homeMain" tabindex="-1">
@@ -87,7 +87,7 @@
       </div>
     </section>
     <aside class="panel gallery-panel" aria-labelledby="galleryTitle">
-      <div class="gallery-header"><div><h2 id="galleryTitle" tabindex="-1">แชตภาพล่าสุด</h2><p>คำสั่งและผลงานของอุปกรณ์นี้</p></div><div class="gallery-toolbar"><span class="mode-tag" id="galleryCount">0</span><button type="button" id="homeViewToggle" aria-pressed="false">ดูเฉพาะผลงาน</button><button type="button" id="clearAll" class="btn-clear hidden">ลบทั้งหมด</button></div></div>
+      <div class="gallery-header"><div><h2 id="galleryTitle" tabindex="-1">แชตภาพล่าสุด</h2><p>คำสั่งและผลงานของอุปกรณ์นี้</p></div><div class="gallery-toolbar"><span class="mode-tag" id="galleryCount">0</span><button type="button" id="homeViewToggle" aria-pressed="false">ดูเฉพาะผลงาน</button></div></div>
       <div id="homeViewStatus" class="status" role="status" aria-live="polite"></div>
       <div id="gallery" class="gallery gallery-feed"></div>
     </aside>
@@ -119,13 +119,13 @@
         <div id="imageFields">
           <div class="row">
             <label class="field"><span class="field-label">สัดส่วนภาพ</span><select id="aspect"><option value="1:1">จัตุรัส · 1:1</option><option value="16:9">แนวนอน · 16:9</option><option value="9:16">แนวตั้ง · 9:16</option><option value="4:3">แนวนอน · 4:3</option><option value="3:4">แนวตั้ง · 3:4</option></select></label>
-            <label class="field"><span class="field-label">จำนวนภาพ</span><select id="count"><option value="1">1 ภาพ · 5 เครดิต</option><option value="2">2 ภาพ · 10 เครดิต</option><option value="3">3 ภาพ · 15 เครดิต</option></select></label>
+            <label class="field"><span class="field-label">จำนวนภาพ</span><select id="count"><option value="1">1 ภาพ</option><option value="2">2 ภาพ</option><option value="3">3 ภาพ</option></select></label>
           </div>
         </div>
 
         <div id="videoFields" class="hidden">
           <div class="row">
-            <label class="field"><span class="field-label">ความยาววิดีโอ</span><select id="seconds"><option value="5">5 วินาที · 5 เครดิต</option><option value="10">10 วินาที · 10 เครดิต</option><option value="15">15 วินาที · 15 เครดิต</option><option value="20">20 วินาที · 20 เครดิต</option><option value="30">30 วินาที · 30 เครดิต</option><option value="60">60 วินาที · 60 เครดิต</option></select></label>
+            <label class="field"><span class="field-label">ความยาววิดีโอ</span><select id="seconds"><option value="5">5 วินาที</option><option value="10">10 วินาที</option><option value="15">15 วินาที</option><option value="20">20 วินาที</option><option value="30">30 วินาที</option><option value="60">60 วินาที</option></select></label>
             <label class="field"><span class="field-label">สัดส่วนวิดีโอ</span><select id="videoAspect"><option value="16:9">แนวนอน · 16:9</option><option value="9:16">แนวตั้ง · 9:16</option><option value="1:1">จัตุรัส · 1:1</option></select></label>
           </div>
         </div>
@@ -141,16 +141,16 @@
           <label class="consent"><input id="swapConsent" type="checkbox"><span>ฉันได้รับอนุญาตให้ใช้ภาพใบหน้าเหล่านี้ และจะไม่ใช้เพื่อปลอมตัว หลอกลวง หรือทำให้ผู้อื่นเสียหาย</span></label>
         </div>
 
-        <label id="nsfwRow" class="nsfw hidden"><input id="nsfw" type="checkbox"><span>ใช้สิทธิ์ผู้ใหญ่จากรหัสเชิญ<span>ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด</span></span></label>
-        <div class="cost-note"><span id="costDescription">คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น</span><strong id="cost">5 เครดิต</strong></div>
-              <div class="ttl">ดาวน์โหลดผลงานสาธารณะภายใน 15 นาที ก่อนระบบลบไฟล์อัตโนมัติ</div>
+
+
+
             </div>
           </details>
-            <span class="mode-tag" id="homeCostMini">5 เครดิต</span>
+
             <button id="generate" class="generate" disabled><svg class="icon" aria-hidden="true"><use href="/icons.svg#spark"></use></svg><span id="generateLabel">สร้างภาพ</span></button>
           </div>
         </div>
-        <div class="composer-notice"><span id="modeNotice" role="status"></span><button id="noticeRedeem" type="button" hidden>ใช้รหัสเชิญ</button><a href="/admin#public" id="configureMode" hidden>ตั้งค่าโมเดล</a></div>
+        <div class="composer-notice"><span id="modeNotice" role="status"></span><a href="/admin#studio-models" id="configureMode" hidden>ตั้งค่าโมเดล</a></div>
         <div id="status" class="status" role="status" aria-live="polite"></div>
 
       </section>
@@ -177,18 +177,7 @@
   </div>
   </div>
 </main>
-<dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteIntro">
-  <div class="invite-dialog-head"><h2 id="inviteTitle">เติมเครดิตด้วยรหัสเชิญ</h2><button type="button" id="inviteClose" aria-label="ปิด">×</button></div>
-  <div class="invite-balance"><span>เครดิตคงเหลือ</span><strong id="inviteBalance">—</strong></div>
-  <p id="inviteIntro">กรอกรหัสเชิญที่ได้รับจากแอดมินเพื่อรับเครดิตหรือสิทธิ์ใช้งาน</p>
-  <form id="inviteForm">
-    <label class="field-label" for="inviteCode">รหัสเชิญ</label>
-    <input id="inviteCode" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ใส่รหัสเชิญ" required>
-    <button id="redeem" type="submit" disabled>ใช้รหัส</button>
-  </form>
-  <div id="inviteStatus" class="status" role="status" aria-live="polite"></div>
-  <div class="notice" id="entitlementNote">ผู้ใช้ทั่วไปเริ่มต้นที่ 0 เครดิต · รับเครดิตได้จากรหัสเชิญของแอดมินเท่านั้น</div>
-</dialog>
+
 <dialog id="adminRenameDialog" aria-labelledby="adminRenameTitle"><form id="adminRenameForm"><h2 id="adminRenameTitle">เปลี่ยนชื่อแชท</h2><label for="adminRenameInput" class="field-label">ชื่อแชท</label><input id="adminRenameInput" maxlength="40" required><div class="admin-rename-actions"><button id="adminRenameCancel" type="button">ยกเลิก</button><button id="adminRenameSave" type="submit">บันทึก</button></div><div id="adminRenameStatus" class="status" role="status"></div></form></dialog>
 <script src="/ui-kit.js"></script>
 <script src="/vault-picker.js"></script>
@@ -200,7 +189,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
   let localPreview = () => undefined, localThumbnail = localPreview;
   uploadHelpers.then(helpers => { localPreview = helpers.localPreview; localThumbnail = helpers.localThumbnail; });
   const jobRequestHelpers = import('/studio-job-utils.mjs');
-  const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, inviteBusy: false, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
+  const state = { me: null, items: [], mode: 'image', admin: false, adminConfig: null, adminProviders: [], refreshing: false, threads: [], threadId: null, threadBusy: false, submitting: false, drafts: new Map(), threadListKey: null, running: false, renderKey: '', uploads: { reference: null, face: null, target: null } };
   const say = (message, kind = '') => { for (const id of ['status', 'homeViewStatus', 'adminThreadStatus']) { const el = $(id); el.textContent = message || ''; el.className = `status ${kind}`; } };
   const compactLayout = matchMedia('(max-width: 1100px), (max-height: 600px)');
   const homeSettings = $('homeSettings');
@@ -276,7 +265,6 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
   document.querySelectorAll('.idea-card').forEach(button => {
     button.onclick = () => useExample(state.mode === 'video' ? button.dataset.motion : button.dataset.prompt);
   });
-  $('noticeRedeem').onclick = () => { inviteReturnFocus = $('noticeRedeem'); $('inviteToggle').click(); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function request(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', keepalive: options.method === 'DELETE', ...options, headers: { ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.headers || {}) } });
@@ -288,7 +276,6 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
   let galleryRevision = 0;
   const deletes = createStudioDeletes(state, () => {
     galleryRevision++;
-    $('clearAll').disabled = deletes.busy();
     render();
   });
   const queueFull = () => state.admin ? state.items.filter(item => item.status==='running').length >= state.maxRunning : state.running;
@@ -318,8 +305,8 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     });
     return button;
   }
-  const studioPath = suffix => `${state.admin ? '/api/studio' : '/api/public/studio'}${suffix}`;
-  const activeItems = () => state.admin ? state.items.filter(item => item.threadId === state.threadId) : state.items;
+  const studioPath = suffix => '/api/studio'+suffix;
+  const activeItems = () => state.admin ? state.items.filter(item => item.threadId === state.threadId) : [];
   const activeThread = () => state.threads.find(thread => thread.id === state.threadId);
   const draftFields = ['prompt', 'swapPrompt', 'aspect', 'count', 'seconds', 'videoAspect'];
   function saveThreadDraft() {
@@ -421,9 +408,6 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     finally { $('adminRenameSave').disabled = false; state.threadBusy = false; renderThreadPicker(); }
   };
   const modeConfig = mode => state.me?.config?.modes?.[mode] || { enabled: false };
-  const modeAuthorized = mode => state.me?.admin === true || state.me?.entitlements?.[mode] === true;
-  const estimatedCost = () => state.mode === 'video' ? Math.ceil((Number($('seconds').value) || 5) / 5) * 5
-    : state.mode === 'image' ? (Number($('count').value) || 1) * 5 : 5;
   function setMode(mode) {
     state.mode = mode;
     const copy = modeCopy[mode];
@@ -443,14 +427,11 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     $('promptGroup').classList.toggle('hidden', mode === 'swap');
     $('modeTitle').textContent = mode === 'swap' ? 'ภาพสำหรับสลับหน้า' : 'คำสั่ง' + copy.name;
     $('generateLabel').textContent = copy.name;
-    $('nsfwRow').classList.toggle('hidden', mode === 'swap' || state.me?.entitlements?.nsfw !== true);
-    if (mode === 'swap') $('nsfw').checked = false;
-    $('costDescription').textContent = mode === 'video' ? 'คิด 5 เครดิตต่อทุก 5 วินาที' : mode === 'swap' ? 'คิดเครดิตต่อภาพที่ส่งสำเร็จ' : 'คิดเครดิตเมื่อส่งภาพถึงอุปกรณ์เท่านั้น';
     updateControls();
   }
   function updateControls() {
     const configured = modeConfig(state.mode).enabled === true;
-    const authorized = modeAuthorized(state.mode);
+    const authorized = state.admin && state.me?.admin===true;
     const swapReason = state.me && state.mode === 'swap' && authorized && !configured
       ? modeConfig('swap').reason || 'ยังไม่มีบริการสลับหน้าที่พร้อมรับทั้งภาพใบหน้าต้นทางและภาพเป้าหมาย' : '';
     $('swapNotice').textContent = swapReason;
@@ -458,46 +439,21 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     const needsPrompt = state.mode !== 'swap';
     const promptReady = !needsPrompt || !!$('prompt').value.trim();
     const swapReady = state.mode !== 'swap' || (!!state.uploads.face?.id && !!state.uploads.target?.id && $('swapConsent').checked);
-    const credits = state.me?.admin ? Infinity : state.me?.credits?.available || 0;
-    $('availability').textContent = !state.me ? 'กำลังตรวจสอบสิทธิ์' : !authorized ? 'ต้องใช้รหัสเชิญ' : configured ? 'พร้อมใช้งาน' : 'ยังไม่ตั้งค่า';
+    $('availability').textContent = !state.me ? 'กำลังตรวจสอบสิทธิ์' : !authorized ? 'เข้าสู่ระบบเจ้าของ' : configured ? 'พร้อมใช้งาน' : 'ยังไม่ตั้งค่า';
     $('availability').style.color = authorized && configured ? 'var(--green)' : 'var(--amber)';
-    $('cost').textContent = `${estimatedCost()} เครดิต`;
-    $('homeCostMini').textContent = $('cost').textContent;
     const attached = state.mode === 'swap' ? Number(!!state.uploads.face?.id) + Number(!!state.uploads.target?.id) : Number(!!state.uploads.reference?.id)+(state.uploads.reference?.others?.length || 0);
     $('homeSettingsLabel').textContent = state.mode === 'swap' ? `ภาพ ${attached}/2` : attached ? 'ภาพแนบ '+attached : 'แนบภาพและตั้งค่า';
     for (const slot of ['reference','face','target']) $(slot+'File').disabled = uploadsBusy() || (!state.admin && state.submitting);
-    $('generate').disabled = uploadsBusy() || uploadFailed() || !authorized || !configured || queueFull() || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady || credits < estimatedCost();
+    $('generate').disabled = uploadsBusy() || uploadFailed() || !authorized || !configured || queueFull() || state.submitting || (state.admin && !activeThread()) || !promptReady || !swapReady;
     $('modeNotice').textContent = !state.me ? 'กำลังอ่านสถานะจากเซิร์ฟเวอร์…'
-      : !authorized ? 'ใช้รหัสเชิญเพื่อรับเครดิตและเปิดโหมดนี้'
+      : !authorized ? 'เข้าสู่ระบบเจ้าของก่อนใช้งาน'
       : swapReason ? ''
       : !configured ? 'โหมดนี้ยังไม่ได้ตั้งโมเดล เลือกโหมดอื่นที่พร้อมใช้งานได้'
-      : credits < estimatedCost() ? (!(state.me?.credits?.limit > 0) ? 'ใช้รหัสเชิญเพื่อเพิ่มเครดิต' : `เครดิตไม่พอสำหรับงานนี้ ต้องใช้ ${estimatedCost()} เครดิต`)
       : '';
-    $('noticeRedeem').hidden = !state.me || state.me.admin || (authorized && credits >= estimatedCost());
-    if (state.admin) $('configureMode').href = '/admin?mode=' + state.mode + '#public';
+    if (state.admin) $('configureMode').href = '/admin?mode=' + state.mode + '#studio-models';
     $('configureMode').hidden = !state.me?.admin || configured;
-    if (state.mode === 'video' && credits < estimatedCost()) $('generate').title = 'เครดิตไม่พอสำหรับความยาวนี้';
-    else $('generate').removeAttribute('title');
   }
-  function showMe(me) {
-    state.me = me;
-    const c = me.credits || {};
-    $('credits').textContent = me.admin ? 'แอดมิน · ไม่จำกัดเครดิต' : `${c.available ?? 0} เครดิต`;
-    $('adminBack').classList.toggle('hidden', !me.admin);
-    $('inviteBalance').textContent = me.admin ? 'ไม่จำกัด' : String(c.available ?? 0);
-    $('inviteToggle').classList.toggle('hidden', state.admin || me.admin === true);
-    syncInviteControls();
-    const rights = ['image', 'video', 'swap'].filter(kind => me.entitlements?.[kind] === true)
-      .map(kind => ({ image: 'ภาพ', video: 'วิดีโอ', swap: 'สลับหน้า' })[kind]);
-    const rightsNote = rights.length ? `สิทธิ์โหมด: ${rights.join(' · ')}` : 'ยังไม่มีสิทธิ์ใช้โหมดสร้างสื่อ';
-    const nsfwNote = me.entitlements?.nsfw ? ` · NSFW ถึง ${new Date(me.entitlements.expiresAt).toLocaleString()}` : '';
-    $('entitlementNote').textContent = me.admin
-      ? 'แอดมิน · เข้าใช้โหมดที่ตั้งค่าไว้ได้'
-      : `${rightsNote}${nsfwNote} · เครดิตและสิทธิ์ได้จากรหัสเชิญของแอดมิน`;
-    $('nsfwRow').classList.toggle('hidden', state.mode === 'swap' || me.entitlements?.nsfw !== true);
-    if (me.entitlements?.nsfw !== true) $('nsfw').checked = false;
-    updateControls();
-  }
+  function showMe(me){state.me=me;$('adminBack').classList.toggle('hidden',!me.admin);updateControls();}
   const modeLabel = kind => ({ image: 'ภาพ', video: 'วิดีโอ', swap: 'สลับหน้า' }[kind] || 'งาน');
   const itemCountLabel = item => {
     if (item.kind === 'video') return 'วิดีโอ 1 คลิป';
@@ -513,7 +469,6 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     state.renderKey = renderKey;
     studio.classList.toggle('has-results', items.length > 0);
     $('galleryCount').textContent = String(items.length);
-    $('clearAll').classList.toggle('hidden', state.admin || !items.some(item => item.status !== 'running'));
     if (!items.length) {
       gallery.innerHTML = '<div class="empty"><svg class="icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg><strong>ยังไม่มีผลงานในแชตนี้</strong><span>เมื่อส่งคำสั่งสร้างงานแล้ว คำสั่งและผลลัพธ์จะแสดงที่นี่</span></div>';
       return;
@@ -572,9 +527,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       headTitle.textContent = item.status === 'running' ? 'AI กำลังทำงาน' : item.status === 'error' ? 'AI ตอบกลับไม่สำเร็จ' : 'ผลลัพธ์จาก AI';
       const headStatus = document.createElement('span');
       headStatus.className = `turn-state ${item.status}`;
-      headStatus.textContent = state.admin
-        ? item.status === 'done' ? 'ส่วนตัวของแอดมิน' : item.status === 'running' ? 'กำลังทำงาน' : 'ไม่สำเร็จ'
-        : item.status === 'done' ? 'เสร็จแล้ว · ลบอัตโนมัติใน 15 นาที' : item.status === 'running' ? 'กำลังทำงาน' : 'ไม่สำเร็จ · ไม่มีการหักเครดิต';
+      headStatus.textContent = item.status === 'done' ? 'ผลงานส่วนตัว' : item.status === 'running' ? 'กำลังทำงาน' : 'ไม่สำเร็จ';
       aiHead.append(headTitle, headStatus);
       ai.append(aiHead);
 
@@ -681,22 +634,13 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
   }
   async function loadData(initialRows, followingJob = false) {
     const revision = galleryRevision;
-    let me;
-    if (state.admin) {
-      const modeRows = Object.fromEntries(['image', 'video', 'swap'].map(kind => {
-        const mode = state.adminConfig?.modes?.[kind] || {};
-        const provider = state.adminProviders.find(item => item.id === mode.providerId);
-        return [kind, { enabled: !!(mode.providerId && mode.model && (provider?.hasKey || provider?.hasEnvKey)) }];
-      }));
-      me = { admin: true, config: { enabled: Object.values(modeRows).some(mode => mode.enabled), modes: modeRows }, credits: { available: Infinity, limit: '∞' }, entitlements: {} };
-    } else if (followingJob && state.me) {
-      // The public session has already been established. Refresh its balance
-      // once the job settles, not on each progress update.
-      initialRows = await request(studioPath('/items'));
-      me = initialRows.items?.some(item => item.status === 'running') ? state.me : await request('/api/public/me');
-    } else {
-      me = await request('/api/public/me');
-    }
+    if(!state.admin) return;
+    const modeRows=Object.fromEntries(['image','video','swap'].map(kind=>{
+      const mode=state.adminConfig?.modes?.[kind]||{};
+      const provider=state.adminProviders.find(item=>item.id===mode.providerId);
+      return [kind,{enabled:!!(mode.providerId&&mode.model&&(provider?.hasKey||provider?.hasEnvKey))}];
+    }));
+    const me={admin:true,config:{modes:modeRows}};
     const rows = initialRows || await request(studioPath('/items'));
     if (window.AdminLock.leaving) return;
     if (state.admin) await (await jobRequestHelpers).reconcileStudioOutputs(rows.items || []);
@@ -790,14 +734,13 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     try {
       const {prepareMedia,imageName,uploadMedia} = await uploadHelpers;
       const {STUDIO_LIMITS} = await import('/studio-utils.mjs');
-      const max = admin && slot==='reference' ? STUDIO_LIMITS.maxRefs : 1;
+      const max = slot==='reference' ? STUDIO_LIMITS.maxRefs : 1;
       if (files.length>max) throw new Error('โหมดนี้รับภาพได้สูงสุด ' + max + ' ภาพต่อครั้ง');
-      const nsfwAllowed = !admin && slot==='reference' && $('nsfw').checked;
       for (const [index,file] of files.entries()) {
         const report = text => progress((index+1)+'/'+files.length+' · '+text);
-        const blob = await prepareMedia(file, admin ? STUDIO_LIMITS.maxAdminUploadBytes : STUDIO_LIMITS.maxUploadBytes, report);
+        const blob = await prepareMedia(file, STUDIO_LIMITS.maxAdminUploadBytes, report);
         if (uploads[slot]!==pending) return;
-        const row = await uploadMedia(blob,{name:imageName(file,blob),slot,isPublic:!admin,nsfwAllowed,progress:report});
+        const row = await uploadMedia(blob,{name:imageName(file,blob),slot,progress:report});
         saved.push({...row,preview:studioPath('/media/'+encodeURIComponent(row.id))});
         if (uploads[slot]!==pending) return;
       }
@@ -842,15 +785,13 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
     } finally { state.following = false; }
   }
   async function generate() {
-    if (uploadsBusy() || uploadFailed() || state.submitting || queueFull() || (state.admin && !activeThread())) return;
+    if (!state.admin || uploadsBusy() || uploadFailed() || state.submitting || queueFull() || !activeThread()) return;
     const jobThreadId = state.threadId;
     const mode = state.mode, prompt = (mode === 'swap' ? $('swapPrompt').value.trim() : $('prompt').value.trim());
     if (mode !== 'swap' && !prompt) return say('พิมพ์คำอธิบายก่อน', 'error');
     if (mode === 'swap' && (!state.uploads.face?.id || !state.uploads.target?.id || !$('swapConsent').checked)) return say('เลือกภาพทั้งสองใบและยืนยันสิทธิ์ก่อน', 'error');
-    const cost = estimatedCost();
-    if (!modeAuthorized(mode)) return say('โหมดนี้ต้องได้รับสิทธิ์จากรหัสเชิญที่แอดมินออกให้ก่อน', 'error');
-    if (!state.me?.admin && (state.me?.credits?.available || 0) < cost) return say(!(state.me?.credits?.limit > 0) ? 'ยังไม่มีเครดิต ต้องใช้รหัสเชิญจากแอดมินก่อน' : `เครดิตไม่พอ ต้องใช้ ${cost} เครดิต`, 'error');
-    const body = { kind: mode, prompt: mode === 'swap' ? (prompt || 'สลับใบหน้าอย่างเป็นธรรมชาติ') : prompt, nsfwAllowed: $('nsfw').checked };
+    if (!state.admin) return say('เข้าสู่ระบบเจ้าของก่อน', 'error');
+    const body = { kind: mode, prompt: mode === 'swap' ? (prompt || 'สลับใบหน้าอย่างเป็นธรรมชาติ') : prompt };
     if (mode === 'image') { body.n = Number($('count').value) || 1; body.aspect = $('aspect').value; }
     if (mode === 'video') { body.seconds = Number($('seconds').value) || 5; body.aspect = $('videoAspect').value; }
     if (mode === 'swap') { body.faceId = state.uploads.face.id; body.targetId = state.uploads.target.id; body.consent = $('swapConsent').checked; }
@@ -863,17 +804,16 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       const provider = state.adminProviders.find(item => item.id === config.providerId);
       body.model = config.model;
       body.provider = provider ? { id: provider.id, type: provider.type, baseUrl: provider.baseUrl, envKey: provider.envKey } : {};
-      body.nsfwAllowed = false;
     }
     if (compactLayout.matches) homeSettings.open = false;
     state.submitting = true; state.running = true; state.jobThreadId = jobThreadId; updateControls(); say('ส่งงานแล้ว กำลังรอผลลัพธ์…');
     let pendingSubmission;
     try {
       const {pendingStudioRequest,watchStudioJob,sendStudioIntent} = await jobRequestHelpers;
-      pendingSubmission = await pendingStudioRequest(body, state.admin ? 'admin-home-studio' : 'public-studio');
+      pendingSubmission = await pendingStudioRequest(body, 'admin-home-studio');
       body.requestId = pendingSubmission.id;
       const send = options=>request(studioPath('/generate'),options);
-      const started = state.admin ? await sendStudioIntent(send, body) : await send({method:'POST',body:JSON.stringify(body)});
+      const started = await sendStudioIntent(send,body);
       pendingSubmission.clear();
       if (state.admin) await watchStudioJob(started,body.provider.baseUrl);
       if (window.AdminLock.leaving) return;
@@ -891,14 +831,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
         void followAdminJobs();
         return;
       }
-      for (let attempt = 0; !state.admin && attempt < 180; attempt++) {
-        await delay(3000);
-        if (window.AdminLock.leaving) return;
-        if (document.hidden || state.refreshing) continue;
-        await loadData(null,true);
-        const work = state.items.find(item => item.id === started.item.id);
-        if (work?.status !== 'running' && !work?.vaultSaving) break;
-      }
+
       const result = state.items.find(item => item.id === started.item.id);
       if (result?.status === 'done') {
         const field = mode === 'swap' ? 'swapPrompt' : 'prompt';
@@ -924,58 +857,10 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
   $('count').addEventListener('change', updateControls);
   $('seconds').addEventListener('change', updateControls);
   $('generate').addEventListener('click', generate);
-  $('nsfw').addEventListener('change', () => { if ($('nsfw').checked) say('ระบบยังบล็อกคำขอเกี่ยวกับผู้เยาว์ การบังคับ และการละเมิด', 'warn'); });
   $('faceFile').addEventListener('change', event => { uploadFiles('face', event.target.files); event.target.value = ''; });
   $('targetFile').addEventListener('change', event => { uploadFiles('target', event.target.files); event.target.value = ''; });
   $('referenceFile').addEventListener('change', event => { uploadFiles('reference', event.target.files); event.target.value = ''; });
   $('removeReference').addEventListener('click', () => { state.uploads.reference = null; renderUpload('reference', null); updateControls(); });
-  function syncInviteControls() {
-    $('redeem').disabled = state.inviteBusy || !state.me || state.admin || state.me.admin === true;
-    $('redeem').textContent = state.inviteBusy ? 'กำลังใช้รหัส…' : 'ใช้รหัส';
-    $('inviteCode').readOnly = state.inviteBusy;
-  }
-  function inviteFeedback(message, kind = '') {
-    $('inviteStatus').textContent = message;
-    $('inviteStatus').className = `status ${kind}`;
-  }
-  const inviteDialog = $('inviteDialog');
-  let inviteReturnFocus;
-  $('inviteToggle').addEventListener('click', () => {
-    if (state.admin || !state.me || state.me.admin === true || inviteDialog.open) return;
-    inviteDialog.showModal();
-    $('inviteToggle').setAttribute('aria-expanded', 'true');
-  });
-  $('inviteClose').addEventListener('click', () => inviteDialog.close());
-  inviteDialog.addEventListener('close', () => {
-    $('inviteToggle').setAttribute('aria-expanded', 'false');
-    if (!state.admin && !state.me?.admin) (inviteReturnFocus && !inviteReturnFocus.hidden ? inviteReturnFocus : $('inviteToggle')).focus();
-    inviteReturnFocus = null;
-  });
-  $('inviteForm').addEventListener('submit', async event => {
-    event.preventDefault();
-    if (state.inviteBusy || !state.me || state.admin || state.me.admin === true) return;
-    const code = $('inviteCode').value.trim();
-    if (!code) return inviteFeedback('ใส่รหัสเชิญก่อน', 'error');
-    state.inviteBusy = true;
-    syncInviteControls();
-    inviteFeedback('กำลังตรวจสอบรหัสเชิญ…');
-    try {
-      const r = await request('/api/public/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) });
-      $('inviteCode').value = '';
-      const message = r?.creditApplied === false ? 'ใช้รหัสแล้ว แต่เครดิตไม่เพิ่ม — มีเครดิตที่สูงกว่าหรือเท่ากันอยู่ รหัสนี้ถูกทับและนับว่าใช้ไปแล้ว' : 'ใช้รหัสแล้ว สิทธิ์นี้ผูกกับอุปกรณ์นี้';
-      inviteFeedback(message, 'ok');
-      if (!inviteDialog.open) say(message, 'ok');
-      // Wait for any older polling request before reading the new credit balance.
-      while (state.refreshing) await delay(50);
-      await refresh();
-    } catch (error) {
-      inviteFeedback(error.message, 'error');
-      if (!inviteDialog.open) say(error.message, 'error');
-    } finally {
-      state.inviteBusy = false;
-      syncInviteControls();
-    }
-  });
   async function deleteItem(id) {
     if (!(await UIKit.confirm('ลบรายการนี้และไฟล์ผลลัพธ์ออกจากเซิร์ฟเวอร์?', { title: 'ลบผลงานนี้?', ok: 'ลบ' }))) return;
     try {
@@ -991,14 +876,6 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       return;
     }
     const button = event.target.closest('[data-del]'); if (button) deleteItem(button.dataset.del);
-  });
-  $('clearAll').addEventListener('click', async () => {
-    if (state.admin) return; // Account-wide delete is never exposed in a selected admin chat.
-    if (!(await UIKit.confirm('ลบผลงานทั้งหมดในหน้านี้และไฟล์ผลลัพธ์?\nงานที่กำลังรันจะไม่ถูกลบ', { title: 'ลบผลงานทั้งหมด?', ok: 'ลบทั้งหมด' }))) return;
-    try {
-      const removed = await deletes.removeItems(null, () => request(studioPath('/items'), { method: 'DELETE' }));
-      if (removed) say('ลบผลงานแล้ว เก็บงานที่ยังใช้อยู่ไว้', 'ok');
-    } catch (error) { say('ลบผลงานไม่สำเร็จ · ' + error.message, 'error'); }
   });
   function homeProvider(mode) {
     const config=state.adminConfig?.modes?.[mode] || {};
@@ -1048,7 +925,7 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       $('homeVaultTools').classList.remove('hidden'); void homeVault.refresh(); showThreadPicker();
       document.querySelector('.studio-home').classList.add('home-admin');
       const [config, rows] = await Promise.all([
-        request('/api/admin/public-config'), request('/api/studio/items?snapshot=1')
+        request('/api/admin/studio-config'), request('/api/studio/items?snapshot=1')
       ]);
       if (window.AdminLock.leaving) return;
       await applyPrivatePod(config);
@@ -1056,32 +933,24 @@ import { createStudioDeletes } from '/studio-deletes.mjs';
       $('homePair').onclick=async()=>{
         const {scanPod}=await import('/pod-qr.mjs');
         await scanPod(async()=>{
-          await applyPrivatePod(await request('/api/admin/public-config'));
+          await applyPrivatePod(await request('/api/admin/studio-config'));
           await loadData();
         });
       };
-      $('inviteToggle').classList.add('hidden');
-      if (inviteDialog.open) inviteDialog.close();
-      $('entitlementNote').textContent = 'พื้นที่ส่วนตัวของแอดมิน · ประวัติและไฟล์แยกจากผู้ใช้ทั่วไป';
       $('availability').textContent = 'พื้นที่แอดมิน';
       $('spaceName').textContent = 'พื้นที่แอดมิน';
       document.querySelector('.subtitle').textContent = 'ประวัติแยกตามแชท';
       document.querySelector('.gallery-header p').textContent = 'ผลงานเฉพาะแชทที่เลือก';
       await loadData(rows);
       if (state.running) void followAdminJobs();
-    } else {
-      setMode('image');
-      await refresh();
-    }
+    } else { location.replace('/admin?workspace=studio'); return; }
     function resume() {
       if (!document.hidden && !state.submitting && !state.following) refresh();
     }
     // A submission already follows its own job. Only resume background jobs
-    // or check for public expiry here, never poll an idle private workspace.
+    // and never poll an idle private workspace.
     setInterval(() => {
-      const expiry = state.me?.entitlements?.expiresAt;
-      if (state.running || !state.me || (expiry && expiry <= Date.now()) || state.items.some(item => item.vaultSaving ||
-          (item.expiresAt && item.expiresAt <= Date.now()))) resume();
+      if (state.running || !state.me || state.items.some(item=>item.vaultSaving)) resume();
     }, 10000);
     window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);

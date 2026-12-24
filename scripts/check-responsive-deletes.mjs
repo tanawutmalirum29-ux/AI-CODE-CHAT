@@ -35,13 +35,12 @@ export async function checkResponsiveDeletes(browser, base, storageState, png) {
     }
     const json = data => route.fulfill({json:data});
     if (path === '/api/me') return json({loggedIn:true,admin:true,role:'admin',login:'fixture'});
-    if (path === '/api/public/me') return json({config:{modes:{}},credits:{},entitlements:{}});
     if (path === '/api/providers/reconcile' || path === '/api/settings') return json(settings);
     if (path === '/api/chats') return json([chat]);
     if (path === '/api/chats/chat1') return json(chat);
     if (path.endsWith('/studio/items')) return json({threads, items});
     if (path.includes('/media/')) return route.fulfill({contentType:'image/png',body:png});
-    if (path === '/api/admin/public-config') return json({config:{modes:{}},providers:[]});
+    if (path === '/api/admin/studio-config') return json({config:{modes:{}},providers:[]});
     return json({projects:[],items:[],files:[]});
   });
   try {
@@ -121,16 +120,8 @@ export async function checkResponsiveDeletes(browser, base, storageState, png) {
     await click('#adminThreadBack');
     await by('[data-thread-open=two]').waitFor();
 
-    await page.goto(base+'/');
-    const clear = hold('/api/public/studio/items');
-    await click('#clearAll'); await click('.uik-btn.danger');
-    await gone('[data-item-id]');
-    clear.ok({ok:true,removed:1,skippedRunning:1,removedIds:['a']});
-    await by('[data-item-id=b]').waitFor();
-    assert.equal(await by('[data-item-id=a]').count(),0);
-    assert.equal(requests.filter(r=>r==='GET /api/public/studio/items').length,1);
     assert.deepEqual(errors,[]);
-    console.log('Responsive chat, provider, key, Studio thread, item and bulk deletes passed.');
+    console.log('Responsive chat, provider, key, Studio thread, item deletes passed.');
   } finally {
     for (const action of holds.values()) action.resolve({status:409,json:{}});
     await page.close();

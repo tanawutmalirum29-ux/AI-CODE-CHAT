@@ -8,7 +8,6 @@ import { createStudio, createStudioStore, createHttp } from '../studio.js';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeOwner, createBridgeImageClient, safeBridgeStatus } from '../bridge-image-jobs.js';
 import { pendingStudioRequest, formatGpuDiagnostics } from '../public/studio-job-utils.mjs';
 import { sanitizeRunpodDiagnostics } from '../diagnostics.js';
-import { createPublicAccessState, createPublicInvite, redeemPublicInvite, publicCreditBalance, PUBLIC_CREDIT_POLICY } from '../public-access.mjs';
 
 const PNG = Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.alloc(32, 1)]);
 const KEY = 'test-bridge-secret-should-never-persist';
@@ -242,53 +241,11 @@ test('hardware diagnostics preserve unknown measurements and reject nested secre
   const display = formatGpuDiagnostics({ status: 'ok', diagnostics: safe }); assert.match(display, /ไม่ทราบ/); assert.doesNotMatch(display, /0\.0 GiB/);
 });
 
-function publicState() {
-  const state = createPublicAccessState(), visitorId = 'visitor';
-  state.config = { providerId: 'gpu-provider', model: MODEL, modes: { image: { providerId: 'gpu-provider', model: MODEL } } };
-  createPublicInvite(state, { id: 'invite', codeHash: 'c'.repeat(43), dailyBonusCredits: 15, permissions: { image: true }, durationMs: 24 * 3600_000, redeemUntil: Date.now() + 60_000 });
-  redeemPublicInvite(state, { visitorId, codeHash: 'c'.repeat(43) });
-  return { state, visitorId, publicAccessStore: { async getPublicAccess() { return structuredClone(state); }, async updatePublicAccess(mutator) { return mutator(state); } } };
-}
 
-test('a 60-minute public job keeps its credits and private reference over restart; result still expires in 15 minutes', async t => {
-  const pub = publicState(), calls = [];
-  const first = setup(t, { publicAccessStore: pub.publicAccessStore, moderatePublicOutput: async (_buffer, options) => { calls.push(options.purpose); return { allowed: true }; } });
-  const login = 'public:' + pub.visitorId;
-  const upload = await first.studio.upload(login, { name: 'ref.png', data: PNG.toString('base64'), slot: 'reference' }, { public: true, visitorId: pub.visitorId, settingsLogin: 'admin', provider: { base: BASE, key: KEY } });
-  const item = await first.studio.generate(login, { prompt: 'a garden', kind: 'image', refIds: [upload.id], requestId: crypto.randomUUID() }, { public: true, visitorId: pub.visitorId, settingsLogin: 'admin' });
-  await until(() => first.bridge.jobs.size);
-  first.studio.close(); await delay(10);
-  const entry = createStudioStore({ dataDir: first.dataDir }).load(login);
-  entry.state.items[0].createdAt -= 60 * 60_000; entry.state.uploads[0].expiresAt = Date.now() - 1;
-  createStudioStore({ dataDir: first.dataDir }).persist(entry);
-  const reservation = pub.state.visitors[pub.visitorId].credits.reservations[item.id];
-  reservation.createdAt -= 60 * 60_000;
-  assert.equal(reservation.asyncPending, true);
-  assert.equal(publicCreditBalance(pub.state, pub.visitorId).reserved, 5);
-  first.bridge.controls.status = 'completed';
-  const second = createStudio(first.deps); t.after(() => second.close());
-  assert.equal(second.media(login, upload.id), null, 'display expiry remains enforced while the file is held for recovery');
-  const done = await until(() => second.list(login)[0], value => value?.status !== 'running');
-  assert.equal(done.status, 'done'); assert.equal(done.expiresAt - done.finishedAt, PUBLIC_CREDIT_POLICY.imageTtlMs);
-  assert.deepEqual(calls, ['upload', 'output']);
-  assert.equal(publicCreditBalance(pub.state, pub.visitorId).spent, 0);
-  assert.equal(await second.mediaDelivered(login, pub.visitorId, done.outputs[0].id), true);
-  assert.equal(publicCreditBalance(pub.state, pub.visitorId).spent, 5);
-  assert.equal(first.bridge.jobs.size, 1);
-});
 
-test('revocation during a recovered public job prevents delivery and releases its reservation', async t => {
-  const pub = publicState();
-  const first = setup(t, { publicAccessStore: pub.publicAccessStore, moderatePublicOutput: async () => ({ allowed: true }) });
-  const login = 'public:' + pub.visitorId;
-  const item = await first.studio.generate(login, { prompt: 'a garden', kind: 'image' }, { public: true, visitorId: pub.visitorId, settingsLogin: 'admin' });
-  await until(() => first.bridge.jobs.size); first.studio.close(); await delay(10);
-  pub.state.visitors[pub.visitorId].grants = {};
-  first.bridge.controls.status = 'completed'; const second = createStudio(first.deps); t.after(() => second.close());
-  const result = await until(() => second.list(login)[0], value => value?.status !== 'running');
-  assert.equal(result.id, item.id); assert.equal(result.status, 'error'); assert.deepEqual(result.outputs, []);
-  assert.equal(pub.state.visitors[pub.visitorId].credits.reservations[item.id], undefined);
-});
+
+
+
 
 test('owner identity is also scoped to a stable server namespace', () => {
   const left = bridgeOwner('shared-admin', 'deployment-a-secret'), right = bridgeOwner('shared-admin', 'deployment-b-secret');
@@ -308,14 +265,4 @@ test('durable intent storage failure blocks submission; a post-accept storage fa
   const state = { key: crypto.randomUUID(), owner: bridgeOwner('a') };
   await assert.rejects(client.run(provider, options, { state, persist() { if (++writes === 3) failure(); } }, () => {}), error => error.code === 'STUDIO_PERSISTENCE_FAILED');
   assert.equal(bridge.jobs.size, 1); assert.ok(state.id); assert.equal(state.key, [...bridge.jobs.values()][0].idempotency);
-});
-
-test('parallel public submissions cannot bypass the per-user running limit during credit reservation', async t => {
-  const pub = publicState();
-  pub.state.visitors[pub.visitorId].grants = Object.fromEntries(Object.entries(pub.state.visitors[pub.visitorId].grants).map(([key,value]) => [key, { ...value, dailyBonusCredits: 300 }]));
-  const { studio, bridge } = setup(t, { publicAccessStore: pub.publicAccessStore, moderatePublicOutput: async () => ({ allowed: true }) });
-  const submissions = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => studio.generate('public:' + pub.visitorId, { prompt: 'garden ' + index, kind: 'image', requestId: crypto.randomUUID() }, { public: true, visitorId: pub.visitorId, settingsLogin: 'admin' })));
-  assert.equal(submissions.filter(row => row.status === 'fulfilled').length, 3);
-  assert.equal(submissions.filter(row => row.status === 'rejected' && row.reason.status === 429).length, 5);
-  bridge.controls.status = 'completed'; await until(() => studio.list('public:' + pub.visitorId).every(item => item.status === 'done'));
 });

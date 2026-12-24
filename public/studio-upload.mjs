@@ -148,7 +148,7 @@ function send(path, file, headers, progress) {
       if (event.lengthComputable && event.loaded < event.total)
         progress('กำลังอัปโหลด ' + Math.floor(100*event.loaded/event.total) + '%');
     };
-    xhr.upload.onload = () => progress(path.includes('/public/') ? 'ส่งครบแล้ว กำลังตรวจและบันทึก' : 'ส่งครบแล้ว กำลังบันทึก');
+    xhr.upload.onload = () => progress('ส่งครบแล้ว กำลังบันทึก');
     xhr.onerror = () => reject(Object.assign(new Error('การเชื่อมต่อขาดหายระหว่างอัปโหลด'),{retryable:true}));
     xhr.ontimeout = () => reject(Object.assign(new Error('หมดเวลารอการยืนยันอัปโหลด'),{retryable:true}));
     xhr.onabort = () => reject(new Error('ยกเลิกการอัปโหลดแล้ว'));
@@ -167,13 +167,13 @@ function send(path, file, headers, progress) {
 
 // Reuse the same owner-scoped ID across ambiguous outcomes, including a lost
 // response after commit. Never automatically retry generation or a rejection.
-export async function uploadMedia(file, {name, slot='reference', isPublic=false, nsfwAllowed=false, progress=()=>{}}) {
-  const path = isPublic ? '/api/public/studio/upload' : '/api/studio/upload';
+export async function uploadMedia(file, {name, slot='reference', progress=()=>{}}) {
+  const path='/api/studio/upload';
   const thumbnail = makeThumbnail(file).catch(()=>null);
   const headers = {
     'Content-Type':file.type, 'X-Upload-Slot':slot, 'X-Upload-Name':encodeURIComponent(name),
     'X-Upload-Id': Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join(''),
-    'X-Upload-Nsfw':nsfwAllowed ? '1' : '0'
+    'X-Upload-Nsfw':'0'
   };
   for (let attempt=0; ; attempt++) {
     progress('กำลังอัปโหลด 0%');

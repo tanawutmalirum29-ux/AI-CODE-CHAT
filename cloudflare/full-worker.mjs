@@ -40,10 +40,13 @@ export class StudioSession extends DurableObject {
   }
 }
 
-const pages=new Map([['/admin/server','/server.html'],['/','/home.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
+const pages=new Map([['/admin/server','/server.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
+    let pathname;try{pathname=decodeURIComponent(url.pathname).toLowerCase();}catch{return new Response(null,{status:400});}
+    if(/^\/api\/(?:public(?:\/|$)|admin\/(?:invites|public-config)(?:\/|$))/.test(pathname))return Response.json({error:'ไม่พบเส้นทาง'},{status:404,headers:{'Cache-Control':'no-store'}});
+    if(['/','/index.html','/home.html'].includes(pathname))return Response.redirect(new URL('/admin',url),302);
     if(!url.pathname.startsWith('/api/')){
       if(url.pathname==='/index.html')return Response.redirect(new URL('/',url),302);
       const page=pages.get(url.pathname);
@@ -76,7 +79,7 @@ export default {
     // The Free fetch CPU allowance is too short for large JSON histories,
     // PostgreSQL saves and streaming /api/chat, even without GitHub tools.
     const coding = /^\/api\/(?:chats?|agent-jobs)(?:\/|$)/i.test(url.pathname);
-    if(coding||url.pathname.startsWith('/api/developer')||/^\/api\/(?:public\/)?studio(?:\/|$)/.test(url.pathname)){
+    if(coding||url.pathname.startsWith('/api/developer')||/^\/api\/studio(?:\/|$)/.test(url.pathname)){
       // Keep requests from the same network together for public throttling.
       // Neither the IP nor a session credential is used as an object name.
       const key=createHmac('sha256',env.SESSION_SECRET).update(headers.get('x-forwarded-for') || 'local').digest('hex');

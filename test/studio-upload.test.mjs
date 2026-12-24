@@ -17,7 +17,7 @@ test('upload validation checks bytes, declared MIME, request ID, limits and base
     [{data:'abcde'},'UPLOAD_ENCODING'],
     [{data:encoded,requestId:'../../../bad'},'UPLOAD_ID']
   ]) assert.throws(()=>parseUpload(body,false),{code});
-  assert.throws(()=>parseUpload({data:Buffer.alloc(12*1024*1024+1)},true),{status:413});
+  assert.throws(()=>parseUpload({data:Buffer.alloc(65*1024*1024+1)},false),{status:413});
   const file = new File([jpeg],'IMG_0001.HEIC',{type:''});
   const actual = await prepareImage(file,1024);
   assert.equal(actual.type,'image/jpeg');

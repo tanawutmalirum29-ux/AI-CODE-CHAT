@@ -12,10 +12,7 @@
     ['link', 'การเชื่อมต่อ', '/admin#providers', 'ผู้ให้บริการ provider API'],
     ['gpu', 'ตั้งค่า GPU', '/admin/coding#gpu', 'runpod endpoint'],
     ['spark','นักพัฒนา AI','/admin/developer','agent worker github runpod PR'],
-    ['globe', 'โมเดลสาธารณะ', '/admin#public', 'ผู้ใช้ทั่วไป'],
-    ['shield', 'ความปลอดภัยของสื่อ', '/admin#safety', 'ตัวตรวจ scanner moderation'],
-    ['users', 'รหัสเชิญและสิทธิ์', '/admin#invites', 'เครดิต invite'],
-    ['plus', 'สร้างรหัสเชิญ', '/admin#invite-new', 'ออกสิทธิ์'],
+    ['image', 'โมเดล Studio ส่วนตัว', '/admin#studio-models', 'โมเดลและผู้ให้บริการ'],
     ['pulse', 'สถานะระบบ', '/admin#system', 'เซิร์ฟเวอร์ ฐานข้อมูล']
   ];
   const icon = name => '<svg class="icon" aria-hidden="true"><use href="/icons.svg#'+name+'"></use></svg>';

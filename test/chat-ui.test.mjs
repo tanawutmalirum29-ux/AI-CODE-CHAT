@@ -34,15 +34,15 @@ test('UI version is synchronized with package version', async () => {
   assert.match(html, new RegExp(`<meta name="app-version" content="${pkg.version.replaceAll('.', '\\.')}">`));
 });
 
-test('admin password-only gate stays separate from the public Studio', async () => {
+test('admin password-only gate protects the private Studio', async () => {
   assert.match(html, /id="passwordGate"/);
   assert.match(html, /id="passwordForm"/);
   assert.match(html, /id="accessPassword"/);
   assert.doesNotMatch(html, /id="accessUsername"|id="accessOtp"/);
   assert.match(html, /\/api\/auth\/admin\/login/);
   const home = await readFile(new URL('../public/home.html', import.meta.url), 'utf8');
-  assert.match(home, /สร้างภาพได้ทันที ไม่ต้องสร้างบัญชี/);
-  assert.match(home, /\/api\/public\/me/);
+  assert.match(home, /Media Studio ส่วนตัว/);
+  assert.doesNotMatch(home, /\/api\/public\/me/);
   assert.doesNotMatch(html, /\/api\/auth\/github|github\.com\/login\/device/);
 });
 
@@ -57,11 +57,12 @@ test('RunPod Qwen Chat is no longer offered and deleting it purges only its turn
   assert.doesNotMatch(server, /providers\/:id\/runpod-chat/);
 });
 
-test('public Studio exposes only image, video, and face-swap controls', async () => {
+test('owner Studio exposes image, video, and face-swap controls', async () => {
   const home = await readFile(new URL('../public/home.html', import.meta.url), 'utf8');
   for (const mode of ['image', 'video', 'swap']) assert.match(home, new RegExp(`data-mode="${mode}"`));
-  assert.match(home, /state\.admin \? '\/api\/studio' : '\/api\/public\/studio'/);
-  assert.doesNotMatch(home, /ตั้งค่าขั้นสูง|คงใบหน้า|ต่อจากภาพที่เพิ่งเจน|API key/i);
+  assert.match(home, /studioPath = suffix => '\/api\/studio'\+suffix/);
+  assert.doesNotMatch(home, /\/api\/public\/|id="inviteDialog"/);
+
 });
 
 test('dedicated control center keeps media primary without a global public toggle', async () => {
@@ -72,17 +73,17 @@ test('dedicated control center keeps media primary without a global public toggl
   assert.match(admin, /href="\/admin\/studio"/);
   assert.match(admin, /href="\/admin\/coding"/);
   assert.match(admin, /data-page="overview"/);
-  assert.match(admin, /data-page="public"/);
+  assert.match(admin, /data-page="studio-models"/);
   assert.doesNotMatch(admin, /id="publicEnabled"/);
   assert.doesNotMatch(controller, /publicEnabled/);
-  assert.match(controller, /const verified = await api\('admin\/public-config'\)/);
+  assert.match(controller, /verified=await api\('admin\/studio-config'\)/);
   assert.match(controller, /admin\/system-status/);
-  assert.match(controller, /admin\/public-config\/verify-moderation/);
+  assert.doesNotMatch(controller, /verify-moderation|admin\/invites/);
   assert.match(server, /app\.get\('\/admin\/coding'/);
-  assert.match(home, /ไม่จำกัดเครดิต/);
+  assert.doesNotMatch(home, /รหัสเชิญ|เครดิต/);
 });
 
-test('Studio refreshes pending or expired items but skips idle, hidden and already-followed jobs', async () => {
+test('Studio refreshes pending items but skips idle, hidden and already-followed jobs', async () => {
   const home = await readFile(new URL('../public/home.html', import.meta.url), 'utf8');
   const state = {me:{admin:true},items:[]}, document = {hidden:false};
   let tick, calls = 0;
@@ -94,7 +95,7 @@ test('Studio refreshes pending or expired items but skips idle, hidden and alrea
   state.submitting=true; tick(); assert.equal(calls,1);
   state.submitting=false; document.hidden=true; tick(); assert.equal(calls,1);
   document.hidden=false; state.running=false; state.items=[{vaultSaving:true}]; tick(); assert.equal(calls,2);
-  state.me={admin:false}; state.items=[{expiresAt:Date.now()-1}]; tick(); assert.equal(calls,3);
+  state.items=[{expiresAt:Date.now()-1}]; tick(); assert.equal(calls,2);
 });
 
 test('provider picker hides empty defaults and routes image/video models to Studio only', () => {
