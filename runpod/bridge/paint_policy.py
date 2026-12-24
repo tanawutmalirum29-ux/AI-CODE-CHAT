@@ -54,7 +54,7 @@ def save_profile(storage, key, **fields):
         finally:
             Path(file.name).unlink(missing_ok=True)
         return True
-    except OSError:
+    except (OSError, ValueError, TypeError):
         return False  # A read-only profile volume must not discard a completed image.
 
 
@@ -81,11 +81,13 @@ def plan_paint(plan, req, size, storage, warm=False):
     work = math.ceil(4096 + 4096 * pixels / 1024**2)
     weight = math.ceil((plan.get("model", {}).get("sizeBytes") or 0) / MIB)
     compatible = (plan.get("model", {}).get("id") == PAINTER and weight > 0 and total and total >= 40 * 1024
-                  and not plan["blockers"] and plan.get("prefer_vram") and
+                  and not plan["blockers"] and (plan.get("prefer_vram") or
+                  warm and plan.get("mode") in ("auto", "maximum_performance")) and
                   not plan["resources"].get("runtime", {}).get("memoryPolicy", {}).get("cpuVae"))
     allowed = (mode not in ("low_vram", "stability") and not history.get("oom") and
                not (mode in ("auto", "cost_efficient") and history.get("winner") == "native"))
-    fit = bool(compatible and allowed and free and free >= math.ceil(weight * 1.10) + work + guard)
+    fit = bool(compatible and allowed and free and free >= work + guard and
+               (total if warm else free) >= math.ceil(weight * 1.10) + work + guard)
     tier = ("unknown" if not total else "throughput" if total >= 75 * 1024 else
             "full_candidate" if total >= 40 * 1024 else "extended" if total >= 30 * 1024 else
             "high" if total >= 22 * 1024 else "balanced" if total >= 14 * 1024 else

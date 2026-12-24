@@ -292,8 +292,17 @@ def test_duo_a40_checks_capacity_before_takeover_and_free_memory_after(tmp_path,
     install.preflight()
     monkeypatch.setenv("AICC_PROFILE", "image")
     monkeypatch.setattr(install, "running", lambda _: False)
-    with pytest.raises(install.HardwareError, match="24 GiB"):
+    # A40 with free space for the complete checkpoint still needs a host
+    # reserve. A small GPU needs more RAM for the same weights.
+    with pytest.raises(install.HardwareError, match="12.0 GiB"):
         install.preflight()
+    ram["availableBytes"] = 16 * install.GIB
+    install.preflight()
+    gpu.update(memoryTotalMiB=8192, memoryFreeMiB=7800)
+    with pytest.raises(install.HardwareError, match="RAM ว่าง"):
+        install.preflight()
+    ram["availableBytes"] = 36 * install.GIB
+    install.preflight()
 
 
 def test_duo_does_not_count_busy_vram_as_host_ram():

@@ -216,6 +216,18 @@ export function formatGpuDiagnostics(payload) {
     const torch = r.runtime?.torch;
     if (torch?.version) detail.push('PyTorch ' + torch.version + ' · CUDA ' + (torch.cudaVersion || 'ไม่ทราบ') +
       (torch.sdpaReady ? ' · SDPA ผ่านการทดสอบ' : ''));
+    if (manager.paintTier) detail.push('พู่กัน ' + manager.paintMode + ' · ' + manager.paintTier +
+      ' · สำรอง ' + mib(manager.reserveMiB) + (manager.tuned ? ' · ใช้ผลทดสอบที่บันทึกไว้' : ''));
+    if (manager.residency) {
+      const residency = {full:'ครบทั้งสามส่วน', partial:'บางส่วน', released:'คืนแล้ว'};
+      detail.push('น้ำหนักโมเดลหลังถอดรหัส ' + (residency[manager.residency] || 'ยังไม่มีผลวัด') +
+        (finite(manager.loadedMiB) ? ' · บน GPU ' + mib(manager.loadedMiB) + ' · นอก GPU ' + mib(manager.offloadedMiB) : ''));
+    }
+    if (finite(gpu.powerW)) detail.push('กำลังไฟ ' + gpu.powerW + (finite(gpu.powerLimitW) ? ' / ' + gpu.powerLimitW : '') + ' W');
+    if (r.cpu?.name) detail.push('CPU ' + r.cpu.name + ' · ' + (r.cpu.usableCores ?? '?') + ' เธรด');
+    if (finite(torch?.h2dGBps)) detail.push('ทดสอบคัดลอกไป GPU ' + torch.h2dGBps + ' GB/s · กลับ RAM ' +
+      (torch.d2hGBps ?? '?') + ' GB/s · ภายใน GPU ' + (torch.deviceCopyGBps ?? '?') + ' GB/s');
+    if (finite(stats.images_per_busy_hour)) detail.push('อัตราช่วงทำงาน ' + stats.images_per_busy_hour + ' ภาพ/ชม.');
     if (manager.cache) detail.push('แคช Runtime · ' + manager.cache);
     if (manager.lastError) detail.push('ปัญหา GPU ล่าสุด · ' + manager.lastError);
     lines.splice(1,0,...detail);

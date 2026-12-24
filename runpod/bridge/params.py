@@ -33,6 +33,7 @@ class ImageRequest:
     review: bool = True
     performance_mode: str = "auto"
     reserve_gib: float = 0.0
+    benchmark_fresh: bool = False
 
     @property
     def kind(self) -> str:
@@ -100,6 +101,7 @@ def parse_request(fields: Mapping[str, Any], s: Settings) -> ImageRequest:
         req.seed = _number(fields["seed"], "seed", 0, SEED_MAX, True)
     if not _missing(fields.get("strength")):
         req.strength = _number(fields["strength"], "strength", 0.05, 1, False)
+    req.benchmark_fresh = str(fields.get("benchmark_fresh", "")).lower() in ("true", "1")
     if not _missing(fields.get("performance_mode")):
         from paint_policy import MODES
         if fields["performance_mode"] not in MODES:

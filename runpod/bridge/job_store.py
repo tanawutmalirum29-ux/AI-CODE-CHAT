@@ -42,6 +42,8 @@ def key_hash(key: str) -> str:
 
 def request_data(req: ImageRequest) -> dict:
     value = asdict(req)
+    if not req.benchmark_fresh:
+        value.pop("benchmark_fresh")
     if req.performance_mode == "auto":
         value.pop("performance_mode")
     if not req.reserve_gib:

@@ -283,6 +283,11 @@ def model_resource_info(spec, model_roots=None) -> dict:
     return result
 
 
+def image_admission_mib(total):
+    """Minimum free space to start ComfyUI. Partial loading depends on RAM."""
+    return min(12000, max(3072, math.floor((total or 16384) * .75)))
+
+
 def select_profile(resources: dict, model: dict | None = None, mode: str = "auto", oom_retry: int = 0) -> dict:
     if mode not in MODES:
         raise ValueError("unsupported memory management mode")

@@ -29,7 +29,7 @@ test('paired Mali and Phukan receive only the current prompt and optional source
   const image=Buffer.from('89504e470d0a1a0a','hex');
   registerMaliPaint(app,{
     secret:'local-secret',loadSettings:async()=>state,
-    resolveProvider:p=>({key:p.apiKey,base:p.baseUrl}),assertPublic:async u=>assert.equal(u,saved.baseUrl),
+    resolveProvider:p=>({key:p.apiKey,base:p.baseUrl,performanceMode:p.studioPerformanceMode,reserveGiB:p.studioReserveGiB}),assertPublic:async u=>assert.equal(u,saved.baseUrl),
     fetchPod:async (url,opts)=>{
       calls.push({url,...opts});
       if(url.endsWith('/mali/turn')) return Response.json({id:turnId,status:'planning',stage:'planning'});
@@ -90,6 +90,14 @@ test('paired Mali and Phukan receive only the current prompt and optional source
     assert.equal(response.status,400);
   }
   assert.equal(calls.length,6);
+  saved.studioPerformanceMode='stability';
+  await submitPaint(api,result.id,prompt,null);
+  assert.equal(JSON.parse(calls.at(-1).body).performance_mode,'stability');
+  saved.studioPerformanceMode='custom';
+  saved.studioReserveGiB=4;
+  await submitPaint(api,result.id,prompt,ref);
+  assert.equal(calls.at(-1).body.get('performance_mode'),'custom');
+  assert.equal(calls.at(-1).body.get('reserve_gib'),'4');
   saved.models=[result.image];
   assert.equal((await fetch(path,{headers,body,method:'POST'})).status,404);
   const conflict=JSON.stringify({...request,phukanOnly:true,images:[uri]});

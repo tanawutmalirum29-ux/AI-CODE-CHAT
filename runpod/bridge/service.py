@@ -38,6 +38,7 @@ class ImageService:
         self.profile_storage = os.getenv("AICC_PAINT_PROFILE_DIR") or settings.job_dir
         self.paint_nodes = None
         self.latent_pair = None
+        self.fresh_latent = None
         # slot pool: ใช้ชื่อไฟล์อัปโหลดตาม slot เพื่อให้ไฟล์ใน input/ ของ ComfyUI ไม่งอกไม่จำกัด
         self._slots: asyncio.Queue[int] = asyncio.Queue()
         for i in range(settings.concurrency):
@@ -325,6 +326,8 @@ class ImageService:
             base = {"model": "MODEL", "clip": "CLIP", "vae": "VAE"}
             self.paint_nodes = (await has("AICCPaintReport", {**base, "images": "IMAGE", "ticket": "STRING"}, ["IMAGE"])
                                 and await has("AICCPaintLoad", {**base, "headroom_mib": "INT"}, list(base.values())))
+        if req.benchmark_fresh and self.fresh_latent is None:
+            self.fresh_latent = await has("AICCFreshLatent", {"latent":"LATENT", "ticket":"STRING"}, ["LATENT"])
         if req.n > 1 and self.latent_pair is None and req.performance_mode in ("maximum_speed", "cost_efficient"):
             self.latent_pair = await has("LatentBatch", {"samples1": "LATENT", "samples2": "LATENT"}, ["LATENT"])
         return self.paint_nodes
@@ -411,9 +414,9 @@ class ImageService:
                 self.gpu.metrics["queueSeconds"] = context.record["metrics"]["queue_seconds"]
             media_start = time.monotonic()
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
-            plan = await self._paint_plan(resources, spec, req, size)
             if context:
                 paint_nodes = await self._paint_capabilities(spec, req)
+            plan = await self._paint_plan(resources, spec, req, size)
             # Only the pre-handoff sample can determine if co-residency is safe.
             recovering = bool(context and context.record.get("submission_started"))
             cold, free = await self.gpu.prepare_media(self, spec, plan, size, recovering)
@@ -426,7 +429,8 @@ class ImageService:
                 policy["preload"] = False
             if req.performance_mode == "custom" and (plan["resources"].get("gpu", {}).get("memoryFreeMiB") or 0) < policy["reserveMiB"]:
                 raise BridgeError(503, "gpu_busy", "VRAM ที่ว่างต่ำกว่าค่าสำรองที่กำหนด")
-            self.gpu.metrics.update(paintTier=policy["tier"], paintMode=policy["mode"],
+            self.gpu.metrics.update(residency="unknown", loadedMiB=None, offloadedMiB=None,
+                                    paintTier=policy["tier"], paintMode=policy["mode"],
                                     reserveMiB=policy["reserveMiB"], tuned=policy["tuned"])
             media_start = time.monotonic()
             if context:
@@ -434,7 +438,8 @@ class ImageService:
                 context.metric(paint_mode=policy["mode"], paint_tier=policy["tier"],
                                hardware_profile=policy["key"], reserve_mib=policy["reserveMiB"],
                                preload_requested=bool(paint_nodes and policy["preload"]),
-                               paint_nodes=paint_nodes, decode_batch=1, oom_count=0)
+                               paint_nodes=paint_nodes, decode_batch=1, oom_count=0,
+                               fresh_sampling=bool(req.benchmark_fresh and spec.id == PAINTER and self.fresh_latent))
             if context:
                 context.metric(memory_profile=plan.get("profile"), memory_mode=plan.get("mode"),
                                resource_warnings=plan.get("warnings", []),
@@ -469,7 +474,7 @@ class ImageService:
                     if self.gpu.parallel:
                         policy["preload"] = False
                 image_start = time.monotonic()
-                attempt = context.record.get("attempt", 0) if recovering else 0
+                attempt = context.record.get("attempt", 0) if context else 0
                 while True:
                     attempt_start = time.monotonic()
                     wf = build_workflow(
@@ -481,6 +486,10 @@ class ImageService:
                     group = 1
                     if context and paint_nodes:
                         add_residency_nodes(wf, policy, f"{output_id}_{i}")
+                    if context and req.benchmark_fresh and self.fresh_latent and spec.id == PAINTER:
+                        wf["94"] = {"class_type": "AICCFreshLatent", "inputs": {
+                            "latent": wf["5"]["inputs"]["latent_image"], "ticket": f"{output_id}_{i}"}}
+                        wf["5"]["inputs"]["latent_image"] = ["94", 0]
                     if (context and self.latent_pair and spec.id == PAINTER and not req.mask and not self.gpu.parallel
                             and not req.allow_vae_tiling and not attempt and batch_allowed(
                                 policy, plan["resources"].get("gpu", {}).get("memoryFreeMiB"), req.n - i)):
@@ -568,7 +577,8 @@ class ImageService:
                         if context and exc.code == "cuda_oom":
                             context.metric(oom_count=context.record["metrics"]["oom_count"] + 1)
                             await asyncio.to_thread(record_result, self.profile_storage, policy, None, True)
-                        if context and exc.code == "cuda_oom" and attempt < self.s.job_oom_retries:
+                        if (context and exc.code == "cuda_oom" and attempt < self.s.job_oom_retries
+                                and context.record["metrics"]["oom_retries"] < self.s.job_oom_retries):
                             settled = await self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout) if pid else True
                             if not settled:
                                 raise BridgeError(503, "gpu_cleanup_unconfirmed", "ยืนยันการหยุดงานเดิมไม่ได้; หยุดคิว GPU เพื่อป้องกันงานซ้อน") from exc
@@ -622,6 +632,13 @@ class ImageService:
                     settled = await asyncio.shield(self.comfy.cancel_and_wait(pid, self.s.job_cancel_timeout))
                 elif uncertain_submission:
                     settled = False
+                if settled and getattr(exc, "code", None) == "cuda_oom":
+                    self.gpu.parallel = False
+                    async with self.gpu.guard:
+                        if self.mali and self.mali.shared:
+                            await self.mali.sleep()
+                        else:
+                            await self.comfy.free_memory(wait=True)
             raise
         finally:
             self.gpu.parallel = False

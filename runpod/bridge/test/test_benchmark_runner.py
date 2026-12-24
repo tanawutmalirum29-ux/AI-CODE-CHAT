@@ -17,7 +17,7 @@ compare_spec.loader.exec_module(comparison)
 
 def test_plan_contains_no_invented_measurements_and_keeps_quality():
     plan = benchmark.plan()
-    assert plan["hardware_targets_vram_gib"] == [8, 12, 16, 24, 32, 48]
+    assert plan["hardware_targets_vram_gib"] == [4, 6, 8, 10, 12, 16, 24, 32, 48, 80, 96]
     assert plan["gpu_results"] is None
     assert plan["measurement_status"] == "not_run"
     assert len(plan["cases"]) == plan["jobs_per_hardware"] == 36

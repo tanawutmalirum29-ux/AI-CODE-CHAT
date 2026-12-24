@@ -66,4 +66,19 @@ class PaintReport:
         return {"ui": {"aicc_total": total, "aicc_loaded": loaded}, "result": (images,)}
 
 
-NODE_CLASS_MAPPINGS = {"AICCPaintLoad": PaintLoad, "AICCPaintReport": PaintReport}
+class FreshLatent:
+    """For controlled benchmarks only. Change the sampler dependency, never its input tensor."""
+    RETURN_TYPES = ("LATENT",)
+    CATEGORY = "AICC"
+    FUNCTION = "forward"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"latent": ("LATENT",), "ticket": ("STRING",)}}
+
+    def forward(self, latent, ticket):
+        return (latent,)
+
+
+NODE_CLASS_MAPPINGS = {"AICCPaintLoad": PaintLoad, "AICCPaintReport": PaintReport,
+                       "AICCFreshLatent": FreshLatent}

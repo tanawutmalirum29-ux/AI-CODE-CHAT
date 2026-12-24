@@ -232,6 +232,7 @@ async def collect_bridge_diagnostics(settings, comfy, service, state: Diagnostic
                   "comfyTimeoutSeconds": settings.comfy_timeout, "concurrency": settings.concurrency,
                   "quarantinedSlots": len(getattr(service, "_quarantined", ()))},
         "recentErrors": errors[-50:],
+        "imageJobApiMs": [x["durationMs"] for x in timings if x.get("kind") == "image_jobs"][-20:],
         "timing": {"sampleCount": len(durations), "averageMs": avg, "maximumMs": max_ms,
                    "proxyLimitSeconds": 100, "nearProxyLimit": bool(max_ms is not None and max_ms >= 80_000)},
         "logTails": _tail_logs(Path(os.environ.get("RUNPOD_LOG_DIR", str(workspace / "logs"))), secrets),
