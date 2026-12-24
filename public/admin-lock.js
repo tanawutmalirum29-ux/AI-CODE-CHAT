@@ -119,9 +119,9 @@
     return {update, mount(host) {
       if (dock.parentNode !== host) { close(); host.append(dock); }
       update();
-    }, place(x,y,top) {
-      dock.style.left = (x + 2) + 'px';
-      dock.style.top = (y - top >= 52 ? y - 52 : y + 56) + 'px';
+    }, place(x,y,top,docked=false) {
+      dock.style.left = (docked ? x - 52 : x + 2) + 'px';
+      dock.style.top = (docked ? y + 2 : y - top >= 52 ? y - 52 : y + 56) + 'px';
       layout();
     }};
   }
@@ -251,25 +251,25 @@
     if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) point = {x:1,y:0.68};
     const view = window.visualViewport;
     const clamp = n => Math.max(0, Math.min(1,n));
+    // Media Studio has its own reserved header slots. The floating controls
+    // remain draggable in other workspaces, dialogs, and fullscreen players.
+    const inStudioHeader = () => document.documentElement.dataset.viewport === 'studio' &&
+      button.parentNode === document.body && !document.fullscreenElement;
     function place(x, y) {
       const css = getComputedStyle(button);
       const gap = side => parseFloat(css.getPropertyValue('--edge-' + side)) || 8;
       const left = (view?.offsetLeft || 0) + Math.max(8,gap('l'));
-      const safeTop = Math.max(8,gap('t'));
-      // Media Studio keeps back/rename and mode controls in a stable top strip.
-      // A saved floating-dock position from another workspace must not cover it.
-      const viewportHeight = view?.height || innerHeight;
-      const reserve = document.documentElement.dataset.viewport === 'studio' &&
-        button.parentNode === document.body && !document.fullscreenElement
-        ? Math.min(180, Math.max(0, viewportHeight - 120)) : 0;
-      const top = (view?.offsetTop || 0) + safeTop + reserve;
+      const top = (view?.offsetTop || 0) + Math.max(8,gap('t'));
       const w = Math.max(1, (view?.width || innerWidth) - 48 - Math.max(8,gap('r')) - Math.max(8,gap('l')));
-      const h = Math.max(1, viewportHeight - 48 - Math.max(8,gap('b')) - safeTop - reserve);
-      if (x !== undefined) point = {x:clamp((x-left)/w),y:clamp((y-top)/h)};
-      const bx = Math.round(left + w * clamp(point.x)), by = Math.round(top + h * clamp(point.y));
+      const h = Math.max(1, (view?.height || innerHeight) - 48 - Math.max(8,gap('b')) - Math.max(8,gap('t')));
+      const docked = inStudioHeader();
+      if (!docked && x !== undefined) point = {x:clamp((x-left)/w),y:clamp((y-top)/h)};
+      const bx = Math.round(left + w * (docked ? 1 : clamp(point.x)));
+      const by = Math.round(top + (docked ? 0 : h * clamp(point.y)));
       button.style.left = bx + 'px';
       button.style.top = by + 'px';
-      controls.place(bx, by, top);
+      button.title = docked ? 'ล็อกทันที' : 'ล็อกทันที · ลากเพื่อย้าย';
+      controls.place(bx, by, top, docked);
     }
     // A modal makes elements outside it inert, even with a higher z-index.
     const modals = [];
@@ -306,7 +306,7 @@
     button.onpointerup = e => {
       if (drag?.id !== e.pointerId) return;
       drag = null;
-      if (moved) write(position, JSON.stringify(point));
+      if (moved) { if (!inStudioHeader()) write(position, JSON.stringify(point)); }
       else lock();
     };
     button.onpointercancel = button.onlostpointercapture = () => { drag = null; };

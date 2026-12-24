@@ -34,6 +34,17 @@ html[data-viewport] :where(.page-body, #homeMain, .main-content, .project-rail,
 html[data-viewport="studio"].console .studio-home {
   height: 100%; min-height: 0; max-height: 100%; overflow: hidden;
 }
+/* Reserve real header space for lock and dim controls so no saved drag
+   position can obstruct chat, mode, gallery, or composer buttons. */
+html[data-viewport="studio"].console .studio-home .top {
+  padding-right: max(120px,calc(env(safe-area-inset-right) + 112px));
+  padding-top: max(10px,env(safe-area-inset-top));
+  min-height: max(64px,calc(env(safe-area-inset-top) + 56px));
+}
+@media(max-width:600px) {
+  html[data-viewport="studio"].console .studio-home .top :is(#adminBack,.mode-tag) { display: none; }
+  html[data-viewport="studio"].console .studio-home .top .studio-logo { min-width:0; font-size:clamp(14px,4vw,18px); }
+}
 [data-viewport="studio"] .studio-home #homeMain {
   flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
 }
