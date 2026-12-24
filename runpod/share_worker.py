@@ -30,6 +30,7 @@ MODELS = {
     "hyperswap": {"swap": SWAP},
     "coder14": {"code": "qwen25-coder-14b"},
     "coder30": {"code": "qwen3-coder-30b"},
+    "coder48": {"code": "qwen3-coder-next-80b"},
 }
 UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 

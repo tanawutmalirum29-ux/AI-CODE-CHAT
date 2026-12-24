@@ -45,7 +45,7 @@ install_aicc() (
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in
-    coder14|coder30) export AICC_CODER="${profile#coder}"; profile=coder ;;
+    coder14|coder30|coder48) export AICC_CODER="${profile#coder}"; profile=coder ;;
     4|image) profile=image ;; 6|hyperswap) profile=hyperswap ;;
     7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;;
     10|sulphur) profile=sulphur ;; 5|combo|11|duo) profile=duo ;;
@@ -57,6 +57,10 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
+  # coder48 uses the requested public QR/API port; private inference stays loopback.
+  if [[ "$profile" == coder && "${AICC_CODER:-}" == 48 && "$AICC_SHARE" == 1 ]]; then
+    export AICC_PORT="${AICC_PORT:-8001}"
+  fi
   if [[ "${AICC_REPAIR_PAIR:-0}" == 1 && ( "$profile" != coder || "$AICC_SHARE" == 1 ) ]]; then
     echo 'ใช้ --re-pair เฉพาะ Coder ส่วนตัว ไม่ใช้กับ Share' >&2; exit 2
   fi
@@ -142,7 +146,7 @@ PY
     if [[ "$profile" == duo || "$profile" == qwen4 || "$profile" == coder ]]; then
       command -v nvcc >/dev/null && [[ "$(uname -m)" == x86_64 ]] || exit 2
     fi
-    if [[ "$profile" == coder ]]; then [[ "${AICC_CODER:-auto}" =~ ^(14|30|auto)$ ]] || exit 2; fi
+    if [[ "$profile" == coder ]]; then [[ "${AICC_CODER:-auto}" =~ ^(14|30|48|auto)$ ]] || exit 2; fi
     if [[ "$profile" == qwen4 || "$profile" == coder ]]; then [[ -z "${AICC_REMOVE:-}" ]] || exit 2; fi
     export AICC_ELECTION=1
     exec 6>"$root/election.lock"
@@ -160,7 +164,7 @@ if profile in ("duo", "qwen4"):
         sys.exit("Context ไม่ถูกต้อง")
 total = int(subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.total",
                                      "--format=csv,noheader,nounits"], timeout=5))
-if total < {"duo":45000, "qwen4":45000, "coder":22000 if os.getenv("AICC_CODER") == "30" else 12288,
+if total < {"duo":45000, "qwen4":45000, "coder":{"48":45000,"30":22000}.get(os.getenv("AICC_CODER"),12288),
             "video":15000, "sulphur":45000}.get(profile, 4096):
     sys.exit("VRAM รวมไม่พอสำหรับโปรไฟล์นี้")
 latest = root / "latest-start"

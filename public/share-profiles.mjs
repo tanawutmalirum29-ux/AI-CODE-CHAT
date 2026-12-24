@@ -4,6 +4,7 @@ export const shareProfiles = new Map([
   ['duo', ['มะลิ + พู่กัน', 'chat', 'vision', 'image']],
   ['coder14', ['AI Coder · Qwen2.5 Coder 14B', 'code']],
   ['coder30', ['AI Coder · Qwen3 Coder 30B', 'code']],
+  ['coder48', ['AI Coder · Qwen3-Coder-Next 80B · 48 GB', 'code']],
   ['image', ['พู่กัน · Qwen Rapid v23', 'image']],
   ['hyperswap', ['พู่กัน · HyperSwap 1a', 'swap']],
   ['video', ['Video AI · Wan 2.2 + พู่กัน', 'video', 'image']],
@@ -18,6 +19,7 @@ export const shareKinds = new Map([
 export function modelLabel(id) {
   if (id === 'wan-2.2-ti2v-5b') return 'Video AI · Wan 2.2';
   if (id === 'sulphur-2-ltx-2.3') return 'Video AI · Sulphur 2';
+  if (id === 'qwen3-coder-next-80b') return shareProfiles.get('coder48')[0];
   if (id === 'qwen25-coder-14b' || id === 'qwen3-coder-30b') return shareProfiles.get(id === 'qwen25-coder-14b'?'coder14':'coder30')[0];
   if (id === 'qwen-rapid-aio-nsfw-v23') return 'พู่กัน';
   return id === 'qwen4-prompt' ? shareProfiles.get('qwen4')[0] : id;

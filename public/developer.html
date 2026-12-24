@@ -40,7 +40,7 @@
       </div>
     </fieldset>
     <label>คำสั่งงาน<textarea required name="task" rows="4" maxlength="4000" placeholder="บอกสิ่งที่ต้องการและวิธีตรวจผล เช่น เพิ่ม API ค้นหาสินค้า พร้อมทดสอบกรณีไม่พบสินค้า"></textarea></label>
-    <label>โมเดลบน RunPod<select name="model"><option value="qwen3-coder-30b">Qwen3-Coder-30B-A3B-Instruct</option><option value="qwen25-coder-14b">Qwen2.5-Coder-14B-Instruct</option></select></label>
+    <label>โมเดลบน RunPod<select name="model"><option value="qwen3-coder-next-80b">Qwen3-Coder-Next 80B · VRAM 48 GB</option><option value="qwen3-coder-30b" selected>Qwen3-Coder-30B-A3B-Instruct</option><option value="qwen25-coder-14b">Qwen2.5-Coder-14B-Instruct</option></select></label>
     <div class="group">
       <label>ราคา Pod ($/ชม.)<input name="rate" type="number" min="0.01" max="100" step="0.01" placeholder="กรอกราคาจริง" required></label>
       <label>งบต่องาน ($)<input name="budget" type="number" min="0.01" max="100" step="0.01" value="1" required></label>
@@ -95,6 +95,7 @@
   <p id="machine"></p>
   <p>1. เปิด Terminal ของ Pod ส่วนตัวที่มี CUDA และ nvcc แล้วรันคำสั่งนี้</p>
   <p>คำสั่งเปิดล่าสุดจะหยุดงาน AI และการแชร์เดิมใน Pod โปรดใช้พอร์ตว่าง</p>
+  <label id="coderContextRow" hidden>Context Coder 48<select id="coderContext"><option value="8192">8K · แนะนำ</option><option value="16384">16K</option><option value="32768">32K</option></select></label>
   <pre id="install"></pre><button id="copyInstall">คัดลอกคำสั่งติดตั้ง / เปิดใหม่</button> <button id="copyRepair">คัดลอกคำสั่งจับคู่ใหม่</button>
   <p>2. ถ้าใช้ Pod ที่จับคู่ไว้ คำสั่งเปิดใหม่จะใช้รหัสเดิมอัตโนมัติ เมื่อ Terminal ขอรหัส ให้สร้างรหัสแล้ววาง รหัสใช้ได้ครั้งเดียวภายใน 10 นาที</p>
   <p>Pod ที่จับคู่จะอ่านโค้ดส่วนตัวของงานในคิวและส่งการแก้ไขเป็น PR ได้ การจับคู่ใหม่จะตัดเครื่องเดิม</p>

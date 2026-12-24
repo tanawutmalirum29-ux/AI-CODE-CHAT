@@ -5,7 +5,7 @@ import {redactSensitiveText} from './data-crypto.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const key = () => randomBytes(32).toString('base64url');
-const models = ['qwen3-coder-30b','qwen25-coder-14b'];
+const models = ['qwen3-coder-30b','qwen25-coder-14b','qwen3-coder-next-80b'];
 const leaseMs = 30000;
 // Keep rounds numeric for already-installed workers. This sentinel is not a
 // practical iteration cap; the opt-in time and budget are the only run limits.

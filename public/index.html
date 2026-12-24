@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.68.2">
+<meta name="app-version" content="1.69.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -938,7 +938,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
           <p>รันเฉพาะบนเครื่องที่คุณมีสิทธิ์ใช้ เจ้าของ Pod จ่ายค่าเช่าและค่าบริการ คำสั่งนี้เปิดรับงานจาก <b>ai-code-chat.tanawutmalirum29.workers.dev</b> ขณะเปิด Terminal ไว้ กด Ctrl+C เพื่อหยุดแชร์ แล้วปิด Pod ใน Runpod เมื่อเลิกใช้</p>
           <div class="share-fields">
             <label>ชุดที่ติดตั้ง<select id="shareInstall"></select></label>
-            <label hidden>Context มะลิ<select id="shareContext">
+            <label hidden>Context โมเดล<select id="shareContext">
               <option value="4096">4K</option><option value="8192" selected>8K · แนะนำ</option>
               <option value="16384">16K</option><option value="32768">32K</option>
               <option value="65536">64K</option><option value="custom">กำหนดเอง</option>
@@ -4589,7 +4589,7 @@ function renderInstallation(target, info) {
   const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง '+(mode || 'Volume'),ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
   const names = {duo:'มะลิ + พู่กัน',image:'พู่กัน · Qwen Rapid v23',wan:'Video AI · Wan 2.2',hyperswap:'พู่กัน · HyperSwap 1a',
     sulphur:'Video AI · Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
-    'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B'};
+    'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B','qwen3-coder-next-80b':'Qwen3-Coder-Next 80B Q3_K_M','qwen3-coder-next-80b-ud-q3km':'Qwen3-Coder-Next 80B UD-Q3_K_M'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };
   target.replaceChildren();

@@ -423,3 +423,53 @@ def test_reuse_same_site_pairing_without_code(monkeypatch,tmp_path):
     monkeypatch.setattr(worker.getpass,"getpass",lambda *a:pytest.fail("existing pair requested new code"))
     worker.pair(credentials["site"],reuse=True)
     assert json.loads((tmp_path/"connection.json").read_text())==credentials
+
+
+def test_coder48_preflight_and_full_gpu_policy(monkeypatch):
+    from coder.preflight import NEXT,NEXT_FALLBACK,NEXT_ASSETS,next_needed,next_context,profile,next_asset
+    from coder.placement import plan,verify
+    from bridge.resource_manager import GIB,MIB
+    monkeypatch.delenv("AICC_CONTEXT",raising=False)
+    monkeypatch.delenv("AICC_CODER_QUANT",raising=False)
+    assert NEXT_ASSETS[NEXT].size==38322487328
+    assert NEXT_ASSETS[NEXT_FALLBACK].size==35937513472
+    assert profile(45490,"48")== (NEXT,8192)
+    for ctx in (8192,16384,32768):
+        monkeypatch.setenv("AICC_CONTEXT",str(ctx))
+        assert profile(45490,"48")== (NEXT,ctx)
+        assert next_asset(45490,ctx)==NEXT
+        flags=plan(NEXT,ctx,45490,46*GIB)
+        assert flags[:4]==["--n-gpu-layers","all","--fit","off"]
+        with pytest.raises(ValueError):plan(NEXT,ctx,next_needed(NEXT_ASSETS[NEXT],ctx)-1,46*GIB)
+    threshold=next_needed(NEXT_ASSETS[NEXT],8192)
+    assert next_asset(threshold-1,8192)==NEXT_FALLBACK
+    with pytest.raises(ValueError): next_asset(threshold-1,8192,"q3_k_m")
+    with pytest.raises(ValueError): next_asset(20000,8192)
+    with pytest.raises(ValueError): next_context("64k")
+    weight=NEXT_ASSETS[NEXT_FALLBACK].size/MIB
+    verify(NEXT,{"gpuLayers":49,"totalLayers":49,"cudaModelMiB":weight},True,group=NEXT_FALLBACK)
+    assert LocalModel(NEXT,18175,8192).payload([],[])["tool_choice"]=="required"
+
+
+def test_coder48_stage_pins_selection_before_download(monkeypatch,tmp_path):
+    import subprocess
+    from coder import preflight
+    root=tmp_path/"coder"
+    root.mkdir()
+    monkeypatch.setenv("AICC_LOCAL_ROOT",str(tmp_path))
+    monkeypatch.setenv("AICC_CODER","48")
+    monkeypatch.setenv("AICC_CONTEXT","16K")
+    monkeypatch.delenv("AICC_PLAN",raising=False)
+    monkeypatch.delenv("AICC_CODER_QUANT",raising=False)
+    calls=[]
+    monkeypatch.setattr(subprocess,"check_output",lambda *a,**k:"NVIDIA A40, 46068, 45490, 8.6")
+    monkeypatch.setattr(subprocess,"run",lambda *a,**k:calls.append(k["env"]["AICC_PROFILE"]))
+    monkeypatch.setattr(preflight.storage,"model_path",lambda root,asset:root/asset.path)
+    preflight.prepare()
+    config=json.loads((root/"config.json").read_text())
+    assert calls==[preflight.NEXT]
+    assert config["model"]==preflight.NEXT and config["context"]==16384
+    assert config["file"].endswith("Qwen3-Coder-Next-Q3_K_M.gguf")
+    monkeypatch.setattr(subprocess,"check_output",lambda *a,**k:"NVIDIA A40, 46068, 20000, 8.6")
+    with pytest.raises(ValueError): preflight.prepare()
+    assert len(calls)==1

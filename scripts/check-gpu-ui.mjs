@@ -166,7 +166,8 @@ try {
   await openDetails(page.locator('#sharedGpu'));
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),8);
+  assert.equal(await page.locator('#shareInstall option').count(),9);
+  assert.equal(await page.locator('#shareInstall option[value="coder48"]').count(),1);
   assert.ok(await page.isVisible('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareReopenCommand'),/main\/runpod\/reopen-image\.sh \| bash$/);
   for (const id of ['shareInstall','shareProfile']) {
@@ -188,6 +189,12 @@ try {
   assert.ok(await page.isHidden('#shareTokens'));
   await page.selectOption('#shareStorage','local');
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder30$/);
+  await page.selectOption('#shareInstall','coder48');
+  await page.selectOption('#shareContext','8192');
+  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder48$/);
+  await page.selectOption('#shareContext','32768');
+  assert.match(await page.inputValue('#shareCommand'),/--context=32768 coder48$/);
+
   await page.selectOption('#shareKind','swap');
   for(const width of [390,1180]) {
     await page.setViewportSize({width,height:900});

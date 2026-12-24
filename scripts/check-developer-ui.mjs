@@ -51,6 +51,16 @@ try {
     assert.match(await page.textContent('#install'),/--local coder30/);
     assert(!((await page.textContent('#install')).includes('--share')));
     assert(await page.locator('#copyRepair').isVisible());
+    await page.click('#close');
+    await page.selectOption('[name=model]','qwen3-coder-next-80b');
+    await page.click('#pair');
+    assert.match(await page.textContent('#install'),/--local coder48/);
+    await page.selectOption('#coderContext','32768');
+    assert.match(await page.textContent('#install'),/coder48 --context=32768/);
+    await page.click('#close');
+    await page.selectOption('[name=model]','qwen3-coder-30b');
+    await page.click('#pair');
+
     await page.click('#issue');
     await page.waitForFunction(()=>document.getElementById('code').textContent.length===43);
     const {secret}=await worker(await page.textContent('#code'),{action:'pair'});
