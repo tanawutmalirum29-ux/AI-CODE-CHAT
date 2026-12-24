@@ -20,14 +20,17 @@ def probe(port, model, requested, path, mode):
     summary = log_summary(path)
     print("Qwen4 runtime", json.dumps(summary))
     try:
-        check_offload(summary)
+        verified_gpu = check_offload(summary, allow_unknown=mode == "ready")
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    print("มะลิใช้ VRAM สำหรับตาราง PLE และ token embedding แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
+    if verified_gpu:
+        print("มะลิใช้ VRAM สำหรับตาราง PLE และ token embedding แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
+    else:
+        print("Qwen4 warning: GPU log fields unavailable, full offload unconfirmed; continuing ready-only startup", file=sys.stderr)
     if summary.get("unusedUnknown"):
         print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
     if mode == "ready":
-        print("Qwen4 ready: context and GPU verified; generation tests skipped")
+        print("Qwen4 ready: context verified; generation tests skipped")
         return
     body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
