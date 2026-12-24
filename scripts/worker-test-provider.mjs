@@ -44,7 +44,9 @@ export async function createWorkerTestProvider() {
             if (body.model==='llama-rejection') return json({error:{message:'image input is not supported - hint: provide the mmproj'}},500);
             if (body.model==='text-only') return json({error:{message:'fixture media rejection'}},400);
             res.writeHead(200,{'content-type':'text/event-stream'});
-            return res.end('data: '+JSON.stringify({choices:[{delta:{content:'fixture received both files'},finish_reason:'length'}]})+'\n\ndata: [DONE]\n\n');
+            const continuing=body.messages.at(-2)?.role==='assistant' && body.messages.at(-2).content==='fixture received both files';
+            const content=continuing?' and finished':'fixture received both files';
+            return res.end('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:continuing?'stop':'length'}]})+'\n\ndata: [DONE]\n\n');
           }
           assert.equal(body.model, codingModel); assert.equal(body.stream, true);
           if (body.tools.some(tool => tool.function.name === 'github_read_file')) {
