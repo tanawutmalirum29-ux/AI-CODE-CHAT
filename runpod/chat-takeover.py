@@ -44,7 +44,9 @@ def targets():
             # Only clean up project-owned orphan services. Occupied GPU
             # capacity alone never authorizes killing an unrelated workload.
             cwd = (proc / "cwd").resolve(strict=True)
-            if not cwd.is_relative_to(root):
+            env = (proc / "environ").read_bytes().split(b"\0")
+            if (not cwd.is_relative_to(root) or b"AICC_LOCAL_ROOT=" + bytes(root) not in env
+                    or b"AICC_HOME=" + bytes(root / "runpod/source/runpod") not in env):
                 continue
             if args[1:2] == [bytes(root / "runpod/chat-gateway/pod_chat.py")] and exe.startswith(b"python"):
                 found.add(int(proc.name))
@@ -71,7 +73,12 @@ def stop_workloads():
             try:
                 sig = signal.SIGTERM if attempt == 0 else signal.SIGKILL
                 print(f"[takeover] {sig.name} PID {pid}", flush=True)
-                os.kill(pid, sig)
+                fd = os.pidfd_open(pid)
+                try:
+                    if identity(pid) == stamp:
+                        signal.pidfd_send_signal(fd, sig)
+                finally:
+                    os.close(fd)
             except ProcessLookupError:
                 pass
         time.sleep(2)

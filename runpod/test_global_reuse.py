@@ -264,3 +264,26 @@ def test_object_mount_whole_second_clock_and_no_posix_lock_or_rename(models, mon
     os.utime(source, ns=(changed, changed))
     _, stats = run(local, volume, groups)
     assert stats["rechecked"] == 1 and stats["skipped"] == 5
+
+
+def test_migrate_v1_duo_qwen_duo_and_reject_changed_ctime(models):
+    local, volume, groups, _ = models
+    directory = volume.path / receipts.DIRECTORY
+    directory.mkdir(exist_ok=True)
+    for asset in groups["qwen4"]:
+        source = volume.directory / f"{asset.sha256}-{asset.size}.model"
+        os.utime(source, ns=(1700000000000000001,)*2)
+        record = receipts.metadata(volume, source, asset)
+        v1 = {k:v for k,v in record.items() if k not in ("ctime","schema")}
+        import time
+        time.sleep(.01)
+        (directory / receipts.identity(v1)).write_text(json.dumps(v1))
+    assert run(local, volume, groups)[1]["rechecked"] == 2
+    assert (directory / receipts.identity(record)).exists()
+    for name in ("qwen4", "duo", "duo"):
+        assert run(local, volume, groups, name)[1]["verifiedBytes"] == 0
+    # Replacing even one object while restoring its mtime invalidates both proofs.
+    time.sleep(.01)
+    source.write_bytes(source.read_bytes())
+    os.utime(source, ns=(record["mtime"],)*2)
+    assert run(local, volume, groups)[1]["verifiedBytes"] == asset.size

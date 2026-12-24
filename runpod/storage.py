@@ -372,6 +372,30 @@ class Store:
         self.valid.add(asset.sha256)
         return "global+direct"
 
+    def receipt_hit(self, asset, source, record):
+        if model_receipts.valid(self.volume, record, promote=self.writer):
+            return True
+        # 90ea5b2 also saved a Pod-local proof during verified replica
+        # restore. Require the complete mount and inode tuple, never size alone.
+        pod = os.getenv("RUNPOD_POD_ID")
+        if not pod or os.getenv("AICC_VERIFY_FULL") == "1" or not model_receipts.reusable(record):
+            return False
+        path = checked(self.local, f"runpod/verified/{asset.sha256}.json")
+        try:
+            if not path.is_file() or path.stat().st_size > 8192:
+                return False
+            info = source.lstat()
+            prior = [self.volume.volume_id, pod, self.volume.mount.number, source.name,
+                     info.st_dev, info.st_ino, asset.size, record["mtime"], record["ctime"]]
+            if json.loads(path.read_text()) != prior or model_receipts.metadata(self.volume, source, asset) != record:
+                return False
+        except (ValueError, OSError, RecursionError):
+            return False
+        if self.writer:
+            model_receipts.save(self.volume, record)
+        print("[model] matched legacy Pod SHA-256 receipt", source.name)
+        return True
+
     def direct_hit(self, asset):
         self.volume.check()
         self.refresh(asset)
@@ -379,7 +403,7 @@ class Store:
         # must not trigger another 28 GB read after a repair.
         for source in reversed(self.index.get(asset.sha256, [])):
             before = model_receipts.metadata(self.volume, source, asset)
-            if model_receipts.valid(self.volume, before):
+            if self.receipt_hit(asset, source, before):
                 self.hits.add(asset.sha256)
                 print("[model] Global verification receipt HIT", source.name)
                 return self.link(asset, source, before)
@@ -394,6 +418,11 @@ class Store:
                 time.sleep(delay)
                 before = model_receipts.metadata(self.volume, source, asset)
         reusable = model_receipts.reusable(before)
+        reason = ("--verify-full" if os.getenv("AICC_VERIFY_FULL") == "1" else
+                  "ตรวจพร้อมคัดลอก" if target else
+                  "เวลาไฟล์ไม่เสถียร" if not reusable else
+                  "ไม่พบผล SHA-256 ที่ตรงกับ Volume, object, mtime และ ctime หรือยืนยันเวลา v1 ไม่ได้")
+        print("[model] SHA-256", source.name, reason, flush=True)
         if not self.restore(source, asset, target):
             self.bad.add(source)
             return None
@@ -446,7 +475,7 @@ class Store:
         self.refresh(asset)
         files = self.index.get(asset.sha256, [])
         for source in reversed(files.copy()):
-            if (verified_local or reuse and target is None) and model_receipts.valid(self.volume, model_receipts.metadata(self.volume, source, asset)):
+            if (verified_local or reuse and target is None) and self.receipt_hit(asset, source, model_receipts.metadata(self.volume, source, asset)):
                 self.hits.add(asset.sha256)
                 self.valid.add(asset.sha256)
                 return True

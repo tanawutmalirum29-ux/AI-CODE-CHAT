@@ -1,5 +1,11 @@
 // Private, authenticated RunPod chat only. A lost response is replayed from
 // the next complete SSE frame, never by re-running the user's prompt.
+const stages = new Map(Object.entries({
+  queued:'มะลิรอคิว GPU', releasing:'กำลังคืนหน่วยความจำ', loading:'กำลังโหลดมะลิ',
+  loaded:'โหลดมะลิเสร็จแล้ว', processing:'กำลังประมวลผลข้อความ', waiting_first:'กำลังรอคำตอบแรก',
+  generating:'กำลังสร้างคำตอบ', stalled:'ตรวจพบงานค้าง', recovering:'กำลังกู้คืนโมเดล', ready:'มะลิพร้อมใช้งาน'
+}));
+
 export async function startMaliJob(provider, body, signal, send, readEvents, fetchPod = fetch) {
   const base = provider.base + '/chat/jobs';
   const headers = {Authorization: 'Bearer ' + provider.key, ...provider.jobHeaders};
@@ -51,9 +57,10 @@ export async function startMaliJob(provider, body, signal, send, readEvents, fet
               }
               continue;
             }
-            if (['queued','loading'].includes(payload.aicc_stage)) {
-              send({activity:'waiting_model', detail:payload.aicc_stage === 'queued' ? 'มะลิรอคิว GPU' : 'กำลังโหลดมะลิ'});
-              continue;
+            if (payload.aicc_stage) {
+              const detail = stages.get(payload.aicc_stage);
+              if (detail) send({activity:'waiting_model', detail});
+              continue; // Control frames never advance a model cursor.
             }
             cursor++;
             yield provider.maliOwner ? JSON.stringify({...payload,aiccCursor:cursor}) : frame;

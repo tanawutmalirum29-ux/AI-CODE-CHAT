@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 main() (
   set -Eeuo pipefail
+  export AICC_ORDER="$(date +%s%N)"
   export AICC_BOOT_TIME="$(date +%s)"
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
@@ -28,7 +29,7 @@ main() (
   case "${1:-}" in
     --volume|--scan|--migrate|--clean-retired) export AICC_MODEL="${1#--}" AICC_REF=main ;;
     14|14B|32|32B|vl|mali4|mali4u|mali17|mali06) echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 หรือ duo' >&2; exit 2 ;;
-    image|video|wan|duo|combo|qwen4|coder|hyperswap|sulphur|4|5|6|7|8|9|10|11|volume|scan|migrate|clean-retired)
+    image|video|wan|duo|combo|qwen4|coder|coder14|coder30|hyperswap|sulphur|4|5|6|7|8|9|10|11|volume|scan|migrate|clean-retired)
       if (( $# == 1 )); then export AICC_MODEL="$1" AICC_REF="${AICC_REF:-main}"; else export AICC_REF="$1" AICC_MODEL="$2"; fi ;;
     --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
     *)

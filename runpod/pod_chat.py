@@ -54,7 +54,7 @@ def output_budget(context, prompt_tokens, requested=None):
 
 
 async def qwen_context(client, base):
-    response = await client.get(base + "/props")
+    response = await client.get(base + "/props", timeout=8)
     response.raise_for_status()
     context = response.json()["default_generation_settings"]["n_ctx"]
     if type(context) is not int or context < 1:
@@ -69,11 +69,11 @@ async def qwen_output_budget(client, base, body, context=None):
 
 
 async def qwen_prompt_tokens(client, base, body):
-    formatted = await client.post(base + "/apply-template", json={
+    formatted = await client.post(base + "/apply-template", timeout=12, json={
         k: body[k] for k in ("messages", "tools", "tool_choice", "chat_template_kwargs") if k in body
     })
     formatted.raise_for_status()
-    tokens = await client.post(base + "/tokenize", json={
+    tokens = await client.post(base + "/tokenize", timeout=12, json={
         "content": formatted.json()["prompt"], "add_special": True, "parse_special": True
     })
     tokens.raise_for_status()
@@ -86,6 +86,7 @@ def create_app(port, upstream, model, key):
     @asynccontextmanager
     async def lifespan(app):
         try:
+            await chats.start_control()
             yield
         finally:
             await chats.close()

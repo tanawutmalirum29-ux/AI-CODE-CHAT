@@ -946,12 +946,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
             <label hidden>จำนวนโทเคน<input id="shareTokens" type="number" min="4096" max="1048576" value="8192" inputmode="numeric"></label>
             <label>ที่เก็บโมเดล<select id="shareStorage"><option value="">อัตโนมัติ</option><option value="local">ดิสก์ใน Pod · ไม่ใช้ Secret</option><option value="global">Global ที่แนบกับ Pod</option><option value="network">Network Volume</option></select></label>
           </div>
-          <p>ทุกชุดคืนพอร์ตที่ต้องใช้ให้อัตโนมัติ โปรแกรมเดิมที่ฟังพอร์ตนั้นจะถูกหยุด เมื่อเปิด HTTP เช่น 8001 ไว้และทดสอบผ่าน Terminal จะแสดง QR ใช้ครั้งเดียว 10 นาที พร้อม URL และ API Key สำรอง เก็บไว้ส่วนตัว หากไม่มีพอร์ต HTTP ยังรับงานอัตโนมัติได้</p>
+          <p>คำสั่งเปิดล่าสุดจะหยุดงาน AI เดิมและการแชร์ใน Pod โปรดใช้พอร์ตว่าง เมื่อเปิด HTTP เช่น 8001 ไว้และทดสอบผ่าน Terminal จะแสดง QR ใช้ครั้งเดียว 10 นาที พร้อม URL และ API Key สำรอง เก็บไว้ส่วนตัว หากไม่มีพอร์ต HTTP ยังรับงานอัตโนมัติได้</p>
           <textarea id="shareCommand" aria-label="คำสั่งเปิดแชร์" readonly rows="3"></textarea>
           <small>อัตโนมัติจะตรวจ Volume ของ Pod ที่รันคำสั่ง เปลี่ยนบัญชีได้ ถ้าไม่มีสิทธิ์ตรวจ ให้เลือกดิสก์ใน Pod ซึ่งไฟล์อาจหายเมื่อเปลี่ยนเครื่อง</small>
           <button id="shareCopy" type="button">คัดลอกคำสั่ง</button>
           <div id="shareReopen">
-            <p>พู่กันแชร์อยู่แล้วแต่ยังไม่มี QR หรือ URL เปิด Terminal ใหม่ใน Pod เดิมแล้วรันคำสั่งนี้เพื่อคืนพอร์ต 8001 และใช้โมเดลเดิมต่อได้ทันที</p>
+            <p>พู่กันแชร์อยู่แล้วแต่ยังไม่มี QR หรือ URL เปิด Terminal ใหม่ใน Pod เดิมแล้วรันคำสั่งนี้เพื่อเปิดพอร์ตว่าง 8001 และใช้โมเดลเดิมต่อได้ทันที</p>
             <textarea id="shareReopenCommand" aria-label="คำสั่งเปิดพอร์ตพู่กันอีกครั้ง" readonly rows="3">curl -qfsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/reopen-image.sh | bash</textarea>
             <button id="shareReopenCopy" type="button">คัดลอกคำสั่งเปิดพอร์ตพู่กัน</button>
           </div>

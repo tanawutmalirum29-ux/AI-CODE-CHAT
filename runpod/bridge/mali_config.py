@@ -34,7 +34,25 @@ def llama_args(context):
     # Preserve IQ3_S, projector and LoRA. Fail startup if the requested configuration cannot fit.
     return ["--ctx-size", str(context_size(context)), "--fit", "off", "--n-gpu-layers", "all",
             "--flash-attn", "auto", "--batch-size", "1024", "--ubatch-size", "512",
-            "--cache-type-k", "f16", "--cache-type-v", "f16", "--reasoning", "off"]
+            "--cache-type-k", "f16", "--cache-type-v", "f16", "--reasoning", "off", "--slots"]
+
+
+def warm_server(root):
+    """Installer handoff is private to this launch, port and full argv."""
+    import json
+    try:
+        row = json.loads((Path(root) / "runpod/qwen4-prompt/warm.json").read_text())
+        if not row["run"] or row["run"] != os.environ["AICC_RUN_ID"]:
+            return None
+        pid, command = int(row["pid"]), row["command"]
+        proc = Path("/proc") / str(pid)
+        if ((proc / "exe").resolve() == Path(command[0]).resolve() and
+                (proc / "cmdline").read_bytes().split(b"\0")[:-1] == list(map(os.fsencode, command))
+                and command[command.index("--port")+1] == os.environ["AICC_OLLAMA_PORT"]):
+            return row
+    except (KeyError, OSError, TypeError, ValueError, IndexError):
+        pass
+    return None
 
 
 def check_context(size, runtime, meta):

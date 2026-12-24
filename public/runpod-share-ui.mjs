@@ -6,10 +6,8 @@ export function shareCommand(id,storage,context=8192) {
   if (mali && (!Number.isInteger(context) || context<4096 || context>1048576))
     throw Error('เลือกจำนวนโทเคน 4,096–1,048,576 ภายในขีดจำกัดโมเดลและ VRAM');
   const arg=mali && context!==8192 ? '--context='+context+' ' : '';
-  const coder=id.startsWith('coder');
-  const choice=coder?'AICC_CODER='+id.slice(5)+' ':'';
   return 'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | '+
-    choice+'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+arg+(coder?'coder':id);
+    'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+arg+id;
 }
 
 export async function publicImage(file) {

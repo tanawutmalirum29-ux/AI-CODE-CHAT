@@ -14,6 +14,7 @@ pids="$AICC_LOCAL_ROOT/runpod/pids"
 python3 prepare.py --probe
 begin_gpu_handoff
 bash stop.sh all
+python3 chat-takeover.py
 end_gpu_handoff
 unset GITHUB_TOKEN
 python3 -u coder/preflight.py

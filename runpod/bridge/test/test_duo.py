@@ -23,7 +23,8 @@ HEAD = {**AUTH, "Idempotency-Key": "duo-image-test-1"}
 
 STUB = r'''#!/usr/bin/env python3
 import json, os, sys, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServer
+busy = False
 from pathlib import Path
 assert not os.environ.get("IMAGE_API_KEY")
 class Handler(BaseHTTPRequestHandler):
@@ -33,6 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(body).encode())
 
     def do_GET(self):
+        if self.path.startswith("/slots"): return self.reply([{"is_processing":busy}])
         context = int(sys.argv[sys.argv.index("--ctx-size")+1])
         self.reply({"data":[{"id":"qwen4-prompt","meta":{"n_ctx_train":65536}}],
                     "default_generation_settings":{"n_ctx":context if context != 32768 else 8192}})
@@ -42,8 +44,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/tokenize": return self.reply({"tokens":[1]*(7500 if "long" in data["content"] else 1)})
         if self.path=="/apply-template": return self.reply({"prompt":str(data["messages"])})
         content = data["messages"][-1]["content"]
+        if content == "Reply only OK": return self.reply({"choices":[{"message":{"content":"OK"}}]})
         with Path(__file__).with_name("requests").open("a") as out:
             out.write(json.dumps([os.getpid(),data])+"\n")
+        if content == "stalled":
+            global busy
+            busy = True
+            time.sleep(60)
+            return
         if data.get("stream"):
             self.send_response(200)
             self.send_header("content-type","text/event-stream")
@@ -138,7 +146,7 @@ def test_gpu_handoff_review_and_chat(duo, route):
         assert client.post("/v1/chat/completions",headers=AUTH,json=chat).status_code==200
         assert mali.child.pid==second[0]  # Already awake after the visual review.
         assert done(client,submit(client).json()["id"])["status"]=="completed"
-        assert mali.child is None and len(fake.prompts)==2
+        assert mali.alive and len(fake.prompts)==2
 
 
 def test_turn_passes_reference_pixels_to_mali_and_phukan(duo):
@@ -372,6 +380,9 @@ def test_cancel_live_chat_releases_slot(duo):
             assert time.monotonic() < deadline
             time.sleep(.02)
         assert client.delete(job, headers=HEAD).json()["status"] == "cancelled"
+        body["messages"][0]["content"] = "สวัสดีครับ"
+        reply = client.post("/v1/chat/completions", headers=AUTH, json=body)
+        assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"]
         assert app.state.service.free_slots == 1
 
 
@@ -473,3 +484,47 @@ def test_focus_invalid_calls_cannot_trigger_paint():
         with pytest.raises(ValueError):
             focus_reply({"tool_calls": [{"type": "function", "function": {
                 "name": "select_edit_region", "arguments": json.dumps({**plan, **changes})}}]})
+
+
+def test_no_progress_even_with_healthy_process(duo, monkeypatch):
+    import mali_watch
+    app, _, requests = duo
+    monkeypatch.setattr(mali_watch, "SHORT_IDLE", .45)
+    monkeypatch.setattr(mali_watch, "POLL", .05)
+    monkeypatch.setattr(mali_watch, "DRAIN", .1)
+    monkeypatch.setattr(mali_watch, "sample", lambda _: {"gpuPercent": 0})
+    body = {"model":"qwen4-prompt","messages":[{"role":"user","content":"stalled"}]}
+    with TestClient(app) as client:
+        path = "/v1/chat/jobs"
+        job = path + "/" + client.post(path, json=body, headers=HEAD).json()["id"]
+        stream = client.get(job+"/events/0", headers=HEAD).text
+        assert '"stalled"' in stream and '"recovering"' in stream
+        assert client.get(job, headers=HEAD).json()["status"] == "failed"
+        mali = app.state.service.mali
+        assert mali.gpu.metrics["recoveries"] == 1 and mali.gpu.metrics["zeroGpuSamples"] >= 2
+        assert mali.child.pid != json.loads(requests.read_text())[0]
+        assert mali.alive and mali.gpu.models["qwen4-prompt"] == "READY"
+        assert app.state.service.free_slots == 1
+
+
+def test_twenty_chats_and_ipad(duo, monkeypatch):
+    import subprocess
+    app, _, requests = duo
+    monkeypatch.setenv("AICC_RUN_ID", "fixture")
+    monkeypatch.setattr("mali_watch.sample", lambda _: {"gpuPercent":0, "vramFreeMiB":16000, "ramAvailableBytes":2**35})
+    with TestClient(app) as client:
+        script = Path(__file__).parents[2] / "recover.sh"
+        for turn in range(20):
+            if turn in (0, 10):
+                msg = subprocess.check_output(["bash","-s","--","duo"],input=script.read_bytes(),timeout=10).decode()
+                assert "พร้อมใช้งาน" in msg and "must-not-reach-llama" not in msg
+            headers = {**HEAD, "X-Bridge-Owner": f"chat-{turn%3}", "Idempotency-Key":f"greeting-{turn}"}
+            body = {"model":"qwen4-prompt","messages":[{"role":"user","content":"สวัสดีครับ"}]}
+            path = "/v1/chat/jobs"
+            job = path + "/" + client.post(path, json=body, headers=headers).json()["id"]
+            frames = client.get(job+"/events/0", headers=headers).text
+            assert '"waiting_first"' in frames and '"generating"' in frames
+            assert client.get(job, headers=headers).json()["status"] == "completed"
+        calls = [json.loads(line) for line in requests.read_text().splitlines()]
+        assert len(calls) == 20 and len({pid for pid, _ in calls}) == 1
+        assert app.state.service.gpu.metrics["firstTokenSeconds"] is not None

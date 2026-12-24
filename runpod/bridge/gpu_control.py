@@ -106,7 +106,7 @@ class GPUManager:
         rows = [{"model": key, "state": state, "vramMiB": used.get(pids.get(key))}
                 for key, state in models.items()]
         return {**self.metrics, "models": rows, "parallel": self.parallel, "cache": cache_status(),
-                "state": next((s for s in ("ERROR", "UNLOADING", "WAITING_FOR_VRAM", "LOADING",
+                "state": next((s for s in ("ERROR", "RECOVERING", "UNLOADING", "WAITING_FOR_VRAM", "LOADING",
                                            "PROCESSING", "READY") if s in models.values()), "IDLE")}
 
     async def diagnostics(self):
@@ -207,6 +207,17 @@ class GPUManager:
                     await asyncio.sleep(.3)
             self.metrics["switchSeconds"] = round(time.monotonic() - started, 3)
         self.state(spec.id, "LOADING" if cold else "PROCESSING", pid_file("comfyui"))
+        if not share and policy:
+            # Re-sample after releasing llama. Count likely CPU offload in
+            # addition to image workspace, not as extra VRAM.
+            from resource_manager import memory_info
+            if os.getenv("RUNPOD_POD_ID"):
+                ram = (await asyncio.to_thread(memory_info)).get("availableBytes")
+                free = (await asyncio.to_thread(gpu_info)).get("memoryFreeMiB")
+                weight = plan.get("model", {}).get("sizeBytes") or 0
+                room = max(0, (free or 0) - policy.get("workspaceMiB", 0) - policy.get("reserveMiB", 0))
+                if ram is None or ram < plan.get("ram_reserve_bytes", 0) + max(0, weight - room*MIB):
+                    raise BridgeError(507, "system_ram_oom", "RAM ไม่พอสำหรับ offload และพื้นที่สำรอง")
         self.parallel = share
         return cold, released
 

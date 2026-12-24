@@ -96,7 +96,24 @@ def read(fd, name, record):
         return False
 
 
-def valid(volume, record):
+def legacy(fd, record):
+    # v1 included the full digest + volume + immutable object + length + mtime,
+    # but no ctime. An earlier mtime than ctime can mean a preserved timestamp
+    # replacement. Only bridge it if the original receipt itself postdates
+    # both file clocks, on the same trusted mount, outside any coarse tick.
+    prior = {k: v for k, v in record.items() if k not in ("schema", "ctime")}
+    name = identity(prior)
+    if not read(fd, name, prior):
+        return False
+    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    stamps = [record["mtime"], record["ctime"]]
+    if not stat.S_ISREG(info.st_mode) or info.st_mtime_ns > time.time_ns():
+        return False
+    tick = 10**9 if any(t % 10**9 == 0 for t in stamps + [info.st_mtime_ns]) else 1
+    return max(stamps) + tick <= min(info.st_mtime_ns, info.st_ctime_ns)
+
+
+def valid(volume, record, *, promote=False):
     if os.environ.get("AICC_VERIFY_FULL") == "1" or not reusable(record):
         return False
     try:
@@ -105,16 +122,15 @@ def valid(volume, record):
             name = identity(record)
             if read(fd, name, record):
                 return True
-            # The v1 implementation certified only precise mtimes. Do not
-            # inherit v1 if a later status change could indicate replacement.
-            if record["mtime"] % 10**9 and record["ctime"] <= record["mtime"]:
-                prior = {k: v for k, v in record.items() if k not in ("schema", "ctime")}
-                if read(fd, identity(prior), prior):
-                    return True
-            # A complete immutable generation is the commit on FUSE backends
-            # that cannot rename. Partial generations are ignored, never reused.
-            return any(n.startswith(name + ".") and n.endswith(".commit") and read(fd, n, record)
-                       for n in os.listdir(fd))
+            if any(n.startswith(name + ".") and n.endswith(".commit") and read(fd, n, record)
+                   for n in os.listdir(fd)):
+                return True
+            if legacy(fd, record):
+                if promote:
+                    save(volume, record)
+                    print("[model] migrated SHA-256 v1 → v2", record["object"])
+                return True
+            return False
         finally:
             os.close(fd)
     except (OSError, ValueError):

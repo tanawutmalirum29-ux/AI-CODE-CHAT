@@ -16,7 +16,9 @@ from errors import BridgeError
 from mali_config import context_size, llama_args
 from gpu_control import GPUManager
 from imaging import flatten_rgb
-from mali_process import MaliServer
+from mali_process import MaliServer, InitialServer
+from mali_watch import inference
+from mali_config import warm_server, log_summary
 
 MODEL = "qwen4-prompt"
 PAINTER = "qwen-rapid-aio-nsfw-v23"
@@ -156,11 +158,20 @@ class Mali(MaliServer):
         self.max_prompt = min(4200, settings.max_prompt_chars)
         self.child = None
         self.baseline = 0
+        row = warm_server(self.root)
+        if row:
+            if self.command != row["command"]:
+                raise RuntimeError("Mali handoff configuration mismatch")
+            self.child = InitialServer(row["pid"], self.command)
+            self.baseline = row["baseline"]
+            self.gpu.metrics.update(log_summary(self.home / "llama.log"), warmHandoff=True,
+                                    maliFootprintMiB=self.baseline-row["free"], footprintContext=self.context,
+                                    loadCount=1)
 
     async def chat(self, body):
         from pod_chat import qwen_output_budget, qwen_context
         from chat_runtime import estimate_prompt
-        async with httpx.AsyncClient(timeout=600, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=210, trust_env=False) as client:
             await self.wake(client)
             try:
                 if any(isinstance(m.get("content"), list) for m in body["messages"]):
@@ -173,14 +184,11 @@ class Mali(MaliServer):
                     body.pop("max_completion_tokens", None)
             except (httpx.HTTPError, TypeError, KeyError, ValueError):
                 pass  # let llama.cpp validate when template endpoints are unavailable
-            self.gpu.state(MODEL, "PROCESSING")
-            try:
+            async with inference(self, client, body, estimate_prompt(body)):
                 response = await client.post(self.base + "/v1/chat/completions", json=body)
                 if response.is_success:
                     self.gpu.timing(response.json())
                 return response
-            finally:
-                self.gpu.state(MODEL, "READY")
 
     async def complete(self, messages, limit, **options):
         response = await self.chat({"model": MODEL, "messages": messages, "stream": False,
