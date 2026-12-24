@@ -75,6 +75,15 @@ def test_coder_cuda_and_tight_fit_paths(name, ctx, tight, tmp_path):
         with pytest.raises(ValueError):
             placement.verify(name, wrong, True)
     placement.verify(name, {**summary, "gpuLayers": 42}, False)
+    placement.verify(name, {}, True, weight + 1024)
+    placement.verify(name, {"gpuLayers": 49, "totalLayers": 49}, True, weight + 1024)
+    for wrong in ({**summary, "gpuLayers": 42}, {"cudaModelMiB": weight - 384}):
+        with pytest.raises(ValueError):
+            placement.verify(name, wrong, True, weight + 1024)
+    with pytest.raises(ValueError):
+        placement.verify(name, {}, True, 512)
+    placement.verify(name, {}, False, 2048)
+
 
 
 @pytest.mark.parametrize("profile", ["duo", "image", "video", "sulphur"])

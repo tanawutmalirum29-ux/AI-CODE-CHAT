@@ -28,22 +28,34 @@ def plan(name, context, free, ram):
     return ["--n-gpu-layers", "auto", "--fit", "on", "--fit-target", "1024", "--fit-ctx", "4096"]
 
 
-def verify(name, summary, full):
-    layers = summary.get("gpuLayers", 0)
-    cuda = summary.get("cudaModelMiB", 0)
-    if not layers or not cuda:
-        raise ValueError("ไม่พบหลักฐานการโหลด Coder ลง CUDA")
-    # GGUF includes tokenizer metadata, so allow a small margin. Require both
-    # the layer count and device buffer since input tensors are outside -ngl.
-    if full and (layers != summary.get("totalLayers") or cuda < PROFILES[name].size / MIB - 64):
+def verify(name, summary, full, allocated_mib=None):
+    layers = summary.get("gpuLayers")
+    total = summary.get("totalLayers")
+    cuda = summary.get("cudaModelMiB")
+    minimum = PROFILES[name].size / MIB - 64
+    # Never ignore affirmative evidence of a mismatch.
+    if (layers is not None and layers <= 0 or cuda is not None and cuda <= 0 or
+            full and (layers is not None and total is not None and layers != total or
+                      cuda is not None and cuda < minimum)):
         raise ValueError("Coder โหลดน้ำหนักลง VRAM ไม่ครบตามแผน")
-    print(f"Coder ใช้ GPU {layers}/{summary['totalLayers']} layers • CUDA0 {cuda:.0f} MiB")
+    if layers and total and cuda:
+        print(f"Coder ใช้ GPU {layers}/{total} layers • CUDA0 {cuda:.0f} MiB")
+        return
+    # Some builds omit the load_tensors lines even after /health and /props
+    # have passed. Measure the device before and after this exclusive launch.
+    # Allocation includes KV and scratch: it does not prove every layer is on GPU.
+    if allocated_mib is None or allocated_mib < (minimum if full else 1024):
+        raise ValueError("ไม่พบหลักฐานการโหลด Coder ลง CUDA (log/VRAM)")
+    print(f"Coder API พร้อม • VRAM เพิ่ม {allocated_mib:.0f} MiB • log ไม่ครบ จึงยังยืนยันจำนวนเลเยอร์ไม่ได้", file=sys.stderr)
 
 
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "check":
-            verify(sys.argv[2], log_summary(Path(sys.argv[3])), sys.argv[4] == "all")
+            before = float(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else None
+            after = gpu_info("0").get("memoryFreeMiB") if before is not None else None
+            verify(sys.argv[2], log_summary(Path(sys.argv[3])), sys.argv[4] == "all",
+                   before - after if after is not None else None)
         else:
             free = gpu_info("0").get("memoryFreeMiB")
             args = plan(sys.argv[1], int(sys.argv[2]), free, memory_info().get("availableBytes"))
