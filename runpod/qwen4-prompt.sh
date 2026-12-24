@@ -62,10 +62,8 @@ if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version
   [[ "$(git -C "$src" rev-parse --short=7 HEAD)" == 0a06981 ]] || { echo 'llama.cpp version mismatch' >&2; exit 1; }
   cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
-  jobs="${AICC_BUILD_JOBS:-3}"
-  if [[ "${1:-}" == --duo && -z "${AICC_BUILD_JOBS:-}" ]]; then
-    jobs="$(python3 -c 'from bridge.resource_manager import memory_info, GIB; print(max(1, min(3, (memory_info()["availableBytes"] or 0) // (8 * GIB))))')"
-  fi
+  jobs="$(python3 "$AICC_HOME/build_jobs.py" "$@")"
+  echo "[build] มะลิ • $jobs งานพร้อมกัน • ใช้ CPU/RAM ตาม Pod"
   cmake --build "$build" --target llama-server -j "$jobs"
   printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi

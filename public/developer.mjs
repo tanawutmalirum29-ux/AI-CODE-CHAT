@@ -197,7 +197,7 @@ button('copy',()=>{if (report?.job.id===selected) {showTab('astra');return copy(
 const open=()=>{
   setText('copyInstall','คัดลอกคำสั่งติดตั้ง');
   const choice=fields.model.value==='qwen25-coder-14b'?'14':'30';
-  setText('install','curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_MODEL=coder AICC_CODER='+choice+' AICC_SITE='+location.origin+' bash');
+  setText('install','curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE='+location.origin+' bash -s -- --local coder'+choice);
   $('connect').showModal();
 };
 button('setup',open);
@@ -206,6 +206,7 @@ button('close',()=>$('connect').close());
 event($('connect'),'close',()=>setText('code',''));
 button('issue',async()=>setText('code',(await api(prefix+'/pair',{})).code));
 button('copyInstall',async()=>copy($('install').textContent));
+button('copyRepair',async()=>copy($('install').textContent+' --re-pair'));
 button('disconnect',async()=>{await api(prefix+'/disconnect',{});$('connect').close();await refresh();});
 async function boot() {
   const me=await api('/api/me');

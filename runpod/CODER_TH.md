@@ -25,8 +25,8 @@
 ใช้ [llama.cpp b11000](https://github.com/ggml-org/llama.cpp/tree/60199339bcff9092dd7273d371b52308c85a92de) กับ GGUF Q4_K_M ทั้งสองรุ่น เพราะมี [ตัวอ่าน Qwen3-Coder](https://github.com/ggml-org/llama.cpp/blob/60199339bcff9092dd7273d371b52308c85a92de/common/parsers/qwen3-coder.cpp) และทดสอบ API เดียวกันบน CPU ได้ ไม่มีผลเปรียบเทียบกับ vLLM บน GPU ตัวติดตั้งตรวจ revision ขนาด และ SHA-256 ใน [catalog กลาง](manifests/assets.json) ก่อนเปิด llama.cpp รุ่น 30B ใช้ native tools ของ OpenAI-compatible API รุ่น 14B ใช้ JSON Schema เพื่อให้ได้คำสั่งตามรายชื่อเครื่องมือหลังพบว่า native template บางครั้งตอบเป็นข้อความ
 
 - เก็บโมเดลและ Runtime บนดิสก์ Pod เท่านั้น ไฟล์อาจหายเมื่อเปลี่ยน Pod
-- ตรวจรายการไฟล์โดยเพิ่ม `AICC_PLAN=1` รันคำสั่งติดตั้งซ้ำเพื่อใช้ไฟล์ที่ตรวจแล้วและการจับคู่เดิม ระบุ `AICC_SITE=https://your-domain.example` เมื่อต้องการเปลี่ยนการจับคู่ หยุดด้วย `bash /opt/aicc/runpod/source/runpod/stop.sh coder` ตรวจ `llama.log` และ `worker.log` ในโฟลเดอร์ coder
-- เรียก API แบบ streaming เฉพาะ loopback พอร์ต 18175 ใช้กุญแจเฉพาะเครื่องที่สร้างใหม่ทุกครั้ง อย่าเปิดพอร์ตนี้สู่ภายนอก กรณี build ใช้ RAM มากลดเป็น `AICC_BUILD_JOBS=1` และตรวจว่าใช้ template ที่มี compiler
+- ตรวจรายการไฟล์โดยเพิ่ม `AICC_PLAN=1` รันคำสั่งติดตั้งซ้ำเพื่อใช้ไฟล์ที่ตรวจแล้วและการจับคู่เดิม ระบุ `AICC_SITE=https://your-domain.example` เพื่อเลือกเว็บ คำสั่งเปิดซ้ำใช้การจับคู่เดิมถ้าเป็นเว็บเดิม เพิ่ม `--re-pair` เมื่อต้องสร้างรหัสใหม่ (เช่น สิทธิ์ถูกตัด) หยุดด้วย `bash /opt/aicc/runpod/source/runpod/stop.sh coder` ตรวจ `llama.log` และ `worker.log` ในโฟลเดอร์ coder
+- เรียก API แบบ streaming เฉพาะ loopback พอร์ต 18175 ใช้กุญแจเฉพาะเครื่องที่สร้างใหม่ทุกครั้ง อย่าเปิดพอร์ตนี้สู่ภายนอก การคอมไพล์ครั้งแรกเลือก CPU/RAM อัตโนมัติสูงสุด 8 งานพร้อมกัน (Duo สูงสุด 3); กรณี build ใช้ RAM มากลดเป็น `AICC_BUILD_JOBS=1` และตรวจว่าใช้ template ที่มี compiler
 
 ### ตำแหน่งน้ำหนักและแคช
 

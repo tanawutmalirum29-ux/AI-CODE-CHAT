@@ -111,6 +111,14 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local coder30
 ```
 
+**นักพัฒนา AI ส่วนตัว (อ่าน/แก้ GitHub ผ่าน Worker ไม่เปิด Share)**
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE=https://ai-code-chat.tanawutmalirum29.workers.dev bash -s -- --local coder30
+```
+
+เปลี่ยน `coder30` เป็น `coder14` สำหรับ GPU เล็ก ตัวรันใช้ไฟล์เดิมและปรับจำนวนงานคอมไพล์ตามทรัพยากรเมื่อจำเป็น จับคู่ครั้งแรกจากหน้า นักพัฒนา AI; หากจับคู่เว็บเดิมแล้วไม่ต้องใส่รหัสใหม่ เพิ่ม `--re-pair` ท้ายคำสั่งเมื่อต้องการจับคู่ใหม่ ไม่ใช้ Global/Network Volume
+
 </details>
 
 <details>
