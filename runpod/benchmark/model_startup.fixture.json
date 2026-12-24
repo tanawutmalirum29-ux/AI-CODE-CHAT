@@ -1,0 +1,78 @@
+{
+  "fixtureMiB": 512,
+  "realGPU": false,
+  "before": {
+    "cold": {
+      "seconds": 1.946846,
+      "readBytes": 536870912,
+      "replicaBytes": 536870912
+    },
+    "warm": [
+      {
+        "seconds": 0.783108,
+        "readBytes": 536870912,
+        "replicaBytes": 536870912
+      },
+      {
+        "seconds": 0.378922,
+        "readBytes": 536870912,
+        "replicaBytes": 536870912
+      },
+      {
+        "seconds": 0.35987,
+        "readBytes": 536870912,
+        "replicaBytes": 536870912
+      },
+      {
+        "seconds": 0.420803,
+        "readBytes": 536870912,
+        "replicaBytes": 536870912
+      },
+      {
+        "seconds": 0.774131,
+        "readBytes": 536870912,
+        "replicaBytes": 536870912
+      }
+    ],
+    "median": 0.420803
+  },
+  "after": {
+    "cold": {
+      "seconds": 0.337238,
+      "readBytes": 536870912,
+      "replicaBytes": 0
+    },
+    "warm": [
+      {
+        "seconds": 0.006397,
+        "readBytes": 0,
+        "replicaBytes": 0
+      },
+      {
+        "seconds": 0.006003,
+        "readBytes": 0,
+        "replicaBytes": 0
+      },
+      {
+        "seconds": 0.006061,
+        "readBytes": 0,
+        "replicaBytes": 0
+      },
+      {
+        "seconds": 0.006085,
+        "readBytes": 0,
+        "replicaBytes": 0
+      },
+      {
+        "seconds": 0.00593,
+        "readBytes": 0,
+        "replicaBytes": 0
+      }
+    ],
+    "median": 0.006061
+  },
+  "savedSeconds": 0.414742,
+  "savedHours": 0.00011520611111111111,
+  "hourlyRate": 1.0,
+  "estimatedSavings": 0.00011520611111111111
+}

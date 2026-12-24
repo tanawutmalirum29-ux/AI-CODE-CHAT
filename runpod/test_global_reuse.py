@@ -232,3 +232,35 @@ def test_process_probe_scope(tmp_path, monkeypatch):
     monkeypatch.setenv("AICC_RUN_ID", "test-2")
     resources.startup_torch(sys.executable, "1")
     assert len(calls) == 3
+
+
+def test_object_mount_whole_second_clock_and_no_posix_lock_or_rename(models, monkeypatch):
+    local, volume, groups, _ = models
+    metadata = receipts.metadata
+    def seconds(*args):
+        record = metadata(*args)
+        for field in ("mtime", "ctime"):
+            record[field] = record[field] // 10**9 * 10**9
+        return record
+    monkeypatch.setattr(receipts, "metadata", seconds)
+    now = receipts.time.time_ns() + 2*10**9
+    monkeypatch.setattr(receipts.time, "time_ns", lambda: now)
+    monkeypatch.setattr(storage, "model_lock", lambda _: nullcontext())
+    def unsupported(*args):
+        raise OSError("unsupported")
+    monkeypatch.setattr(receipts.fcntl, "flock", unsupported)
+    replace = os.replace
+    def no_object_rename(src, dst, **kwargs):
+        if kwargs.get("dst_dir_fd") is not None:
+            raise OSError("unsupported")
+        replace(src, dst, **kwargs)
+    monkeypatch.setattr(os, "replace", no_object_rename)
+    with ThreadPoolExecutor(3) as pool:
+        rows = list(pool.map(lambda n: run(local.parent / f"mount-{n}", volume, groups), range(3)))
+    assert all(s.direct_models == rows[0][0].direct_models for s, _ in rows)
+    assert run(local, volume, groups)[1]["skipped"] == 6
+    source = rows[0][0].canonical(groups["image"][0])
+    changed = source.stat().st_mtime_ns - 2*10**9
+    os.utime(source, ns=(changed, changed))
+    _, stats = run(local, volume, groups)
+    assert stats["rechecked"] == 1 and stats["skipped"] == 5
