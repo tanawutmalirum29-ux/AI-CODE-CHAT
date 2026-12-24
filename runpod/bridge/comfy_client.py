@@ -354,7 +354,7 @@ class ComfyClient:
             raise BridgeError(502, "no_image_produced", "ComfyUI ทำงานจบแต่ไม่มีภาพผลลัพธ์")
         return None
 
-    async def wait_for_result(self, prompt_id: str, timeout: float, *, context=None) -> list[ImageRef]:
+    async def wait_for_result(self, prompt_id: str, timeout: float, *, context=None, on_residency=None) -> list[ImageRef]:
         deadline = time.monotonic() + max(0.0, timeout)
         network_failed_at = None
         missing_since = None
@@ -369,12 +369,14 @@ class ComfyClient:
                 if entry is not None:
                     refs = self.result_from_history(entry)
                     if refs:
-                        if context is not None and "91" in context.workflow:
+                        if on_residency or (context is not None and "91" in context.workflow):
                             from paint_policy import residency_from_history
                             report = residency_from_history(entry.get("outputs"))
-                            if report:
+                            if report and context is not None:
                                 context.metric(**report)
                                 context.manager.service.gpu.metrics.update(report)
+                            elif report and on_residency:
+                                on_residency(report)
                         return refs
                 if context is not None and entry is None:
                     queue = await self.queue_state()

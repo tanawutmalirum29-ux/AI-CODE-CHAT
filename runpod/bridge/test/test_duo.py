@@ -29,9 +29,9 @@ from pathlib import Path
 assert not os.environ.get("IMAGE_API_KEY")
 assert sys.argv[sys.argv.index("--lazy-mode")+1] == "off"
 assert sys.argv[sys.argv.index("--load-mode")+1] == "none"
-assert sys.argv[sys.argv.index("--override-tensor")+1] == "^per_layer_token_embd[.]weight$=CUDA0"
+assert sys.argv[sys.argv.index("--override-tensor")+1] == "^(per_layer_)?token_embd[.]weight$=CUDA0"
 print("load_tensors: offloaded 42/42 layers to GPU")
-print("load_tensors: CUDA0 model buffer size = 28249.58 MiB", flush=True)
+print("load_tensors: CUDA0 model buffer size = 28764.89 MiB", flush=True)
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body):
         self.send_response(200)

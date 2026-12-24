@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from test_image_jobs import rig, BODY, submit, done
+from test_image_jobs import rig, AUTH, BODY, submit, done
 from main import create_app
 from params import ImageRequest, parse_request
 from errors import BridgeError
@@ -63,7 +63,7 @@ def test_comfy_patchers_recheck_before_preload(monkeypatch):
     assert load.prepare(model,clip,vae,8192) == (model,clip,vae) and not calls
     mm.get_free_memory = lambda dev: 42*GIB
     assert load.prepare(model,clip,vae,8192)["result"][0] is model
-    assert len(calls) == 1
+    assert calls == [{"force_full_load": True, "memory_required": 8*GIB}]
     report = PaintReport().report(model,clip,vae,object(),"id")["ui"]
     assert residency_from_history({"91":report})["offloadedMiB"] == 24*1024
     assert residency_from_history({"91":{"aicc_loaded":[1]}}) == {}
@@ -120,3 +120,16 @@ def test_bounded_tuner_and_costs():
     p.step(1)
     p.enter()
     assert len(p.summary()["sampling_step_seconds"]) == 1
+
+
+def test_synchronous_image_uses_same_vram_policy(rig, monkeypatch):
+    fake, settings = rig
+    monkeypatch.setattr(ResourceManager, "plan", lambda *a, **k: hardware(45, 43))
+    app = create_app(settings)
+    app.state.service.paint_nodes = True
+    with TestClient(app) as client:
+        result = client.post("/v1/images/generations", headers=AUTH, json=BODY)
+        assert result.status_code == 200, result.text[:256]
+        workflow = next(iter(fake.prompts.values()))
+        assert workflow["90"]["class_type"] == "AICCPaintLoad"
+        assert workflow["5"]["inputs"]["model"] == ["90", 0]

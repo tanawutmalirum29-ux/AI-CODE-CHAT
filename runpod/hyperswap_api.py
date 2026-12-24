@@ -28,6 +28,13 @@ slot = asyncio.Lock()
 gpu = GPUManager()
 
 
+def memory_strategy(free_mib, workspace):
+    # FaceFusion 3.10.1 keeps ONNX sessions for the lifetime of this one
+    # headless job in tolerant mode. Use smaller pools as pressure rises.
+    remaining = (free_mib or 0) - workspace / MIB
+    return "tolerant" if remaining >= 8192 else "moderate" if remaining >= 4096 else "strict"
+
+
 def auth(request):
     if not hmac.compare_digest(request.headers.get("authorization", "").encode(),
                                ("Bearer " + KEY).encode()):
@@ -115,7 +122,8 @@ async def run_swap(request):
             workspace = pixels * 3 * 4  # RGB float buffers
             if (ram is not None and ram < workspace) or (disk is not None and disk < pixels * 3):
                 raise HTTPException(507, "Insufficient swap workspace for these images")
-            strategy = "strict" if free is None or free * MIB < workspace + 4096 * MIB else "moderate"
+            strategy = memory_strategy(free, workspace)
+            gpu.metrics.update(requestedProvider="cuda", memoryStrategy=strategy)
             command = [sys.executable, str(SOURCE / "facefusion.py"), "headless-run",
                        "--source-paths", str(source), "--target-path", str(target),
                        "--output-path", str(output), "--jobs-path", str(path / "jobs"),

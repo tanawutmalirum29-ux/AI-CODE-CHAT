@@ -22,7 +22,10 @@ unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
 source "$AICC_HOME/model-env.sh"
 source "$AICC_HOME/runtime-cache.sh"
 read_setting() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/config.json" "$1"; }
+unset LLAMA_ARG_CACHE_IDLE_SLOTS LLAMA_ARG_CACHE_RAM LLAMA_ARG_MAIN_GPU
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
+unset LLAMA_ARG_CPU_MOE LLAMA_ARG_N_CPU_MOE LLAMA_ARG_N_CPU_FFN LLAMA_ARG_OVERRIDE_TENSOR LLAMA_ARG_DEVICE
+unset LLAMA_ARG_LAZY_MODE LLAMA_ARG_LOAD_MODE LLAMA_ARG_KV_OFFLOAD LLAMA_ARG_CACHE_TYPE_K LLAMA_ARG_CACHE_TYPE_V
 gpu="$(read_setting gpu)"
 model="$(read_setting model)"
 context="$(read_setting context)"
@@ -69,9 +72,12 @@ python3 "$AICC_HOME/port_cleanup.py" "$port"
 export CUDA_VISIBLE_DEVICES=0
 export AICC_CODER_KEY_FILE="$root/local.key"
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_FILE"
+# The install and build can take minutes. Sample again for this exact model.
+placement="$(python3 -m coder.placement "$model" "$context")"
+mapfile -t gpu_args <<< "$placement"
 trap 'bash stop.sh coder' ERR
 nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja --parallel 1 --api-key-file "$AICC_CODER_KEY_FILE" --cors-origins localhost \
-  --model "$file" --alias "$model" --ctx-size "$context" --fit on --fit-target 1024 --fit-ctx 4096 \
+  --model "$file" --alias "$model" --ctx-size "$context" "${gpu_args[@]}" \
   >"$root/llama.log" 2>&1 </dev/null &
 pid=$!
 echo "$pid" >"$pids/coder-model.pid"
@@ -82,6 +88,7 @@ for ((i=0; i<300; i++)); do
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
 [[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
+python3 -m coder.placement check "$model" "$root/llama.log" "${gpu_args[1]}"
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-coder "$build/bin" "$recipe"
 fi

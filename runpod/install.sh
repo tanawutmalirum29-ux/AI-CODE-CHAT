@@ -149,7 +149,7 @@ if profile in ("duo", "qwen4"):
 total = int(subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.total",
                                      "--format=csv,noheader,nounits"], timeout=5))
 if total < {"duo":45000, "qwen4":45000, "coder":22000 if os.getenv("AICC_CODER") == "30" else 12288,
-            "video":12000, "sulphur":12000}.get(profile, 4096):
+            "video":15000, "sulphur":45000}.get(profile, 4096):
     sys.exit("VRAM รวมไม่พอสำหรับโปรไฟล์นี้")
 latest = root / "latest-start"
 if latest.is_symlink() or (latest.exists() and int(latest.read_text()) >= int(order)):

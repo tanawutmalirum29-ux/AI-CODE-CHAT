@@ -29,6 +29,11 @@ def next_context(current, tokens, policy, requested=None, tools=False):
     return context_size(policy) if policy else current
 
 
+# Both pinned servers have one slot. Keep active prefix reuse and GPU KV,
+# without serializing evicted prompts into a separate host-memory cache.
+SINGLE_SLOT_CACHE = ("--kv-offload", "--cache-ram", "0", "--no-cache-idle-slots")
+
+
 def llama_args(context):
     # Automatic fit can shrink offload *or* increase KV allocation to n_ctx_train.
     # Preserve IQ3_S, projector and LoRA. Fail startup if the requested configuration cannot fit.
@@ -37,9 +42,10 @@ def llama_args(context):
             # Its lazy decision precedes overrides. Disable it explicitly,
             # then stream weights at load instead of faulting rows over FUSE.
             "--load-mode", "none", "--lazy-mode", "off",
-            "--override-tensor", "^per_layer_token_embd[.]weight$=CUDA0",
+            "--override-tensor", "^(per_layer_)?token_embd[.]weight$=CUDA0",
             "--flash-attn", "auto", "--batch-size", "1024", "--ubatch-size", "512",
-            "--cache-type-k", "f16", "--cache-type-v", "f16", "--reasoning", "off", "--slots"]
+            "--cache-type-k", "f16", "--cache-type-v", "f16", *SINGLE_SLOT_CACHE,
+            "--reasoning", "off", "--slots"]
 
 
 def warm_server(root):
@@ -91,10 +97,10 @@ MTP_BLOCK = {
 def check_offload(summary):
     if not summary.get("totalLayers") or summary.get("gpuLayers") != summary["totalLayers"]:
         raise ValueError("ยืนยันการโหลดเลเยอร์มะลิลง GPU ครบไม่ได้")
-    # Pinned weight bytes minus metadata, the skipped MTP block and
-    # token_embd.weight give ~28,250 MiB vs ~17,263 MiB without PLE.
-    if summary.get("pleLazy") or summary.get("cudaModelMiB", 0) < 27000:
-        raise ValueError("ยืนยันการโหลดตาราง PLE ลง GPU ไม่ได้ ตรวจ CUDA0 model buffer และ lazy read ใน log")
+    # Both input tables plus the pinned weights (excluding MTP, metadata)
+    # total ~28,765 MiB. Leaving just token_embd on host gives ~28,250.
+    if summary.get("pleLazy") or summary.get("cudaModelMiB", 0) < 28500:
+        raise ValueError("ยืนยันการโหลดตาราง PLE และ token embedding ลง GPU ไม่ได้ ตรวจ CUDA0 model buffer และ lazy read ใน log")
 
 
 def log_summary(path):
