@@ -367,3 +367,23 @@ def test_lost_worker_response_requeues_only_before_publication(tmp_path,monkeypa
     data={"summary":"ready to publish"} if fault=="finish" else {}
     Run(Site(),Decisions([]),job).run(tmp_path,data,checkout)
     assert calls==[fault,final]
+
+
+def test_site_worker_identifies_itself_and_pair_retries(monkeypatch,tmp_path):
+    import io
+    import urllib.error
+    import worker
+    seen=[]
+    class Opener:
+        def open(self,request,timeout):
+            seen.append(request.get_header("User-agent"))
+            if len(seen)==1:
+                raise urllib.error.HTTPError(request.full_url,401,"Unauthorized",{},io.BytesIO(b"{}"))
+            return io.BytesIO(b'{"secret":"test-only"}')
+    monkeypatch.setattr(worker.urllib.request,"build_opener",lambda *args:Opener())
+    monkeypatch.setattr(worker,"ROOT",tmp_path)
+    codes=iter(["expired"+ "x"*36,"new"+"x"*40])
+    monkeypatch.setattr(worker.getpass,"getpass",lambda *args:next(codes))
+    worker.pair("https://example.test")
+    assert seen==["AI-CODE-CHAT-Worker/1.68.1"]*2
+    assert json.loads((tmp_path/"connection.json").read_text())["secret"]=="test-only"

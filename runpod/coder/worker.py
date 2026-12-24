@@ -37,6 +37,10 @@ class ProtocolError(Exception):
     pass
 
 
+class PairCodeRejected(ProtocolError):
+    pass
+
+
 class Site:
     def __init__(self,site,secret):
         if not re.fullmatch(r"(?:https://[a-z0-9.-]+|http://127\.0\.0\.1)(?::\d{1,5})?",site):
@@ -47,11 +51,14 @@ class Site:
     def call(self,action,**kwargs):
         request=urllib.request.Request(self.url,
             json.dumps(dict(action=action,**kwargs),ensure_ascii=False).encode(),
-            {"Authorization":"Bearer "+self.secret,"Content-Type":"application/json"})
+            {"Authorization":"Bearer "+self.secret,"Content-Type":"application/json",
+             "User-Agent":"AI-CODE-CHAT-Worker/1.68.1"})
         try:
             with urllib.request.build_opener(NoRedirect).open(request,timeout=100 if action=="finish" else 10) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code==401 and action=="pair":
+                raise PairCodeRejected("รหัสจับคู่ไม่ถูกต้อง หมดอายุ หรือใช้แล้ว") from None
             if e.code in (401,404) or (e.code==409 and action=="pulse"):
                 raise LostLease from None
             if e.code in (408,429,500,502,503,504):
@@ -129,8 +136,18 @@ class Run:
 
 def pair(site):
     path=ROOT/"connection.json"
-    code=getpass.getpass("รหัสใช้ครั้งเดียวจากหน้า นักพัฒนา AI: ").strip()
-    result=Site(site,code).call("pair")
+    print(f"เปิด {site}/admin/developer แล้วกดสร้างรหัสจับคู่ (ใช้ได้ 10 นาที)", flush=True)
+    for attempt in range(3):
+        code=getpass.getpass("รหัสใช้ครั้งเดียวจากหน้า นักพัฒนา AI: ").strip()
+        try:
+            if not re.fullmatch(r"[\w-]{43}",code):
+                raise PairCodeRejected("ต้องเป็นรหัสจับคู่ 43 ตัวอักษรจากหน้า นักพัฒนา AI")
+            result=Site(site,code).call("pair")
+            break
+        except PairCodeRejected as error:
+            if attempt==2:
+                raise
+            print(f"{error} • สร้างรหัสใหม่แล้วลองอีกครั้ง", flush=True)
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"site":site,"secret":result["secret"]}))
     tmp.chmod(0o600)
