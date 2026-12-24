@@ -71,7 +71,7 @@ def candidates(env):
     return list(dict.fromkeys(p for p in [*preferred, *ports] if p in ports and p not in (22, 8888)))
 
 
-def verify_route(pod, port):
+def verify_route(pod, port, reclaim=False):
     host = f"{pod}-{port}.proxy.runpod.net"
     path = "/aicc-check/" + secrets.token_hex(16)
     expected = secrets.token_hex(24).encode()
@@ -95,7 +95,7 @@ def verify_route(pod, port):
     # Even a fresh Pod's template can occupy its only exposed HTTP port.
     # Reclaim it before probing so the same install command works without manual cleanup.
     # Only answer the random probe. No credentials or model calls during discovery.
-    with port_cleanup.acquire(port, lambda: HTTPServer(("0.0.0.0", port), Probe)) as server:
+    with port_cleanup.acquire(port, lambda: HTTPServer(("0.0.0.0", port), Probe), reclaim=reclaim) as server:
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
@@ -127,12 +127,18 @@ def choose(env):
         note(f"โหมดแชร์ ใช้พอร์ตภายใน Pod {port} สำหรับบริการในเครื่อง")
         return port
     ports = candidates(env)
+    reclaim = env.get("AICC_RECLAIM_PORT") == "1"
+    if reclaim and (not env.get("AICC_PORT") or ports[0] in (22, 8888)):
+        raise ValueError("คืนพอร์ตได้เฉพาะ AICC_PORT ที่ระบุ ห้ามใช้ 22 หรือ 8888")
     for attempt in range(2):
         retry = []
         for port in ports:
             note(f"ตรวจ Runpod HTTP {port}")
             try:
-                verify_route(env["RUNPOD_POD_ID"], port)
+                if reclaim:
+                    verify_route(env["RUNPOD_POD_ID"], port, reclaim=True)
+                else:
+                    verify_route(env["RUNPOD_POD_ID"], port)
                 note(f"ใช้ HTTP {port} สำหรับ API และ QR")
                 return port
             except (OSError, http.client.HTTPException, RuntimeError, ValueError) as exc:

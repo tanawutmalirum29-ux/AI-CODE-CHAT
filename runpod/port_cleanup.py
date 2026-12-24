@@ -1,6 +1,7 @@
 """Reclaim the TCP port needed by the installer in this dedicated Pod."""
 import errno
 import os
+import signal
 import socket
 import sys
 import time
@@ -80,20 +81,44 @@ def protected(proc, bound):
     return any(os.path.basename(arg).startswith((b"jupyter", b"sshd")) for arg in args)
 
 
-def release(port):
-    # The launch election has already stopped owned services. An unrelated
-    # listener is never evidence of a stale AI process, including on QR ports.
+def release(port, reclaim=False, force=False):
+    # Explicit opt-in applies only to the selected public port. Never signal
+    # a process merely because the external HTTP proxy returned an error.
     ports = sockets()
+    owners = []
     for proc in Path("/proc").glob("[0-9]*"):
         bound = owned(proc, ports)
-        if port in bound:
-            try:
+        if port not in bound:
+            continue
+        try:
+            if not reclaim or port in (22, 8888) or protected(proc, bound):
                 raise ProtectedListener(port, proc, bound)
-            except FileNotFoundError:
-                continue
+            if not (proc / "ns/pid").samefile("/proc/self/ns/pid"):
+                raise ProtectedListener(port, proc, bound)
+            owners.append(proc)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    # Inspect all holders before signaling any; common nginx listeners can
+    # be shared by its master and workers.
+    for proc in owners:
+        try:
+            fd = os.pidfd_open(int(proc.name))
+            try:
+                bound = owned(proc, sockets())
+                if port not in bound:
+                    continue
+                if protected(proc, bound) or not (proc / "ns/pid").samefile("/proc/self/ns/pid"):
+                    raise ProtectedListener(port, proc, bound)
+                sig = signal.SIGKILL if force else signal.SIGTERM
+                print(f"คืนพอร์ต {port}: {sig.name} PID {proc.name} พอร์ต {sorted(bound)}",
+                      file=sys.stderr, flush=True)
+                signal.pidfd_send_signal(fd, sig)
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
 
-
-def acquire(port, bind):
+def acquire(port, bind, reclaim=False):
     """Wait for the OS to release a previously managed port.
     Only a local EADDRINUSE warrants takeover. Never signal on a proxy error.
     """
@@ -108,8 +133,12 @@ def acquire(port, bind):
         if attempt == 4:
             raise RuntimeError(f"พอร์ต {port} ยังถูกใช้งานหลังลองคืนพอร์ตแล้ว ตรวจเจ้าของพอร์ตหรือบริการที่เปิดกลับ")
         print(f"พอร์ต {port} ไม่ว่าง กำลังคืนพอร์ต ({attempt + 1}/4)", file=sys.stderr, flush=True)
-        release(port)
-        time.sleep(.15)
+        if reclaim:
+            release(port, reclaim=True, force=attempt >= 1)
+            time.sleep(.8)
+        else:
+            release(port)
+            time.sleep(.15)
 
 
 def ensure_free(port):
