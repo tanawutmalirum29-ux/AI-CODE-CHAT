@@ -76,6 +76,9 @@ python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$AICC_CODER_KEY_
 placement="$(python3 -m coder.placement "$model" "$context")"
 mapfile -t gpu_args <<< "$placement"
 trap 'bash stop.sh coder' ERR
+# Sample immediately before launch, while the prior AI is stopped.
+before_free="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null || true)"
+[[ "$before_free" =~ ^[0-9]+$ ]] || before_free=""
 nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja --parallel 1 --api-key-file "$AICC_CODER_KEY_FILE" --cors-origins localhost \
   --model "$file" --alias "$model" --ctx-size "$context" "${gpu_args[@]}" \
   >"$root/llama.log" 2>&1 </dev/null &
@@ -88,7 +91,7 @@ for ((i=0; i<300; i++)); do
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
 [[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
-python3 -m coder.placement check "$model" "$root/llama.log" "${gpu_args[1]}"
+python3 -m coder.placement check "$model" "$root/llama.log" "${gpu_args[1]}" "$before_free"
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-coder "$build/bin" "$recipe"
 fi
