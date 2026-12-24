@@ -89,74 +89,26 @@ stop_attempt() {
   wait "$pid" 2>/dev/null || true
 }
 probe_context() {
-python3 - "$local_port" "$model" "$context" "$root/llama.log" <<'PY'
-import base64, json, re, struct, sys, urllib.request, zlib
-from bridge.mali_config import check_context, log_summary, check_offload
-port, model, requested, path = sys.argv[1:]
-with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as response:
-    context = json.load(response)["default_generation_settings"]["n_ctx"]
-with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=10) as response:
-    meta = next(row["meta"] for row in json.load(response)["data"] if row["id"] == model)
-check_context(int(requested), context, meta)
-summary = log_summary(path)
-print("Qwen4 runtime", json.dumps(summary))
-try:
-    check_offload(summary)
-except ValueError as exc:
-    raise SystemExit(str(exc)) from None
-print("มะลิใช้ VRAM สำหรับตาราง PLE และ token embedding แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
-if summary.get("unusedUnknown"):
-    print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
-body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
-req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-with urllib.request.urlopen(req, timeout=90) as response:
-    result = json.load(response)
-    content = result["choices"][0]["message"].get("content")
-    print("Qwen4 probe timings", result.get("timings"))
-if not isinstance(content, str) or not content.strip():
-    raise SystemExit("Qwen4 inference returned no text")
-print(f"Qwen4 text inference OK; context={context} tokens")
-import os
-if os.getenv("AICC_VISION_PROOF") == "1":
-    sys.exit(0)
-# Two distinct generated PNGs with identical questions verify visual grounding,
-# not merely HTTP acceptance. No external images or dependencies are required.
-def chunk(kind, payload):
-    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
-
-for expected, rgb in (("red", (255, 0, 0)), ("blue", (0, 0, 255))):
-    side = 224
-    raw = (b"\x00" + bytes(rgb) * side) * side
-    png = (b"\x89PNG\r\n\x1a\n" +
-           chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) +
-           chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-    body["messages"] = [{"role": "user", "content": [
-        {"type": "text", "text": "What is the dominant color in this image? Answer with a single English color word."},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}}
-    ]}]
-    body["temperature"] = 0
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=90) as response:
-        answer = json.load(response)["choices"][0]["message"].get("content") or ""
-    colors = set(re.findall(r"\b(?:red|blue)\b", answer.lower()))
-    if colors != {expected}:
-        raise SystemExit(f"Qwen4 vision test failed: expected {expected}, got {answer[:120]!r}")
-print("Qwen4 VISION OK (red/blue image tests)")
-PY
+  python3 -m bridge.mali_startup "$local_port" "$model" "$context" "$root/llama.log" "$probe_mode"
 }
+# Standalone Mali should be usable as soon as the model is actually ready.
+# Explicit full verification and the existing duo handoff keep their inference tests.
+probe_mode=ready
+if [[ "${1:-}" == --duo || "${AICC_VERIFY_FULL:-}" == 1 || "${AICC_TEST_INFERENCE:-}" == 1 || "${AICC_TRACE_GPU:-}" == 1 ]]; then
+  probe_mode=full
+fi
 # Cache successful text and vision checks separately. Still validate the actual server at wake.
-proof="$( { sha256sum "$build/bin/llama-server" bridge/mali_config.py qwen4-prompt.sh
+proof="$( { sha256sum "$build/bin/llama-server" bridge/mali_config.py bridge/mali_startup.py qwen4-prompt.sh
             python3 -c 'import storage; print(*(a.sha256 for a in storage.catalog()["qwen4"]))'
             printf '%s\n' "$driver"
             printf '%s\n' "$recipe" "$context" "$vram"; } | sha256sum | cut -d' ' -f1 )"
 tested="$root/verified-$proof"
-export AICC_VISION_PROOF=0
 if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" != 1 && "${AICC_VERIFY_FULL:-}" != 1 && "${AICC_TEST_INFERENCE:-}" != 1 &&
       -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" &&
       "${AICC_RUNTIME_CACHE:-}" != refresh ]] &&
       { [[ -f "$tested/passed" ]] || runtime_restore mali-verified "$tested" "$proof"; } &&
       [[ -f "$tested/passed" && "$(<"$tested/passed")" == "$proof" ]]; then
-  export AICC_VISION_PROOF=1
+  probe_mode=text
   echo "มะลิใช้ผลตรวจภาพเดิม ตรวจข้อความจริงและ slot ก่อนเริ่ม"
 fi
 if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" == 1 ]]; then
@@ -165,7 +117,7 @@ if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" == 1 ]]; then
   args+=(--verbosity 5)
 fi
 selected=0
-echo "Qwen4: testing context $context, GPU layers all"
+echo "Qwen4: loading context $context, GPU layers all (probe=$probe_mode)"
 python3 "$AICC_HOME/port_cleanup.py" "$local_port"
 server=("$build/bin/llama-server" --host 127.0.0.1 --port "$local_port" --no-ui --jinja --parallel 1
   --model "$first" --lora "$lora" --mmproj "$mmproj" --alias "$model" "${args[@]}")
@@ -176,36 +128,58 @@ pid=$!
 echo "$pid" > "$pids/qwen4-model.pid"
 ln -sfn "llama-$context.log" "$root/llama.log"
 ready=0
+failure="health timeout (240 seconds)"
 deadline=$((SECONDS+240))
+next_progress=$((SECONDS+15))
 while ((SECONDS < deadline)); do
-  kill -0 "$pid" 2>/dev/null || break
+  if ! kill -0 "$pid" 2>/dev/null; then
+    failure="llama-server exited before health was ready"
+    break
+  fi
   if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then
     load_ms=$(( ( $(date +%s%N) - loading_started ) / 1000000 ))
-    echo "[startup] โหลดมะลิถึง health ${load_ms} ms กำลังตรวจ inference และ slot"
+    echo "[startup] โหลดมะลิถึง health ${load_ms} ms • probe=$probe_mode"
     ready=1
     break
   fi
+  if (( SECONDS >= next_progress )); then
+    echo "[startup] กำลังโหลดโมเดล $((240-deadline+SECONDS)) วินาที ยังไม่ได้เทสต์คำตอบ"
+    next_progress=$((SECONDS+15))
+  fi
   sleep 2
 done
-if (( ready == 1 )) && probe_context &&
-    curl -fsS --max-time 5 "http://127.0.0.1:$local_port/slots?fail_on_no_slot=1" |
-    python3 -c 'import json,sys; rows=json.load(sys.stdin);sys.exit(not (len(rows)==1 and rows[0]["is_processing"] is False))'; then
-  free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
-  if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
-    selected=1
-    echo "Qwen4 context verified; free VRAM: $free_mib MiB"
+if (( ready == 1 )); then
+  failure="context/GPU readiness or requested generation probe failed"
+  if probe_context; then
+    failure="slot check failed"
+    if curl -fsS --max-time 5 "http://127.0.0.1:$local_port/slots?fail_on_no_slot=1" |
+        python3 -c 'import json,sys; rows=json.load(sys.stdin);sys.exit(not (len(rows)==1 and rows[0]["is_processing"] is False))'; then
+      failure="free VRAM check failed"
+      free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
+      if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
+        selected=1
+        echo "Qwen4 context verified; free VRAM: $free_mib MiB"
+      fi
+    fi
   fi
 fi
 if (( selected != 1 )); then
   stop_attempt
-  echo "Context $context failed startup/inference/VRAM check. Inspect $root/llama.log" >&2
+  echo "Context $context failed: $failure. Inspect $root/llama.log" >&2
+  if (( ready == 0 )); then
+    tail -n 20 "$root/llama.log" >&2 || true
+  fi
   exit 1
 fi
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-qwen4 "$build/bin" "$recipe"
-  mkdir -p "$tested"
-  printf '%s\n' "$proof" > "$tested/passed"
-  runtime_save mali-verified "$tested" "$proof"
+  # No new proof may be written when generation is skipped. A cached text-only
+  # probe already has its earlier full proof, so leave it unchanged.
+  if [[ "$probe_mode" == full ]]; then
+    mkdir -p "$tested"
+    printf '%s\n' "$proof" > "$tested/passed"
+    runtime_save mali-verified "$tested" "$proof"
+  fi
 fi
 if [[ "${1:-}" == --duo ]]; then
   if [[ "${AICC_TRACE_GPU:-}" == 1 ]] || (( free_mib < 8192 )); then

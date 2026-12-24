@@ -16,6 +16,7 @@ install_aicc() (
       --no-runtime-cache) export AICC_RUNTIME_CACHE=off ;;
       --direct-models) export AICC_DIRECT_MODELS=1 ;;
       --replica-models) export AICC_DIRECT_MODELS=0 ;;
+      --reclaim-port) export AICC_RECLAIM_PORT=1 ;;
       --share) export AICC_SHARE=1 ;;
       --qr) export AICC_BACKUP=1 ;;
       --local|--global|--network|--auto)
@@ -53,6 +54,11 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
+  if [[ "${AICC_RECLAIM_PORT:-0}" == 1 ]]; then
+    [[ "${AICC_PORT:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( AICC_PORT <= 65535 && AICC_PORT != 22 && AICC_PORT != 8888 )) ||
+      { echo 'ใช้ --reclaim-port พร้อม AICC_PORT ที่ระบุ ห้ามใช้ 22 หรือ 8888' >&2; exit 2; }
+    echo "อนุญาตหยุดบริการที่ครองพอร์ต $AICC_PORT (บริการเดียวกันอาจครองพอร์ตอื่นด้วย)"
+  fi
   if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
     echo 'คำสั่งใหม่จะแทนที่งาน AI เดิมใน Pod รวมถึงคิวและการแชร์'
   fi
