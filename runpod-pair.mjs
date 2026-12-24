@@ -53,7 +53,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
     if (!['image','video','chat'].includes(kind)) return [];
     const meta = {id,kind,...modelLimits(row)};
     if (id==='qwen4-prompt' && Array.isArray(row.capabilities))
-      meta.capabilities=['chat_jobs_v1','mali_context_v1','mali_turn','paint_options'].filter(name=>row.capabilities.includes(name));
+      meta.capabilities=['chat_jobs_v1','mali_context_v1','mali_turn','paint_options','duo_focus_v1'].filter(name=>row.capabilities.includes(name));
     if (row.vision===true || row.capabilities?.includes?.('vision')) meta.vision=true;
     if (Number.isFinite(row.max_seconds)) meta.max_seconds = Math.min(600,row.max_seconds);
     if (row.defaults) {

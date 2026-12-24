@@ -98,7 +98,7 @@ class FakeComfy:
                         "TextEncodeQwenImageEditPlus": {
                             "input": {
                                 "required": {"clip": ["CLIP"], "prompt": ["STRING", {"multiline": True}]},
-                                "optional": {"vae": ["VAE"], "image1": ["IMAGE"], "target_size": ["INT", {"default": 896}]},
+                                "optional": {"vae": ["VAE"], "image1": ["IMAGE"], "image2": ["IMAGE"], "target_size": ["INT", {"default": 896}]},
                             },
                             "output": ["CONDITIONING"],
                         },

@@ -1,4 +1,5 @@
 // A separate pool for volunteered inference. No settings, private jobs, tools or upstream credentials.
+import {duoModes,needsFocus,validFocusInput} from './duo-focus-input.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import express from 'express';
 import {shareProfiles, shareKinds} from './public/share-profiles.mjs';
@@ -15,8 +16,9 @@ function checkedInput(body) {
   const {kind, prompt, images = [], profile = ''} = body;
   const turn=body.maliTurn===true, reference=body.useReference===true;
   const custom=body.mode!==undefined || body.review!==undefined;
-  if (custom && (!turn || !['auto','chat','prompt','expand','direct'].includes(body.mode) || typeof body.review!=='boolean'))
+  if (custom && (!turn || !duoModes.includes(body.mode) || typeof body.review!=='boolean'))
     fail(400,'ตรวจโหมดของมะลิและการตรวจภาพ');
+  if (!validFocusInput(body,reference)) fail(400,'ตรวจภาพครอป Mask และคำยืนยันก่อนส่งงาน');
   if (turn && (profile!=='duo' || kind!=='image'))
     fail(400,'โหมดภาพของมะลิต้องใช้ชุด duo');
   if (reference && !turn && (profile!=='image' || kind!=='image')) fail(400,'ภาพอ้างอิงต้องใช้พู่กัน');
@@ -32,6 +34,7 @@ function checkedInput(body) {
       fail(400,'ใช้ภาพ JPEG ขนาดไม่เกิน 1 MB');
   }
   return {kind, profile, prompt:kind === 'swap' ? '' : prompt.trim(), images, faceConsent:kind === 'swap',
+    ...(body.mode==='inpaint' && {mask:body.mask,fictionalAdultOnly:true}),
     ...(custom && {mode:body.mode,review:body.review}), ...(turn ? {maliTurn:true} : {}), ...(reference ? {useReference:true} : {})};
 }
 
@@ -96,9 +99,10 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       else jobs.delete(job.id);
     }
   }
+  const inputSize=input=>input.images.reduce((n,x)=>n+x.length,input.mask?.length || 0);
   function buffered() {
     let n=0;
-    for (const job of jobs.values()) n += job.bytes?.length || job.input?.images.reduce((sum,img)=>sum+img.length,0) || 0;
+    for (const job of jobs.values()) n += job.bytes?.length || (job.input ? inputSize(job.input) : 0);
     return n;
   }
   function peerFor(key) {
@@ -140,6 +144,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         joins.set(ip,rate);
         const id=randomUUID();
         peers.set(key,{key,id,profile:body.profile,paintOptions:body.profile==='duo' && body.paintOptions===true,maliTurn:body.profile==='duo' && body.maliTurn===true,
+          duoFocus:body.profile==='duo' && body.duoFocus===true,
           imageEdit:body.profile==='image' && body.imageEdit===true,seen:now(),order:0,job:null});
         return {action:'joined',id};
       }
@@ -200,9 +205,9 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     },
     list() {
       clean();
-      return [...peers.values()].map(({id,profile,job,seen,maliTurn,paintOptions,imageEdit})=>({
+      return [...peers.values()].map(({id,profile,job,seen,maliTurn,paintOptions,duoFocus,imageEdit})=>({
         id,profile,busy:!!job,ago:Math.floor((now()-seen)/1000),
-        ...(paintOptions && {paintOptions}),...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
+        ...(duoFocus && {duoFocus}),...(paintOptions && {paintOptions}),...(maliTurn && {maliTurn}),...(imageEdit && {imageEdit})
       }));
     },
     revoke(id) {
@@ -216,10 +221,11 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
     submit(body) {
       clean();
       const input=checkedInput(body);
-      if (jobs.size>=64 || buffered()+input.images.reduce((n,x)=>n+x.length,0)>20*MiB)
+      if (jobs.size>=64 || buffered()+inputSize(input)>20*MiB)
         fail(429,'มีงานสะสมมากเกินไป ลองใหม่ภายหลัง');
       const peer=[...peers.values()].filter(p=>!p.job && (!input.profile || p.profile===input.profile)
         && (!input.maliTurn || p.maliTurn) && (!input.mode || p.paintOptions)
+        && (!needsFocus(input.mode) || p.duoFocus)
         && (!input.useReference || input.maliTurn || p.imageEdit)
         && shareProfiles.get(p.profile).slice(1).includes(input.kind)).sort((a,b)=>a.order-b.order)[0];
       if (!peer && input.maliTurn) fail(409,'ไม่มีเครื่องว่างที่รองรับโหมดภาพของมะลิ ตรวจคิวหรืออัปเดตชุด duo บน Pod');

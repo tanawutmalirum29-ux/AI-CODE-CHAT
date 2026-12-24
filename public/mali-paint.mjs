@@ -1,4 +1,5 @@
 import {isDuoProvider,isPhukanProvider} from './share-profiles.mjs';
+import {editFocus, composeFocus, forgetFocus} from './duo-focus.mjs';
 import {publicImage} from './runpod-share-ui.mjs';
 import {STUDIO_LIMITS} from './studio-utils.mjs';
 import {localFile, localPreview, rememberPreview, uploadMedia} from './studio-upload.mjs';
@@ -26,17 +27,24 @@ function endpoint(source) {
 export function paintTarget() {
   const [profile,source]=el('paintSource').value.split(':');
   const mode=el('paintMode').value;
-  return {profile,source,direct:profile==='image',mode,review:el('paintReview').checked && !['chat','prompt'].includes(mode)};
+  return {profile,source,direct:profile==='image',mode,localized:profile==='duo' && ['focus','manual'].includes(mode),review:el('paintReview').checked && !['chat','prompt'].includes(mode)};
+}
+
+export function paintButton() {
+  const {direct,mode,localized}=paintTarget();
+  return localized ? (mode==='manual'?'ระบาย Mask':'ให้มะลิเลือกจุด') :
+    direct || mode==='direct' ? 'ส่งให้พู่กัน' : 'ส่งให้มะลิ';
 }
 
 export async function showPaintTarget(api) {
-  const {profile,source,direct,mode}=paintTarget();
+  const {profile,source,direct,mode,localized}=paintTarget();
   el('paintOptions').hidden=direct;
   el('paintReview').parentElement.hidden=['chat','prompt'].includes(mode);
   const title=direct || mode==='direct'?'พู่กัน':['chat','prompt'].includes(mode)?'มะลิ':'มะลิ + พู่กัน';
   el('paintTitle').textContent=title;
   el('msg').placeholder=direct?'บอกพู่กันว่าอยากให้วาดหรือแก้ตรงไหน…':'บอกมะลิว่าอยากให้วาดหรือแก้ตรงไหน…';
-  el('send').textContent=direct || mode==='direct'?'ส่งให้พู่กัน':'ส่งให้มะลิ';
+  el('send').textContent=paintButton();
+  if(localized) el('msg').placeholder='บอกจุดที่ต้องการแก้ เช่น เปลี่ยนสีหมวกเป็นสีเขียว…';
   if(!direct && mode==='prompt') el('msg').placeholder='บอกมะลิว่าอยากได้พรอมป์แบบไหน…';
   if(!direct && mode==='chat') el('msg').placeholder='พิมพ์ข้อความถึงมะลิ…';
   const status=el('paintAvailability');
@@ -49,7 +57,7 @@ export async function showPaintTarget(api) {
   try {
     const {workers}=await api('runpod/share',{cache:'no-store'});
     if(selected!==el('paintSource').value) return;
-    const matching=workers.filter(w=>w.profile===profile && (direct || w.maliTurn));
+    const matching=workers.filter(w=>w.profile===profile && (direct || w.maliTurn) && (!localized || w.duoFocus));
     const ready=matching.filter(w=>!w.busy);
     if(ready.length) status.textContent=direct && !ready.some(w=>w.imageEdit) ?
       'พู่กันพร้อมรับข้อความ หากต้องการแนบภาพให้จับคู่ด้วย QR' : 'GPU ที่แชร์พร้อมใช้งาน '+ready.length+' เครื่อง';
@@ -127,11 +135,11 @@ export async function submitPaint(api,source,prompt,image,direct=false,options) 
     if(options && (options.mode!=='auto' || !options.review)) Object.assign(body,options);
   }
   else if(source) body.phukanOnly=true;
-  const blob=image && await referenceBlob(image);
+  const blob=image instanceof Blob ? image : image && await referenceBlob(image);
   if(blob) {
     body.useReference=true;
     body.images=[!source ? await publicImage(blob) :
-      image.vaultId ? await dataUrl(blob) : 'data:'+blob.type+';base64,'+image.data];
+      !image.data ? await dataUrl(blob) : 'data:'+blob.type+';base64,'+image.data];
   }
   const send=()=>api(endpoint(source),{method:'POST',body:JSON.stringify(body)});
   let job;
@@ -141,9 +149,35 @@ export async function submitPaint(api,source,prompt,image,direct=false,options) 
     job=await send(); // the same private Pod, owner, key and input bytes
   }
   if(!uuid.test(job.id)) throw Error('ยืนยันหมายเลขงานไม่ได้ ตรวจ Pod ก่อนส่งซ้ำ');
-  if(blob && !image.mediaId && !image.vaultId) rememberPreview('duo-input-'+job.id,blob);
+  if(blob && !(image instanceof Blob) && !image.mediaId && !image.vaultId) rememberPreview('duo-input-'+job.id,blob);
   return {source,id:job.id,stage:'pending',...(direct && {direct:true}),...(body.mode && {mode:body.mode,review:body.review})};
 }
+
+export async function submitFocus(api,{source,prompt,reference,mode,review,signal,current}) {
+  const original=await referenceBlob(reference);
+  const selection=await editFocus({original,prompt,shared:!source,signal,
+    plan:mode==='focus' ? async (preview,planning)=>{
+      if(!current()) throw Error('ภาพหรือแชทเปลี่ยน');
+      const job=await submitPaint(api,source,prompt,preview,false,{mode:'focus',review:false});
+      try {
+        await followPaint(api,job,planning,()=>{});
+        return job.reply;
+      } finally {
+        if(!job.reply && !job.failed) void cancelPaint(api,job).catch(()=>{});
+      }
+    } : null});
+  if(!selection) return;
+  const {key,patch,mask,instruction}=selection;
+  try {
+    if(!current() || signal.aborted) throw Error('ภาพหรือแชทเปลี่ยน กรุณาเลือกพื้นที่ใหม่');
+    const job=await submitPaint(api,source,instruction,patch,false,{mode:'inpaint',review,mask,fictionalAdultOnly:true});
+    job.focusKey=key;
+    if(!reference.mediaId && !reference.vaultId) rememberPreview('duo-input-'+job.id,original);
+    return job;
+  } catch(error) { await forgetFocus(key); throw error; }
+}
+
+const previewKey=p=>p.mode==='inpaint' ? 'duo-full-'+p.focusKey : 'duo-'+p.id;
 
 export function canResumePaint(p) {
   return uuid.test(p?.id) && !p.failed && !p.mediaId && !p.reply;
@@ -158,7 +192,7 @@ function element(tag,text) {
 // Pod output is untrusted. Keep it out of HTML, Markdown and the coding agent's context.
 export function renderPaint(node,p,onResume,active=false) {
   const media=uuid.test(p.mediaId) ? '/api/studio/media/'+p.mediaId : '';
-  const preview=media || (uuid.test(p.id) && localPreview('duo-'+p.id));
+  const preview=media || (uuid.test(p.id) && localPreview(previewKey(p)));
   const card=element('section','');
   card.className='paint-card';
   card.append(element('strong',(p.direct || p.mode==='direct')?'พู่กัน':'มะลิ'));
@@ -230,7 +264,8 @@ function wait(ms,signal) {
 export async function followPaint(api,p,signal,refresh) {
   if(!canResumePaint(p)) return;
   const path=endpoint(p.source)+'/'+p.id;
-  const cacheKey='duo-'+p.id;
+  const cacheKey=previewKey(p);
+  if(p.mode==='inpaint' && !uuid.test(p.focusKey)) throw Error('ไม่พบต้นฉบับสำหรับวางผลเฉพาะจุด');
   let blob=localFile(cacheKey);
   delete p.error;
   refresh();
@@ -258,10 +293,12 @@ export async function followPaint(api,p,signal,refresh) {
     }
     if(info.status==='done') {
       if(typeof info.reply==='string' && info.reply.trim()) {
+        if(p.mode==='inpaint') throw Error('พู่กันไม่ได้ส่งภาพครอปกลับมา');
         p.reply=info.reply;
         delete p.stage;
         return;
       }
+      if(p.mode==='focus') throw Error('ไม่ได้รับพื้นที่แก้ไขจากมะลิ');
       p.report=info.report;
       p.expanded=info.expanded;
       p.stage='receiving';
@@ -273,8 +310,11 @@ export async function followPaint(api,p,signal,refresh) {
       });
       if(!/^image\/(png|webp|jpeg)$/.test(blob.type) || !blob.size || blob.size>8*1024*1024)
         throw Error('รูปแบบไฟล์ภาพจาก Pod ไม่ถูกต้อง');
-      const bitmap=await createImageBitmap(blob);
-      bitmap.close();
+      if(p.mode==='inpaint') blob=await composeFocus(p.focusKey,blob);
+      else {
+        const bitmap=await createImageBitmap(blob);
+        bitmap.close();
+      }
       rememberPreview(cacheKey,blob);
       break;
     }

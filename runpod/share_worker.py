@@ -46,6 +46,8 @@ def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1
                "User-Agent": "AI-Code-Chat-Runpod/1.0"}
     if options:
         headers.update({"X-Mali-Mode": options[0], "X-Mali-Review": "1" if options[1] else "0"})
+        if options[0] == "inpaint":
+            headers["X-Fictional-Adult-Only"] = "1"
     if job_key:
         headers["Idempotency-Key"] = job_key
     with contextlib.closing(conn):
@@ -59,7 +61,7 @@ def exchange(conn, path, key, data=None, mime="application/json", limit=4*1024*1
             return raw
 
 
-def multipart(fields, image=None):
+def multipart(fields, image=None, mask=None):
     boundary = secrets.token_hex(24)
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
              for k, v in fields.items()]
@@ -67,6 +69,10 @@ def multipart(fields, image=None):
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="reference.jpg"\r\n'
                      'Content-Type: image/jpeg\r\n\r\n'.encode())
         parts.extend([image, b"\r\n"])
+    if mask is not None:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="mask"; filename="mask.png"\r\n'
+                     'Content-Type: image/png\r\n\r\n'.encode())
+        parts.extend([mask, b"\r\n"])
     parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), "multipart/form-data; boundary=" + boundary
 
@@ -133,7 +139,7 @@ class LocalAPI:
             response = self.request(path)
         return self.request(path + "/content", raw=True, timeout=60)
 
-    def paint(self, prompt, job, turn=False, reference=None, options=None):
+    def paint(self, prompt, job, turn=False, reference=None, options=None, mask=None):
         if not UUID.fullmatch(job):
             raise ValueError("invalid job identifier")
         self.stage = "queued"
@@ -142,13 +148,13 @@ class LocalAPI:
         else:
             route = "/images/jobs/mali/turn" if turn else "/images/jobs/mali"
         if options:
-            if not turn or options[0] not in ("auto", "chat", "prompt", "direct", "expand") or type(options[1]) is not bool:
+            if not turn or options[0] not in ("auto", "chat", "prompt", "direct", "expand", "focus", "inpaint") or type(options[1]) is not bool:
                 raise ValueError("invalid paint mode")
             route = "/images/jobs/mali/choose"
         fields = {"model": IMAGE, "prompt": prompt, "size": "1024x1024"}
         if reference is not None:
             fields["size"] = "auto"
-            data, mime = multipart(fields, base64.b64decode(reference.split(",", 1)[1], validate=True))
+            data, mime = multipart(fields, base64.b64decode(reference.split(",", 1)[1], validate=True), mask)
             response = self.request(route, data, mime=mime, job_key="share-" + job, **({"options": options} if options else {}))
         else:
             response = self.request(route, fields, job_key="share-" + job, **({"options": options} if options else {}))
@@ -190,6 +196,16 @@ class LocalAPI:
         direct = kind == "image" and self.profile == "image"
         if (turn and (kind != "image" or self.profile != "duo")) or (reference and not (turn or direct)):
             raise ValueError("invalid image turn")
+        mode, mask = task.get("mode"), task.get("mask")
+        if mode in ("focus", "inpaint") and not (turn and reference):
+            raise ValueError("missing focus reference")
+        if mode == "inpaint":
+            if (task.get("fictionalAdultOnly") is not True or not isinstance(mask, str) or len(mask) > 1400000
+                    or not re.fullmatch(r"data:image/png;base64,iVBORw0KGgo[a-zA-Z0-9+/]*={0,2}", mask)):
+                raise ValueError("invalid focus mask")
+            mask = base64.b64decode(mask.split(",", 1)[1], validate=True)
+        elif mask is not None:
+            raise ValueError("unexpected mask")
         count = 1 if reference else {"vision": 1, "swap": 2}.get(kind, 0)
         if (not isinstance(prompt, str) or len(prompt) > 6000 or not isinstance(images, list) or len(images) != count
                 or not all(isinstance(x, str) and len(x) <= 1400000 and
@@ -208,7 +224,7 @@ class LocalAPI:
         if kind == "image":
             if self.profile == "duo" or reference:
                 options = (task["mode"], task.get("review")) if "mode" in task else None
-                return self.paint(prompt, task["id"], turn, images[0] if reference else None, options)
+                return self.paint(prompt, task["id"], turn, images[0] if reference else None, options, mask)
             reply = self.request("/images/generations", {"model":model,"prompt":prompt,"size":"768x768"}, timeout=1200)
         elif kind == "swap" and task.get("faceConsent") is True:
             reply = self.request("/images/face-swap", {"model":model,"consent":True,"source_image":images[0],
@@ -307,6 +323,8 @@ class Session:
                             features["maliTurn"] = True
                             if any("paint_options" in m.get("capabilities", []) for m in models):
                                 features["paintOptions"] = True
+                                if any("duo_focus_v1" in m.get("capabilities", []) for m in models):
+                                    features["duoFocus"] = True
                         reply = self.send("join", profile=self.api.profile, consent=True, **features)
                         if reply.get("action") != "joined" or not UUID.fullmatch(reply["id"]):
                             raise ValueError("unexpected reply")

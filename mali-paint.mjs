@@ -1,4 +1,5 @@
 // Short authenticated requests keep a private duo job on one saved RunPod.
+import {duoModes,validFocusInput} from './duo-focus-input.mjs';
 import {paintFields} from './public/paint-settings.mjs';
 import {createHmac} from 'node:crypto';
 import {isDuoProvider,isPhukanProvider} from './public/share-profiles.mjs';
@@ -41,7 +42,7 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
     if(!submit && !uuid.test(id)) return res.sendStatus(400);
     const {prompt,key,maliTurn,phukanOnly,useReference,images,mode,review}=req.body || {};
     const custom=submit && (mode!==undefined || review!==undefined);
-    if(custom && (maliTurn!==true || !['auto','chat','prompt','expand','direct'].includes(mode) || typeof review!=='boolean'))
+    if(custom && (maliTurn!==true || !duoModes.includes(mode) || typeof review!=='boolean'))
       return res.sendStatus(400);
     const direct=submit && phukanOnly===true;
     if(direct && maliTurn===true) return res.sendStatus(400);
@@ -50,6 +51,10 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
     const reference=submit && (direct || maliTurn===true) && useReference===true && referenceFile(images);
     if(submit && (req.body.image!==undefined || ((useReference===true || images!==undefined) && !reference)))
       return res.status(400).json({error:'กรุณาแนบภาพ JPG, PNG หรือ WebP หนึ่งภาพ ไม่เกิน 12 MB'});
+    if(submit && !validFocusInput(req.body,reference))
+      return res.status(400).json({error:'ตรวจภาพครอป Mask และคำยืนยันก่อนส่งงาน'});
+    const mask=submit && mode==='inpaint' && referenceFile([req.body.mask]);
+    if(submit && mode==='inpaint' && !mask) return res.sendStatus(400);
     try {
       const {providers=[]}=await loadSettings(req.login);
       const supports=submit && !direct ? isDuoProvider : isPhukanProvider;
@@ -77,6 +82,10 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
           form.append('prompt',prompt);
           form.append('size','auto');
           form.append('image',reference,'reference.'+reference.type.split('/')[1]);
+          if(mask) {
+            headers['X-Fictional-Adult-Only']='1';
+            form.append('mask',mask,'mask.png');
+          }
           options.body=form;
         } else {
           headers['Content-Type']='application/json';

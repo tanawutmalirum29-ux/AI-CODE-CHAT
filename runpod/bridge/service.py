@@ -189,7 +189,11 @@ class ImageService:
             init_png = prepare_init_image(img, size)
             if req.mask:
                 mask_img = load_upload(req.mask, self.s, "mask")
-                mask_png = prepare_mask(mask_img, img.size, size, self.s.mask_blur)
+                if req.mali_mode == "inpaint":
+                    colors = mask_img.convert("RGBA").getcolors(2) if mask_img.size == img.size else None
+                    if not colors or {c for _, c in colors} != {(0, 0, 0, 255), (255, 255, 255, 255)}:
+                        raise BridgeError(400, "invalid_focus_mask", "ต้องใช้ Mask ขาวดำขนาดเท่ากับภาพครอป")
+                mask_png = prepare_mask(mask_img, img.size, size, 0 if req.mali_mode == "inpaint" else self.s.mask_blur)
         else:
             size = parse_size(req.size, self.s)
         return spec, size, init_png, mask_png, img, mask_img
@@ -236,7 +240,7 @@ class ImageService:
                 _, size, _, _, img, mask = self.validate_request(req)
                 fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
                 scale = min(fitted.width / img.width, fitted.height / img.height)
-                images[0] = composite_inpaint(data, img, mask, self.s.mask_blur / max(scale, 1e-6))
+                images[0] = composite_inpaint(data, img, mask, 0 if req.mali_mode == "inpaint" else self.s.mask_blur / max(scale, 1e-6))
             context.save_outputs(context.record["image_index"], images, None)
             for ref in refs:
                 cleanup_output(ref)
@@ -407,7 +411,7 @@ class ImageService:
                     context.stage("expanding")
                     context.update(expanded=await self.mali.expand(req.prompt))
                 req = replace(req, prompt=context.record["expanded"])
-                if req.mali_mode != "direct":
+                if req.mali_mode not in ("direct", "inpaint"):
                     context.stage("releasing")
             if context:
                 context.stage("loading_model")
@@ -482,6 +486,7 @@ class ImageService:
                         seed=(seed0 + i) % (SEED_MAX + 1), steps=req.steps or spec.steps,
                         cfg=req.cfg_scale or spec.cfg_scale, size=size, strength=req.strength,
                         image_name=image_name, mask_name=mask_name, node_schemas=node_schemas,
+                        focus=req.mali_mode == "inpaint",
                         **({"memory_options": {"vae_tiling": True, "tile_size": 512}} if req.allow_vae_tiling else {}))
                     group = 1
                     if context and paint_nodes:
@@ -559,7 +564,7 @@ class ImageService:
                         if req.mask and img is not None and mask_img is not None:
                             fitted = ImageOps.contain(img, size, method=Image.Resampling.LANCZOS)
                             scale = min(fitted.width / img.width, fitted.height / img.height)
-                            generated = composite_inpaint(generated, img, mask_img, self.s.mask_blur / max(scale, 1e-6))
+                            generated = composite_inpaint(generated, img, mask_img, 0 if req.mali_mode == "inpaint" else self.s.mask_blur / max(scale, 1e-6))
                         if context:
                             images[0] = generated
                             context.save_outputs(i, images, time.monotonic() - image_start)
