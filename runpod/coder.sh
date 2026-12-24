@@ -62,7 +62,9 @@ if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version
   [[ "$(git -C "$src" rev-parse HEAD)" == 60199339bcff9092dd7273d371b52308c85a92de ]] || exit 1
   cmake -S "$src" -B "$build" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$arch" -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF
-  cmake --build "$build" --target llama-server -j "${AICC_BUILD_JOBS:-3}"
+  jobs="$(python3 "$AICC_HOME/build_jobs.py")"
+  echo "[build] Coder • $jobs งานพร้อมกัน • ใช้ CPU/RAM ตาม Pod"
+  cmake --build "$build" --target llama-server -j "$jobs"
   printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi
 "$build/bin/llama-server" --version >/dev/null
@@ -113,7 +115,12 @@ if [[ -z "$site" && ! -s "$root/connection.json" ]]; then
   read -rp 'URL ของเว็บ AI Code Chat (https://...): ' site </dev/tty
 fi
 if [[ -n "$site" ]]; then
-  python3 "$AICC_HOME/coder/worker.py" --site "$site" </dev/tty
+  pair_options=()
+  if [[ "${AICC_REPAIR_PAIR:-0}" != 1 ]]; then pair_options+=(--reuse-pairing); fi
+  python3 "$AICC_HOME/coder/worker.py" --site "$site" "${pair_options[@]}" </dev/tty
+elif [[ "${AICC_REPAIR_PAIR:-0}" == 1 ]]; then
+  echo 'ระบุ AICC_SITE พร้อม --re-pair เพื่อจับคู่ใหม่' >&2
+  exit 2
 fi
 stamp="$root/starting"
 touch "$stamp"
@@ -121,7 +128,7 @@ nohup python3 -u "$AICC_HOME/coder/worker.py" "${options[@]}" >"$root/worker.log
 worker=$!
 echo "$worker" >"$pids/coder-worker.pid"
 for ((i=0; i<30; i++)); do
-  kill -0 "$worker"
+  if ! kill -0 "$worker" 2>/dev/null; then tail -n 8 "$root/worker.log" >&2; break; fi
   if [[ "$root/online" -nt "$stamp" ]]; then
     python3 prepare.py --ready
     echo "Worker เชื่อมต่อแล้ว • นักพัฒนา AI • $model • $ctx tokens"
@@ -129,6 +136,6 @@ for ((i=0; i<30; i++)); do
   fi
   sleep 1
 done
-echo "ตรวจ $root/worker.log หรือกำหนด AICC_SITE เพื่อจับคู่ใหม่"
+echo "ตรวจ $root/worker.log • ถ้ารหัสเดิมถูกตัด ให้ใช้ AICC_SITE และ --re-pair พร้อมรหัสใหม่"
 bash stop.sh coder
 exit 1

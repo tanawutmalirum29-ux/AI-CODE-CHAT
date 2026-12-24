@@ -135,8 +135,16 @@ class Run:
             pulse.join(12)
 
 
-def pair(site):
+def pair(site, reuse=False):
     path=ROOT/"connection.json"
+    if reuse:
+        try:
+            existing=json.loads(path.read_text())
+            if existing["site"]==site and re.fullmatch(r"[\w-]{43}",existing["secret"]):
+                print("ใช้การจับคู่เดิม • ไม่ต้องสร้างรหัสใหม่",flush=True)
+                return
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
     print(f"เปิด {site}/admin/developer แล้วกดสร้างรหัสจับคู่ (ใช้ได้ 10 นาที)", flush=True)
     for attempt in range(3):
         code=getpass.getpass("รหัสใช้ครั้งเดียวจากหน้า นักพัฒนา AI: ").strip()
@@ -158,6 +166,7 @@ def pair(site):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--site")
+    parser.add_argument("--reuse-pairing",action="store_true")
     parser.add_argument("--model",choices=MODELS)
     parser.add_argument("--port",type=int,default=18175)
     parser.add_argument("--context",type=int)
@@ -166,7 +175,7 @@ def main():
     args=parser.parse_args()
     os.umask(0o077)
     if args.site:
-        pair(args.site.rstrip("/"))
+        pair(args.site.rstrip("/"),reuse=args.reuse_pairing)
         return
     model=LocalModel(args.model,args.port,args.context)
     if args.health:

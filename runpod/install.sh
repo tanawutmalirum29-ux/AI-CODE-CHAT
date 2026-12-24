@@ -17,6 +17,7 @@ install_aicc() (
       --direct-models) echo "เลิกอ่านตรงจาก Volume — ใช้ Pod Disk เท่านั้น" >&2 ;;
       --replica-models) echo "ใช้ Pod Disk เท่านั้น ไม่คัดลอกจาก Volume" >&2 ;;
       --reclaim-port) export AICC_RECLAIM_PORT=1 ;;
+      --re-pair) export AICC_REPAIR_PAIR=1 ;;
       --share) export AICC_SHARE=1 ;;
       --qr) export AICC_BACKUP=1 ;;
       --local|--global|--network|--auto)
@@ -56,6 +57,9 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
+  if [[ "${AICC_REPAIR_PAIR:-0}" == 1 && ( "$profile" != coder || "$AICC_SHARE" == 1 ) ]]; then
+    echo 'ใช้ --re-pair เฉพาะ Coder ส่วนตัว ไม่ใช้กับ Share' >&2; exit 2
+  fi
   if [[ "${AICC_RECLAIM_PORT:-0}" == 1 ]]; then
     [[ "${AICC_PORT:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( AICC_PORT <= 65535 && AICC_PORT != 22 && AICC_PORT != 8888 )) ||
       { echo 'ใช้ --reclaim-port พร้อม AICC_PORT ที่ระบุ ห้ามใช้ 22 หรือ 8888' >&2; exit 2; }

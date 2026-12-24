@@ -413,3 +413,13 @@ def test_agent_receives_live_remaining_time_and_prioritizes_verified_finish(tmp_
     messages,_=agent.messages()
     assert '"remaining_seconds": 95' in messages[-1]["content"]
     assert "use finish now with honest results" in messages[-1]["content"]
+
+
+def test_reuse_same_site_pairing_without_code(monkeypatch,tmp_path):
+    import worker
+    monkeypatch.setattr(worker,"ROOT",tmp_path)
+    credentials={"site":"https://example.test","secret":"x"*43}
+    (tmp_path/"connection.json").write_text(json.dumps(credentials))
+    monkeypatch.setattr(worker.getpass,"getpass",lambda *a:pytest.fail("existing pair requested new code"))
+    worker.pair(credentials["site"],reuse=True)
+    assert json.loads((tmp_path/"connection.json").read_text())==credentials
