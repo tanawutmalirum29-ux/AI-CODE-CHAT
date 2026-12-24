@@ -21,4 +21,4 @@ exit 1
     env = dict(os.environ, PATH=str(tmp_path)+":"+os.environ["PATH"])
     for profile in ("qwen4","coder","coder14","coder30","image","duo","video","sulphur","hyperswap"):
         result = subprocess.check_output(["bash", str(script), "--global", "--verify-full", "--rebuild", "--share", "--qr", profile], env=env, text=True)
-        assert result.splitlines() == [profile,"global","--share","--qr","--verify-full","--rebuild"]
+        assert result.splitlines() == [profile,"local","--share","--qr","--verify-full","--rebuild"]

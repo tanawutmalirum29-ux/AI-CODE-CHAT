@@ -13,7 +13,7 @@ export function shareCommand(id,storage,context=8192) {
     throw Error('เลือกจำนวนโทเคน 4,096–1,048,576 ภายในขีดจำกัดโมเดลและ VRAM');
   const arg=mali && context!==8192 ? '--context='+context+' ' : '';
   return 'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | '+
-    'bash -s -- --share --qr '+(storage?'--'+storage+' ':'')+arg+id;
+    'bash -s -- --share --qr --local '+arg+id;
 }
 
 export async function publicImage(file) {

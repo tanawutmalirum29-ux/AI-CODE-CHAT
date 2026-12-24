@@ -1,6 +1,6 @@
 # AI Code Chat
 
-**เว็บและ RunPod รุ่น 1.68.0** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
+**เว็บและ RunPod รุ่น 1.68.1** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
 
 แชตกับ AI วิเคราะห์ภาพ เขียนโค้ด และสร้างภาพหรือวิดีโอใน Studio เลือกใช้เครื่อง RunPod หรือเชื่อมโมเดลบนเครื่องของคุณ
 
@@ -20,7 +20,7 @@
 
 1. เปิด Pod ที่คุณมีสิทธิ์ใช้งาน เลือก PyTorch พร้อม CUDA และพื้นที่ดิสก์พอสำหรับชุดที่เลือก [ดูขนาดโมเดลและสเปก](runpod/IMAGE_QUICKSTART_TH.md#hardware)
 2. ถ้าต้องการ QR และลิงก์สำรอง ให้เปิด **HTTP 8001** หรือพอร์ต HTTP อื่นใน RunPod แยกจาก Jupyter ถ้าไม่มีพอร์ตที่เข้าถึงได้ ระบบยังเชื่อมออกไปหาเว็บได้
-3. ถ้าต้องการใช้โมเดลซ้ำข้ามเครื่อง ให้แนบ Global หรือ Network Volume ตอน Deploy หากจะใช้ดิสก์ Pod โดยตรง ให้เติม `--local` หลัง `--qr` ได้เลย
+3. ไม่ต้องแนบ Global หรือ Network Volume ระบบติดตั้งใช้ Pod Disk เท่านั้น เตรียมพื้นที่ให้ครบก่อนเริ่มเช่า GPU
 
 **ทั้ง 8 โปรไฟล์ใช้ VRAM ก่อนโดยอัตโนมัติ** ใช้คำสั่งเดิมได้ทั้ง Private, Share และ Share + QR ระบบเผื่อพื้นที่สำหรับคำนวณและตรวจหน่วยความจำว่างก่อนโหลด RAM ยังใช้กับไฟล์ที่อ่านเข้ามา งานบน CPU และส่วนเกินที่ GPU รับไม่ไหว [ดูรายละเอียดแยกตามโปรไฟล์](runpod/ADAPTIVE_GPU_TH.md)
 
@@ -34,10 +34,10 @@
 
 ### มะลิ + พู่กัน · สร้างภาพในแชทเขียนโค้ด
 
-**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU ระดับ 48 GB (รวม A40 ที่รายงาน 45 GiB), RAM รวมอย่างน้อย 32 GiB ไฟล์โมเดลรวมประมาณ 60.45 GB เมื่อแนบ Global Volume ระบบอ่านตรงเป็นค่าเริ่มต้น [ดูงบดิสก์ 50 GiB ผลวัด และข้อจำกัด](runpod/GLOBAL_REUSE_TH.md) หากสร้างสำเนาครบใน Pod แนะนำดิสก์ 100 GB
+**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU ระดับ 48 GB (รวม A40 ที่รายงาน 45 GiB), RAM รวมอย่างน้อย 32 GiB ไฟล์โมเดลรวมประมาณ 60.45 GB แนะนำจัดสรรดิสก์ Pod 100 GB เพื่อให้พอสำหรับโมเดลและ Runtime
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr duo
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local duo
 ```
 
 **กู้มะลิโดยรักษางานปกติ** เปิด Terminal ที่สองบน Pod ที่เริ่มด้วยรุ่นนี้ ใช้ `duo` หรือ `qwen4` ตามชุดที่เปิด ระบบตรวจ GPU และคิวผ่าน Bridge เดิม ไม่ติดตั้งใหม่และไม่ส่งงานเดิมซ้ำ [หลักฐานและข้อจำกัด](runpod/RECOVERY_TH.md)
@@ -77,14 +77,14 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **สนทนา เขียนพรอมป์ และวิเคราะห์ภาพด้วย Qwen4-35B-A3B-Uncensored พร้อม Vision และ Repair LoRA** ใช้ GPU 48 GB ขึ้นไป เลือก CUDA development ที่มี `nvcc` แนะนำดิสก์ 64 GB
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr qwen4
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local qwen4
 ```
 
 เลือก **มะลิ** ในหน้า GPU เพื่อส่งงานให้เครื่องที่แชร์ หรือในช่องเลือก AI ของแชตหลังจับคู่ด้วย QR พิมพ์ฉากที่ต้องการเพื่อรับพรอมป์ภาษาอังกฤษพร้อมคัดลอก หรือระบุภาษาที่ต้องการ มะลิช่วยเขียนพรอมป์ หากต้องการให้มะลิวาดและตรวจภาพในแชท ให้เลือก[ชุดมะลิ + พู่กัน](#duo)
 
 Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` และ `duo` เลือก 4K, 8K, 16K, 32K, 64K หรือกำหนดเองจากหน้า GPU ตอนสร้างคำสั่ง หรือเติม `--context=16K` ก่อนชื่อชุด เช่น `--share --qr --context=12288 duo` ค่า `AICC_CONTEXT` ใช้ได้เช่นกัน ระบบปัดขึ้นทีละ 256 โทเคนและตรวจขีดจำกัดของโมเดลกับหน่วยความจำจริง หากเปิดไม่ได้ให้ลด Context แล้วลองใหม่
 
-มะลิรุ่นนี้โหลดตาราง PLE ขนาด 10.73 GiB และตาราง token ขนาด 515 MiB ลง GPU ตอนเปิด ลดการอ่านไฟล์บน Volume ระหว่างตอบ จึงอาจเห็น VRAM สูงขึ้นและใช้เวลาโหลดครั้งแรกเพิ่มขึ้น [ดูวิธีอ่านค่า RAM, VRAM และการตรวจ tensor](runpod/RECOVERY_TH.md)
+มะลิรุ่นนี้โหลดตาราง PLE ขนาด 10.73 GiB และตาราง token ขนาด 515 MiB ลง GPU ตอนเปิด ลดการอ่านไฟล์จากดิสก์ระหว่างตอบ จึงอาจเห็น VRAM สูงขึ้นและใช้เวลาโหลดครั้งแรกเพิ่มขึ้น [ดูวิธีอ่านค่า RAM, VRAM และการตรวจ tensor](runpod/RECOVERY_TH.md)
 
 ในแชทมะลิที่จับคู่ Pod รุ่นนี้และรองรับ `mali_context_v1` เลือก **Context มะลิ** เหนือช่องพิมพ์เพื่อปรับเอง หรือเลือก **อัตโนมัติถึง 64K** ให้ขยายเมื่อพื้นที่สำหรับคำตอบใกล้หมด มีผลตอนส่งข้อความถัดไป การเปลี่ยนขนาดต้องรอคิวว่างและโหลดโมเดลใหม่ ขนาดที่ใช้จริงเป็นค่าร่วมของ Pod ถ้าไม่ต้องการเปลี่ยนให้ใช้ **ตาม Pod**
 
@@ -94,7 +94,7 @@ Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` 
 
 ### คำสั่งรายโมเดล
 
-กดชื่อหมวดเพื่อดูคำสั่ง หรือเลือกชุดกับที่เก็บโมเดลในหน้า **GPU และ RunPod → GPU ที่เปิดให้เว็บใช้ร่วมกัน → ติดตั้งและเชื่อมเว็บ พร้อม QR สำรอง** แล้วกด **คัดลอกคำสั่ง**
+กดชื่อหมวดเพื่อดูคำสั่ง หรือเลือกชุด AI ในหน้า **GPU และ RunPod → GPU ที่เปิดให้เว็บใช้ร่วมกัน → ติดตั้งและเชื่อมเว็บ พร้อม QR สำรอง** แล้วกด **คัดลอกคำสั่ง**
 
 <details>
 <summary><strong>AI Coder · เขียนโค้ดและพัฒนาโปรเจกต์ · Qwen2.5 Coder และ Qwen3 Coder</strong></summary>
@@ -102,13 +102,13 @@ Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` 
 **Qwen2.5 Coder 14B · VRAM ว่างอย่างน้อย 12 GiB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr coder14
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local coder14
 ```
 
 **Qwen3 Coder 30B · VRAM ว่างอย่างน้อย 22,000 MiB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr coder30
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local coder30
 ```
 
 </details>
@@ -119,7 +119,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **Qwen Rapid AIO v23 · สร้างภาพ · แนะนำ VRAM 24 GB และ RAM 48 GB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr image
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local image
 ```
 
 เปิด [แชท](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding) แล้วเลือก **พู่กัน · สร้างภาพ** จากเมนูโมเดลด้านบนได้เลยแม้ยังไม่มีโมเดลแชท เลือก Pod ที่จับคู่หรือ **พู่กัน · GPU ที่แชร์** แล้วกด **ส่งให้พู่กัน** พู่กันรับข้อความหรือภาพต้นฉบับหนึ่งภาพ หากตัวแชร์เก่ารับได้เฉพาะข้อความ ให้จับคู่ด้วย QR เพื่อส่งภาพ หรือเปิดชุด `image` รุ่นล่าสุด ถ้าต้องการให้มะลิดูภาพและกลับมาตอบเมื่อวาดเสร็จ ให้เปิด [ชุด duo](#duo) การเก็บไฟล์มะลิใน Global เพียงอย่างเดียวยังไม่เปิดโมเดล
@@ -127,7 +127,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **HyperSwap 1a · ภาพที่ได้รับอนุญาตเท่านั้น · Python 3.12, CUDA 12 และ ffmpeg**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr hyperswap
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local hyperswap
 ```
 
 </details>
@@ -138,13 +138,13 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 **Qwen Rapid + Wan 2.2 TI2V-5B · สร้างภาพและวิดีโอ**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr video
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local video
 ```
 
 **Qwen Rapid + Sulphur 2 · วิดีโอพร้อมเสียง รุ่นทดลอง · GPU 48 GB ขึ้นไป**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr sulphur
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local sulphur
 ```
 
 </details>
@@ -186,45 +186,19 @@ curl -qfsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-C
 
 <a id="storage"></a>
 
-## คลังโมเดลและบัญชี RunPod
+## ที่เก็บโมเดล RunPod: Pod Disk เท่านั้น
 
-| ต้องการใช้ | วิธีเลือก |
-|---|---|
-| อัตโนมัติ | ใช้คำสั่งด้านบน ระบบเลือก Global ก่อน ตามด้วย Network เมื่อ API ยืนยันว่าไม่มีทั้งคู่จึงแจ้งและใช้ดิสก์ใน Pod |
-| Global หรือ Network เท่านั้น | เพิ่ม `--global` หรือ `--network` หลัง `--qr` หากมีหลาย Network ให้ตั้ง `AICC_VOLUME` เป็นพาธจริงที่เลือก |
-| ดิสก์ใน Pod | เพิ่ม `--local` หลัง `--qr` ไม่ต้องตั้ง RunPod Secret ไฟล์อาจหายเมื่อหยุดหรือเปลี่ยนเครื่อง |
+ทุกคำสั่งติดตั้งใช้ container disk ที่ `/opt/aicc` โดยอัตโนมัติ ไม่อ่าน ไม่เขียน ไม่ย้าย และไม่ลบไฟล์บน Global หรือ Network Volume แม้ยังแนบอยู่ ไม่ต้องตั้ง Secret สำหรับจัดเก็บโมเดล การใช้ Pod ใหม่ที่ไม่มีไฟล์เดิมต้องดาวน์โหลดจากต้นทางอีกครั้ง และข้อมูลใน Pod อาจหายเมื่อหยุดหรือเปลี่ยนเครื่อง
 
-### เปลี่ยนบัญชีที่ล็อกอิน Runpod
-
-เปิด Terminal ของ Pod ในบัญชีใหม่แล้วใช้คำสั่งเดิมได้ คลังที่แนบใหม่ใช้ได้ทันทีหลังตรวจ ID จุดเมานต์และการอ่านเขียน หากคลังว่าง ระบบจะดาวน์โหลดไฟล์ที่ขาด เมื่อกลับมาใช้คลังเดิม ระบบตรวจไฟล์และใช้ของเดิมอีกครั้ง
-
-การเปลี่ยนล็อกอินไม่ย้าย Pod สิทธิ์ ไฟล์ หรือค่าใช้จ่ายจากบัญชีเดิม ปกติไม่ต้องกำหนด ID เอง หากเคยจำกัดด้วย `AICC_GLOBAL_VOLUME_ID` ให้ตรวจว่าตรงกับคลังที่ต้องการใช้ [ดูวิธีตรวจสอบ template และสิทธิ์](runpod/IMAGE_QUICKSTART_TH.md#การใช้-global-volume)
-
-### ตรวจและย้ายโมเดลเดิม
-
-**ตรวจ Global Volume และอ่านไฟล์เพื่อตรวจ SHA-256** การตรวจเต็มอาจมีค่าคำขออ่าน
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --volume
-```
-
-**ค้นหาโมเดลใน Pod เดิม** ใช้ได้แม้ไม่มี Volume
+**ค้นหาโมเดลเดิมที่อยู่บนดิสก์ของ Pod นี้** โดยไม่สแกน Volume:
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --scan
 ```
 
-**คัดลอกไฟล์ที่ตรวจผ่านไปยัง Global** รันเมื่อ Pod มองเห็นทั้งต้นทางและปลายทาง เก็บต้นฉบับไว้เสมอ
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --migrate
-```
-
-หากไฟล์มาจากบัญชีอื่น ให้ใช้สำเนาที่ได้รับอนุญาตและอ่านได้จริง ตั้ง `AICC_IMPORT_DIRS` สำหรับโฟลเดอร์เพิ่มเติม คำสั่งตรวจและย้ายใช้ Global เป็นค่าเริ่มต้น เลือก Network ได้ด้วย `--network` [รายละเอียดการย้ายและค่าใช้จ่าย](runpod/IMAGE_QUICKSTART_TH.md#ตรวจและย้ายโมเดล)
-
 ### ล้างเฉพาะโมเดลรุ่นเก่า
 
-เลือกตำแหน่งเดียวต่อครั้ง ใช้ `--local` สำหรับดิสก์ Pod หรือเปลี่ยนเป็น `--network` หรือ `--global` สำหรับ Volume ที่แนบอยู่ [ตรวจเงื่อนไขก่อนลบ](REMOVE_CHAT_GUIDE_TH.md)
+ล้างได้เฉพาะไฟล์รุ่นเก่าที่ระบบระบุบน Pod Disk เท่านั้น [ตรวจเงื่อนไขก่อนลบ](REMOVE_CHAT_GUIDE_TH.md)
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired --local
@@ -320,32 +294,21 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 
 Cloudflare Workers Builds เผยแพร่จาก `main` ตรวจรุ่นและเนื้อหาบน Production ด้วย `node scripts/prepare-cloudflare.mjs && node scripts/verify-production.mjs` จาก commit ที่เผยแพร่แล้ว
 
-### ตัวเลือกติดตั้งและ Runtime Cache
+### ตัวเลือกติดตั้งและ Runtime บน Pod Disk
 
-`bootstrap.sh` และ `install.sh` รองรับ `duo`, `qwen4`, `coder14`, `coder30`, `coder`, `image`, `video`, `sulphur` และ `hyperswap` ใช้คำสั่งบรรทัดเดียวข้างบนได้เหมือนเดิม ตัวอย่างติดตั้งส่วนตัวด้วย Global Volume ที่แนบไว้กับ `/workspace` และเปิด HTTP 8001
+`bootstrap.sh` และ `install.sh` ใช้ดิสก์ Pod เท่านั้นกับทุกชุด ตัวอย่างมะลิแบบส่วนตัวที่พอร์ต 8001:
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash -s -- --global duo
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PORT=8001 bash -s -- qwen4 --reclaim-port
 ```
 
-| ตัวเลือกก่อนชื่อชุด | การทำงาน |
+| ตัวเลือก | การทำงาน |
 | --- | --- |
-| `--auto` | ค่าเริ่มต้น ตรวจ GPU ดิสก์และ Volume ที่ mount จริง |
-| `--global`, `--network`, `--local` | เลือก Global Volume, Network Volume หรือดิสก์ Pod |
+| `--local` | รองรับไว้เพื่อความเข้ากันได้ ค่าเริ่มต้นใช้ Pod Disk อยู่แล้ว |
 | `--share --qr` | เปิดรับงานจากเว็บ พร้อม QR สำรองเมื่อมีพอร์ต HTTP ที่เข้าถึงได้ |
-| `--replica-models` | เลือกคัดลอกน้ำหนักจาก Volume ไปยัง Pod พร้อมตรวจ SHA-256 |
-| `--direct-models` | ค่าเริ่มต้นบน Global สำหรับ GGUF ของมะลิและ Coder รวมถึงพู่กัน v23 และไฟล์ตรวจภาพ ส่วนโมเดลวิดีโอและ HyperSwap ยังใช้สำเนา |
-| `--verify-full` | ตรวจโมเดลเต็มและทดสอบข้อความ/ภาพมะลิ (ปกติมะลิตัวเดียวตรวจความพร้อมโดยไม่สร้างคำตอบทดสอบ) |
-| `--reclaim-port` | ใช้กับ `AICC_PORT=8001` เพื่อหยุดโปรเซสที่ครองพอร์ตที่ระบุ อาจหยุดพอร์ตอื่นของบริการเดียวกันด้วย แต่ไม่หยุด SSH/Jupyter |
-| `--no-runtime-cache` | ปิดการใช้แคช Runtime บน Volume |
-| `--rebuild` | ข้ามการกู้ Runtime จาก Volume สร้าง llama.cpp ของมะลิและ venv สื่อใหม่เมื่อใช้ชุดนั้น ส่วนประกอบในเครื่องที่ตรวจผ่านอาจถูกใช้ซ้ำ บันทึกรุ่นใหม่แยกจากรุ่นก่อน |
+| `--context=8192` | กำหนด context มะลิ ตามหน่วยความจำจริง |
+| `--verify-full` | ตรวจโมเดลเต็มและทดสอบข้อความ/ภาพมะลิ |
+| `--reclaim-port` | ใช้กับ `AICC_PORT=8001` เพื่อหยุดโปรเซสที่ครองพอร์ตที่ระบุ (อาจหยุดพอร์ตอื่นของบริการเดียวกันด้วย ไม่หยุด SSH/Jupyter) |
+| `--rebuild` | สร้าง Runtime ที่ต้องการใหม่บน Pod Disk |
 
-**เก็บไฟล์เดิม** น้ำหนักอยู่ใน `/workspace/aicc-models-v1` แยกจาก `/workspace/aicc-runtime-v1` ที่เก็บ Runtime เป็น archive และแตกลงดิสก์ Pod เพื่อรักษาสิทธิ์รันไฟล์และ symlink ตรวจ SHA-256 ของ archive และความเข้ากันได้ของสถาปัตยกรรม GPU, Driver, CUDA Toolkit, OS, Python, package, สูตรติดตั้ง และตำแหน่งติดตั้ง ถ้าใช้ custom image ที่เปลี่ยนไลบรารีโดยคงเลขเวอร์ชันเดิม ให้เปลี่ยน `AICC_RUNTIME_TEMPLATE_ID` ด้วย
-
-**อ่านผล** ดู `[runtime]` ใน Terminal และสถานะในหน้า GPU ค่า `HIT` หมายถึงกู้ส่วนประกอบนั้นได้ ยังมีเวลาอ่าน Volume แตกไฟล์และตรวจความพร้อม ค่า `MISS` ต้องเตรียมส่วนที่ไม่มีหรือใช้ไม่ได้ `LOCAL` ใช้ของเดิมในเครื่อง `OFF` ปิดแคช `REBUILD` ขอสร้างใหม่ และ `ERROR` ให้ตรวจบันทึกของส่วนนั้น ใช้ `AICC_RUNTIME_CACHE=off` หรือ `refresh` ได้เช่นเดียวกับสองตัวเลือกสุดท้าย
-
-**หลาย Pod** กำหนด `AICC_RUNTIME_WRITER_POD` หรือ `AICC_WRITER_POD` เมื่อต้องการจำกัด Pod ที่เขียน Global ไม่มี distributed lock การติดตั้งพร้อมกันครั้งแรกอาจทำงานซ้ำ แต่ละรุ่นมีชื่อแยกกันและเขียนใบรับรองการบันทึกหลัง archive เสร็จ ใช้เฉพาะ Volume ที่เชื่อถือผู้เขียนทุกคนเพราะ Runtime และ Custom Nodes รันโค้ดได้
-
-**การตรวจไฟล์และค่าใช้จ่าย** ผลตรวจ SHA-256 ใน `aicc-model-receipts-v1` ใช้ข้าม Pod ตาม ID ของ Volume ชื่อวัตถุ ขนาดและเวลาไฟล์ [วิธีตรวจผลและเปรียบเทียบเวลา](runpod/GLOBAL_REUSE_TH.md) หากไฟล์อาจถูกเปลี่ยนโดยคง metadata ให้ใช้ `--verify-full` ตรวจ [อัตราค่าพื้นที่และคำขออ่านเขียนของ RunPod](https://docs.runpod.io/storage/globalvolume/overview#storage-costs) ก่อนเปรียบเทียบต้นทุน
-
-ดู [การเลือก CUDA, Custom Nodes, การวัดความเร็วและข้อจำกัด](runpod/PERFORMANCE_TH.md) ตัวเลขเวลาเป็นเป้าหมายที่ยังไม่ได้ยืนยันบน A40
+โมเดลและ Runtime ที่เข้ากันได้ถูกเก็บในดิสก์ Pod เดิม ใช้ไฟล์ที่มีอยู่และดาวน์โหลดส่วนที่ขาดโดยตรวจ SHA-256 ไม่ใช้แคช Runtime ข้าม Pod อีกต่อไป คำสั่งเดิมที่ระบุพื้นที่แบบอื่นจะใช้ Pod Disk แทน ส่วนคำสั่งตรวจ/ย้าย Volume ถูกยกเลิก รายละเอียดความจุและเวลา [คู่มือ RunPod](runpod/IMAGE_QUICKSTART_TH.md) และ [การวัดประสิทธิภาพ](runpod/PERFORMANCE_TH.md)

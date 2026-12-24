@@ -14,14 +14,14 @@ install_aicc() (
       --verify-full) export AICC_VERIFY_FULL=1 ;;
       --rebuild) export AICC_RUNTIME_CACHE=refresh ;;
       --no-runtime-cache) export AICC_RUNTIME_CACHE=off ;;
-      --direct-models) export AICC_DIRECT_MODELS=1 ;;
-      --replica-models) export AICC_DIRECT_MODELS=0 ;;
+      --direct-models) echo "เลิกอ่านตรงจาก Volume — ใช้ Pod Disk เท่านั้น" >&2 ;;
+      --replica-models) echo "ใช้ Pod Disk เท่านั้น ไม่คัดลอกจาก Volume" >&2 ;;
       --reclaim-port) export AICC_RECLAIM_PORT=1 ;;
       --share) export AICC_SHARE=1 ;;
       --qr) export AICC_BACKUP=1 ;;
       --local|--global|--network|--auto)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
-        storage="${arg#--}"; export AICC_STORAGE="$storage" ;;
+        storage=local; if [[ "$arg" != --local ]]; then echo "เลิกใช้ตัวเลือก $arg — ใช้ Pod Disk เท่านั้น" >&2; fi ;;
       --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
       *) [[ -z "$chosen" ]] || exit 2; chosen="$arg" ;;
     esac
@@ -31,7 +31,8 @@ install_aicc() (
     exit 2
   fi
   profile="${chosen:-$profile}"
-  export AICC_STORAGE="${AICC_STORAGE:-auto}"
+  export AICC_STORAGE=local AICC_POD_DISK_ONLY=1 AICC_DIRECT_MODELS=0 AICC_WORKSPACE_QR=0
+  echo "[storage] Pod Disk only • ไม่อ่านหรือเขียน Global/Network Volume"
   local remote=https://github.com/tanawutmalirum29-ux/AI-CODE-CHAT.git
   local root src temp cmd
   if [[ -n "${AICC_REMOVE:-}" && -z "$profile" ]]; then profile=remove; fi
@@ -47,7 +48,8 @@ install_aicc() (
     4|image) profile=image ;; 6|hyperswap) profile=hyperswap ;;
     7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;;
     10|sulphur) profile=sulphur ;; 5|combo|11|duo) profile=duo ;;
-    wan|volume|scan|migrate|clean-retired) ;;
+    volume|migrate) echo "เลิกใช้การตรวจ/ย้าย Volume แล้ว ไม่แตะไฟล์เดิม" >&2; exit 2 ;;
+    wan|scan|clean-retired) ;;
     1|14|14B|2|32|32B|3|vl|mali4|mali4u|mali17|mali06)
       echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 สำหรับมะลิ หรือ duo สำหรับมะลิ + พู่กัน' >&2
       exit 2 ;;

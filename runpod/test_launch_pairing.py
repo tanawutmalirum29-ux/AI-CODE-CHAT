@@ -64,8 +64,10 @@ def test_one_fresh_qr_after_service_checks(tmp_path, launch, profile, role):
     assert result.stdout.count("QR PNG") == 1
     assert result.stdout.index("checked 8001") < result.stdout.index("QR PNG") < result.stdout.index("API READY")
     assert json.loads((root / "runpod/.pair-8001.json").read_text())["role"] == role
-    png = (tmp_path / "workspace/RunPod-8001.png").read_bytes()
-    assert png.startswith(b"\x89PNG") and png == (root / "RunPod-8001.png").read_bytes()
+    png = (root / "RunPod-8001.png").read_bytes()
+    assert png.startswith(b"\x89PNG")
+    assert f"QR PNG  {root / 'RunPod-8001.png'}" in result.stdout
+    assert not (tmp_path / "workspace").exists()
 
 
 def test_no_code_on_failed_api_or_download_only(launch, tmp_path):

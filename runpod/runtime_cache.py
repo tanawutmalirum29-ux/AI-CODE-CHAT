@@ -111,7 +111,7 @@ def compatible_records(fd, profile):
 
 
 def bound_volume(local):
-    if os.environ.get("AICC_RUNTIME_CACHE", "on") == "off":
+    if gv.pod_disk_only() or os.environ.get("AICC_RUNTIME_CACHE", "on") == "off":
         return None
     status = os.environ.get("AICC_STATUS")
     if not status:
@@ -375,6 +375,7 @@ def main():
 
 
 if __name__ == "__main__":
+    gv.force_pod_disk()
     try:
         sys.exit(main())
     except (OSError, RuntimeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:

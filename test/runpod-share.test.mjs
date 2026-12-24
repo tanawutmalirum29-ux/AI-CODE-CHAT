@@ -170,7 +170,7 @@ test('deadlines, disconnects and lost deliveries never silently reassign work',a
 });
 
 test('custom context only accepts bounded numeric values for Mali commands',()=>{
-  assert.match(shareCommand('duo','global',12288),/--global --context=12288 duo$/);
+  assert.match(shareCommand('duo','global',12288),/--local --context=12288 duo$/);
   assert.match(shareCommand('qwen4','',32768),/--context=32768 qwen4$/);
   assert.throws(()=>shareCommand('duo','','9000 && false'));
   assert.throws(()=>shareCommand('qwen4','',0));
@@ -181,7 +181,7 @@ test('README has exactly one combined command per profile matching the GPU page'
   const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
   const listed=readme.split('\n').filter(line=>line.startsWith('curl ') && line.includes('--share'));
   for (const id of ['duo','qwen4','image','coder14','coder30','video','sulphur','hyperswap'])
-    assert.equal(shareCommand(id,''),'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr '+id);
+    assert.equal(shareCommand(id,''),'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local '+id);
   assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
 });
 
@@ -197,9 +197,9 @@ test('all 8 installer choices generate allowlisted shell commands and accept the
     join('a',profile);
     for (const storage of ['','local','network','global']) {
       const cmd=shareCommand(profile,storage);
-      assert.match(cmd,/bootstrap\.sh \| bash -s -- --share --qr (--(local|network|global) )?[a-z0-9]+$/);
+      assert.match(cmd,/bootstrap\.sh \| bash -s -- --share --qr --local [a-z0-9]+$/);
       assert.ok(cmd.endsWith(' '+profile));
-      if(storage) assert.ok(cmd.includes('--'+storage+' '));
+      assert.doesNotMatch(cmd,/--global|--network/);
     }
     for(const kind of kinds) {
       const images=kind==='vision'?[jpeg]:kind==='swap'?[jpeg,jpeg]:[];

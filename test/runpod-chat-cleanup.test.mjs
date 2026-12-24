@@ -24,13 +24,8 @@ test('Only duo adds Mali chat to the image Bridge', () => {
   assert.match(chatRoutes,/body\.get\("model"\) != MODEL/);
 });
 
-test('RunPod cleanup is guarded, targets only the named Qwen models, and keeps image services', () => {
-  assert.match(cleanup, /REMOVE_QWEN_CHAT/);
-  assert.match(cleanup, /bash "\$SCRIPT_DIR\/stop\.sh"/);
-  assert.match(cleanup, /bash "\$SCRIPT_DIR\/start\.sh" image/);
-  assert.match(cleanup, /ai-code-chat-fiction/);
-  assert.match(cleanup, /huihui_ai\/qwen2\.5-vl-abliterated:32b-instruct-q4_K_M/);
-  assert.match(cleanup, /โมเดลภาพ/);
-  assert.doesNotMatch(cleanup, /rm -rf/);
-  assert.doesNotMatch(cleanup, /rm -f -- "\$OLLAMA_MODELS/);
+test('retired Network Volume cleanup command cannot mutate a mounted store', () => {
+  assert.match(cleanup,/exit 2/);
+  assert.match(cleanup,/clean-retired/);
+  assert.doesNotMatch(cleanup,/\brm\s|\bkill\s|ollama rm|mountpoint|stop\.sh/);
 });

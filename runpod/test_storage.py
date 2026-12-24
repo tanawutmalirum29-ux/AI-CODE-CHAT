@@ -279,7 +279,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         trial.pop("AICC_STORAGE")
         output = subprocess.check_output(["bash", "-s", "--", "--share", "--qr", *options, "duo"],
                                          input=(HERE / "bootstrap.sh").read_bytes(), env=trial).decode()
-        assert "duo auto 60445441918 bytes (plan only)" in output
+        assert "duo ephemeral 60445441918 bytes (plan only)" in output
         assert "--share • duo" in output and "สำรองด้วย QR" in output
     # Named installers and bootstrap must explicitly request sharing on each invocation.
     env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
@@ -318,9 +318,9 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         blocked = subprocess.run(["bash","-s","--","--share",flag],input=(HERE/"bootstrap.sh").read_bytes(),env=env)
         assert blocked.returncode == 2
     env.pop("AICC_STORAGE")
-    for args, expectation in [([], "image auto"), (["--local"], "image ephemeral"),
-                              (["--local", "video"], "video ephemeral"), (["--network"], "image network"),
-                              (["--global"], "image global (ตาม Pod ยังไม่ตรวจ ID)"), (["main", "combo"], "duo auto")]:
+    for args, expectation in [([], "image ephemeral"), (["--local"], "image ephemeral"),
+                              (["--local", "video"], "video ephemeral"), (["--network"], "image ephemeral"),
+                              (["--global"], "image ephemeral"), (["main", "combo"], "duo ephemeral")]:
         output = subprocess.check_output(["bash", "-s", "--", *args], input=(HERE / "bootstrap.sh").read_bytes(), env=env)
         assert expectation.encode() in output and b"plan only" in output and b"--share" not in output and b"API Key" not in output
 
@@ -527,19 +527,25 @@ def test_restart_checks_local_and_reuses_prior_remote_readback(tmp_path, volume,
     assert len(list(volume.directory.glob("*.model"))) == 2
 
 
-def test_maintenance_cli_refuses_fake_mount_and_missing_key(tmp_path):
+def test_maintenance_cli_refuses_volume_and_local_probe_never_uses_key(tmp_path):
     pod = tmp_path / "pod"
     pod.mkdir()
     fake = tmp_path / "workspace-global"
     fake.mkdir()
+    sentinel = fake / "keep"
+    sentinel.write_text("untouched")
     env = dict(PATH=os.environ["PATH"], AICC_LOCAL_ROOT=str(pod), AICC_HOME=str(HERE),
-               AICC_VOLUME=str(fake), RUNPOD_POD_ID="testpod")
-    for profile in ("volume", "migrate", "qwen4"):
-        cmd = [sys.executable, HERE / "prepare.py", "--probe"] if profile == "qwen4" else ["bash", HERE / "launch.sh"]
-        result = subprocess.run(cmd, env={**env, "AICC_PROFILE": profile, "AICC_STATUS": str(pod / "status.json")},
+               AICC_VOLUME=str(fake), AICC_STORAGE="global", RUNPOD_POD_ID="testpod")
+    for profile in ("volume", "migrate"):
+        result = subprocess.run(["bash", HERE / "launch.sh"], env={**env, "AICC_PROFILE": profile, "AICC_STATUS": str(pod / "status.json")},
                                 capture_output=True, text=True, timeout=10)
-        assert result.returncode and "AICC_RUNPOD_READ_KEY" in result.stderr
-        assert "READY" not in result.stdout and not list(fake.iterdir())
+        assert result.returncode and "Volume" in result.stderr
+        assert "READY" not in result.stdout
+    result = subprocess.run([sys.executable, HERE / "prepare.py", "--probe"],
+                            env={**env, "AICC_PROFILE": "qwen4", "AICC_STATUS": str(pod / "status.json")},
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0 and "ดิสก์" in result.stdout
+    assert sentinel.read_text() == "untouched" and list(fake.iterdir()) == [sentinel]
     assert not list(pod.rglob("*.part"))
 
 
