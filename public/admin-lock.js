@@ -255,9 +255,16 @@
       const css = getComputedStyle(button);
       const gap = side => parseFloat(css.getPropertyValue('--edge-' + side)) || 8;
       const left = (view?.offsetLeft || 0) + Math.max(8,gap('l'));
-      const top = (view?.offsetTop || 0) + Math.max(8,gap('t'));
+      const safeTop = Math.max(8,gap('t'));
+      // Media Studio keeps back/rename and mode controls in a stable top strip.
+      // A saved floating-dock position from another workspace must not cover it.
+      const viewportHeight = view?.height || innerHeight;
+      const reserve = document.documentElement.dataset.viewport === 'studio' &&
+        button.parentNode === document.body && !document.fullscreenElement
+        ? Math.min(180, Math.max(0, viewportHeight - 120)) : 0;
+      const top = (view?.offsetTop || 0) + safeTop + reserve;
       const w = Math.max(1, (view?.width || innerWidth) - 48 - Math.max(8,gap('r')) - Math.max(8,gap('l')));
-      const h = Math.max(1, (view?.height || innerHeight) - 48 - Math.max(8,gap('b')) - Math.max(8,gap('t')));
+      const h = Math.max(1, viewportHeight - 48 - Math.max(8,gap('b')) - safeTop - reserve);
       if (x !== undefined) point = {x:clamp((x-left)/w),y:clamp((y-top)/h)};
       const bx = Math.round(left + w * clamp(point.x)), by = Math.round(top + h * clamp(point.y));
       button.style.left = bx + 'px';

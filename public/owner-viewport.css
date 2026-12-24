@@ -31,11 +31,14 @@ html[data-viewport] :where(.page-body, #homeMain, .main-content, .project-rail,
   height: 100%; min-height: 0; overflow: auto; align-items: safe center; overscroll-behavior: contain;
 }
 /* Private media: compact header + contained workspace. Short screens can reach the composer. */
-[data-viewport="studio"] .studio-home {
+html[data-viewport="studio"].console .studio-home {
   height: 100%; min-height: 0; max-height: 100%; overflow: hidden;
 }
 [data-viewport="studio"] .studio-home #homeMain {
   flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
+}
+[data-viewport="studio"] .studio-home #adminThreadBar {
+  position: sticky; top: 0; z-index: 5; background: var(--canvas);
 }
 [data-viewport="studio"] .studio-home #homeWorkspace { min-width: 0; flex: none; }
 [data-viewport="studio"] .studio-home #adminThreadPicker { flex: none; overflow: visible; }
