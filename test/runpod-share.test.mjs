@@ -175,18 +175,20 @@ test('custom context only accepts bounded numeric values for Mali commands',()=>
   assert.throws(()=>shareCommand('duo','','9000 && false'));
   assert.throws(()=>shareCommand('qwen4','',0));
   assert.doesNotMatch(shareCommand('video','',12288),/--context/);
+  assert.match(shareCommand('coder48','local',32768),/--context=32768 coder48$/);
+  assert.throws(()=>shareCommand('coder48','',65536));
 });
 
 test('README has exactly one combined command per profile matching the GPU page',()=>{
   const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
   const listed=readme.split('\n').filter(line=>line.startsWith('curl ') && line.includes('--share'));
-  for (const id of ['duo','qwen4','image','coder14','coder30','video','sulphur','hyperswap'])
+  for (const id of ['duo','qwen4','image','coder14','coder30','coder48','video','sulphur','hyperswap'])
     assert.equal(shareCommand(id,''),'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local '+id);
   assert.deepEqual(listed.sort(),[...shareProfiles.keys()].map(profile=>shareCommand(profile,'')).sort());
 });
 
-test('all 8 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
-  assert.equal(shareProfiles.size,8);
+test('all 9 installer choices generate allowlisted shell commands and accept their supported outputs',async()=>{
+  assert.equal(shareProfiles.size,9);
   assert.deepEqual(shareProfiles.get('qwen4'),['มะลิ','chat','vision']);
   for (const id of ['14','32','vl','combo','mali4','mali4u','mali17','mali06']) {
     assert.throws(()=>shareCommand(id,''));

@@ -132,8 +132,9 @@ def test_backup_catalog_can_be_paired_for_every_profile(profile, configured, tmp
         assert expected[pair.role].issubset({r["type"] for r in models})
 
 
-def test_live_qr_key_and_web_share_are_independent(configured, tmp_path, capsys):
-    with model_service("coder14") as (api,calls):
+@pytest.mark.parametrize("profile",["coder14","coder48"])
+def test_live_qr_key_and_web_share_are_independent(profile,configured, tmp_path, capsys):
+    with model_service(profile) as (api,calls):
         with backup.backup(api,tmp_path) as active:
             assert active
             text = capsys.readouterr().out

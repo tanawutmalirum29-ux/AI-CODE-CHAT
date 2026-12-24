@@ -279,3 +279,17 @@ test('default Coder runs beyond 150 turns and respects user budget without autom
   assert.equal(next.rounds,500);
   assert.equal(next.remainingMs,300000);
 });
+
+
+test('coder48 registers and claims a private GitHub job with the same evidence gate',async t=>{
+  const {api,worker}=await fixture(t);
+  const model='qwen3-coder-next-80b';
+  const {id}=await api('/jobs',{...task,model,rounds:undefined});
+  const {job}=await worker({action:'claim',model,context:8192,gpu:'A40 test fixture'});
+  assert.equal(job.id,id);
+  assert.equal(job.model,model);
+  await worker({action:'finish',id,lease:job.lease},409);
+  await worker({action:'save',id,lease:job.lease,data:snapshot});
+  await worker({action:'finish',id,lease:job.lease});
+  assert.equal((await api('/jobs/'+id)).job.status,'submitted');
+});

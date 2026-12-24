@@ -194,12 +194,15 @@ async function copy(value) {
   catch {notice('คัดลอกอัตโนมัติไม่ได้ กรุณาเลือกข้อความเพื่อคัดลอก');}
 }
 button('copy',()=>{if (report?.job.id===selected) {showTab('astra');return copy(report.handoff);}});
-const open=()=>{
+const updateInstall=()=>{
   setText('copyInstall','คัดลอกคำสั่งติดตั้ง');
-  const choice=fields.model.value==='qwen25-coder-14b'?'14':'30';
-  setText('install','curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE='+location.origin+' bash -s -- --local coder'+choice);
-  $('connect').showModal();
+  const choice=fields.model.value==='qwen25-coder-14b'?'14':fields.model.value==='qwen3-coder-next-80b'?'48':'30';
+  $('coderContextRow').hidden=choice!=='48';
+  const ctx=choice==='48' && $('coderContext').value!=='8192' ? ' --context='+$('coderContext').value : '';
+  setText('install','curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE='+location.origin+' bash -s -- --local coder'+choice+ctx);
 };
+const open=()=>{updateInstall();$('connect').showModal();};
+event($('coderContext'),'change',updateInstall);
 button('setup',open);
 button('pair',open);
 button('close',()=>$('connect').close());

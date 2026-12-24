@@ -458,5 +458,21 @@
       "sha256": "efcca3ffa1c28b75a007f689b39f7d4716c02810e7fa72d892e175f0b058a2e2",
       "url": "https://huggingface.co/facefusion/models-3.9.0/resolve/d7d7b8ae2d3dda1ac514df46c01881f0f220b192/alphaface_256.onnx"
     }
+  ],
+  "qwen3-coder-next-80b": [
+    {
+      "path": "coder/models/Qwen3-Coder-Next-Q3_K_M.gguf",
+      "size": 38322487328,
+      "sha256": "b12ec74934e548b3e9cb80d05660a9a6a5af1a2aec6fbf5f9e9b4a36626aee75",
+      "url": "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/ce09c67b53bc8739eef83fe67b2f5d293c270632/Qwen3-Coder-Next-Q3_K_M.gguf"
+    }
+  ],
+  "qwen3-coder-next-80b-ud-q3km": [
+    {
+      "path": "coder/models/Qwen3-Coder-Next-UD-Q3_K_M.gguf",
+      "size": 35937513472,
+      "sha256": "23f91c48f41dfed41ca47df54494e724f05a1a72693a17799bee31ce527d4d8f",
+      "url": "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/ce09c67b53bc8739eef83fe67b2f5d293c270632/Qwen3-Coder-Next-UD-Q3_K_M.gguf"
+    }
   ]
 }

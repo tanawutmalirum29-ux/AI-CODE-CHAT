@@ -188,6 +188,12 @@ try {
   assert.ok(await page.isHidden('#shareTokens'));
   await page.selectOption('#shareStorage','local');
   assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder30$/);
+  await page.selectOption('#shareInstall','coder48');
+  await page.selectOption('#shareContext','8192');
+  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder48$/);
+  await page.selectOption('#shareContext','32768');
+  assert.match(await page.inputValue('#shareCommand'),/--context=32768 coder48$/);
+
   await page.selectOption('#shareKind','swap');
   for(const width of [390,1180]) {
     await page.setViewportSize({width,height:900});

@@ -28,6 +28,7 @@ unset LLAMA_ARG_CPU_MOE LLAMA_ARG_N_CPU_MOE LLAMA_ARG_N_CPU_FFN LLAMA_ARG_OVERRI
 unset LLAMA_ARG_LAZY_MODE LLAMA_ARG_LOAD_MODE LLAMA_ARG_KV_OFFLOAD LLAMA_ARG_CACHE_TYPE_K LLAMA_ARG_CACHE_TYPE_V
 gpu="$(read_setting gpu)"
 model="$(read_setting model)"
+export AICC_CODER_ASSET="$(read_setting asset)"
 context="$(read_setting context)"
 arch="$(read_setting compute)"
 file="$(read_setting file)"
@@ -87,29 +88,47 @@ nohup "$build/bin/llama-server" --host 127.0.0.1 --port "$port" --no-ui --jinja 
 pid=$!
 echo "$pid" >"$pids/coder-model.pid"
 for ((i=0; i<300; i++)); do
-  kill -0 "$pid"
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "llama-server หยุดระหว่างโหลด • ตรวจ $root/llama.log" >&2
+    if [[ "$model" == qwen3-coder-next-80b ]]; then
+      if [[ "$context" != 8192 ]]; then echo 'ลอง --context=8192 โดยเก็บไฟล์เดิม' >&2
+      elif [[ "$AICC_CODER_ASSET" == qwen3-coder-next-80b ]]; then
+        echo 'หาก log ระบุ CUDA out of memory ให้ลอง AICC_CODER_QUANT=ud-q3_k_m; ไม่ดาวน์โหลดไฟล์สำรองโดยอัตโนมัติหลังล้มเหลว' >&2
+      fi
+    fi
+    bash stop.sh coder
+    exit 1
+  fi
   if curl -fs --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then break; fi
   sleep 2
 done
 ctx="$(python3 -c 'from coder.model import LocalModel; import sys; print(LocalModel(sys.argv[1],int(sys.argv[2]),0).request("/props")["default_generation_settings"]["n_ctx"])' "$model" "$port")"
-[[ "$ctx" =~ ^[1-9][0-9]*$ ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
+[[ "$ctx" =~ ^[1-9][0-9]*$ && ( "$model" != qwen3-coder-next-80b || "$ctx" == "$context" ) ]] || { echo "ตรวจ Context ของ llama.cpp ไม่สำเร็จ"; exit 1; }
 python3 -m coder.placement check "$model" "$root/llama.log" "${gpu_args[1]}" "$before_free"
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-coder "$build/bin" "$recipe"
+fi
+# For the new high-tier architecture, even Share must pass the small
+# native tool-calling/streaming smoke on the actual Pod before advertising.
+options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
+if [[ "$model" == qwen3-coder-next-80b ]]; then
+  python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
 fi
 # Volunteers only expose text inference. Never start the GitHub agent, tools or command runner.
 if [[ "${AICC_SHARE:-0}" == 1 ]]; then
   case "$model" in
     qwen3-coder-30b) share_profile=coder30 ;;
+    qwen3-coder-next-80b) share_profile=coder48 ;;
     qwen25-coder-14b) share_profile=coder14 ;;
     *) exit 2 ;;
   esac
-  python3 prepare.py --ready
+  AICC_PROFILE="$AICC_CODER_ASSET" python3 prepare.py --ready
   trap - ERR
   exec bash "$AICC_HOME/start-share.sh" "$share_profile" "$port"
 fi
-options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
-python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
+if [[ "$model" != qwen3-coder-next-80b ]]; then
+  python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
+fi
 site="${AICC_SITE:-}"
 if [[ -z "$site" && ! -s "$root/connection.json" ]]; then
   read -rp 'URL ของเว็บ AI Code Chat (https://...): ' site </dev/tty
@@ -130,7 +149,7 @@ echo "$worker" >"$pids/coder-worker.pid"
 for ((i=0; i<30; i++)); do
   if ! kill -0 "$worker" 2>/dev/null; then tail -n 8 "$root/worker.log" >&2; break; fi
   if [[ "$root/online" -nt "$stamp" ]]; then
-    python3 prepare.py --ready
+    AICC_PROFILE="$AICC_CODER_ASSET" python3 prepare.py --ready
     echo "Worker เชื่อมต่อแล้ว • นักพัฒนา AI • $model • $ctx tokens"
     exit 0
   fi

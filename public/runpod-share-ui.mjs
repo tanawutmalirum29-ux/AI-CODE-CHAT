@@ -11,7 +11,8 @@ export function shareCommand(id,storage,context=8192) {
   const mali=['duo','qwen4'].includes(id);
   if (mali && (!Number.isInteger(context) || context<4096 || context>1048576))
     throw Error('เลือกจำนวนโทเคน 4,096–1,048,576 ภายในขีดจำกัดโมเดลและ VRAM');
-  const arg=mali && context!==8192 ? '--context='+context+' ' : '';
+  if (id==='coder48' && ![8192,16384,32768].includes(context)) throw Error('Coder48 รองรับ 8K, 16K หรือ 32K');
+  const arg=(mali||id==='coder48') && context!==8192 ? '--context='+context+' ' : '';
   return 'curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | '+
     'bash -s -- --share --qr --local '+arg+id;
 }
@@ -49,8 +50,11 @@ export function mountSharedGPU(api) {
   function updateCommand() {
     el('Reopen').hidden=el('Install').value!=='image';
     const mali=['duo','qwen4'].includes(el('Install').value);
+    const next=el('Install').value==='coder48';
+    for(const opt of el('Context').options) opt.disabled=next && !['8192','16384','32768'].includes(opt.value);
+    if(next && el('Context').selectedOptions[0]?.disabled) el('Context').value='8192';
     const custom=el('Context').value==='custom';
-    el('Context').parentElement.hidden=!mali;
+    el('Context').parentElement.hidden=!mali&&!next;
     el('Tokens').parentElement.hidden=!mali || !custom;
     try {
       const n=custom ? el('Tokens').valueAsNumber : Number(el('Context').value);

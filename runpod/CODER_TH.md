@@ -19,8 +19,11 @@
 | --- | --- | --- | --- |
 | `AICC_CODER=30` | [Unsloth Qwen3-Coder 30B A3B](https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF) · 18,556,689,568 ไบต์ | 22,000 MiB ขึ้นไป เช่น 3090 / 4090 ว่าง | 16,384 หรือ 65,536 ที่ 44,000 MiB ขึ้นไป |
 | `AICC_CODER=14` | [Qwen2.5-Coder 14B](https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct-GGUF) · 8,988,110,272 ไบต์ | 12,288 MiB ขึ้นไป | 8,192 หรือ 32,768 ที่ 22,000 MiB ขึ้นไป |
+| `coder48` | [Qwen3-Coder-Next Q3_K_M](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/blob/ce09c67b53bc8739eef83fe67b2f5d293c270632/Qwen3-Coder-Next-Q3_K_M.gguf) · 38,322,487,328 ไบต์ | 48 GB VRAM class (memory.total ≥ 45,000 MiB); วัด free ตาม context | 8,192 เริ่มต้น; 16,384 / 32,768 เมื่อผ่านเกณฑ์ |
 
-คำสั่ง `coder14` และ `coder30` ล็อกรุ่นที่เลือก ส่วน `coder` แบบ `auto` เลือก 30B ก่อน ตัวเลขข้างต้นเป็นเกณฑ์ตั้งต้นจากขนาดไฟล์ เผื่อ KV cache และ runtime ต้องยืนยันอัตราใช้ VRAM และความเร็วบนเครื่องจริง ไม่มีการฝึกเพิ่มหรือส่ง prompt ไปยัง API ภายนอก
+`coder48` ใช้ 12 full-attention blocks (2 KV heads × 256, f16) และเผื่อ recurrent state 256 MiB + runtime/driver 5 GiB; หาก Q3_K_M ไม่พอดีตาม VRAM ที่วัดก่อนดาวน์โหลด อนุญาต fallback UD-Q3_K_M ของโมเดลเดียวกัน 35,937,513,472 ไบต์ และแจ้งชื่อไฟล์จริง. ไม่ลดจำนวนเลเยอร์อัตโนมัติ. บังคับด้วย `AICC_CODER_QUANT=q3_k_m` หรือ `ud-q3_k_m`. ใช้ไฟล์ SHA-256 ที่มีเดิม ไม่ลบโมเดลอื่น. พื้นที่ว่างตามจริงประมาณ 42 GiB เมื่อไม่มีไฟล์; container disk อาจหายเมื่อ Stop/Start. A40/RTX A6000/L40S ต้องผ่าน startup smoke บนเครื่องจริงก่อนนับว่ารองรับแล้ว.
+
+คำสั่ง `coder14`, `coder30` และ `coder48` ล็อกรุ่นที่เลือก ส่วน `coder` แบบ `auto` เลือก 30B ก่อน ตัวเลขข้างต้นเป็นเกณฑ์ตั้งต้นจากขนาดไฟล์ เผื่อ KV cache และ runtime ต้องยืนยันอัตราใช้ VRAM และความเร็วบนเครื่องจริง ไม่มีการฝึกเพิ่มหรือส่ง prompt ไปยัง API ภายนอก
 
 ใช้ [llama.cpp b11000](https://github.com/ggml-org/llama.cpp/tree/60199339bcff9092dd7273d371b52308c85a92de) กับ GGUF Q4_K_M ทั้งสองรุ่น เพราะมี [ตัวอ่าน Qwen3-Coder](https://github.com/ggml-org/llama.cpp/blob/60199339bcff9092dd7273d371b52308c85a92de/common/parsers/qwen3-coder.cpp) และทดสอบ API เดียวกันบน CPU ได้ ไม่มีผลเปรียบเทียบกับ vLLM บน GPU ตัวติดตั้งตรวจ revision ขนาด และ SHA-256 ใน [catalog กลาง](manifests/assets.json) ก่อนเปิด llama.cpp รุ่น 30B ใช้ native tools ของ OpenAI-compatible API รุ่น 14B ใช้ JSON Schema เพื่อให้ได้คำสั่งตามรายชื่อเครื่องมือหลังพบว่า native template บางครั้งตอบเป็นข้อความ
 

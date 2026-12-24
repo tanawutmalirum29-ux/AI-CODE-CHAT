@@ -1,6 +1,6 @@
 # AI Code Chat
 
-**เว็บและ RunPod รุ่น 1.68.2** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
+**เว็บและ RunPod รุ่น 1.69.0** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
 
 แชตกับ AI วิเคราะห์ภาพ เขียนโค้ด และสร้างภาพหรือวิดีโอใน Studio เลือกใช้เครื่อง RunPod หรือเชื่อมโมเดลบนเครื่องของคุณ
 
@@ -111,13 +111,23 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local coder30
 ```
 
+**AI เขียนโค้ดระดับสูง · VRAM 48 GB**
+
+Qwen3-Coder-Next 80B GGUF Q3_K_M · 38,322,487,328 bytes (38.32 GB / 35.69 GiB) · NVIDIA A40 / RTX A6000 / L40S ระดับ 48 GB; ต้องมีพื้นที่ Pod Disk ว่างอย่างน้อยประมาณ 42 GiB ถ้ายังไม่มีไฟล์เดิม และ CUDA development template. เริ่ม Context 8K; ระบุ `--context=16K` หรือ `--context=32K` เมื่อ VRAM ผ่านเกณฑ์ ตัวติดตั้งตรวจ VRAM ก่อนดาวน์โหลดและโหลดเต็ม GPU ไม่แบ่งลง CPU. QR/API ใช้พอร์ต HTTP 8001 เป็นค่าเริ่มต้น (เปิด 8001 ใน RunPod). หาก VRAM ไม่ถึงเกณฑ์ Q3_K_M จะเลือก UD-Q3_K_M ขนาด 35.94 GB จากโมเดลเดียวกันก่อนดาวน์โหลด พร้อมแสดงชื่อไฟล์จริง; กำหนด `AICC_CODER_QUANT=q3_k_m` เพื่อบังคับรุ่นหลัก.
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr --local coder48
+```
+
+ทดสอบจริงตอนเปิด Pod: health, model alias, Context, CUDA allocation, streaming/tool calling; ยังไม่รับรองผลบน A40 จริงจนกว่าขั้นตอนดังกล่าวจะผ่าน. [ไฟล์ที่ตรึง revision](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/blob/ce09c67b53bc8739eef83fe67b2f5d293c270632/Qwen3-Coder-Next-Q3_K_M.gguf) และ [สถาปัตยกรรม Qwen](https://huggingface.co/Qwen/Qwen3-Coder-Next/blob/main/config.json).
+
 **นักพัฒนา AI ส่วนตัว (อ่าน/แก้ GitHub ผ่าน Worker ไม่เปิด Share)**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE=https://ai-code-chat.tanawutmalirum29.workers.dev bash -s -- --local coder30
 ```
 
-เปลี่ยน `coder30` เป็น `coder14` สำหรับ GPU เล็ก ตัวรันใช้ไฟล์เดิมและปรับจำนวนงานคอมไพล์ตามทรัพยากรเมื่อจำเป็น จับคู่ครั้งแรกจากหน้า นักพัฒนา AI; หากจับคู่เว็บเดิมแล้วไม่ต้องใส่รหัสใหม่ เพิ่ม `--re-pair` ท้ายคำสั่งเมื่อต้องการจับคู่ใหม่ ไม่ใช้ Global/Network Volume
+เปลี่ยน `coder30` เป็น `coder14` สำหรับ GPU เล็ก หรือ `coder48` สำหรับ 48 GB ตัวรันใช้ไฟล์เดิมและปรับจำนวนงานคอมไพล์ตามทรัพยากรเมื่อจำเป็น จับคู่ครั้งแรกจากหน้า นักพัฒนา AI; หากจับคู่เว็บเดิมแล้วไม่ต้องใส่รหัสใหม่ เพิ่ม `--re-pair` ท้ายคำสั่งเมื่อต้องการจับคู่ใหม่ ไม่ใช้ Global/Network Volume
 
 </details>
 

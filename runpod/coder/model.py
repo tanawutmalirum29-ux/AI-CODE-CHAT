@@ -5,7 +5,8 @@ import os
 import re
 from pathlib import Path
 
-MODELS = {"qwen3-coder-30b":"Qwen3-Coder-30B-A3B-Instruct",
+MODELS = {"qwen3-coder-next-80b":"Qwen3-Coder-Next 80B",
+          "qwen3-coder-30b":"Qwen3-Coder-30B-A3B-Instruct",
           "qwen25-coder-14b":"Qwen2.5-Coder-14B-Instruct"}
 
 
