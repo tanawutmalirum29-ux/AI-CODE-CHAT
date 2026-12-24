@@ -53,13 +53,13 @@ export async function startMaliJob(provider, body, signal, send, readEvents, fet
               const n=payload.tokens;
               if (Number.isSafeInteger(n) && n>=4096 && n<=1048576) {
                 if (payload.aicc_stage==='context') send({maliContext:n});
-                else send({activity:'waiting_model',detail:'กำลังโหลดมะลิใหม่เพื่อใช้ Context '+n.toLocaleString('th-TH')+' โทเคน'});
+                else send({activity:'waiting_model',maliStage:'resizing',detail:'กำลังโหลดมะลิใหม่เพื่อใช้ Context '+n.toLocaleString('th-TH')+' โทเคน'});
               }
               continue;
             }
             if (payload.aicc_stage) {
               const detail = stages.get(payload.aicc_stage);
-              if (detail) send({activity:'waiting_model', detail});
+              if (detail) send({activity:'waiting_model', maliStage:payload.aicc_stage, detail});
               continue; // Control frames never advance a model cursor.
             }
             cursor++;

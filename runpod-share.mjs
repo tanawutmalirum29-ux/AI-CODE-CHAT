@@ -38,6 +38,7 @@ function checkedInput(body) {
     ...(custom && {mode:body.mode,review:body.review}), ...(turn ? {maliTurn:true} : {}), ...(reference ? {useReference:true} : {})};
 }
 
+const chatStages=new Set(['queued','loading','loaded','processing','waiting_first','generating','continuing','stalled','recovering','ready','releasing','resizing']);
 const paintStages=new Set(['queued','planning','expanding','releasing','loading_model','encoding','processing','decoding','saving','reviewing']);
 function paintResult(bytes,turn) {
   // The header is from an untrusted peer. Never pass arbitrary fields through.
@@ -143,7 +144,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         if (++rate.count > 12) fail(429,'รอก่อนเชื่อมต่อใหม่');
         joins.set(ip,rate);
         const id=randomUUID();
-        peers.set(key,{key,id,profile:body.profile,paintOptions:body.profile==='duo' && body.paintOptions===true,maliTurn:body.profile==='duo' && body.maliTurn===true,
+        peers.set(key,{key,id,profile:body.profile,chatJobs:body.chatJobs===true,paintOptions:body.profile==='duo' && body.paintOptions===true,maliTurn:body.profile==='duo' && body.maliTurn===true,
           duoFocus:body.profile==='duo' && body.duoFocus===true,
           imageEdit:body.profile==='image' && body.imageEdit===true,seen:now(),order:0,job:null});
         return {action:'joined',id};
@@ -154,7 +155,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
         const job = active(key,body.id);
         peer.seen = now();
         if (job.cancelRequested && body.action==='beat') return {action:'cancel'};
-        if (job.paint && paintStages.has(body.stage)) job.stage=body.stage;
+        if ((job.paint && paintStages.has(body.stage)) || (job.chat && chatStages.has(body.stage))) job.stage=body.stage;
         if (body.action==='fail') finish(job,job.cancelRequested && body.cancelled===true?'cancelled':'failed');
         return {action:'ok'};
       }
@@ -234,7 +235,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       const id=randomUUID();
       peer.order=++sequence;
       peer.job=id;
-      jobs.set(id,{id,owner:peer.key,paint:peer.profile==='duo' && input.kind==='image',maliTurn:input.maliTurn,
+      jobs.set(id,{id,owner:peer.key,chat:['chat','code','vision'].includes(input.kind),paint:peer.profile==='duo' && input.kind==='image',maliTurn:input.maliTurn,
         kind:input.kind,input,status:'pending',expires:now()+45000});
       if (peer.wake) peer.wake(take(peer));
       return {id,peer:peer.id,profile:peer.profile};
@@ -243,7 +244,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       clean();
       const job=jobs.get(id);
       if(!job) fail(404,'ไม่พบงาน');
-      if(job.status==='running' && !peers.get(job.owner)?.paintOptions)
+      if(job.status==='running' && !(job.chat ? peers.get(job.owner)?.chatJobs : peers.get(job.owner)?.paintOptions))
         fail(409,'Pod รุ่นนี้ไม่รองรับการหยุดงาน');
       if(job.status==='pending') finish(job,'cancelled');
       else if(job.status==='running') {
@@ -257,6 +258,7 @@ export function createSharePool({now = Date.now, longPoll = 22000} = {}) {
       const job=jobs.get(id);
       if (!job) fail(404,'งานหมดอายุหรือการเชื่อมต่อถูกรีเซ็ต');
       return {status:job.status,bytes:job.bytes,type:job.type,
+        ...(job.chat && job.stage ? {stage:job.stage} : {}),
         ...(job.paint ? {stage:job.stage,...(job.status==='done' && job.meta)} : {})};
     }
   };

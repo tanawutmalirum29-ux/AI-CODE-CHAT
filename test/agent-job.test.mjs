@@ -229,15 +229,26 @@ test('a rejected model request and a failed GitHub read do not charge extra mode
   assert.notEqual(f.keys[1],f.keys[2]);
 });
 
-test('background output limits end a turn without replay or partial tool dispatch', async () => {
-  for (const tools of [[],[read(1)]]) {
-    const f=fixture(()=>({...completion(tools),truncated:true}));
-    const s=await f.drain();
-    assert.equal(s.status,'attention');
-    assert.equal(s.code,'OUTPUT_LIMIT');
-    assert.equal(s.output.trim(),tools.length?'progress':'done');
-    assert.equal(s.tools,0);
-    await f.tick();
-    assert.equal(f.keys.length,1);
-  }
+test('length continues across alarms without replaying partial tool calls or exceeding budget', async () => {
+  const f=fixture((n,messages)=>{
+    if (n===1) return {...completion(),text:'part 1 ',truncated:true};
+    assert.equal(messages.at(-1).internal,true);
+    return {...completion(),text:'part 2'};
+  });
+  const s=await f.drain();
+  assert.equal(s.status,'completed');
+  assert.equal(s.output,'part 1 part 2');
+  assert.equal(new Set(f.keys).size,2);
+  const limited=fixture(()=>({...completion(),truncated:true}),null,input,{AGENT_MAX_CALLS:1});
+  assert.equal((await limited.drain()).code,'BUDGET');
+  assert.equal(limited.keys.length,1);
+  const pending=fixture(n=>n===1?{...completion([read(1)]),truncated:true}:completion());
+  const result=await pending.drain();
+  assert.equal(result.code,'OUTPUT_LIMIT');
+  assert.equal(result.tools,0);
+  assert.equal(result.status,'attention');
+  assert.deepEqual(pending.db.get('turn:1').toolCalls,[]);
+  const repeated=fixture(()=>({...completion(),truncated:true}));
+  assert.equal((await repeated.drain()).code,'OUTPUT_LIMIT');
+  assert.equal(repeated.keys.length,2);
 });

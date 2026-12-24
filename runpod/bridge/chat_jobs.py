@@ -170,6 +170,12 @@ class Chats:
                                 # Never restart a borrowed process alongside a running image.
                                 if not await available(self.mali, client):
                                     raise BridgeError(503, "slot_busy", "รอ slot มะลิระหว่างงานภาพ")
+                            elif type(policy) is int and not self.mali.alive and policy != self.mali.context:
+                                # A cold Pod can start at the requested allocation directly.
+                                # Do not read all GGUF shards just to tokenize at the old size.
+                                job.requested_context = policy
+                                job.update("resizing")
+                                await self.mali.resize(client, policy)
                             else:
                                 await self.mali.wake(client)
                             job.update("loaded")
@@ -193,6 +199,8 @@ class Chats:
                             job.requested_context = target
                             job.update("resizing")
                             await self.mali.resize(client, target)
+                            job.update("loaded")
+                            job.update("processing")
                             context = self.mali.context
                         job.context = context
                     if tokens is not None and (not media or tokens < context - 16):

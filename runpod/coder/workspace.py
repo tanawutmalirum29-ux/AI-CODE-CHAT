@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -170,7 +171,18 @@ class Workspace:
         if len(files)>40 or len(json.dumps(files,ensure_ascii=False).encode())>1000000:
             raise ValueError("Checkpoint limit")
         file.parent.mkdir(parents=True,exist_ok=True)
-        file.write_text(content,encoding="utf8")
+        # Publish the final content in a single rename in the same directory.
+        with tempfile.NamedTemporaryFile(dir=file.parent,delete=False) as out:
+            temp=Path(out.name)
+            try:
+                out.write(content.encode("utf8"))
+                out.flush()
+                os.fsync(out.fileno())
+                if file.exists():
+                    temp.chmod(file.stat().st_mode & 0o777)
+                temp.replace(file)
+            finally:
+                temp.unlink(missing_ok=True)
         self.files=files
         self.index[name]=file.stat().st_size
         git(self.work,"--literal-pathspecs","add","-f","--",name)

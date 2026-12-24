@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.67.0">
+<meta name="app-version" content="1.68.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -2912,7 +2912,10 @@ async function send() {
         }
         if (o.activity === 'preparing_context') setActivity('preparing', 'กำลังเตรียมบริบทของโปรเจกต์', o.detail || 'กำลังรวบรวมข้อมูลที่จำเป็นก่อนเรียกโมเดล');
         if (o.activity === 'context_ready') setActivity('waiting', 'เตรียมบริบทเสร็จแล้ว', o.detail || 'กำลังส่งคำขอไปยังโมเดล');
-        if (o.activity === 'waiting_model') setActivity('waiting', 'กำลังรอโมเดลตอบกลับ', o.detail || 'ระบบกำลังรอข้อมูลจาก Provider');
+        if (o.activity === 'waiting_model') {
+          if (o.maliStage) setActivity('waiting', o.detail, '', 'active', false);
+          else setActivity('waiting', 'กำลังรอโมเดลตอบกลับ', o.detail || 'ระบบกำลังรอข้อมูลจาก Provider');
+        }
         if (o.accepted) setActivity('waiting', 'Provider รับคำขอแล้ว', 'ได้รับการตอบรับจาก Provider · รอสัญญาณข้อมูลจาก Stream');
         if (o.activity === 'reasoning') {
           setActivity('reasoning', 'กำลังวิเคราะห์คำสั่งและวางแนวทาง', 'ได้รับสัญญาณ Reasoning จาก Stream · ไม่แสดงเนื้อหาความคิดภายใน');
@@ -3037,8 +3040,8 @@ async function send() {
     }
     hist();
     const zipBtn = last.wrote && run.agentMode === 'local' && !run.github ? '\n<div style="margin-top:8px"><button class="g" data-a="zip">⬇ ดาวน์โหลด ZIP ที่แก้แล้ว</button></div>' : '';
-    finish(zipBtn + (last.truncated ? small('⚠ ถูกตัดเพราะชนขีดจำกัดความยาว — พิมพ์ "ต่อ" ให้ตอบต่อ', '#ffb86b') : '') + (last.estimatedCredits != null ? small('ประมาณเครดิตเป็นการกันงบโดยนับทุก Request ที่พยายามส่ง ไม่ใช่ยอดเรียกเก็บจริง') : '') + small(info(last)));
-    if (last.wrote && run.agentMode === 'local' && !run.github) await exportZip(true); // ส่ง ZIP เต็มกลับให้เองเมื่อแก้เสร็จ
+    finish(zipBtn + (last.truncated ? small('⚠ ถูกตัดเพราะชนขีดจำกัดความยาว — ระบบเขียนต่อไม่ครบ โปรดตรวจข้อความล่าสุด', '#ffb86b') : '') + (last.estimatedCredits != null ? small('ประมาณเครดิตเป็นการกันงบโดยนับทุก Request ที่พยายามส่ง ไม่ใช่ยอดเรียกเก็บจริง') : '') + small(info(last)));
+    if (last.done && !last.truncated && last.wrote && run.agentMode === 'local' && !run.github) await exportZip(true); // ส่ง ZIP เต็มกลับให้เองเมื่อแก้เสร็จ
   } catch (e) {
     const aborted = e.name === 'AbortError';
     if (aborted) {
@@ -3492,7 +3495,7 @@ function contextHint() {
   const value=$('#maliContext').value;
   $('#maliTokens').hidden=value!=='custom';
   $('#maliWindow').textContent=value==='auto' ? 'เพิ่มเมื่อใกล้เต็ม อาจต้องโหลดโมเดลใหม่'
-    : value ? 'มีผลเมื่อส่งข้อความถัดไป อาจต้องโหลดโมเดลใหม่' : 'ใช้ขนาดปัจจุบันของเครื่อง';
+    : value ? 'ล็อกขนาดนี้แม้แชทสั้น ถ้าเปลี่ยนขนาดต้องโหลดมะลิใหม่' : 'ใช้ขนาดปัจจุบันของเครื่อง';
 }
 $('#maliContext').onchange=contextHint;
 $('#maliTokens').oninput=contextHint;
@@ -3502,9 +3505,9 @@ function badge() {
   panel.hidden=painting() || active?.model!=='qwen4-prompt' || !meta?.capabilities?.includes('mali_context_v1');
   if (!panel.hidden && panel.dataset.provider!==active.id) {
     panel.dataset.provider=active.id;
-    $('#maliContext').value='';
+    $('#maliContext').value='auto';
     contextHint();
-    if (meta.runtime_context_length) $('#maliWindow').textContent='ตอนเชื่อมต่อ '+Number(meta.runtime_context_length).toLocaleString('th-TH')+' โทเคน';
+    if (meta.runtime_context_length) $('#maliWindow').textContent='เพิ่มเมื่อใกล้เต็ม · ตอนเชื่อมต่อ '+Number(meta.runtime_context_length).toLocaleString('th-TH')+' โทเคน';
   }
   const sel = $('#qModel'); if (!sel) return;
   const eligible = providers.map((p, i) => ({ p, i, models: modelChoicesForProvider(p)

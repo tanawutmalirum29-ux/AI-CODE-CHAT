@@ -528,3 +528,20 @@ def test_twenty_chats_and_ipad(duo, monkeypatch):
         calls = [json.loads(line) for line in requests.read_text().splitlines()]
         assert len(calls) == 20 and len({pid for pid, _ in calls}) == 1
         assert app.state.service.gpu.metrics["firstTokenSeconds"] is not None
+
+
+def test_cold_fixed_64k_loads_only_once_and_auto_keeps_it(duo):
+    app, _, requests = duo
+    with TestClient(app) as client:
+        for policy, key in [(65536, "cold64k01"), ("auto", "cold64k02")]:
+            response = client.post("/v1/chat/jobs", headers={**HEAD, "Idempotency-Key":key}, json={
+                "model":"qwen4-prompt", "messages":[{"role":"user","content":"ต่อ"}], "aicc_context":policy})
+            path = "/v1/chat/jobs/" + response.json()["id"]
+            stream = client.get(path + "/events/0", headers=HEAD).text
+            assert '"tokens": 65536' in stream and "data: [DONE]" in stream
+            assert client.get(path, headers=HEAD).json()["status"] == "completed"
+        live = client.get("/v1/diagnostics?live=1", headers=HEAD).json()["gpuManager"]
+        assert live["context"] == 65536 and live["loadCount"] == 1
+        assert len({json.loads(req)[0] for req in requests.read_text().splitlines()}) == 1
+        if Path("/proc/self/status").exists():
+            assert live["models"][0]["rssAnonBytes"] > 0

@@ -189,6 +189,8 @@ function history(db, s) {
   for (let i = Math.max(1, first); i <= s.turn; i++) {
     const assistant = db.get('turn:' + i);
     messages.push(assistant);
+    if (assistant.truncated) messages.push({role:'user',internal:true,
+      text:'Continue exactly where the previous reply ended. Never repeat content. A truncated tool was not run. Use a smaller complete edit.'});
     if (assistant.toolCalls?.length) {
       const limit = Math.max(400, Math.floor(s.context / assistant.toolCalls.length));
       const results = assistant.toolCalls.map((_, j) => {
@@ -250,10 +252,28 @@ async function modelTurn(db, s, services, config) {
   for (const key of Object.keys(s.usage)) {
     if (Number.isFinite(r.usage?.[key])) s.usage[key] = (s.usage[key] || 0) + r.usage[key];
   }
+  if (s.continuing && r.text) {
+    const text=r.text;
+    if (s.output.endsWith(text) && !r.toolCalls.length) {
+      attention(s, 'OUTPUT_LIMIT', 'คำตอบซ้ำหลังเขียนต่อ จึงพักงาน');
+      return db.save(s);
+    }
+    for (let n=Math.min(1600,text.length,s.output.length);n>=32;n--) {
+      if (s.output.endsWith(text.slice(0,n))) { r={...r,text:text.slice(n)}; break; }
+    }
+  }
+  s.continuing=!!r.truncated;
   s.turn++;
   s.turnSizes[s.turn] = JSON.stringify(r).length;
   s.summary = String(r.text || '').slice(-2200);
   s.cursor = 0;
+  if (r.truncated) {
+    // A partial call may look syntactically complete. It has no authority
+    // to execute and must never survive in the tool history.
+    if (r.toolCalls.length)
+      s.incompleteTools = [...new Set([...(s.incompleteTools||[]),...r.toolCalls.map(call=>call.name)])];
+    r = {...r, toolCalls:[]};
+  }
   s.pending = r.toolCalls.length;
   s.stage = 'กำลังบันทึกความคืบหน้า';
   s.output = (s.output + (r.text || '') + (s.pending ? '\n' : '')).slice(-100000);
@@ -262,11 +282,12 @@ async function modelTurn(db, s, services, config) {
   } else if (s.stop === 'cancel') {
     finish(s, 'cancelled', 'ยกเลิกงานแล้ว');
   } else if (r.truncated) {
-    // A partial tool call cannot be executed or silently replayed after an alarm.
-    s.pending = 0;
-    attention(s, 'OUTPUT_LIMIT', 'ถึงขีดจำกัดคำตอบแล้ว บันทึกข้อความที่ได้รับและหยุดงาน');
+    s.continuations = (s.continuations || 0) + 1;
+    if (s.continuations > 3) attention(s, 'OUTPUT_LIMIT', 'ยังไม่จบหลังเขียนต่อ บันทึกไว้แล้ว');
+    else s.stage = 'บันทึกแล้ว กำลังเขียนต่อภายในงบเดิม';
   } else if (!s.pending) {
-    finish(s, 'completed', 'งานเสร็จสมบูรณ์');
+    if (s.incompleteTools?.length) attention(s, 'OUTPUT_LIMIT', 'มีคำสั่งไม่ครบ ยังไม่ยืนยันผล');
+    else finish(s, 'completed', 'งานเสร็จสมบูรณ์');
   }
   db.save(s, { ['summary:' + s.turn]: s.summary, ['turn:' + s.turn]: { role: 'assistant', text: r.text || '', reasoningContent: r.reasoningContent || '', toolCalls: r.toolCalls, truncated: r.truncated } });
 }
@@ -302,6 +323,7 @@ async function toolStep(db, s, client, call) {
     isError = true;
     content = 'ERROR: ' + redactSensitiveText(error.message).slice(0, 2000);
   }
+  if (!isError && s.incompleteTools) s.incompleteTools=s.incompleteTools.filter(name=>name!==call.name);
   const key = 'tool:' + s.turn + ':' + s.cursor;
   const result = { id: call.id, content, isError };
   s.turnSizes[s.turn] += content.length;

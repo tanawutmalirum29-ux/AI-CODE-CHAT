@@ -174,6 +174,7 @@ try {
     name:'photo.'+['webp','png','jpg'][i],mimeType:'image/'+['webp','png','jpeg'][i],buffer:Buffer.from(photo,'base64')
   })));
   await page.waitForFunction(()=>document.getElementById('chips').textContent.includes('photo.jpg'));
+  assert.equal(await page.inputValue('#maliContext'),'auto');
   await page.selectOption('#maliContext','custom');
   await page.fill('#maliTokens','2048');
   await page.fill('#msg','Describe the test colours');

@@ -1,5 +1,11 @@
 import {shareProfiles,shareKinds} from './share-profiles.mjs';
 
+const chatProgress = new Map(Object.entries({
+  queued:'รอคิว GPU',releasing:'กำลังคืนหน่วยความจำ',loading:'กำลังโหลดมะลิ',loaded:'โหลดมะลิเสร็จแล้ว',
+  processing:'กำลังประมวลผลข้อความ',waiting_first:'กำลังรอคำตอบแรก',generating:'กำลังสร้างคำตอบ',
+  resizing:'กำลังเปลี่ยนขนาด Context',cleanup_pending:'กำลังคืนหน่วยความจำ',continuing:'กำลังเขียนต่อ',stalled:'ตรวจพบงานค้าง',recovering:'กำลังกู้คืนโมเดล',ready:'พร้อมใช้งาน'
+}));
+
 export function shareCommand(id,storage,context=8192) {
   if (!shareProfiles.has(id) || !['','global','network','local'].includes(storage)) throw Error('ตัวเลือกไม่ถูกต้อง');
   const mali=['duo','qwen4'].includes(id);
@@ -128,8 +134,9 @@ export function mountSharedGPU(api) {
       const type=res.headers.get('content-type')?.split(';')[0];
       if (type==='application/json') {
         const json=await res.json();
+        if (json.status==='cancelled') throw Error('ยกเลิกงานแล้ว');
         if (!res.ok || json.status==='failed') throw Error(json.error || 'งานไม่สำเร็จหรือเครื่องออกจากระบบ');
-        el('Progress').textContent=json.status==='pending'?'รอเครื่องรับงาน':'กำลังประมวลผล';
+        el('Progress').textContent=json.status==='pending'?'รอเครื่องรับงาน':chatProgress.get(json.stage)||'กำลังประมวลผล';
         continue;
       }
       if (!res.ok) throw Error('ไม่สามารถรับผลจากเครื่องได้');

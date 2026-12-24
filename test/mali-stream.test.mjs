@@ -27,7 +27,8 @@ test('lost job POST and SSE resume use same key, only complete frames move the c
   assert.equal(calls.length,4);
   assert.equal(calls[0].headers['Idempotency-Key'],calls[1].headers['Idempotency-Key']);
   assert.equal(seen[0].maliJob,id);
-  assert.ok(seen.some(o=>o.detail==='กำลังโหลดมะลิ'));
+  assert.ok(seen.some(o=>o.maliStage==='loading' && o.detail==='กำลังโหลดมะลิ'));
+  assert.ok(seen.some(o=>o.maliStage==='resizing'));
   assert.ok(seen.some(o=>o.maliContext===16384));
 });
 
@@ -75,4 +76,19 @@ test('GPU diagnostics only display measured counters, retaining unknown PID usag
   assert.match(text,/VRAM ของโปรเซส ไม่ทราบ/);
   assert.match(text,/llama HIT/);
   assert.doesNotMatch(JSON.stringify(diagnostics),/sensitive|ignored|private-value/);
+});
+
+test('gateway separates cgroup file cache, private RSS, KV and VRAM without leaking process details',()=>{
+  const G=1024**3;
+  const diagnostics=sanitizeRunpodDiagnostics({
+    resources:{ram:{chargedBytes:21*G,anonBytes:2*G,fileBytes:18*G,inactiveCleanBytes:14*G},gpu:{name:'A40'}},
+    gpuManager:{state:'RECOVERING',context:65536,slotBusy:true,firstTokenSeconds:null,models:[
+      {model:'mali',state:'LOADING',vramMiB:19*1024,rssAnonBytes:G,rssFileBytes:6*G,cmdline:'secret'}]}
+  },'gateway');
+  const text=formatGpuDiagnostics({status:'ok',diagnostics});
+  assert.match(text,/กำลังกู้คืนโมเดล/);
+  assert.match(text,/ข้อมูลไฟล์ 18\.0 GiB/);
+  assert.match(text,/ไฟล์ที่แมปไว้ 6\.0 GiB/);
+  assert.match(text,/โทเคนแรก ยังไม่มีข้อมูล/);
+  assert.doesNotMatch(JSON.stringify(diagnostics),/secret/);
 });

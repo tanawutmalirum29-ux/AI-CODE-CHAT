@@ -54,6 +54,8 @@ class Site:
         except urllib.error.HTTPError as e:
             if e.code in (401,404) or (e.code==409 and action=="pulse"):
                 raise LostLease from None
+            if e.code in (408,429,500,502,503,504):
+                raise ConnectionError("Temporary website error") from None
             try:
                 detail=json.load(e).get("error","")
             except (OSError,ValueError):
@@ -100,15 +102,18 @@ class Run:
     def run(self,root,data,checkout=clone):
         pulse=threading.Thread(target=self.heartbeat,daemon=True)
         pulse.start()
+        publishing=False
         try:
             work=checkout(root,self.job,lambda:self.call("archive")["url"],self.cancel)
             agent=Agent(work,self.job,data,self.model,lambda s:self.call("save",data=s),self.log,self.cancel)
             agent.loop()
             self.cancel()
+            publishing=True
             self.call("finish")
         except Exception as error:
             try:
-                if self.stopped.is_set() or self.stop.is_set() or isinstance(error,LostLease):
+                if not publishing and (self.stopped.is_set() or self.stop.is_set() or isinstance(
+                        error,(LostLease,ConnectionError,TimeoutError,urllib.error.URLError))):
                     self.call("release")
                 else:
                     reason=str(error) if isinstance(error,(ProtocolError,RuntimeError,ValueError)) else type(error).__name__

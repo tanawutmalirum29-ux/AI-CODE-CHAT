@@ -64,6 +64,7 @@ def _cgroup_memory(root: Path = Path("/sys/fs/cgroup")) -> dict:
     except (OSError, ValueError):
         pass
     limits, free = [], []
+    breakdown = {}
     for path in candidates:
         for limit_name, used_name in (("memory.max", "memory.current"),
                                      ("memory.limit_in_bytes", "memory.usage_in_bytes")):
@@ -75,16 +76,23 @@ def _cgroup_memory(root: Path = Path("/sys/fs/cgroup")) -> dict:
                     # A freshly hashed checkpoint can fill the page cache. Count
                     # clean inactive files, never dirty or in-flight writes, as
                     # reclaimable (cgroup v2 working set, bounded by host free RAM).
-                    reclaim = 0
+                    reclaim, detail = 0, {}
                     if used_name == "memory.current":
                         try:
                             rows = (path / "memory.stat").read_text().splitlines()
                             stats = {key:int(value) for key,value in (row.split() for row in rows)}
                             reclaim = max(0, stats["inactive_file"] - stats["file_dirty"] - stats["file_writeback"])
+                            if "anon" in stats and "file" in stats:
+                                # Report the same cgroup as the binding headroom, not host-wide cache.
+                                detail = dict(anonBytes=stats["anon"], fileBytes=stats["file"],
+                                                 inactiveCleanBytes=min(used, reclaim), chargedBytes=used)
                         except (KeyError, ValueError, OSError):
                             pass
-                    free.append(max(0, int(limit - used + min(used, reclaim))))
-    return {"limitBytes": min(limits) if limits else None,
+                    headroom = max(0, int(limit - used + min(used, reclaim)))
+                    if not free or headroom < min(free):
+                        breakdown = detail
+                    free.append(headroom)
+    return {**breakdown, "limitBytes": min(limits) if limits else None,
             "availableBytes": min(free) if free else None}
 
 
@@ -123,7 +131,8 @@ def memory_info() -> dict:
         available = min(available, cgroup["availableBytes"]) if available is not None else cgroup["availableBytes"]
     if total is not None and available is not None:
         available = min(total, available)
-    return {"totalBytes": total, "availableBytes": available,
+    return {**{k: cgroup[k] for k in ("anonBytes", "fileBytes", "inactiveCleanBytes", "chargedBytes") if k in cgroup},
+            "totalBytes": total, "availableBytes": available,
             "usedBytes": total - available if total is not None and available is not None else None,
             "hostTotalBytes": host_total, "cgroupLimitBytes": cgroup.get("limitBytes"),
             "swapTotalBytes": swap_total, "swapFreeBytes": swap_free}

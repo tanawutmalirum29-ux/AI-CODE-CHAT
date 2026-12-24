@@ -291,3 +291,23 @@ def test_duo_focus_requires_explicit_mask_and_one_reference():
     first = api.request.call_args_list[0]
     assert first.args[0].endswith("/mali/choose") and first.kwargs["options"] == ("inpaint", False)
     assert b'name="mask"; filename="mask.png"' in first.args[1] and b"\x89PNG\r\n\x1a\n" in first.args[1]
+
+
+def test_shared_length_continues_as_text_only():
+    api=share.LocalAPI("coder14", 12456, LOCAL)
+    def response(text,finish):
+        return {"choices":[{"message":{"content":text},"finish_reason":finish}]}
+    api.request=Mock(side_effect=[response("first"+"a"*40,"length"),response("a"*40+"second","stop")])
+    result=api.infer({"id":str(uuid.uuid4()),"kind":"code","prompt":"write code","tools":["shell"],"repository":"private"})
+    assert result==("first"+"a"*40+"second").encode()
+    assert all("tools" not in call.args[1] and "private" not in str(call.args) for call in api.request.call_args_list)
+
+
+def test_share_reads_same_mali_job_after_disconnect():
+    api=share.LocalAPI("duo",12456,LOCAL)
+    api.chat_jobs=True
+    local=str(uuid.uuid4())
+    data=b'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    api.request=Mock(side_effect=[{"id":local},ConnectionResetError(),{"status":"completed"},data])
+    assert api.infer({"id":str(uuid.uuid4()),"kind":"chat","prompt":"hi"})==b"hello"
+    assert [a.args[0] for a in api.request.call_args_list]==["/chat/jobs"]+["/chat/jobs/"+local]*2+["/chat/jobs/"+local+"/events/0"]

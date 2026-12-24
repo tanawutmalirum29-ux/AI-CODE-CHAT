@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 
 MODELS = {"qwen3-coder-30b":"Qwen3-Coder-30B-A3B-Instruct",
@@ -22,6 +23,9 @@ TOOLS = {
     "search":tool("search","Find literal code or filenames.","query",query="Literal substring"),
     "write":tool("write","Create a file, replace full content, or replace one exact old substring.","path content",
                  path="Relative file path",content="New content or replacement, no markdown",old="Optional unique text to replace"),
+    "write_chunk":tool("write_chunk","Stage one exact segment of a large text file. Wait for next offset. Only end replaces the real file.","path offset content part",
+        path="Relative path",offset="Decimal UTF-8 byte offset, first 0, then use returned value",
+        content="Next segment only, no fences",part="more or end"),
     "run":tool("run","Run a sandbox command. Read errors and fix the source if it fails.","command",
                command="npm ci, npm install, npm test, npm run build/lint/check, node --test, node --check file.js, node file.js, python3 file.py, python3 -m unittest"),
     "diff":tool("diff","Inspect the cumulative Git diff.",""),
@@ -35,6 +39,10 @@ class LocalModel:
         self.model, self.port, self.context = model, port, context
         self.connection = None
         self._budget_cache = (None, None)
+        # The installer reports the actual /props window after GPU fit.
+        # Grow the active working budget inside that allocation, never resize
+        # or assume the training length of a partially offloaded model.
+        self.window = min(context, 8192)
         self.headers={"Content-Type":"application/json"}
         if key_file:=os.getenv("AICC_CODER_KEY_FILE"):
             self.headers["Authorization"]="Bearer "+Path(key_file).read_text().strip()
@@ -96,7 +104,11 @@ class LocalModel:
         return self._budget_cache[1]
 
     def fits(self,messages,tools):
-        return self.remaining(self.payload(messages,tools))>min(3072,self.context//3)
+        used = self.context - self.remaining(self.payload(messages,tools))
+        reserve = min(3072, self.context//3)
+        while used + reserve >= self.window and self.window < self.context:
+            self.window = min(self.context, self.window * 2)
+        return used + reserve < self.window
 
     def complete(self,messages,tools,cancel,max_tokens=None):
         payload=self.payload(messages,tools)
@@ -116,7 +128,7 @@ class LocalModel:
             if reply.status!=200:
                 raise ValueError("llama-server HTTP "+str(reply.status))
             name=args=content=""
-            finished=False
+            finished=limited=False
             usage=None
             for raw in reply:
                 cancel()
@@ -129,6 +141,8 @@ class LocalModel:
                 if packet.get("usage"):
                     usage=packet["usage"].get("total_tokens")
                 for choice in packet.get("choices",[]):
+                    if choice.get("finish_reason") == "length":
+                        limited=True
                     if choice.get("finish_reason") in ("stop","tool_calls"):
                         finished=True
                     content+=choice["delta"].get("content") or ""
@@ -141,6 +155,12 @@ class LocalModel:
                         if len(args)>262144:
                             raise ValueError("Tool call too large")
             try:
+                if limited:
+                    # Discard *all* partial arguments, including valid JSON
+                    # with a missing terminal tool frame.
+                    writing=name in ("write","write_chunk") or re.match(
+                        r'^\s*\{\s*"name"\s*:\s*"write(?:_chunk)?"',content)
+                    return "__length__","write" if writing else None,usage
                 if not finished:
                     return "",None,usage
                 if "response_format" in body:
