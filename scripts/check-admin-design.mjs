@@ -39,12 +39,13 @@ export async function checkAdminDesign(browser, base, storageState) {
     await by('.admin-hub input[type="search"]').fill('นักพัฒนา AI');
     assert.equal(await by('.admin-hub nav a').first().getAttribute('href'),'/admin/developer');
     await page.keyboard.press('Escape');
-    for (const route of ['public','safety','providers','invites','system']) {
+    for (const route of ['studio-models','providers','system']) {
       await click('#adminNav [data-page="'+route+'"]');
       await show('[data-section="'+route+'"]');
       assert.equal(await by('[data-section]:visible').count(),1);
       await fit('#adminMain');
     }
+    assert.equal(await by('#adminNav [data-page=public],#adminNav [data-page=safety],#adminNav [data-page=invites]').count(),0);
     await page.goto(base+'/admin/coding');
     await show('#chatPane');
     await click('#projectPaneBtn');
