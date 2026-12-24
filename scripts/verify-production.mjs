@@ -29,8 +29,8 @@ for (let attempt=0; attempt<48; attempt++) {
   }
 }
 const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs','mali-paint.mjs','duo-focus.mjs','mali-reconnect.mjs','context-meter.mjs','paint-settings.mjs'];
-const routes = [['/','home.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],
-    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','share-profiles.mjs',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
+const routes = [['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/developer','developer.html'],['/admin/game','game.html'],['/admin/manga','manga.html'],['/admin/server','server.html'],
+    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','share-profiles.mjs','owner-viewport.css','game-player.css',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
 const verified = await readDeployedAssets(routes,expected.assets,deployed,get,sleep);
 console.log('Production Worker',deployed,'commit',sha);
 for (const [route,file,content] of verified) {
@@ -38,10 +38,24 @@ for (const [route,file,content] of verified) {
     for (const name of chatFiles) assert.ok(content.includes('/'+name+'?v='+sha));
     for (const mode of ['paint:image','paint:duo']) assert.ok(content.includes(mode));
   }
-  if (file.endsWith('.html')) assert.ok(content.includes('/vault-picker.js?v='+sha));
+  if (['index.html','home.html'].includes(file)) assert.ok(content.includes('/vault-picker.js?v='+sha));
+  if (file.endsWith('.html')) assert.ok(content.includes('/owner-viewport.css?v='+sha));
   if (file==='vault-picker.js') assert.ok(content.includes('/studio-utils.mjs?v='+sha));
   console.log(route,digest(content));
 }
+// The former public entry points deliberately redirect or reject. Verify
+// their new contract separately from the byte-for-byte owner assets.
+for (const route of ['/','/index.html','/home.html']) {
+  const response=await fetch(origin+route,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,302,route);
+  assert.equal(new URL(response.headers.get('location'),origin).pathname,'/admin');
+}
+for (const route of ['/api/public/me','/api/public/studio/generate','/api/admin/invites','/api/admin/public-config']) {
+  const response=await fetch(origin+route,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,404,route);
+}
+const privateItems=await fetch(origin+'/api/studio/items',{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+assert.equal(privateItems.status,401);
 // Run only trusted checkout code, after checking its exact digest on production.
 const {vaultInputs} = await import('../.worker-assets/studio-utils.mjs');
 for (const model of ['qwen4-prompt','unknown','gpt-4o']) {

@@ -91,6 +91,22 @@ try {
     await page.goto(base + path);
     await page.locator('#adminQuickLock').waitFor();pages.push(page);
   }
+  for (const page of pages) {
+    for (const [width,height] of [[390,844],[820,1100],[1440,900],[844,390]]) {
+      await page.setViewportSize({width,height});
+      const result=await page.evaluate(()=>{
+        window.scrollTo(10000,10000);
+        document.scrollingElement.scrollTop=10000;
+        document.scrollingElement.scrollLeft=10000;
+        return {x:scrollX,y:scrollY,w:document.scrollingElement.scrollWidth,h:document.scrollingElement.scrollHeight,
+          vw:innerWidth,vh:innerHeight};
+      });
+      assert.equal(result.x,0,page.url()+' horizontal document scroll');
+      assert.equal(result.y,0,page.url()+' vertical document scroll');
+      assert.ok(result.w<=result.vw+1 && result.h<=result.vh+1, JSON.stringify(result));
+    }
+    await page.setViewportSize({width:768,height:1024});
+  }
   const [admin, studio, manga, coding] = pages;
   await coding.bringToFront();
   const button = coding.locator('#adminQuickLock');

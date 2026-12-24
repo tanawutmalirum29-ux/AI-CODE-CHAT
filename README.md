@@ -1,6 +1,6 @@
 # AI Code Chat
 
-**เว็บและ RunPod รุ่น 1.70.0** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
+**เว็บและ RunPod รุ่น 1.70.1** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
 
 พื้นที่ทำงาน AI ส่วนตัวสำหรับเจ้าของเท่านั้น เข้าสู่ระบบที่หน้าแอดมินเพื่อใช้ AI Code Chat, นักพัฒนา AI, Media Studio, Game Studio และ Manga Studio ระบบสร้างสื่อและรหัสเชิญสาธารณะถูกยกเลิกแล้ว ไม่ลบข้อมูลหรือ Provider เดิม
 
