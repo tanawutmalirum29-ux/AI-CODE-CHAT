@@ -63,13 +63,16 @@ try {
     const claim={action:'claim',model:'qwen3-coder-30b',context:16384,gpu:'Test worker'};
     const {job}=await worker(secret,claim);
     assert.equal(job.repository,repository);
+    assert.equal(job.rounds,Number.MAX_SAFE_INTEGER);
+    assert.equal(job.minutes,null);
     const data={plan:['อ่านรายการสินค้า','เพิ่มช่องค้นหา','ทดสอบคำค้นที่ไม่พบสินค้า'],
       files:[{path:'src/search.js',content:'export const match = (item, q) => item.includes(q);'}],
       tests:[{command:'node --test',code:0,current:true,output:'Search test passed'}],
       diff:'diff --git a/src/search.js b/src/search.js\n+export const match = (item, q) => item.includes(q);',
-      round:5,tokens:2100,inspected:true,reviewed:true};
+      round:155,tokens:2100,inspected:true,reviewed:true};
     await worker(secret,{action:'save',id:job.id,lease:job.lease,data,log:'$ node --test\nSearch test passed\nexit 0\n'});
     await page.waitForFunction(()=>document.getElementById('tokens').textContent==='2,100');
+    assert.equal(await page.textContent('#turns'),'155');
     assert.match(await page.textContent('#files'),/src\/search.js/);
     assert.match(await page.textContent('#terminal'),/exit 0/);
     await fit();

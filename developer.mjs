@@ -7,6 +7,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const key = () => randomBytes(32).toString('base64url');
 const models = ['qwen3-coder-30b','qwen25-coder-14b'];
 const leaseMs = 30000;
+// Keep rounds numeric for already-installed workers. This sentinel is not a
+// practical iteration cap; the opt-in time and budget are the only run limits.
+const unlimitedRounds = Number.MAX_SAFE_INTEGER;
 const pending = job => ['queued','running','paused'].includes(job.status);
 function requireValue(ok,message='ข้อมูลไม่ถูกต้อง',status=400) {
   if (!ok) throw Object.assign(new Error(message),{status,publicMessage:message});
@@ -17,7 +20,7 @@ function number(value,min,max,integer=true) {
 }
 const clean = (s,n) => redactSensitiveText(typeof s==='string' ? s : '').slice(0,n);
 const list = (items,n,size) => Array.isArray(items) ? items.slice(-n).map(s=>clean(s,size)) : [];
-const limit = job => Math.floor(Math.min(job.minutes*60000,job.budget/job.rate*3600000));
+const limit = job => Math.floor(Math.min(job.minutes==null ? Infinity : job.minutes*60000,job.budget/job.rate*3600000));
 function settle(job,now,status,reason='') {
   if (job.started) job.elapsed = Math.min(limit(job),job.elapsed+Math.max(0,Math.min(job.until,now)-job.started));
   Object.assign(job,{status,reason,updated:now,started:0,until:0,lease:''});
@@ -273,7 +276,9 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
       const {repository,branch,task,mode,model,minutes,rounds,budget,rate}=req.body||{};
       requireValue(typeof task==='string' && task.trim() && task.length<=4000 && clean(task,4000)===task,'ตรวจคำสั่งและนำข้อมูลลับออกก่อน');
       requireValue(['create','edit','fix','review'].includes(mode) && models.includes(model));
-      number(minutes,1,240); number(rounds,2,150); number(rate,0.01,100,false); number(budget,0.01,100,false);
+      const timeLimit=minutes==null ? null : number(minutes,1,Math.floor(Number.MAX_SAFE_INTEGER/60000));
+      const roundLimit=rounds==null ? unlimitedRounds : number(rounds,2,unlimitedRounds);
+      number(rate,0.01,100,false); number(budget,0.01,100,false);
       const repo=normalizeGithubRepository(repository), ref=normalizeGithubBranch(branch);
       const token=await tokenFor();
       const client=clientFactory({token,signal:AbortSignal.timeout(20000)});
@@ -281,7 +286,7 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
       const base=(await client.request('GET','/repos/'+repo+'/branches/'+encodeURIComponent(ref))).data.commit?.sha;
       requireValue(/^[a-f0-9]{40}$/.test(base),'เลือกสาขาที่มี commit แรกแล้ว');
       const id=randomUUID();
-      const job={id,repository:repo,private:meta.private,branch:ref,base,head:'aicc/'+id,task:task.trim(),mode,model,minutes,rounds,budget,rate,
+      const job={id,repository:repo,private:meta.private,branch:ref,base,head:'aicc/'+id,task:task.trim(),mode,model,minutes:timeLimit,rounds:roundLimit,budget,rate,
         tokenId:hash(token),status:'queued',created:now(),elapsed:0,tokens:0,paths:[],log:'',round:0};
       return change(q=>{
         requireValue(!q.jobs.some(j=>pending(j)&&j.repository.toLowerCase()===repo.toLowerCase()),'มีงานในโครงการนี้อยู่แล้ว',409);
