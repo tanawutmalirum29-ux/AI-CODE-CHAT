@@ -419,8 +419,8 @@ class ImageService:
                 self.gpu.metrics["queueSeconds"] = context.record["metrics"]["queue_seconds"]
             media_start = time.monotonic()
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
-            if context:
-                paint_nodes = await self._paint_capabilities(spec, req)
+            # Synchronous private and Share requests use the same placement as queued jobs.
+            paint_nodes = await self._paint_capabilities(spec, req)
             plan = await self._paint_plan(resources, spec, req, size)
             # Only the pre-handoff sample can determine if co-residency is safe.
             recovering = bool(context and context.record.get("submission_started"))
@@ -490,7 +490,7 @@ class ImageService:
                         focus=req.mali_mode == "inpaint",
                         **({"memory_options": {"vae_tiling": True, "tile_size": 512}} if req.allow_vae_tiling else {}))
                     group = 1
-                    if context and paint_nodes:
+                    if paint_nodes:
                         add_residency_nodes(wf, policy, f"{output_id}_{i}")
                     if context and req.benchmark_fresh and self.fresh_latent and spec.id == PAINTER:
                         wf["94"] = {"class_type": "AICCFreshLatent", "inputs": {
@@ -554,7 +554,9 @@ class ImageService:
                             uncertain_submission = False
                             if context:
                                 context.prompt_submitted(pid)
-                        refs = await self.comfy.wait_for_result(pid, remaining if context else min(self.s.comfy_timeout, remaining), context=context)
+                        refs = await self.comfy.wait_for_result(
+                            pid, remaining if context else min(self.s.comfy_timeout, remaining), context=context,
+                            on_residency=self.gpu.metrics.update if not context and "91" in wf else None)
                         if context:
                             context.stage("saving")
                         if len(refs) != group:
@@ -580,8 +582,9 @@ class ImageService:
                         pid = None
                         break
                     except BridgeError as exc:
-                        if context and exc.code == "cuda_oom":
-                            context.metric(oom_count=context.record["metrics"]["oom_count"] + 1)
+                        if exc.code == "cuda_oom":
+                            if context:
+                                context.metric(oom_count=context.record["metrics"]["oom_count"] + 1)
                             await asyncio.to_thread(record_result, self.profile_storage, policy, None, True)
                         if (context and exc.code == "cuda_oom" and attempt < self.s.job_oom_retries
                                 and context.record["metrics"]["oom_retries"] < self.s.job_oom_retries):

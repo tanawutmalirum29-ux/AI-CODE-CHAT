@@ -11,7 +11,22 @@ import time
 import image_install
 import storage
 import global_volume
-from bridge.resource_manager import gpu_info, memory_info
+from bridge.resource_manager import GIB, MIB, gpu_info, memory_info
+
+
+def sulphur_memory(gpu, ram, assets, before_stop):
+    # Keep room for host decoding, staging and cgroup pressure. Add the
+    # estimated spill after reserving 16 GiB of VRAM for LTX/LoRA activations.
+    # The shared audio/video checkpoint appears once in the asset catalog.
+    if gpu["memoryTotalMiB"] < 45000:
+        raise image_install.HardwareError("Sulphur ต้องมี VRAM รวมอย่างน้อย 45000 MiB")
+    free = gpu["memoryTotalMiB"] if before_stop else gpu.get("memoryFreeMiB")
+    available = ram.get("totalBytes") if before_stop else ram["availableBytes"]
+    weight = sum(item.size for item in assets["sulphur"])
+    required = 24 * GIB + max(0, math.ceil(weight * 1.1) - max(0, (free or 0) * MIB - 16 * GIB))
+    if not free or not available or available < required:
+        raise image_install.HardwareError(f"Sulphur ต้องมี RAM รองรับงานและส่วนเกินจาก GPU {required / GIB:.1f} GiB")
+
 
 
 def main(action):
@@ -121,8 +136,8 @@ def main(action):
         else:
             if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
                 raise image_install.HardwareError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
-            if profile == "sulphur" and (gpu["memoryTotalMiB"] < 45000 or ram["availableBytes"] < 48 * 1024**3):
-                raise image_install.HardwareError("Sulphur ทดลองต้องมี GPU 48 GB และ RAM ว่าง 48 GiB ขึ้นไป")
+            if profile == "sulphur":
+                sulphur_memory(gpu, ram, assets, before_stop=action == "--check")
             print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")
         if action != "--check" and "image" in models:
             image_install.preflight(gpu, ram)

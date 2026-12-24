@@ -58,6 +58,16 @@ def save_profile(storage, key, **fields):
         return False  # A read-only profile volume must not discard a completed image.
 
 
+def can_preload(plan, warm):
+    runtime = plan["resources"].get("runtime") or {}
+    modes = ("auto", "maximum_performance")
+    return (not plan["blockers"] and plan["mode"] in modes and runtime.get("mode", "auto") in modes
+            and (plan["resources"].get("gpu") or {}).get("available") is True
+            and (plan.get("prefer_vram") or warm)
+            and not (runtime.get("memoryPolicy") or {}).get("cpuVae")
+            and not set(runtime.get("cliFlags") or ()).intersection(("--novram", "--lowvram", "--cpu-vae")))
+
+
 def plan_paint(plan, req, size, storage, warm=False):
     gpu = plan["resources"].get("gpu") or {}
     total, free = gpu.get("memoryTotalMiB"), gpu.get("memoryFreeMiB")
@@ -80,10 +90,8 @@ def plan_paint(plan, req, size, storage, warm=False):
     # inside the ComfyUI process before moving any components.
     work = math.ceil(4096 + 4096 * pixels / 1024**2)
     weight = math.ceil((plan.get("model", {}).get("sizeBytes") or 0) / MIB)
-    compatible = (plan.get("model", {}).get("id") == PAINTER and weight > 0 and total and total >= 40 * 1024
-                  and not plan["blockers"] and (plan.get("prefer_vram") or
-                  warm and plan.get("mode") in ("auto", "maximum_performance")) and
-                  not plan["resources"].get("runtime", {}).get("memoryPolicy", {}).get("cpuVae"))
+    compatible = (plan.get("model", {}).get("id") == PAINTER and weight > 0 and total
+                  and can_preload(plan, warm))
     allowed = (mode not in ("low_vram", "stability") and not history.get("oom") and
                not (mode in ("auto", "cost_efficient") and history.get("winner") == "native"))
     fit = bool(compatible and allowed and free and free >= work + guard and

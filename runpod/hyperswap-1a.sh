@@ -65,7 +65,29 @@ main() (
   libs="$(python -c 'import glob,sysconfig; print(":".join(glob.glob(sysconfig.get_paths()["purelib"]+"/nvidia/*/lib")))')"
   original_ld="${LD_LIBRARY_PATH:-}"
   export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  python -c 'import onnxruntime as ort; assert "CUDAExecutionProvider" in ort.get_available_providers(), "CUDA provider unavailable"'
+  # Provider registration alone does not prove that CUDA/cuDNN can load.
+  # Exercise a tiny in-memory graph without opening any model files.
+  python - <<'PYTHON'
+import numpy as np
+from onnx import TensorProto, helper
+import onnxruntime as ort
+
+provider = "CUDAExecutionProvider"
+if provider not in ort.get_available_providers():
+    raise SystemExit("HyperSwap ไม่พบ CUDAExecutionProvider")
+def matrix(name):
+    return helper.make_tensor_value_info(name, TensorProto.FLOAT, [4, 4])
+graph = helper.make_graph([helper.make_node("MatMul", ["a", "b"], ["c"])],
+                          "cuda_check", [matrix("a"), matrix("b")], [matrix("c")])
+model = helper.make_model(graph, ir_version=8, opset_imports=[helper.make_opsetid("", 17)])
+options = ort.SessionOptions()
+options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
+session = ort.InferenceSession(model.SerializeToString(), sess_options=options, providers=[provider])
+data = np.ones((4, 4), dtype=np.float32)
+if session.get_providers()[0] != provider or not np.all(session.run(None, {"a": data, "b": data})[0] == 4):
+    raise SystemExit("HyperSwap ทดสอบ CUDA ไม่ผ่าน")
+print("HyperSwap ทดสอบคำนวณผ่าน CUDA แล้ว")
+PYTHON
   echo "[3/5] Check pinned FaceFusion CLI"
   (
     cd "$root/facefusion"

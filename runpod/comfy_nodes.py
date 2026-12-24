@@ -26,7 +26,7 @@ def install(comfy, manifest):
     base.mkdir(exist_ok=True)
     managed = []
     # Install only the checked-in code. No external requirements or model files.
-    if os.environ.get("AICC_PROFILE") in ("duo", "image") and os.environ.get("AICC_PAINT_NODES", "1") == "1":
+    if os.environ.get("AICC_PROFILE") in ("duo", "image", "video", "sulphur") and os.environ.get("AICC_PAINT_NODES", "1") == "1":
         target = base / "aicc_paint_v1"
         if target.resolve() != target or target.is_symlink():
             raise ValueError("unsafe bundled node path")

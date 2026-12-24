@@ -230,6 +230,11 @@ class GPUManager:
                 free = (await asyncio.to_thread(gpu_info)).get("memoryFreeMiB")
                 weight = plan.get("model", {}).get("sizeBytes") or 0
                 room = max(0, (free or 0) - policy.get("workspaceMiB", 0) - policy.get("reserveMiB", 0))
+                # A warm job already owns the measured CUDA weights. Counting
+                # them again as a new CPU allocation can reject a healthy GPU.
+                if cold is False and previous == spec.id and policy.get("reusable"):
+                    resident = self.metrics.get("loadedMiB") or 0
+                    weight = max(0, weight - resident * MIB)
                 if ram is None or ram < plan.get("ram_reserve_bytes", 0) + max(0, weight - room*MIB):
                     raise BridgeError(507, "system_ram_oom", "RAM ไม่พอสำหรับ offload และพื้นที่สำรอง")
         self.parallel = share

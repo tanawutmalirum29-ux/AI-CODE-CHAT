@@ -76,7 +76,8 @@ local_port="$AICC_OLLAMA_PORT"
 trap 'bash "$AICC_HOME/stop.sh" all || true' ERR
 # Use the exact same offload and context settings on every wake.
 unset LLAMA_ARG_CPU_MOE LLAMA_ARG_N_CPU_MOE LLAMA_ARG_OVERRIDE_TENSOR LLAMA_ARG_MOE_CACHE_MIB LLAMA_ARG_DEVICE
-unset LLAMA_ARG_LAZY_MODE LLAMA_ARG_LOAD_MODE
+unset LLAMA_ARG_LAZY_MODE LLAMA_ARG_LOAD_MODE LLAMA_ARG_KV_OFFLOAD LLAMA_ARG_MMPROJ_OFFLOAD LLAMA_ARG_N_CPU_FFN
+unset LLAMA_ARG_CACHE_IDLE_SLOTS LLAMA_ARG_CACHE_RAM LLAMA_ARG_MAIN_GPU
 unset LLAMA_ARG_CTX_SIZE LLAMA_ARG_N_GPU_LAYERS LLAMA_ARG_FIT LLAMA_ARG_FIT_CTX LLAMA_ARG_FIT_TARGET
 stop_attempt() {
   kill -TERM "$pid" 2>/dev/null || true
@@ -103,7 +104,7 @@ try:
     check_offload(summary)
 except ValueError as exc:
     raise SystemExit(str(exc)) from None
-print("มะลิใช้ VRAM สำหรับตาราง PLE แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
+print("มะลิใช้ VRAM สำหรับตาราง PLE และ token embedding แล้ว ปิดการอ่านแถวจากไฟล์ระหว่างตอบ")
 if summary.get("unusedUnknown"):
     print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
 body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}

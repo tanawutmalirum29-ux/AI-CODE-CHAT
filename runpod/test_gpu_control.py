@@ -134,9 +134,10 @@ def test_jobs_block_bootstrap_until_exit(tmp_path,monkeypatch):
 def test_only_the_verified_standalone_process_can_be_replaced():
     import subprocess
     from mali_process import InitialServer
-    command = [sys.executable, "-c", "import time; time.sleep(30)"]
-    with subprocess.Popen(command) as child:
+    command = [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(30)"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
         try:
+            assert child.stdout.readline() == b"ready\n"
             with pytest.raises(ValueError):
                 InitialServer(child.pid, command + ["different"])
             server = InitialServer(child.pid, command)
@@ -152,14 +153,14 @@ def test_pinned_qwen4exp_ple_and_nextn_evidence(tmp_path):
     args = mc.llama_args(65536)
     assert args[args.index("--lazy-mode")+1] == "off"
     assert args[args.index("--load-mode")+1] == "none"
-    assert args[args.index("--override-tensor")+1] == "^per_layer_token_embd[.]weight$=CUDA0"
+    assert args[args.index("--override-tensor")+1] == "^(per_layer_)?token_embd[.]weight$=CUDA0"
     path = tmp_path / "llama.log"
     header = """print_info: arch = qwen4exp
 print_info: n_layer = 40
 print_info: n_layer_all = 41
 load_tensors: offloaded 42/42 layers to GPU
-load_tensors: CUDA_Host model buffer size = 515.31 MiB
-load_tensors: CUDA0 model buffer size = 28249.58 MiB
+load_tensors: CUDA_Host model buffer size = 0.00 MiB
+load_tensors: CUDA0 model buffer size = 28764.89 MiB
 """
     lines = "".join(f"model has unused tensor {name} (size = {size} bytes) -- ignoring\n"
                     for name, size in mc.MTP_BLOCK.items())
@@ -167,14 +168,15 @@ load_tensors: CUDA0 model buffer size = 28249.58 MiB
     path.write_text(header + lines)
     summary = mc.log_summary(path)
     assert summary["unusedMtp"] == 30 and summary["unusedUnknown"] == 0
-    assert summary["cpuModelMiB"] == 515.31 and summary["cudaModelMiB"] == 28249.58
+    assert summary["cpuModelMiB"] == 0 and summary["cudaModelMiB"] == 28764.89
     mc.check_offload(summary)
     path.write_text(header + lines.replace("blk.40.attn_k.", "blk.39.attn_k.").replace("17825792 bytes","1 bytes"))
     assert mc.log_summary(path)["unusedUnknown"] == 2
     path.write_text(header.replace("qwen4exp","other") + lines)
     assert mc.log_summary(path)["unusedUnknown"] == 30
     # Even full layer offload does not prove the PLE input left lazy CPU mapping.
-    for wrong in ("", header.replace("42/42","40/42"), header.replace("28249.58","17262.98"),
+    for wrong in ("", header.replace("42/42","40/42"), header.replace("28764.89","17262.98"),
+                  header.replace("28764.89", "28249.58"),
                   header+"add: tensor per_layer_token_embd.weight (size = 10986 MiB) lazy read enabled\n"):
         path.write_text(wrong)
         with pytest.raises(ValueError):

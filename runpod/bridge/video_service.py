@@ -21,13 +21,58 @@ from errors import BridgeError, execution_error
 from job_store import atomic_bytes, principal, TERMINAL, JOB_ID
 from output_cleanup import cleanup_output
 from gpu_control import managed_job
-from resource_manager import ResourceManager, media_plan
+from resource_manager import MIB, ResourceManager, media_plan
+from paint_policy import can_preload
 from imaging import load_upload
 from settings import Settings
 from video_models import VideoModelSpec
 from workflows import build_wan_video_workflow, build_sulphur_video_workflow, SULPHUR_ID, SULPHUR_LORA
 
 log = logging.getLogger("bridge.video")
+
+
+async def prepare_sampler(comfy, workflow, plan, width, height, frames, warm):
+    """Gate the sampler only. Native Comfy may evict the encoder or VAE."""
+    model = plan["model"]
+    gpu = plan["resources"].get("gpu") or {}
+    free = gpu.get("memoryFreeMiB") or 0
+    total = gpu.get("memoryTotalMiB") or 0
+    weights = (model.get("samplerBytes") or 0) / MIB
+    # Allow 8 GiB plus space scaling with the decoded frame count. This
+    # estimate never overrides the live tensor/free check in the node.
+    guard = math.ceil(plan["reserve_vram_gib"] * 1024)
+    headroom = guard + 8192 + math.ceil(width * height * frames * 64 / MIB)
+    # Count host spill only on cold load. Already-resident weights are part
+    # of the observed free-memory figures on both CPU and GPU.
+    ram = (plan["resources"].get("ram") or {}).get("availableBytes")
+    if not warm and free and ram is not None and model.get("found"):
+        spill = max(0, model["sizeBytes"] - max(0, free - headroom) * MIB)
+        if ram < spill + plan["ram_reserve_bytes"] + width * height * frames * 3:
+            raise BridgeError(507, "system_ram_oom", "RAM ไม่พอสำหรับเฟรมวิดีโอและน้ำหนักที่เกิน VRAM")
+    if (not can_preload(plan, warm) or not model.get("found") or not weights
+            or headroom > 65536 or free < headroom or not total
+            or (total if warm else free) < headroom + weights * 1.10):
+        return False
+    try:
+        node = (await comfy.object_info("AICCVideoLoad"))["AICCVideoLoad"]
+        expected = {"model": "MODEL", "positive": "CONDITIONING", "negative": "CONDITIONING",
+                    "latent": "LATENT", "headroom_mib": "INT"}
+        fields = node["input"]["required"]
+        if node["output"] != ["MODEL"] or {k: v[0] for k, v in fields.items()} != expected:
+            return False
+    except (BridgeError, KeyError, IndexError, TypeError, AttributeError):
+        return False
+    # The model link must be downstream of ModelSamplingSD3 or LoraLoaderModelOnly.
+    sulphur = model["id"] == SULPHUR_ID
+    sampler = workflow["12" if sulphur else "8"]["inputs"]
+    latent = workflow["15"]["inputs"]["latent_image"] if sulphur else sampler["latent_image"]
+    workflow["90"] = {"class_type": "AICCVideoLoad", "inputs": {
+        "model": sampler["model"], "positive": sampler["positive"], "negative": sampler["negative"],
+        "latent": latent, "headroom_mib": headroom}}
+    sampler["model"] = ["90", 0]
+    return True
+
+
 _SIZE_RE = re.compile(r"^(\d{2,5})x(\d{2,5})$")
 _JOB_ID_RE = re.compile(r"^[0-9a-f-]{36}$")
 _VIDEO_MIME = {
@@ -421,7 +466,11 @@ class VideoService:
             resource = ResourceManager(storage_path=os.environ.get("STORAGE_PATH") or self.s.job_dir)
             plan = await asyncio.to_thread(resource.plan, model)
             media_plan(plan, width, height, frames=seconds * model.fps + 1)
-            await self.image_service.gpu.prepare_media(self.image_service, model, plan, (width, height))
+            cold, released = await self.image_service.gpu.prepare_media(self.image_service, model, plan, (width, height))
+            if cold is not False or released:
+                # A prior image graph can occupy most of the device before /free.
+                plan = await asyncio.to_thread(resource.plan, model)
+                media_plan(plan, width, height, frames=seconds * model.fps + 1)
             self.image_service.gpu.metrics["queueSeconds"] = job["started_at"] - job["created_at"]
             image_name = None
             reference_path = self._safe_file(job.get("reference"))
@@ -435,6 +484,8 @@ class VideoService:
             workflow = builder(model, prompt=prompt, negative=negative, seed=seed,
                                                seconds=seconds, width=width, height=height, image_name=image_name,
                                                filename_prefix=f"bridge/video_{job_id}")
+            self.image_service.gpu.metrics["samplerPreloadRequested"] = await prepare_sampler(
+                self.comfy, workflow, plan, width, height, seconds * model.fps + 1, cold is False)
             observed = {"last_signal": time.monotonic(), "stage_started": time.monotonic()}
 
             def on_event(event):
@@ -443,7 +494,7 @@ class VideoService:
                     return
                 if event.get("type") == "executing" and data.get("node") is not None:
                     node = str((workflow.get(str(data["node"])) or {}).get("class_type", ""))
-                    stage = "loading_model" if "Loader" in node else "decoding" if "Decode" in node else "encoding" if "Encode" in node or node == "LoadImage" else "saving" if node == "SaveVideo" else "processing"
+                    stage = "loading_model" if "Loader" in node or node == "AICCVideoLoad" else "decoding" if "Decode" in node else "encoding" if "Encode" in node or node == "LoadImage" else "saving" if node == "SaveVideo" else "processing"
                     observed.update(last_signal=time.monotonic(), stage_started=time.monotonic())
                     self.image_service.gpu.state(model.id, "LOADING" if stage == "loading_model" else "PROCESSING")
                     self._stage(job, stage)

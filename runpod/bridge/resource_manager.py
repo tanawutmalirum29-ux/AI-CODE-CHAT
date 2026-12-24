@@ -261,11 +261,19 @@ def model_resource_info(spec, model_roots=None) -> dict:
     if getattr(spec, "diffusion_model", None):
         from types import SimpleNamespace
         components = []
-        for directory, filename in (("diffusion_models", spec.diffusion_model),
-                                    ("text_encoders", spec.text_encoder), ("vae", spec.vae)):
+        # LTX audio and video VAEs are part of a single checkpoint. Count
+        # it once, and include the separate sampler LoRA in the admission.
+        from workflows import SULPHUR_ID, SULPHUR_LORA
+        files = ([("checkpoints", spec.diffusion_model), ("text_encoders", spec.text_encoder),
+                  ("loras", SULPHUR_LORA)] if mid == SULPHUR_ID else
+                 [("diffusion_models", spec.diffusion_model), ("text_encoders", spec.text_encoder),
+                  ("vae", spec.vae)])
+        for directory, filename in files:
             parts = [Path(root).parent / directory for root in roots]
             components.append(model_resource_info(SimpleNamespace(checkpoint=filename), parts))
         result.update(family="video", found=all(c["found"] for c in components),
+                      samplerBytes=(components[0]["sizeBytes"] or 0) + (
+                          (components[2]["sizeBytes"] or 0) if mid == SULPHUR_ID else 0),
                       sizeBytes=sum(c["sizeBytes"] or 0 for c in components) or None,
                       weightDtypes=sorted({t for c in components for t in c["weightDtypes"]}))
         return result
@@ -424,6 +432,30 @@ def probe_comfy_flags(python: str, comfy_path: Path) -> set[str]:
     return flags
 
 
+def managed_placement(plan, profile, gpu, warm=None):
+    """Separate Comfy process settings from per-job VRAM admission.
+
+    A tested Duo child can yield the GPU later. Avoid permanently routing
+    text encoding to CPU based on the small remainder at Comfy startup.
+    Never credit its memory to a live job or another tenant.
+    """
+    if (profile not in ("duo", "image", "video", "sulphur") or plan["blockers"]
+            or plan["mode"] not in ("auto", "maximum_performance") or not gpu.get("available")):
+        return
+    free = gpu.get("memoryFreeMiB") or 0
+    total = gpu.get("memoryTotalMiB") or 0
+    if profile == "duo" and warm and free >= 8192 and total >= 45000:
+        # Only used to choose startup flags. The bridge checks actual free
+        # memory once the old PID has exited, and again in the workflow.
+        plan["prefer_vram"] = True
+        plan["deferPlacement"] = True
+    if (plan["prefer_vram"] and total >= 40 * 1024 and
+            (free >= 40 * 1024 or plan.get("deferPlacement"))):
+        # The dynamic patcher in v0.49.3 ignores the requested load budget.
+        # NORMAL_VRAM still permits native partial loads and explicit /free.
+        plan["managedPreload"] = True
+
+
 def launch_flags(plan: dict, supported: set[str], *, cpu_vae=False, torch_info=None) -> tuple[list[str], list[str]]:
     """Never quantize, disable smart memory, force disk offload, or combine memory groups."""
     args, warnings = [], list(plan["warnings"])
@@ -441,6 +473,8 @@ def launch_flags(plan: dict, supported: set[str], *, cpu_vae=False, torch_info=N
             args.append(wanted)
         elif wanted:
             warnings.append("installed_comfy_missing_memory_flag")
+    elif dynamic and plan.get("managedPreload") and not cpu_vae:
+        args.append("--disable-dynamic-vram")
     if "--reserve-vram" in supported:
         args.extend(["--reserve-vram", str(plan["reserve_vram_gib"])])
     if "--disable-fast-disk" in supported:
@@ -580,6 +614,11 @@ def write_launch_plan(args):
     resources = collect_resources(storage, args.gpu_index)
     model = model_resource_info(models[default], roots)
     plan = select_profile(resources, model, args.mode)
+    profile = os.getenv("AICC_PROFILE")
+    if os.getenv("AICC_PAINT_NODES", "1") == "1":
+        from mali_config import warm_server
+        warm = warm_server(os.getenv("AICC_LOCAL_ROOT") or storage) if profile == "duo" else None
+        managed_placement(plan, profile, resources["gpu"], warm)
     supported = startup_flags(args.python, Path(args.comfy_path))
     torch_info = startup_torch(args.python, args.gpu_index)
     if not torch_info.get("cudaAvailable"):
@@ -609,6 +648,7 @@ def write_launch_plan(args):
              "supportedFlags": sorted(supported), "torch": torch_info,
              "generatedAt": time.time(), "model": model, "warnings": warnings,
              "memoryPolicy": {"qualityChanges": False, "offload": "native ComfyUI", "diskOffloadForced": False,
+                              "deferPlacement": bool(plan.get("deferPlacement")),
                               "preferVram": plan["prefer_vram"], "launchFreeMiB": resources["gpu"].get("memoryFreeMiB"),
                               "vaeTiling": "explicit job opt-in only", "cpuVae": args.cpu_vae,
                               "ramReserveBytes": plan["ram_reserve_bytes"], "reserveVramGiB": plan["reserve_vram_gib"]}}
