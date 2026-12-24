@@ -6,6 +6,7 @@ umask 077
 root="${AICC_LOCAL_ROOT:-/opt/aicc}"
 export AICC_LOCAL_ROOT="$root" AICC_WORKSPACE_QR=0
 cd "$root/runpod/source/runpod"
+export AICC_HOME="$PWD" AICC_RUN_ID="$BASHPID-$(date +%s%N)"
 python="$root/venvs/bridge/bin/python"
 [[ -x "$python" && -f .env ]] || { echo 'ไม่พบพู่กันที่ติดตั้งไว้ใน Pod นี้' >&2; exit 1; }
 exec "$python" -Bu - <<'PY'

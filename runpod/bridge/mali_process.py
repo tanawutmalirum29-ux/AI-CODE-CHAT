@@ -15,6 +15,7 @@ import time
 import httpx
 
 from errors import BridgeError
+from mali_watch import available, probe, settle, sample
 from mali_config import context_size, check_context, log_summary
 from resource_manager import MALI_FREE_MIB, gpu_info
 
@@ -54,7 +55,7 @@ class MaliServer:
         if child.poll() is None:
             child.terminate()
             try:
-                await asyncio.to_thread(child.wait, timeout=12)
+                await asyncio.to_thread(child.wait, timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
                 await asyncio.to_thread(child.wait, timeout=5)
@@ -101,13 +102,9 @@ class MaliServer:
             self.gpu.state(previous, "IDLE")
 
     async def wake(self, client):
-        if self.child and self.child.poll() is None:
-            try:
-                if (await client.get(self.base + "/health", timeout=5)).is_success:
-                    self.gpu.state(MODEL, "READY", self.child.pid)
-                    return
-            except httpx.HTTPError:
-                pass
+        if self.alive:
+            await settle(self, client)
+            return
         switch = time.monotonic()
         await self.sleep()
         if self.comfy:
@@ -139,12 +136,18 @@ class MaliServer:
         self.baseline = free
         env = {k: os.environ[k] for k in ("HOME", "PATH", "LD_LIBRARY_PATH", "CUDA_HOME", "LANG") if k in os.environ}
         env["CUDA_VISIBLE_DEVICES"] = "0"
+        for name in ("AICC_HOME", "AICC_LOCAL_ROOT", "AICC_RUN_ID"):
+            if name in os.environ:
+                env[name] = os.environ[name]
         try:
             with (self.logfile).open("wb") as logfile:
                 self.child = subprocess.Popen([sys.executable, "-c", EXEC_CHILD, str(os.getpid()), *self.command],
                                               env=env, stdin=subprocess.DEVNULL, stdout=logfile, stderr=subprocess.STDOUT)
             self.pid_file.write_text(str(self.child.pid) + "\n")
-            deadline = time.monotonic() + 450
+            deadline = time.monotonic() + 240
+            progress_at = started
+            previous = None
+            self.gpu.metrics["loadCount"] = self.gpu.metrics.get("loadCount", 0) + 1
             while self.child.poll() is None and time.monotonic() < deadline:
                 try:
                     if (await client.get(self.base + "/health", timeout=3)).is_success:
@@ -165,11 +168,24 @@ class MaliServer:
                                     self.gpu.metrics.update(maliFootprintMiB=round(free-after), footprintContext=self.context)
                             self.gpu.metrics.update(summary, context=self.context, loadSeconds=round(time.monotonic()-started, 3),
                                                     switchSeconds=round(time.monotonic()-switch, 3))
+                            if not await available(self, client):
+                                raise BridgeError(503, "slot_busy", "มะลิยังไม่คืน slot หลังโหลด")
+                            self.gpu.state(MODEL, "PROCESSING")
+                            await probe(self, client)
                             self.gpu.state(MODEL, "READY", self.child.pid)
                             return
                 except httpx.HTTPError:
                     pass
-                await asyncio.sleep(1)
+                if time.monotonic() - started > 5:
+                    observed = await asyncio.to_thread(sample, self.child.pid)
+                    self.gpu.metrics.update(observed, loadingSeconds=round(time.monotonic()-started, 2))
+                    progress = (observed.get("readBytes"), observed.get("majorFaults"),
+                                observed.get("vramFreeMiB"), self.logfile.stat().st_size)
+                    if previous != progress:
+                        previous, progress_at = progress, time.monotonic()
+                    if time.monotonic() - progress_at > 90:
+                        raise BridgeError(503, "load_stalled", "มะลิไม่คืบหน้าระหว่างโหลด ตรวจ I/O และ VRAM")
+                await asyncio.sleep(.5)
             raise BridgeError(503, "mali_start", "เปิดมะลิไม่สำเร็จ ตรวจ log ของมะลิใน Pod")
         except BaseException:
             await self.stop()
@@ -207,7 +223,7 @@ class MaliServer:
             if isinstance(exc, asyncio.CancelledError):
                 raise
             try:
-                async with asyncio.timeout(480):
+                async with asyncio.timeout(300):
                     await self.wake(client)
             except Exception as rollback:
                 raise BridgeError(503, "context_restore", "โหลด Context เดิมกลับไม่สำเร็จ ตรวจ VRAM และ log มะลิ") from rollback

@@ -1,9 +1,7 @@
 """Reclaim the TCP port needed by the installer in this dedicated Pod."""
 import errno
 import os
-import signal
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -82,69 +80,21 @@ def protected(proc, bound):
     return any(os.path.basename(arg).startswith((b"jupyter", b"sshd")) for arg in args)
 
 
-def stop_supervised(pids):
-    # Ask supervisord to stop just the matched service so it cannot respawn
-    # between the proxy probe and the real API (e.g. template nginx).
-    try:
-        result = subprocess.run(["supervisorctl", "status"], capture_output=True, text=True, timeout=3)
-        for line in result.stdout.splitlines():
-            fields = line.split()
-            if (len(fields) >= 4 and fields[1:3] == ["RUNNING", "pid"]
-                    and fields[3].rstrip(",") in pids and fields[0] != "all"):
-                subprocess.run(["supervisorctl", "stop", fields[0]], timeout=5,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
-def release(port, grace=2):
-    # Pin PIDs and recheck ownership before signalling, even after a restart.
+def release(port):
+    # The launch election has already stopped owned services. An unrelated
+    # listener is never evidence of a stale AI process, including on QR ports.
     ports = sockets()
-    if port not in ports.values():
-        return
-    handles = {}
-    try:
-        for proc in Path("/proc").iterdir():
-            if not proc.name.isdigit() or port not in owned(proc, ports):
-                continue
+    for proc in Path("/proc").glob("[0-9]*"):
+        bound = owned(proc, ports)
+        if port in bound:
             try:
-                handles[proc] = os.pidfd_open(int(proc.name))
-                bound = owned(proc, ports)
-                if port not in bound:
-                    os.close(handles.pop(proc))
-                    continue
-                if protected(proc, bound):
-                    raise ProtectedListener(port, proc, bound)
-            except (FileNotFoundError, ProcessLookupError):
+                raise ProtectedListener(port, proc, bound)
+            except FileNotFoundError:
                 continue
-        if not handles:
-            return
-        stop_supervised({proc.name for proc in handles})
-        for sig, delay in ((signal.SIGTERM, grace), (signal.SIGKILL, 1)):
-            ports = sockets()
-            if port not in ports.values():
-                return
-            for proc, handle in handles.items():
-                if port not in owned(proc, ports):
-                    continue
-                print(f"พอร์ต {port} ส่ง {sig.name} ให้ PID {proc.name}", file=sys.stderr, flush=True)
-                try:
-                    signal.pidfd_send_signal(handle, sig)
-                except ProcessLookupError:
-                    pass
-            deadline = time.monotonic() + delay
-            while time.monotonic() < deadline:
-                ports = sockets()
-                if not any(port in owned(proc, ports) for proc in handles):
-                    return
-                time.sleep(0.1)
-    finally:
-        for handle in handles.values():
-            os.close(handle)
 
 
 def acquire(port, bind):
-    """Every launcher, including shared/QR, reclaims the requested TCP port.
+    """Wait for the OS to release a previously managed port.
     Only a local EADDRINUSE warrants takeover. Never signal on a proxy error.
     """
     for attempt in range(5):

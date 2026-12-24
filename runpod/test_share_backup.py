@@ -181,7 +181,7 @@ def test_media_forwarding_preserves_owner_but_never_upgrades_ticket_privileges(t
 
 
 @pytest.mark.parametrize("profile", share.MODELS)
-def test_shared_qr_reclaims_busy_port_then_pairs_on_same_port(profile, tmp_path, configured, capsys):
+def test_shared_qr_preserves_unrelated_listener_then_pairs_on_free_port(profile, tmp_path, configured, capsys):
     stubborn = profile == "image"
     code = """
 import signal, socket, sys, time
@@ -196,10 +196,12 @@ time.sleep(45)
         assert child.stdout.readline() == b"ready\n"
         with model_service(profile) as (api, _):
             with backup.backup(api, tmp_path) as active:
+                assert not active and child.poll() is None
+            child.kill()
+            child.wait()
+            with backup.backup(api, tmp_path) as active:
                 assert active
-                assert child.wait(timeout=3) == (-9 if stubborn else -15)
                 output = capsys.readouterr()
-                assert "SIGTERM" in output.err and ("SIGKILL" in output.err) == stubborn
                 assert "QR PNG" in output.out and f"-{configured}.proxy.runpod.net/v1" in output.out
                 assert request(configured, "/v1/models")[0] == 401
                 status, data = request(configured, "/v1/pair", "Pair " + TOKEN, "POST")
@@ -319,6 +321,10 @@ def request(host, path, key=None):
             f"import socket,time; s=socket.create_server(('127.0.0.1',{configured})); print(1); time.sleep(30)"],
             stdout=subprocess.PIPE)
         assert old.stdout.readline() == b"1\n"
+        blocked = subprocess.run(["bash", HERE / "reopen-image.sh"], capture_output=True, timeout=10)
+        assert blocked.returncode and old.poll() is None
+        old.terminate()
+        old.wait()
         terminal = subprocess.Popen(["bash", HERE / "reopen-image.sh"], stdout=output, stderr=output)
         try:
             for _ in range(200):

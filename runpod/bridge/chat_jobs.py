@@ -15,9 +15,11 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from chat_runtime import estimate_prompt, validate_media
-from gpu_control import GPUManager, pid_file, pod_job
+from gpu_control import GPUManager, pod_job
 from mali_config import context_size, next_context
 from mali_process import standalone
+from mali_watch import inference, available
+from errors import BridgeError
 
 MODEL = "qwen4-prompt"
 MAX_BYTES = 24 * 1024 * 1024
@@ -44,7 +46,12 @@ class Job:
     requested_context: int = 0
     timer: asyncio.TimerHandle | None = None
 
+    progress: object = None
+    stages: list = field(default_factory=lambda: ["queued"])
+
     def update(self, status):
+        if status not in DONE and self.status != status:
+            self.stages.append(status)
         self.status = status
         if status in DONE:
             self.ended = time.monotonic()
@@ -75,10 +82,59 @@ class Chats:
         self.mali = service.mali if service else standalone(self.gpu, base)
         self.lock = asyncio.Lock()
         self.jobs = {}
-        if not service:
-            self.gpu.state(MODEL, "READY", pid_file("qwen4-model"))
+
+    async def start_control(self):
+        # Local-only, never routed through the authenticated web or QR APIs.
+        import os
+        if not self.mali or not os.getenv("AICC_RUN_ID"):
+            return
+        self.control = await asyncio.start_unix_server(self._recover, str(self.mali.home.parent / "mali.sock"))
+        if self.mali.alive:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                if await available(self.mali, client):
+                    self.gpu.state(MODEL, "READY", self.mali.child.pid)
+
+    async def _recover(self, reader, writer):
+        import os
+        from mali_watch import sample, settle
+        def say(text):
+            writer.write((text + "\n").encode())
+        try:
+            if await asyncio.wait_for(reader.readline(), 2) != (os.getenv("AICC_PROFILE", "") + "\n").encode():
+                say("โปรไฟล์ไม่ตรงกับบริการที่เปิดอยู่")
+                return
+            mali = self.mali
+            stats = await asyncio.to_thread(sample, mali.child.pid if mali.alive else 0)
+            free = stats["vramFreeMiB"]
+            say(f"GPU {stats['gpuPercent']}% · VRAM ว่าง {free} MiB · RAM ว่าง {stats['ramAvailableBytes']} ไบต์")
+            if free is None:
+                say("ตรวจ VRAM ไม่ได้ ยังไม่เปลี่ยนโมเดล")
+                return
+            if (self.lock.locked() or self.gpu.guard.locked() or
+                    self.service and (not self.service.free_slots or self.service.waiting)
+                    or any(not job.ended for job in self.jobs.values())):
+                say("มีงานอยู่ รักษางานและการเชื่อมต่อเดิมไว้ ระบบเฝ้าตรวจงานค้างอัตโนมัติ")
+                return
+            with pod_job():
+                async with self.slot(True), httpx.AsyncClient(trust_env=False) as client:
+                    if mali.alive:
+                        idle = await available(mali, client, 0)
+                        say(f"ตรวจ PID {mali.child.pid} · slot " + ("ว่าง" if idle else "ยังไม่ยืนยันว่าว่าง"))
+                        await settle(mali, client, verify=True)
+                    else:
+                        say("มะลิพักอยู่ กำลังโหลดจากไฟล์เดิม")
+                        await mali.wake(client)
+                    say("มะลิสร้างข้อความทดสอบแล้วและคืน slot พร้อมใช้งาน")
+        except Exception as exc:
+            say("กู้คืนไม่สำเร็จ · " + getattr(exc, "message", "ตรวจบริการและหน่วยความจำใน Pod"))
+        finally:
+            writer.close()
+            await writer.wait_closed()
 
     async def close(self):
+        if getattr(self, "control", None):
+            self.control.close()
+            await self.control.wait_closed()
         for job in self.jobs.values():
             job.cancel()
         await asyncio.gather(*(j.task for j in self.jobs.values() if j.task), return_exceptions=True)
@@ -86,10 +142,10 @@ class Chats:
     @asynccontextmanager
     async def slot(self, exclusive=False):
         if self.service:
-            async with self.gpu.chat_slot(self.service, min(600, self.service.s.job_queue_timeout), exclusive=exclusive) as borrowed:
+            async with self.gpu.chat_slot(self.service, min(120, self.service.s.job_queue_timeout), exclusive=exclusive) as borrowed:
                 yield borrowed
         else:
-            await asyncio.wait_for(self.lock.acquire(), 600)
+            await asyncio.wait_for(self.lock.acquire(), 120)
             try:
                 yield False
             finally:
@@ -101,17 +157,23 @@ class Chats:
         policy = body.pop("aicc_context", None)
         exclusive = bool(policy and (policy == "auto" or not self.mali or policy != self.mali.context))
         with pod_job():
-            async with self.slot(exclusive) as borrowed, httpx.AsyncClient(timeout=600, trust_env=False) as client:
+            async with self.slot(exclusive) as borrowed, httpx.AsyncClient(timeout=210, trust_env=False) as client:
                 self.gpu.metrics["queueSeconds"] = round(time.monotonic() - job.created, 3)
-                job.update("loading")
+                if not self.mali or not self.mali.alive:
+                    if self.service and getattr(self.service.comfy, "_loaded_model_id", None):
+                        job.update("releasing")
+                    job.update("loading")
                 try:
-                    async with asyncio.timeout(480):
+                    async with asyncio.timeout(305):
                         if self.mali:
                             if borrowed:
                                 # Never restart a borrowed process alongside a running image.
-                                (await client.get(self.base + "/health", timeout=5)).raise_for_status()
+                                if not await available(self.mali, client):
+                                    raise BridgeError(503, "slot_busy", "รอ slot มะลิระหว่างงานภาพ")
                             else:
                                 await self.mali.wake(client)
+                            job.update("loaded")
+                        job.update("processing")
                         context = await qwen_context(client, self.base)
                         self.gpu.metrics["context"] = context
                     media = any(isinstance(m.get("content"), list) for m in body["messages"])
@@ -137,20 +199,18 @@ class Chats:
                         body["max_tokens"] = output_budget(context, tokens, requested)
                     if "max_tokens" in body:
                         body.pop("max_completion_tokens", None)
-                    job.update("processing")
-                    self.gpu.state(MODEL, "PROCESSING")
-                    async with asyncio.timeout(900), client.stream("POST", self.base + "/v1/chat/completions", json=body) as reply:
-                        yield reply
-                    self.gpu.state(MODEL, "READY")
+                    guard = (inference(self.mali, client, body, tokens, borrowed, job.update)
+                             if self.mali else asyncio.timeout(180))
+                    async with guard as progress:
+                        job.progress = progress if self.mali else None
+                        async with client.stream("POST", self.base + "/v1/chat/completions", json=body) as reply:
+                            yield reply
                 except (asyncio.CancelledError, GeneratorExit):
-                    # Closing the streamed HTTP request interrupts the llama slot.
-                    self.gpu.state(MODEL, "READY" if not self.mali or self.mali.alive else "IDLE")
+                    if self.mali and not self.mali.alive:
+                        self.gpu.state(MODEL, "IDLE")
                     raise
                 except Exception as exc:
-                    if self.mali and self.mali.alive and (isinstance(exc, HTTPException)
-                            or getattr(exc, "code", "") in ("context_limit", "context_resize", "context_memory")):
-                        self.gpu.state(MODEL, "READY")
-                    else:
+                    if getattr(exc, "code", "") != "mali_stalled" and not isinstance(exc, HTTPException):
                         self.gpu.error(MODEL, exc)
                     raise
 
@@ -167,6 +227,8 @@ class Chats:
                     frame = json.loads(data)
                     if frame.get("error"):
                         raise ValueError("upstream")
+                    if job.progress:
+                        job.progress.token(frame)
                     self.gpu.timing(frame)
                     job.size += len(line.encode())
                     if job.size > 4 * 1024 * 1024 or len(job.events) >= 65536:
@@ -175,6 +237,8 @@ class Chats:
                     job.changed.set()
                 else:
                     raise ValueError("incomplete stream")
+            if self.mali and self.gpu.models.get(MODEL) == "READY":
+                job.update("ready")
             job.update("completed")
         except asyncio.CancelledError:
             job.update("cancelled")
@@ -198,9 +262,15 @@ class Chats:
         job.lease()
         try:
             yield b": connected\n\n"
-            announced = 0
+            announced = stages = 0
             while True:
                 job.changed.clear()
+                if not direct and stages < len(job.stages):
+                    pending = job.stages[stages:] if not cursor else job.stages[-1:]
+                    stages = len(job.stages)
+                    for stage in pending:
+                        if stage != "resizing":
+                            yield ("data: " + json.dumps({"aicc_stage": stage}) + "\n\n").encode()
                 if not direct and job.context and announced != job.context:
                     announced = job.context
                     yield ("data: " + json.dumps({"aicc_stage":"context", "tokens":announced}) + "\n\n").encode()
@@ -219,11 +289,7 @@ class Chats:
                 try:
                     await asyncio.wait_for(job.changed.wait(), 10)
                 except asyncio.TimeoutError:
-                    if not direct and job.status in {"queued", "loading"}:
-                        # Out-of-band state has no event ID and never consumes a replay cursor.
-                        yield ("data: " + json.dumps({"aicc_stage": job.status}) + "\n\n").encode()
-                    else:
-                        yield (": " + job.status + "\n\n").encode()
+                    yield b": heartbeat\n\n"
         finally:
             job.watchers -= 1
             if direct:
@@ -291,6 +357,8 @@ class Chats:
                     if not task.done() and await request.is_disconnected():
                         raise HTTPException(499, "Disconnected")
                 return task.result()
+            except BridgeError as exc:
+                raise HTTPException(exc.status, exc.message)
             except (httpx.HTTPError, ValueError, TimeoutError):
                 raise HTTPException(503, "มะลิไม่พร้อม")
             finally:
@@ -338,7 +406,7 @@ class Chats:
         async def cancel(job_id: str, request: Request):
             job = lookup(request, job_id)
             job.cancel()
-            await asyncio.gather(job.task, return_exceptions=True)
+            await asyncio.shield(asyncio.gather(job.task, return_exceptions=True))
             if job.task.cancelled():
                 job.update("cancelled")
             return JSONResponse(job.info(), headers=HEADERS)

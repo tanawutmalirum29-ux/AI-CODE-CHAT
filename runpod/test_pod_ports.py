@@ -130,7 +130,7 @@ def test_fail_closed_on_unverified_proxy(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("profile", ["qwen4", "duo", "sulphur", "image", "video", "hyperswap"])
-def test_busy_http_is_reclaimed_and_verified_on_the_same_port(tmp_path, monkeypatch, capsys, profile):
+def test_unknown_http_listener_is_preserved(tmp_path, monkeypatch, capsys, profile):
     code = """
 import signal, socket, sys, time
 if sys.argv[1] == 'qwen4':
@@ -152,12 +152,10 @@ time.sleep(30)
             assert child.stdout.readline().strip() == b"connected"
             monkeypatch.setattr(ports, "request", proxy)
             env = environment(tmp_path, profile, AICC_HTTP_PORTS=str(port))
-            assert ports.choose(env) == port
-        assert child.wait(timeout=2) == (-9 if profile == "qwen4" else -15)
-        logs = capsys.readouterr()
-        assert logs.out == "" and "SIGTERM" in logs.err
-        assert "SIGKILL" in logs.err if profile == "qwen4" else "SIGKILL" not in logs.err
-        ports.port_cleanup.ensure_free(port)
+            with pytest.raises(RuntimeError):
+                ports.choose(env)
+        assert child.poll() is None
+        assert "SIGTERM" not in capsys.readouterr().err
     finally:
         if child.poll() is None:
             child.kill()

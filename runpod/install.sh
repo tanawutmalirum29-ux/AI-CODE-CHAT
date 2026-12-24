@@ -42,6 +42,7 @@ install_aicc() (
     read -r profile </dev/tty || { echo 'กำหนด AICC_MODEL ก่อน bash' >&2; exit 2; }
   fi
   case "$profile" in
+    coder14|coder30) export AICC_CODER="${profile#coder}"; profile=coder ;;
     4|image) profile=image ;; 6|hyperswap) profile=hyperswap ;;
     7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;;
     10|sulphur) profile=sulphur ;; 5|combo|11|duo) profile=duo ;;
@@ -53,7 +54,7 @@ install_aicc() (
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
   if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
-    echo 'ทุกโหมดจะคืนพอร์ตที่ต้องใช้โดยอัตโนมัติ งานเดิมบนพอร์ตนั้นอาจถูกหยุดทันที รวมถึงพอร์ต QR'
+    echo 'คำสั่งใหม่จะแทนที่งาน AI เดิมใน Pod รวมถึงคิวและการแชร์'
   fi
   if [[ "$AICC_SHARE" == 1 ]]; then
     case "$profile" in
@@ -120,6 +121,94 @@ PY
   mkdir -p "$root" "$AICC_LOCAL_ROOT/tmp"
   export TMPDIR="$AICC_LOCAL_ROOT/tmp" PIP_CACHE_DIR="$AICC_LOCAL_ROOT/.cache/pip"
   cd "$AICC_LOCAL_ROOT"
+  # A share worker can hold the old bootstrap lock indefinitely. Elect before
+  # taking it. The launch child unlocks fd 6 only after inheriting its run ID.
+  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+    [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || exit 2
+    [[ ! -L "$root/election.lock" ]] || exit 1
+    git check-ref-format --branch "$ref" >/dev/null
+    if [[ "$profile" == duo || "$profile" == qwen4 || "$profile" == coder ]]; then
+      command -v nvcc >/dev/null && [[ "$(uname -m)" == x86_64 ]] || exit 2
+    fi
+    if [[ "$profile" == coder ]]; then [[ "${AICC_CODER:-auto}" =~ ^(14|30|auto)$ ]] || exit 2; fi
+    if [[ "$profile" == qwen4 || "$profile" == coder ]]; then [[ -z "${AICC_REMOVE:-}" ]] || exit 2; fi
+    export AICC_ELECTION=1
+    exec 6>"$root/election.lock"
+    flock -w 45 6 || { echo "ตรวจ Git หรือสิทธิ์เปิดชุดก่อนหน้าไม่ทัน" >&2; exit 1; }
+    python3 - "$root" "$profile" "${AICC_ORDER:-${AICC_RUN_ID#*-}}" <<'PY'
+import os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+root, profile, order = sys.argv[1:]
+root = Path(root)
+home = root / "source/runpod"
+if profile in ("duo", "qwen4"):
+    s = os.getenv("AICC_CONTEXT", "8192").lower()
+    if not re.fullmatch("[1-9][0-9]{0,6}k?", s) or not 4096 <= int(s.rstrip("k")) * (1024 if s.endswith("k") else 1) <= 1048576:
+        sys.exit("Context ไม่ถูกต้อง")
+total = int(subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.total",
+                                     "--format=csv,noheader,nounits"], timeout=5))
+if total < {"duo":45000, "qwen4":45000, "coder":22000 if os.getenv("AICC_CODER") == "30" else 12288,
+            "video":12000, "sulphur":12000}.get(profile, 4096):
+    sys.exit("VRAM รวมไม่พอสำหรับโปรไฟล์นี้")
+latest = root / "latest-start"
+if latest.is_symlink() or (latest.exists() and int(latest.read_text()) >= int(order)):
+    sys.exit("มีคำสั่งเปิดชุดใหม่กว่าแล้ว")
+tmp = root / ("order-" + os.environ["AICC_RUN_ID"])
+with tmp.open("x") as out:
+    out.write(order)
+tmp.replace(latest)
+
+def managed(proc):
+    if proc.stat().st_uid != os.geteuid():
+        return False
+    args = (proc / "cmdline").read_bytes().split(b"\0")
+    if not args[0] or any(os.path.basename(a).startswith((b"sshd", b"jupyter")) for a in args):
+        return False
+    env = set((proc / "environ").read_bytes().split(b"\0"))
+    # The original launcher passes these through exec, even to detached
+    # supervisors, QR proxies, hash readers and package/build children.
+    if (b"AICC_HOME=" + bytes(home) in env and b"AICC_LOCAL_ROOT=" + bytes(root.parent) in env
+            and any(re.fullmatch(rb"AICC_RUN_ID=\d+-\d+", e) for e in env)
+            and b"AICC_RUN_ID=" + os.fsencode(os.environ["AICC_RUN_ID"]) not in env):
+        return True
+    # Older wake() deliberately supplied a minimal environment.
+    exe = (proc / "exe").resolve(strict=True)
+    return (exe.parent.parent.parent == root / "qwen4-prompt" and exe.parent.name == "bin"
+            and exe.parent.parent.name.startswith("build-b13005-") and exe.name == "llama-server"
+            and b"qwen4-prompt" in args and b"--alias" in args and exe == Path(os.fsdecode(args[0])))
+
+sent = set()
+started = time.monotonic()
+while True:
+    elapsed = time.monotonic() - started
+    live = 0
+    for proc in Path("/proc").glob("[0-9]*"):
+        pid = int(proc.name)
+        if pid in (1, os.getpid(), os.getppid()):
+            continue
+        try:
+            fd = os.pidfd_open(pid)
+            try:
+                if not managed(proc):
+                    continue
+                live += 1
+                sig = signal.SIGTERM if elapsed < 2 else signal.SIGKILL
+                if (pid, sig) not in sent:
+                    signal.pidfd_send_signal(fd, sig)
+                    print(f"[AI] {sig.name} PID {pid}", flush=True)
+                    sent.add((pid, sig))
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    if not live:
+        break
+    if elapsed > 5:
+        sys.exit("โปรเซส AI เดิมยังไม่ออก ยกเลิกเพื่อป้องกันเปิดซ้อน")
+    time.sleep(.1)
+PY
+  fi
   exec 9>"$root/bootstrap.lock"
   if ! flock -n 9; then
     # An older install.sh keeps fd 9 while its foreground share worker is

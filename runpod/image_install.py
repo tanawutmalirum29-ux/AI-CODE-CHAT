@@ -231,8 +231,11 @@ def duo_memory(gpu, ram, *, before_stop=False):
     free, available = gpu.get("memoryFreeMiB"), ram.get("availableBytes")
     if free is None or available is None:
         raise HardwareError("อ่าน VRAM หรือ RAM ว่างหลังหยุดบริการเดิมไม่ได้")
-    if free < MALI_FREE_MIB:
-        raise HardwareError(f"VRAM ว่าง {free/1024:.2f} GiB ต้องว่างอย่างน้อย {MALI_FREE_MIB/1024:g} GiB "
+    from bridge.mali_config import warm_server
+    # The 34 GiB admission was already checked before starting this exact PID.
+    required = 8192 if warm_server(ROOT) else MALI_FREE_MIB
+    if free < required:
+        raise HardwareError(f"VRAM ว่าง {free/1024:.2f} GiB ต้องว่างอย่างน้อย {required/1024:g} GiB "
                             "ก่อนเปิดมะลิ ตรวจโปรเซสที่ยังใช้ GPU ด้วย nvidia-smi")
     if available < 8 * GIB:
         raise HardwareError(f"RAM ว่าง {available/GIB:.2f} จาก {system/GIB:.2f} GiB "

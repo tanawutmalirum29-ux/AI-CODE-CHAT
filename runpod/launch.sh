@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 umask 077
 cd "$AICC_HOME"
+if [[ "${AICC_ELECTION:-}" == 1 ]]; then flock -u 6; exec 6>&-; fi
 export AICC_STATUS="$AICC_LOCAL_ROOT/runpod/install.json"
 profile="$AICC_PROFILE"
 mark_stage() {
@@ -30,8 +31,8 @@ fi
 begin_gpu_handoff() {
   [[ ! -L "$AICC_LOCAL_ROOT/runpod/gpu.lock" ]] || exit 1
   exec 7>"$AICC_LOCAL_ROOT/runpod/gpu.lock"
-  echo "รอให้งานเดิมบน GPU เสร็จก่อนเปลี่ยนชุด AI"
-  flock -w 14400 7 || { echo "GPU ยังทำงานอยู่ ยกเลิกการสลับ" >&2; exit 1; }
+  echo "ตรวจว่า GPU lock เดิมถูกคืนแล้ว"
+  flock -w 5 7 || { echo "GPU ยังทำงานอยู่ ยกเลิกการสลับ" >&2; exit 1; }
   AICC_FREE_TARGET="$(python3 "$AICC_HOME/bridge/gpu_control.py")"
 }
 end_gpu_handoff() {

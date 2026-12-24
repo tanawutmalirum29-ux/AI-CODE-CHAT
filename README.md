@@ -22,7 +22,9 @@
 2. ถ้าต้องการ QR และลิงก์สำรอง ให้เปิด **HTTP 8001** หรือพอร์ต HTTP อื่นใน RunPod แยกจาก Jupyter ถ้าไม่มีพอร์ตที่เข้าถึงได้ ระบบยังเชื่อมออกไปหาเว็บได้
 3. ถ้าต้องการใช้โมเดลซ้ำข้ามเครื่อง ให้แนบ Global หรือ Network Volume ตอน Deploy หากจะใช้ดิสก์ Pod โดยตรง ให้เติม `--local` หลัง `--qr` ได้เลย
 
-> **ทุกคำสั่ง RunPod ที่เปิดพอร์ตจะคืนพอร์ตที่ใช้เสมอ** ทั้งช่องทางส่วนตัว พอร์ตภายในของ `--share` และ HTTP สำรองของ `--share --qr` ทุกชุดและทุกที่เก็บ รวมถึง `AICC_PORT` ที่ระบุเอง ถ้าพอร์ตถูกจับอยู่ ระบบจะหยุดทุกโปรเซสที่ฟังพอร์ตนั้นแม้มีงานค้าง ส่ง SIGTERM แล้วตามด้วย SIGKILL หากยังไม่ปิด และลองเปิดเลขเดิมซ้ำ บริการที่ใช้โปรเซสเดียวกันอาจหยุดด้วย ระบบสงวน SSH, Jupyter, PID 1 และสายโปรเซสของตัวติดตั้ง [รายละเอียดการคืนพอร์ต](runpod/IMAGE_QUICKSTART_TH.md#ports)
+> **คำสั่งเปิด AI ล่าสุดจะแทนที่งานเดิมทั้ง Pod** ทั้ง Private, Share และ Share + QR รวมถึงงานที่ยังไม่เสร็จและตัวติดตั้ง ใช้ Terminal ที่สองได้เลย ระบบสงวน Jupyter, SSH และโปรเซสอื่น หากพอร์ตถูกใช้โดยบริการอื่นให้เลือกพอร์ตว่าง
+
+กฎสำหรับผู้พัฒนา ทุกโปรไฟล์ต้องใช้คำสั่ง Share + QR เดียวกับปุ่มคัดลอก เปลี่ยนเฉพาะชื่อท้ายบรรทัด ดู `test/runpod-share.test.mjs` ใน CI คำสั่งเดิม `AICC_CODER=14` หรือ `AICC_CODER=30` กับ `coder` ยังรองรับ
 
 > **ก่อนรัน** คำสั่ง `--share --qr` อนุญาตให้ [AI Code Chat](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding#gpu) ส่งงาน AI มาที่เครื่องนี้ เจ้าของ Pod รับค่าเช่าและค่าโอนข้อมูล รอให้งานเดิมเสร็จเพราะการติดตั้งอาจหยุดบริการ AI เดิม ถ้าต้องการใช้ส่วนตัว ดู[โหมดส่วนตัว](#private)
 
@@ -36,7 +38,13 @@
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr duo
 ```
 
-**ถ้าเพิ่งใช้พู่กันเดี่ยว** รันคำสั่งด้านบนจาก Terminal ใหม่ได้เลย ตัวติดตั้งตรวจขนาดรวมก่อนหยุดบริการเดิม แล้ววัดอีกครั้งเมื่อคืนหน่วยความจำ ต้องมี VRAM ว่าง 34 GiB และ RAM ระบบว่างอย่างน้อย 8 GiB ก่อนลองเปิดชุดคู่ [ดูวิธีตรวจหน่วยความจำ](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
+**กู้มะลิโดยรักษางานปกติ** เปิด Terminal ที่สองบน Pod ที่เริ่มด้วยรุ่นนี้ ใช้ `duo` หรือ `qwen4` ตามชุดที่เปิด ระบบตรวจ GPU และคิวผ่าน Bridge เดิม ไม่ติดตั้งใหม่และไม่ส่งงานเดิมซ้ำ [หลักฐานและข้อจำกัด](runpod/RECOVERY_TH.md)
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/recover.sh | bash -s -- duo
+```
+
+**ถ้าเพิ่งใช้พู่กันเดี่ยว** รันคำสั่ง `bootstrap.sh` สำหรับ duoจาก Terminal ใหม่ได้เลย ตัวติดตั้งตรวจขนาดรวมก่อนหยุดบริการเดิม แล้ววัดอีกครั้งเมื่อคืนหน่วยความจำ ต้องมี VRAM ว่าง 34 GiB และ RAM ระบบว่างอย่างน้อย 8 GiB ก่อนลองเปิดชุดคู่ [ดูวิธีตรวจหน่วยความจำ](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
 
 1. เปิด [แชทเขียนโค้ด](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding) แล้วเลือก **มะลิ + พู่กัน · โหมดภาพ** ในเมนูโมเดลด้านบน หรือกด **สร้างภาพ** ข้างปุ่มพรอมต์
 2. เลือก Pod ที่จับคู่ไว้ หรือเลือก **GPU ที่แชร์** เพื่อใช้เครื่อง `duo` ที่ว่าง เมื่อใช้เครื่องที่แชร์ เว็บจะขอยืนยันทุกครั้ง เพราะเจ้าของเครื่องอาจเห็นข้อความ ภาพอ้างอิง และภาพผลลัพธ์
@@ -90,13 +98,13 @@ Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` 
 **Qwen2.5 Coder 14B · VRAM ว่างอย่างน้อย 12 GiB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | AICC_CODER=14 bash -s -- --share --qr coder
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr coder14
 ```
 
 **Qwen3 Coder 30B · VRAM ว่างอย่างน้อย 22,000 MiB**
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | AICC_CODER=30 bash -s -- --share --qr coder
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --share --qr coder30
 ```
 
 </details>
@@ -154,7 +162,7 @@ Coder ทั้งสองรุ่นต้องใช้ CUDA development �
 | กรอกเอง | เห็น `URL` ลงท้ายด้วย `/v1` และ `API Key` | คัดลอกทั้งคู่ลงหน้าตั้งค่า Provider หรือ GPU ตามประเภทโมเดล ใช้ต่อได้เมื่อ QR หมดอายุขณะที่บริการยังเปิดอยู่ |
 
 - หากเชื่อมอัตโนมัติไม่ได้ แต่พอร์ตสำรองตรวจผ่านแล้ว ใช้ QR หรือลิงก์ได้ทันทีโดยไม่ต้องติดตั้งใหม่ ออก QR ใหม่จากอีก Terminal ด้วยคำสั่งในบรรทัด `Renew`
-- หากไม่มี QR ให้ตรวจ **Connect → HTTP services** ว่ามี HTTP 8001 เปิดไว้ ระบบคืนพอร์ตที่ใช้งานอยู่ให้เอง ระบุพอร์ตเองด้วย `AICC_PORT=9008` ก่อน `bash` ในคำสั่งเดิม ระบบไม่แสดงลิงก์ที่ยังตรวจไม่ผ่าน
+- หากไม่มี QR ให้ตรวจ **Connect → HTTP services** ว่ามี HTTP 8001 เปิดไว้ เลือกพอร์ตที่ไม่มีบริการอื่นใช้งาน ระบุพอร์ตเองด้วย `AICC_PORT=9008` ก่อน `bash` ในคำสั่งเดิม ระบบไม่แสดงลิงก์ที่ยังตรวจไม่ผ่าน
 - **รักษาความลับของ QR และคีย์** ผู้ที่มีคีย์สามารถใช้งานโมเดลได้ คีย์นี้ใช้กับ API สำรองของรอบนี้เท่านั้น การรับงานอัตโนมัติไม่ต้องกรอกคีย์หรือสแกน QR
 - ส่งเฉพาะงานที่เปิดเผยได้ ผู้ให้ใช้เครื่องอาจเห็นข้อมูลที่ส่งไป ดาวน์โหลดผลลัพธ์จากงานที่แชร์ภายใน 5 นาที ตรวจผลงานใน Studio ก่อนปิดเครื่อง
 - หากต้องการรับงานอัตโนมัติอย่างเดียว ให้เอา `--qr` ออกจากคำสั่ง โหมด `--share` เดิมจะใช้เฉพาะการเชื่อมต่อขาออก
@@ -170,7 +178,7 @@ Coder ทั้งสองรุ่นต้องใช้ CUDA development �
 curl -qfsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/reopen-image.sh | bash
 ```
 
-คำสั่งนี้ตรวจพู่กันที่เปิดอยู่ คืนพอร์ต **8001** แล้วเปิดทางสำรองโดยใช้ Bridge เดิม ไม่ติดตั้งโมเดลซ้ำหรือเปิดตัวรับงานแชร์เพิ่ม เปิด Terminal ใหม่นี้ค้างไว้ เก็บ URL กับคีย์และ QR เป็นความลับ หากใช้ HTTP เลขอื่น ให้ใส่ `AICC_PORT=9008` ก่อน `bash` แทน หากทางสำรองทำงานอยู่แล้วและ QR หมดอายุ ให้ใช้คำสั่ง `Renew` ที่พิมพ์ไว้ใน Terminal เดิม
+คำสั่งนี้ตรวจพู่กันที่เปิดอยู่ ตรวจพอร์ตว่าง **8001** แล้วเปิดทางสำรองโดยใช้ Bridge เดิม ไม่ติดตั้งโมเดลซ้ำหรือเปิดตัวรับงานแชร์เพิ่ม เปิด Terminal ใหม่นี้ค้างไว้ เก็บ URL กับคีย์และ QR เป็นความลับ หากใช้ HTTP เลขอื่น ให้ใส่ `AICC_PORT=9008` ก่อน `bash` แทน หากทางสำรองทำงานอยู่แล้วและ QR หมดอายุ ให้ใช้คำสั่ง `Renew` ที่พิมพ์ไว้ใน Terminal เดิม
 
 <a id="storage"></a>
 
@@ -310,7 +318,7 @@ Cloudflare Workers Builds เผยแพร่จาก `main` ตรวจร�
 
 ### ตัวเลือกติดตั้งและ Runtime Cache
 
-`bootstrap.sh` และ `install.sh` รองรับ `duo`, `qwen4`, `coder`, `image`, `video`, `sulphur` และ `hyperswap` ใช้คำสั่งบรรทัดเดียวข้างบนได้เหมือนเดิม ตัวอย่างติดตั้งส่วนตัวด้วย Global Volume ที่แนบไว้กับ `/workspace` และเปิด HTTP 8001
+`bootstrap.sh` และ `install.sh` รองรับ `duo`, `qwen4`, `coder14`, `coder30`, `coder`, `image`, `video`, `sulphur` และ `hyperswap` ใช้คำสั่งบรรทัดเดียวข้างบนได้เหมือนเดิม ตัวอย่างติดตั้งส่วนตัวด้วย Global Volume ที่แนบไว้กับ `/workspace` และเปิด HTTP 8001
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash -s -- --global duo

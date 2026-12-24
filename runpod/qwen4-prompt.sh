@@ -104,13 +104,16 @@ if summary.get("unusedUnknown"):
     print("ตรวจชื่อ unused tensor ใน llama.log ก่อนสรุปว่าเป็น MTP", file=sys.stderr)
 body = {"model": model, "messages": [{"role": "user", "content": "Write only a short image prompt of a red apple on a wooden table."}], "max_tokens": 256, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}
 req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-with urllib.request.urlopen(req, timeout=180) as response:
+with urllib.request.urlopen(req, timeout=90) as response:
     result = json.load(response)
     content = result["choices"][0]["message"].get("content")
     print("Qwen4 probe timings", result.get("timings"))
 if not isinstance(content, str) or not content.strip():
     raise SystemExit("Qwen4 inference returned no text")
 print(f"Qwen4 text inference OK; context={context} tokens")
+import os
+if os.getenv("AICC_VISION_PROOF") == "1":
+    sys.exit(0)
 # Two distinct generated PNGs with identical questions verify visual grounding,
 # not merely HTTP acceptance. No external images or dependencies are required.
 def chunk(kind, payload):
@@ -128,7 +131,7 @@ for expected, rgb in (("red", (255, 0, 0)), ("blue", (0, 0, 255))):
     ]}]
     body["temperature"] = 0
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=180) as response:
+    with urllib.request.urlopen(req, timeout=90) as response:
         answer = json.load(response)["choices"][0]["message"].get("content") or ""
     colors = set(re.findall(r"\b(?:red|blue)\b", answer.lower()))
     if colors != {expected}:
@@ -142,15 +145,14 @@ proof="$( { sha256sum "$build/bin/llama-server" bridge/mali_config.py qwen4-prom
             printf '%s\n' "$driver"
             printf '%s\n' "$recipe" "$context" "$vram"; } | sha256sum | cut -d' ' -f1 )"
 tested="$root/verified-$proof"
+export AICC_VISION_PROOF=0
 if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" != 1 && "${AICC_VERIFY_FULL:-}" != 1 && "${AICC_TEST_INFERENCE:-}" != 1 &&
       -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" &&
       "${AICC_RUNTIME_CACHE:-}" != refresh ]] &&
       { [[ -f "$tested/passed" ]] || runtime_restore mali-verified "$tested" "$proof"; } &&
       [[ -f "$tested/passed" && "$(<"$tested/passed")" == "$proof" ]]; then
-  printf '%s ctx=%s\n' "$arch" "$context" > "$root/duo-fit"
-  trap - ERR
-  echo "มะลิใช้ผลตรวจข้อความและภาพที่ตรงกับ Pod นี้ ตรวจความพร้อมอีกครั้งตอนปลุก"
-  exit 0
+  export AICC_VISION_PROOF=1
+  echo "มะลิใช้ผลตรวจภาพเดิม ตรวจข้อความจริงและ slot ก่อนเริ่ม"
 fi
 if [[ "${1:-}" == --duo && "${AICC_TRACE_GPU:-}" == 1 ]]; then
   # Trace the isolated smoke test only. Never dump user prompts on later wakes.
@@ -168,12 +170,15 @@ pid=$!
 echo "$pid" > "$pids/qwen4-model.pid"
 ln -sfn "llama-$context.log" "$root/llama.log"
 ready=0
-for ((i=0; i<300; i++)); do
+deadline=$((SECONDS+240))
+while ((SECONDS < deadline)); do
   kill -0 "$pid" 2>/dev/null || break
   if curl -fs --max-time 2 "http://127.0.0.1:$local_port/health" >/dev/null; then ready=1; break; fi
   sleep 2
 done
-if (( ready == 1 )) && probe_context; then
+if (( ready == 1 )) && probe_context &&
+    curl -fsS --max-time 5 "http://127.0.0.1:$local_port/slots?fail_on_no_slot=1" |
+    python3 -c 'import json,sys; rows=json.load(sys.stdin);sys.exit(not (len(rows)==1 and rows[0]["is_processing"] is False))'; then
   free_mib="$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits | tr -d '[:space:]')"
   if [[ "$free_mib" =~ ^[0-9]+$ ]] && (( free_mib >= 1024 )); then
     selected=1
@@ -192,16 +197,23 @@ if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recip
   runtime_save mali-verified "$tested" "$proof"
 fi
 if [[ "${1:-}" == --duo ]]; then
-  stop_attempt
-  rm -f "$pids/qwen4-model.pid"
-  python3 "$AICC_HOME/bridge/gpu_control.py" 34816
+  if [[ "${AICC_TRACE_GPU:-}" == 1 ]] || (( free_mib < 8192 )); then
+    stop_attempt
+    rm -f "$pids/qwen4-model.pid"
+    python3 "$AICC_HOME/bridge/gpu_control.py" 34816
+    echo 'คืน VRAM ก่อนเตรียมพู่กัน (trace หรือพื้นที่เหลือน้อย)'
+  else
+    python3 -c 'import json,sys,os; print(json.dumps(dict(run=os.environ["AICC_RUN_ID"],pid=int(sys.argv[1]),baseline=int(sys.argv[2]),free=int(sys.argv[3]),command=sys.argv[4:])))' \
+      "$pid" "$baseline" "$free_mib" "${server[@]}" > "$root/warm.tmp"
+    mv -T "$root/warm.tmp" "$root/warm.json"
+    echo 'มะลิผ่านการทดสอบ เก็บไว้ให้ Bridge ใช้ต่อ'
+  fi
   if [[ "${AICC_TRACE_GPU:-}" == 1 ]]; then
     python3 -c 'from bridge.mali_config import trace_summary; import sys; print(trace_summary(sys.argv[1]))' "$root/llama.log"
   fi
   # The combined bridge owns every subsequent start and stop of this model.
   printf '%s ctx=%s\n' "$arch" "$context" > "$root/duo-fit"
   trap - ERR
-  echo 'ทดสอบมะลิผ่านแล้ว คืน VRAM ก่อนเริ่มพู่กัน'
   exit 0
 fi
 export AICC_QWEN4_VISION=1

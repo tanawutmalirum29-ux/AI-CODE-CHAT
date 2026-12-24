@@ -157,6 +157,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
             image_jobs.store.close()
             raise
         try:
+            if duo:
+                await chats.start_control()
             await video_svc.start()
             await image_jobs.start()
             yield

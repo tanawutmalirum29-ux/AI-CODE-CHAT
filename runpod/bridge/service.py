@@ -381,6 +381,7 @@ class ImageService:
         watcher = None
         gpu_start = time.monotonic()
         media_start = None
+        restore_chat = bool(self.mali and self.mali.alive)
         try:
             if context:
                 if context.record.get("cancel_requested"):
@@ -617,6 +618,16 @@ class ImageService:
                 if not self.gpu.parallel:
                     await asyncio.to_thread(record_result, self.profile_storage, policy, resources.peak_vram_bytes)
             self.gpu.state(spec.id, "READY")
+            if (restore_chat and not self.mali.alive and not self.waiting and
+                    not (req.mali and req.review) and not recovering):
+                # Hand back a previously resident chat model only after the
+                # graph settled, while this task still owns the scheduler slot.
+                import httpx
+                try:
+                    async with httpx.AsyncClient(trust_env=False) as client:
+                        await self.mali.wake(client)
+                except Exception as exc:
+                    self.gpu.error("qwen4-prompt", exc)  # Keep successful image output.
             if not recovering:
                 self.gpu.metrics["imageSeconds"] = round(time.monotonic() - media_start, 3)
             return out
