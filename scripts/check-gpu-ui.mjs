@@ -166,7 +166,8 @@ try {
   await openDetails(page.locator('#sharedGpu'));
   await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
   await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),8);
+  assert.equal(await page.locator('#shareInstall option').count(),9);
+  assert.equal(await page.locator('#shareInstall option[value="coder48"]').count(),1);
   assert.ok(await page.isVisible('#shareReopenCopy'));
   assert.match(await page.inputValue('#shareReopenCommand'),/main\/runpod\/reopen-image\.sh \| bash$/);
   for (const id of ['shareInstall','shareProfile']) {
