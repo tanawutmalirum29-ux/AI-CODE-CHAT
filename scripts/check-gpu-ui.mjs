@@ -90,6 +90,14 @@ try {
     assert.equal(await control.inputValue(), 'auto');
     assert.deepEqual(await control.locator('option').evaluateAll(nodes => nodes.map(node => node.value)),
       ['auto', 'maximum_compatibility', 'balanced', 'maximum_performance']);
+    const performance = row.locator('[data-field="performanceMode"]');
+    assert.equal(await performance.locator('option').count(), 7);
+    await performance.selectOption('custom');
+    const reserve = row.locator('[data-field="reserveGiB"]');
+    assert.ok(await reserve.isVisible());
+    assert.equal(await reserve.inputValue(), '3');
+    await performance.selectOption('auto');
+    assert.ok(!await reserve.isVisible());
     const checkbox = row.locator('[data-field="vaeTiling"]');
     assert.equal(await checkbox.isChecked(), false);
     console.log(`GPU advanced settings: ${width}x${height}, Auto default, tiling opt-in, no horizontal control overflow`);

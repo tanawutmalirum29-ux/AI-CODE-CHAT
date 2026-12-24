@@ -193,6 +193,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         if path in {"/v1/images/generations", "/v1/images/edits"}:
             kind = "edits" if path.endswith("/edits") else "image"
             app.state.diagnostics.timing(kind, (time.monotonic() - started) * 1000, response.status_code)
+        elif path.startswith("/v1/images/jobs"):
+            app.state.diagnostics.timing("image_jobs", (time.monotonic() - started) * 1000, response.status_code)
         return response
 
     @app.exception_handler(BridgeError)
@@ -263,6 +265,8 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
                            "retention_seconds": s.job_retention_seconds,
                            "key_retention_seconds": s.job_key_retention_seconds,
                            "max_job_seconds": s.job_max_seconds, "queue_timeout_seconds": s.job_queue_timeout},
+            "paint_performance": {"modes": ["auto", "maximum_speed", "maximum_quality", "low_vram",
+                                            "cost_efficient", "stability", "custom"], "reserve_gib": [0.5, 16]},
             "memory_management": {"default": "auto", "modes": ["auto", "maximum_compatibility", "balanced", "maximum_performance"],
                                   "vae_tiling": "explicit_opt_in", "runtime_cli_changes_require_restart": True}},
             headers={"Cache-Control": "no-store"})

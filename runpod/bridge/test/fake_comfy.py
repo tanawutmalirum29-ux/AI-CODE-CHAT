@@ -131,6 +131,8 @@ class FakeComfy:
                     outputs = ({"11": {"images": [{"filename": f"{pid}.mp4", "subfolder": "", "type": "temp"}], "animated": [True]}}
                                if pid in fake.video_prompts else
                                {"8": {"images": [{"filename": f"{pid}.png", "subfolder": "", "type": "temp"}]}})
+                    if "93" in fake.prompts[pid]:
+                        outputs["8"]["images"].append({"filename": f"{pid}-2.png", "subfolder": "", "type": "temp"})
                     return self._send(200, {pid: {"status": {"status_str": "success", "completed": True}, "outputs": outputs}})
                 if p == "/view":
                     q = parse_qs(u.query)

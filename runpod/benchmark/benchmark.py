@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from benchmark_stats import summarize_jobs  # noqa: E402
 
 MODEL = "qwen-rapid-aio-nsfw-v23"
-VRAM_TARGETS = [8, 12, 16, 24, 32, 48]
+VRAM_TARGETS = [4, 6, 8, 10, 12, 16, 24, 32, 48, 80, 96]
 SIZES = [512, 768, 1024]
 QUALITY = {"model": MODEL, "steps": 4, "cfg_scale": 1.0,
            "sampler": "euler_ancestral", "scheduler": "beta", "batch_size": 1}
@@ -131,9 +131,19 @@ def safe_status(data):
     result = {k: data[k] for k in keys if k in data and isinstance(data[k], (str, int, float, bool, type(None)))}
     metric_keys = {"queue_seconds", "model_load_seconds", "processing_seconds", "generation_seconds", "total_seconds",
                    "image_count", "completed_images", "cold_start", "peak_vram_bytes", "peak_ram_bytes", "offload_count",
-                   "oom_retries", "memory_profile", "per_image_seconds"}
+                   "oom_retries", "fresh_sampling", "memory_profile", "per_image_seconds", "oom_count", "retry_overhead_seconds",
+                   "average_cpu_percent", "average_vram_mib", "average_gpu_percent", "average_power_w",
+                   "sampled_idle_seconds", "postprocess_seconds", "loadedMiB", "offloadedMiB", "decode_batch"}
     metrics = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
     result["metrics"] = {k: v for k, v in metrics.items() if k in metric_keys}
+    stages = metrics.get("stage_seconds")
+    if isinstance(stages, dict):
+        result["metrics"]["stage_seconds"] = {k: v for k, v in stages.items()
+            if k in ("preload", "loader", "sampling", "saving", "text", "decode", "latent")
+            and type(v) in (int, float) and math.isfinite(v) and v >= 0}
+    steps = metrics.get("sampling_step_seconds")
+    if isinstance(steps, list):
+        result["metrics"]["sampling_step_seconds"] = [x for x in steps[:512] if type(x) in (int, float) and math.isfinite(x) and x >= 0]
     quality = data.get("quality") if isinstance(data.get("quality"), dict) else {}
     result["quality"] = {k: quality[k] for k in (*QUALITY, "width", "height", "weight_precision")
                          if k in quality and isinstance(quality[k], (str, int, float))}
@@ -158,9 +168,10 @@ def safe_hardware(data):
                "swapTotalBytes", "swapFreeBytes", "driverVersion", "computeCapability", "fp16Hardware",
                "bf16Hardware", "fp8Hardware", "logicalCores", "usableCores", "physicalCores", "sizeBytes",
                "family", "format", "found", "errorCode", "sampledAt", "generatedAt", "version", "cudaVersion",
-               "cudaAvailable", "cudaKernelReady", "bf16Supported", "fp8StorageAvailable", "sdpaAvailable"}
+               "powerW", "powerLimitW", "h2dGBps", "d2hGBps", "deviceCopyGBps", "pcieWidth", "pcieGeneration",
+               "syncWriteMiBs", "warmReadMiBs", "cudaAvailable", "cudaKernelReady", "bf16Supported", "fp8StorageAvailable", "sdpaAvailable"}
     containers = {"resources", "hardware", "snapshot", "gpus", "gpu", "ram", "memory", "cpu", "disk", "versions",
-                  "dtype_support", "capabilities", "plan", "runtime", "model", "torch"}
+                  "dtype_support", "capabilities", "plan", "runtime", "model", "torch", "storageProbe"}
 
     def keep(obj, depth=0):
         if depth > 7:
@@ -261,7 +272,8 @@ class BridgeClient:
             if exc.response.status_code != 404:
                 raise
         body = {"model": MODEL, "prompt": PROMPTS[case["mode"]], "size": case["size"],
-                "steps": 4, "cfg_scale": 1.0, "seed": SEED, "n": 1}
+                "steps": 4, "cfg_scale": 1.0, "seed": SEED, "n": 1, "benchmark_fresh": True,
+                "performance_mode": case.get("performance_mode", "auto")}
         kwargs = {"headers": {"Idempotency-Key": key}}
         if case["mode"] == "generation":
             kwargs["json"] = body
@@ -291,6 +303,8 @@ def main(argv=None):
     parser.add_argument("--resume", action="store_true", help="Recover the exact run in --output; never create duplicate cases")
     parser.add_argument("--sizes", type=int, nargs="+", choices=SIZES, default=SIZES)
     parser.add_argument("--warm-repeats", type=int, choices=range(1, 21), default=3)
+    parser.add_argument("--performance-mode", choices=("auto", "maximum_speed", "maximum_quality",
+                        "low_vram", "stability", "cost_efficient"), default="auto")
     parser.add_argument("--expected-vram-gib", type=int, choices=VRAM_TARGETS, help="Operator target label, not a measurement")
     parser.add_argument("--hourly-rate", type=finite_positive, help="Actual GPU price in your chosen currency/hour")
     parser.add_argument("--billed-seconds", type=finite_positive, help="Actual billed allocation time including idle/startup")
@@ -300,6 +314,8 @@ def main(argv=None):
                         help="Client observation limit; on expiry cancel owned work and save its ID")
     args = parser.parse_args(argv)
     matrix = plan(args.sizes, args.warm_repeats)
+    for case in matrix["cases"]:
+        case["performance_mode"] = args.performance_mode
     if args.plan:
         print(json.dumps(matrix, ensure_ascii=False, indent=2))
         return 0
@@ -308,7 +324,7 @@ def main(argv=None):
         parser.error("Set IMAGE_API_KEY in the environment (at least 16 characters); never pass it on the command line")
     base = validate_base(args.base_url)
     code_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    config = {"base_fingerprint": hashlib.sha256(base.encode()).hexdigest(), "sizes": args.sizes,
+    config = {"performance_mode": args.performance_mode, "base_fingerprint": hashlib.sha256(base.encode()).hexdigest(), "sizes": args.sizes,
               "warm_repeats": args.warm_repeats, "quality": QUALITY,
               "workload_sha256": workload_fingerprint(args.sizes, args.warm_repeats, code_hash=code_hash)}
     journal = args.output / "run.json"

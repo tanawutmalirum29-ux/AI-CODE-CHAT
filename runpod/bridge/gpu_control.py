@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 
-from resource_manager import MIB, gpu_info, collect_resources
+from resource_manager import MIB, gpu_info, collect_resources, image_admission_mib
 
 
 @contextmanager
@@ -78,6 +78,7 @@ class GPUManager:
         self.metrics = {}
         self.pids = {}
         self.parallel = False
+        self.chat_headroom = 4096
         self.guard = asyncio.Lock()
 
     def state(self, model, state, pid=None):
@@ -133,7 +134,7 @@ class GPUManager:
             async with self.guard:
                 if self.parallel and service.mali.alive:
                     sample = await asyncio.to_thread(gpu_info)
-                    if (sample.get("memoryFreeMiB") or 0) >= 4096:
+                    if (sample.get("memoryFreeMiB") or 0) >= self.chat_headroom:
                         yield True
                         return
         slot = await service.acquire_gpu_slot(time.monotonic() + timeout)
@@ -151,22 +152,38 @@ class GPUManager:
             self.state(spec.id, "PROCESSING", pid_file("comfyui"))
             return None, None
         released = None
+        policy = plan.get("paint") or {}
+        self.metrics["serialPaint"] = policy.get("serial", False)
+        share = False
         if mali:
             # Wait for any borrowed chat before touching its process.
             async with self.guard:
                 self.parallel = False
-                sample = plan["resources"].get("gpu", {})
+                # The preflight sample may predate a borrowed chat's KV growth.
+                sample = await asyncio.to_thread(gpu_info) if mali.alive else {}
+                reserve = policy.get("reserveMiB", 0)
+                self.chat_headroom = 4096 + reserve
                 warm = (mali.shared and getattr(comfy, "_loaded_model_id", None) == spec.id
                         and os.getenv("AICC_GPU_MODE") != "serial" and size[0] * size[1] <= 1024**2
-                        and (sample.get("memoryFreeMiB") or 0) >= 8192)
-                if mali.alive and (warm or self.can_share(sample, plan.get("model", {}), size)):
+                        and (sample.get("memoryFreeMiB") or 0) >= max(8192, policy.get("workspaceMiB", 0)) + self.chat_headroom)
+                budget = {**sample, "memoryFreeMiB": max(0, (sample.get("memoryFreeMiB") or 0) - reserve)}
+                if (mali.alive and not policy.get("serial") and
+                        (warm or self.can_share(budget, plan.get("model", {}), size))):
                     mali.shared = True
-                    self.parallel = True
+                    share = True
                 else:
-                    released = await mali.sleep()
+                    if mali.shared and getattr(comfy, "_loaded_model_id", None) == spec.id:
+                        released = await mali.sleep(keep_media=True)
+                    else:
+                        released = await mali.sleep()
                     previous = getattr(comfy, "_active_model_id", None)
         if previous and previous != spec.id:
             self.state(previous, "UNLOADING")
+        if previous != spec.id:
+            self.metrics.update(residency="unknown", loadedMiB=None, offloadedMiB=None)
+        if (previous == spec.id and policy.get("mode") == "custom"
+                and not policy.get("reusable") and getattr(comfy, "_loaded_model_id", None) == spec.id):
+            await comfy.free_memory(wait=True)
         cold = await comfy.activate_model(spec.id)
         if previous and previous != spec.id:
             self.state(previous, "IDLE")
@@ -175,7 +192,9 @@ class GPUManager:
             if os.getenv("RUNPOD_POD_ID"):
                 # ComfyUI can partially load weights, but still needs a working
                 # set. Do not mistake a successful POST /free for a CUDA sample.
-                minimum = 4096 + int(plan["reserve_vram_gib"] * 1024)
+                capacity = plan["resources"].get("gpu", {}).get("memoryTotalMiB")
+                working = min(4096, int(image_admission_mib(capacity) * .75)) if policy else 4096
+                minimum = working + max(int(plan["reserve_vram_gib"] * 1024), policy.get("reserveMiB", 0))
                 deadline = time.monotonic() + 20
                 while True:
                     free = (await asyncio.to_thread(gpu_info)).get("memoryFreeMiB")
@@ -188,14 +207,15 @@ class GPUManager:
                     await asyncio.sleep(.3)
             self.metrics["switchSeconds"] = round(time.monotonic() - started, 3)
         self.state(spec.id, "LOADING" if cold else "PROCESSING", pid_file("comfyui"))
+        self.parallel = share
         return cold, released
 
 
-def handoff_target(profile, before, tracked):
+def handoff_target(profile, before, tracked, total=None):
     # If PID namespaces differ we cannot attribute allocations. Use the same
     # minimum working set as the profile, then require its own kernel checks.
     required = {"duo": 34*1024, "qwen4": 34*1024, "coder": 12288,
-                "hyperswap": 4096, "image": 12000, "video": 12000,
+                "hyperswap": 4096, "image": image_admission_mib(total), "video": 12000,
                 "sulphur": 12000}.get(profile, 0)
     return max(required, before + tracked - 1024 if tracked else 0)
 
@@ -210,7 +230,7 @@ def verify_handoff(profile, target=None):
         if target is None:
             pids = {pid_file(name) for name in ("comfyui", "qwen4-model", "coder-model")}
             tracked = sum(size for pid, size in process_memory().items() if pid in pids)
-            minimum = handoff_target(profile, int(free), tracked)
+            minimum = handoff_target(profile, int(free), tracked, total)
             if minimum > total:
                 raise SystemExit("GPU มี VRAM รวมไม่พอสำหรับชุดที่เลือก")
             return minimum

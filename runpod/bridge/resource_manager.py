@@ -140,12 +140,21 @@ def gpu_info(gpu_index: str | None = None) -> dict:
             return subprocess.run(["nvidia-smi", "-i", index, "--query-gpu=" + ",".join(selected),
                                    "--format=csv,noheader,nounits"], capture_output=True, text=True,
                                   timeout=4, check=True)
+        extended = ("power.draw", "power.limit", "pcie.link.gen.current", "pcie.link.width.current",
+                    "pcie.link.gen.max", "pcie.link.width.max")
         try:
-            result = query(fields)
+            result = query(fields + extended)
+            if len(next(csv.reader(result.stdout.splitlines()))) == len(fields) + len(extended):
+                fields += extended
         except subprocess.CalledProcessError:
             # Older drivers do not expose compute_cap; retain real VRAM readings.
-            fields = tuple(field for field in fields if field != "compute_cap")
-            result = query(fields)
+            try:
+                result = query(fields)
+                if len(next(csv.reader(result.stdout.splitlines()))) == len(fields) - 1:
+                    fields = tuple(field for field in fields if field != "compute_cap")
+            except subprocess.CalledProcessError:
+                fields = tuple(field for field in fields if field != "compute_cap")
+                result = query(fields)
         parts = next(csv.reader(result.stdout.splitlines()))
         if len(parts) != len(fields):
             raise ValueError("unsupported nvidia-smi query")
@@ -163,6 +172,8 @@ def gpu_info(gpu_index: str | None = None) -> dict:
                 "memoryUsedMiB": _number(parts[3]), "memoryFreeMiB": _number(parts[4]),
                 "driverVersion": parts[5][:32], "utilizationPercent": _number(parts[6]),
                 "temperatureC": _number(parts[7]),
+                **{k: _number(values.get(v)) for k, v in zip(
+                    ("powerW", "powerLimitW", "pcieGeneration", "pcieWidth", "pcieMaxGeneration", "pcieMaxWidth"), extended)},
                 "fp16Hardware": cap >= 5.3 if cap is not None else None,
                 "bf16Hardware": cap >= 8 if cap is not None else None,
                 "fp8Hardware": cap >= 8.9 if cap is not None else None,
@@ -179,7 +190,7 @@ def _safe_runtime(path: Path) -> dict:
         if not isinstance(raw, dict):
             return {}
         # Never return arbitrary environment/config content through diagnostics.
-        keys = ("profile", "mode", "cliFlags", "supportedFlags", "torch", "generatedAt", "warnings", "model", "memoryPolicy")
+        keys = ("profile", "mode", "cliFlags", "supportedFlags", "torch", "generatedAt", "warnings", "model", "memoryPolicy", "storageProbe", "comfyRevision")
         return {key: raw[key] for key in keys if key in raw}
     except (OSError, ValueError):
         return {}
@@ -201,11 +212,21 @@ def collect_resources(storage_path=None, gpu_index=None, runtime_file=None) -> d
     except (AttributeError, OSError):
         usable_cores = os.cpu_count()
     physical_cores = None
+    ticks = {}
     try:
         import psutil
         physical_cores = psutil.cpu_count(logical=False)
-    except (ImportError, OSError):
-        pass
+        times = psutil.cpu_times()
+        ticks = {"totalTicks": sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0),
+                 "idleTicks": times.idle + getattr(times, "iowait", 0)}
+    except (ImportError, OSError, AttributeError):
+        if sys.platform.startswith("linux"):
+            try:
+                with open("/proc/stat") as file:
+                    counters = list(map(int, file.readline().split()[1:9]))
+                ticks = {"totalTicks": sum(counters), "idleTicks": counters[3] + counters[4]}
+            except (OSError, ValueError, IndexError):
+                pass
     cpu_name = platform.processor()
     if not cpu_name and sys.platform.startswith("linux"):
         try:
@@ -215,7 +236,7 @@ def collect_resources(storage_path=None, gpu_index=None, runtime_file=None) -> d
             pass
     runtime = _safe_runtime(Path(runtime_file or os.environ.get("GPU_RUNTIME_PROFILE", str(storage / "runpod" / "resource-profile.json"))))
     return {"sampledAt": time.time(), "gpu": gpu_info(gpu_index), "ram": memory_info(), "disk": disk_info,
-            "cpu": {"name": cpu_name[:160] or None, "logicalCores": os.cpu_count(), "physicalCores": physical_cores, "usableCores": usable_cores},
+            "cpu": {**ticks, "name": cpu_name[:160] or None, "logicalCores": os.cpu_count(), "physicalCores": physical_cores, "usableCores": usable_cores},
             "platform": {"system": platform.system(), "release": platform.release(), "machine": platform.machine()},
             "runtime": runtime}
 
@@ -262,6 +283,11 @@ def model_resource_info(spec, model_roots=None) -> dict:
     return result
 
 
+def image_admission_mib(total):
+    """Minimum free space to start ComfyUI. Partial loading depends on RAM."""
+    return min(12000, max(3072, math.floor((total or 16384) * .75)))
+
+
 def select_profile(resources: dict, model: dict | None = None, mode: str = "auto", oom_retry: int = 0) -> dict:
     if mode not in MODES:
         raise ValueError("unsupported memory management mode")
@@ -297,6 +323,10 @@ def select_profile(resources: dict, model: dict | None = None, mode: str = "auto
                    and gpu.get("available") is True and free is not None
                    and tier >= (3 if mode == "maximum_performance" else 4))
     reserve = 0.5 if prefer_vram else min(4.0, max(0.5, (total_gib or 8) * 0.06))
+    if (total_gib or 0) >= 30:
+        reserve = min(4.0, max(2.0, total_gib / 16))
+    if (effective or 0) >= 75:
+        tier = 6
     warnings, blockers = [], []
     if not gpu.get("available"):
         warnings.append("gpu_probe_unavailable")
@@ -396,6 +426,36 @@ try:
         data['sdpaReady']=bool(torch.isfinite(attn).all().item() and torch.allclose(q,attn,atol=.01))
         torch.cuda.synchronize()
         data['cudaKernelReady']=result==16 and data['sdpaReady']
+        # Short, isolated preflight. Never patch attention or change model precision.
+        import importlib.util
+        data['xformersInstalled']=importlib.util.find_spec('xformers') is not None
+        data['quantizedEngines']=list(torch.backends.quantized.supported_engines)
+        data['flashSDPABuilt']=bool(getattr(torch.backends.cuda,'is_flash_attention_available',lambda:False)())
+        data['cudaGraphsAPI']=hasattr(torch.cuda,'CUDAGraph')
+        data['torchCompileAPI']=hasattr(torch,'compile')
+        for name in ('float16','bfloat16','float8_e4m3fn'):
+            try:
+                dtype=getattr(torch,name)
+                a=torch.ones((128,128),device='cuda',dtype=dtype)
+                data[name+'Matmul']=bool(((a@a).float()==128).all().item())
+            except Exception:
+                data[name+'Matmul']=False
+        try:
+            # Effective copy speed, including both read and write on device.
+            import time
+            n=32*1024**2
+            a=torch.zeros(n,device='cuda',dtype=torch.uint8)
+            b=torch.empty_like(a)
+            host=torch.empty_like(a,device='cpu',pin_memory=True)
+            for name,dst,src,scale in [('deviceCopyGBps',b,a,2),('h2dGBps',a,host,1),('d2hGBps',host,b,1)]:
+                dst.copy_(src,non_blocking=True)
+                torch.cuda.synchronize()
+                start=time.perf_counter()
+                for i in range(4): dst.copy_(src,non_blocking=True)
+                torch.cuda.synchronize()
+                data[name]=round(n*4*scale/(time.perf_counter()-start)/1e9,3)
+        except Exception:
+            data['copyProbeIncomplete']=True
 except Exception as exc:
     message=str(exc).lower()
     data['errorCode']='unsupported_gpu_architecture' if any(x in message for x in ('no kernel image','invalid device function','not compatible')) else type(exc).__name__
@@ -475,13 +535,36 @@ def write_launch_plan(args):
     if plan["blockers"]:
         raise RuntimeError("Insufficient resources: " + ", ".join(plan["blockers"]))
     flags, warnings = launch_flags(plan, supported, cpu_vae=args.cpu_vae, torch_info=torch_info)
-    value = {"profile": plan["profile"], "mode": args.mode, "cliFlags": flags,
+    # A small probe on the actual storage path, never touch a checkpoint.
+    storage_speed = {}
+    try:
+        import tempfile
+        payload = os.urandom(4 * MIB)
+        with tempfile.TemporaryFile(dir=storage) as probe:
+            started = time.perf_counter()
+            probe.write(payload)
+            probe.flush()
+            os.fsync(probe.fileno())
+            storage_speed["syncWriteMiBs"] = round(4 / max(1e-9, time.perf_counter() - started), 2)
+            probe.seek(0)
+            started = time.perf_counter()
+            if probe.read() == payload:
+                storage_speed["warmReadMiBs"] = round(4 / max(1e-9, time.perf_counter() - started), 2)
+    except OSError:
+        warnings.append("storage_probe_unavailable")
+    value = {"profile": plan["profile"], "storageProbe": storage_speed, "mode": args.mode, "cliFlags": flags,
              "supportedFlags": sorted(supported), "torch": torch_info,
              "generatedAt": time.time(), "model": model, "warnings": warnings,
              "memoryPolicy": {"qualityChanges": False, "offload": "native ComfyUI", "diskOffloadForced": False,
                               "preferVram": plan["prefer_vram"], "launchFreeMiB": resources["gpu"].get("memoryFreeMiB"),
                               "vaeTiling": "explicit job opt-in only", "cpuVae": args.cpu_vae,
                               "ramReserveBytes": plan["ram_reserve_bytes"], "reserveVramGiB": plan["reserve_vram_gib"]}}
+    try:
+        revision = (storage / "runpod" / "comfyui-commit.txt").read_text().strip()
+        if re.fullmatch(r"[a-f0-9]{40}", revision):
+            value["comfyRevision"] = revision
+    except OSError:
+        pass
     target = Path(args.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(".tmp")

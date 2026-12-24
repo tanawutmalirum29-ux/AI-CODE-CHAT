@@ -243,7 +243,7 @@ def preflight(gpu=None, ram=None):
     if not (3, 11) <= sys.version_info[:2] <= (3, 12):
         raise HardwareError("เลือก RunPod PyTorch template ที่ใช้ Python 3.11–3.12")
     sys.path.insert(0, str(HERE / "bridge"))
-    from resource_manager import gpu_info, memory_info, probe_torch
+    from resource_manager import gpu_info, memory_info, probe_torch, image_admission_mib
     index = os.environ.get("GPU_INDEX", "0")
     if gpu is None:
         gpu = gpu_info(index)
@@ -256,12 +256,21 @@ def preflight(gpu=None, ram=None):
           f"{gpu['name']} VRAM {gpu['memoryTotalMiB']} MiB (ว่าง {gpu['memoryFreeMiB']} MiB)")
     if gpu["memoryTotalMiB"] is None or gpu["memoryFreeMiB"] is None:
         raise HardwareError("nvidia-smi ไม่รายงานปริมาณ VRAM")
-    if gpu["memoryTotalMiB"] < 15000 or torch["computeCapability"][0] < 8:
-        raise HardwareError("โปรไฟล์นี้กำหนด NVIDIA Ampere ขึ้นไป VRAM ระดับ 16 GB ขึ้นไป")
+    image_only = os.environ.get("AICC_PROFILE") == "image"
+    minimum = 3800 if image_only else 15000
+    if gpu["memoryTotalMiB"] < minimum or torch["computeCapability"][0] < 8:
+        raise HardwareError(f"ใช้ NVIDIA Ampere ขึ้นไป VRAM อย่างน้อย {minimum} MiB")
     if os.environ.get("AICC_PROFILE") == "duo":
         duo_memory(gpu, ram)
-    elif not running("comfyui") and (gpu["memoryFreeMiB"] < 12000 or (ram["availableBytes"] or 0) < 24 * GIB):
-        raise HardwareError("ก่อนเปิด ComfyUI ต้องมี VRAM ว่าง 12000 MiB และ RAM ว่าง 24 GiB")
+    elif not running("comfyui"):
+        free = gpu["memoryFreeMiB"]
+        required = image_admission_mib(gpu["memoryTotalMiB"]) if image_only else 12000
+        # Budget host memory for weights that cannot fit plus CPU decode and OS headroom.
+        ram_need = max(12 * GIB, weights.SIZE - free * 1024**2 + 9 * GIB) if image_only else 24 * GIB
+        if free < required or (ram["availableBytes"] or 0) < ram_need:
+            raise HardwareError(f"ต้องมี VRAM ว่าง {required} MiB และ RAM ว่าง {ram_need/GIB:.1f} GiB")
+        if gpu["memoryTotalMiB"] < 15000:
+            print("โหมดทดลองสำหรับ VRAM ต่ำ ใช้ RAM ช่วยโหลดโมเดลบางส่วน")
     return f"{sys.executable} {sys.version} {torch['version']} {torch['cudaVersion']} {index}"
 
 

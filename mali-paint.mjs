@@ -1,4 +1,5 @@
 // Short authenticated requests keep a private duo job on one saved RunPod.
+import {paintFields} from './public/paint-settings.mjs';
 import {createHmac} from 'node:crypto';
 import {isDuoProvider,isPhukanProvider} from './public/share-profiles.mjs';
 import {STUDIO_LIMITS} from './public/studio-utils.mjs';
@@ -67,8 +68,11 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
           headers['X-Mali-Review']=review?'1':'0';
         }
         const model='qwen-rapid-aio-nsfw-v23';
+        const paint={...paintFields(target), ...(target.allowVaeTiling ? {allow_vae_tiling:true} : {}),
+          ...(target.memoryMode && target.memoryMode!=='auto' ? {memory_mode:target.memoryMode} : {})};
         if(reference) {
           const form=new FormData();
+          for (const [name,value] of Object.entries(paint)) form.append(name,String(value));
           form.append('model',model);
           form.append('prompt',prompt);
           form.append('size','auto');
@@ -76,7 +80,7 @@ export function registerMaliPaint(app,{loadSettings,resolveProvider,assertPublic
           options.body=form;
         } else {
           headers['Content-Type']='application/json';
-          options.body=JSON.stringify({model,size:'1024x1024',prompt});
+          options.body=JSON.stringify({model,size:'1024x1024',prompt,...paint});
         }
       }
       const action=custom ? '/mali/choose' : direct ? (reference?'/edits':'') : (maliTurn===true?'/mali/turn':'/mali');

@@ -148,7 +148,7 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
   if (payload.gpuManager && typeof payload.gpuManager === 'object') {
     const manager = payload.gpuManager;
     out.gpuManager = pick(manager, ['state','context','parallel','cache','promptTps','generationTps','loadSeconds',
-      'mediaLoadSeconds','queueSeconds','switchSeconds','imageSeconds','lastError','gpuLayers','totalLayers',
+      'paintTier','paintMode','reserveMiB','residency','loadedMiB','offloadedMiB','tuned','mediaLoadSeconds','queueSeconds','switchSeconds','imageSeconds','lastError','gpuLayers','totalLayers',
       'cpuModelMiB','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown']);
     out.gpuManager.models = (Array.isArray(manager.models) ? manager.models : []).slice(0, 8)
       .map(row => pick(row, ['model','state','vramMiB']));
@@ -181,13 +181,13 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
   out.logTails = sanitizeLogTails(payload.logTails, secrets);
   const resources = payload.resources || {};
   out.resources = {
-    gpu: pick(resources.gpu, ['available', 'name', 'architecture', 'computeCapability', 'memoryTotalMiB', 'memoryUsedMiB', 'memoryFreeMiB', 'utilizationPercent', 'temperatureC', 'driverVersion']),
+    gpu: pick(resources.gpu, ['available', 'name', 'architecture', 'computeCapability', 'memoryTotalMiB', 'memoryUsedMiB', 'memoryFreeMiB', 'utilizationPercent', 'temperatureC', 'powerW', 'powerLimitW', 'pcieWidth', 'pcieGeneration', 'driverVersion']),
     ram: pick(resources.ram, ['totalBytes', 'availableBytes', 'usedBytes', 'cgroupLimitBytes']),
     cpu: pick(resources.cpu, ['name', 'model', 'logicalCores', 'physicalCores', 'usableCores']),
     disk: pick(resources.disk, ['totalBytes', 'freeBytes', 'usedBytes']),
     runtime: pick(resources.runtime, ['mode', 'profile', 'torch', 'cuda', 'driverVersion'])
   };
-  out.resources.runtime.torch = pick(resources.runtime?.torch, ['version', 'cudaVersion', 'cudaAvailable', 'bf16Supported', 'fp8StorageAvailable', 'sdpaAvailable', 'sdpaReady', 'cudaKernelReady']);
+  out.resources.runtime.torch = pick(resources.runtime?.torch, ['version', 'cudaVersion', 'cudaAvailable', 'bf16Supported', 'fp8StorageAvailable', 'sdpaAvailable', 'sdpaReady', 'cudaKernelReady','deviceCopyGBps','h2dGBps','d2hGBps']);
   const adaptive = payload.adaptive || {};
   out.adaptive = {
     ...pick(adaptive, ['profile', 'mode', 'active_profile', 'active_mode', 'restart_required', 'loadedModel']),
@@ -200,7 +200,7 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
     active: { ...pick(jobs.active, ['model', 'stage', 'status', 'elapsed_seconds', 'progress']), metrics: pick(jobs.active?.metrics, ['peak_vram_bytes', 'peak_ram_bytes', 'processing_seconds', 'memory_profile', 'memory_mode', 'memory_active_profile', 'memory_active_mode', 'memory_restart_required', 'model_load_seconds']) },
     metrics: pick(jobs.metrics, ['completed', 'failed', 'failure_rate', 'average_seconds', 'cold_start_seconds', 'warm_start_seconds', 'peak_vram_bytes', 'peak_ram_bytes', 'offload_count', 'cost_per_image', 'cost_per_100', 'cost_per_1000']),
     last_error: pick(jobs.last_error || jobs.latestError, ['code', 'message']),
-    statistics: { ...pick(jobs.statistics, ['jobs', 'terminal_jobs', 'successful_jobs', 'failed_jobs', 'cancelled_jobs', 'successful_images', 'failure_rate', 'first_model_load_seconds', 'first_image_job_seconds', 'average_seconds_per_image', 'cold_model_job_seconds', 'warm_model_job_seconds', 'average_queue_seconds', 'sampled_peak_vram_bytes', 'sampled_peak_ram_bytes', 'offload_count', 'oom_retries', 'busy_seconds', 'hourly_rate', 'billed_seconds']),
+    statistics: { ...pick(jobs.statistics, ['jobs', 'terminal_jobs', 'successful_jobs', 'failed_jobs', 'cancelled_jobs', 'successful_images', 'failure_rate', 'first_model_load_seconds', 'first_image_job_seconds', 'average_seconds_per_image', 'cold_model_job_seconds', 'warm_model_job_seconds', 'average_queue_seconds', 'sampled_peak_vram_bytes', 'sampled_peak_ram_bytes', 'offload_count', 'images_per_busy_hour','images_per_billed_hour','failed_cost','model_load_cost','retry_cost','sampled_idle_cost','oom_count','oom_retries', 'busy_seconds', 'hourly_rate', 'billed_seconds']),
       busy_cost_estimate: pick(jobs.statistics?.busy_cost_estimate, ['total', 'per_successful_image', 'per_100_images', 'per_1000_images']),
       allocated_cost: pick(jobs.statistics?.allocated_cost, ['total', 'per_successful_image', 'per_100_images', 'per_1000_images']) }
   };

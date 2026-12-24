@@ -25,6 +25,16 @@ def install(comfy, manifest):
         raise ValueError("unsafe custom_nodes root")
     base.mkdir(exist_ok=True)
     managed = []
+    # Install only the checked-in code. No external requirements or model files.
+    if os.environ.get("AICC_PROFILE") in ("duo", "image") and os.environ.get("AICC_PAINT_NODES", "1") == "1":
+        target = base / "aicc_paint_v1"
+        if target.resolve() != target or target.is_symlink():
+            raise ValueError("unsafe bundled node path")
+        target.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target, delete=False) as file:
+            file.write(Path(__file__).with_name("paint_nodes.py").read_bytes())
+        os.replace(file.name, target / "__init__.py")
+        managed.append(target.name)
     for url, repo, sha in pins(os.environ.get("AICC_COMFY_NODES", "")):
         name = "aicc_" + repo.replace("-", "_").replace(".", "_") + "_" + sha[:12]
         target = base / name

@@ -70,8 +70,22 @@ def summarize_jobs(rows: Iterable[dict], hourly_rate=None, billed_seconds=None) 
         return _mean([metric(r, "generation_seconds") for r in successes
                       if (r.get("metrics") or {}).get("cold_start") is cold])
 
+    def measured_cost(rows, field):
+        values = [metric(r, field) for r in rows]
+        if rate is None or not values or None in values:
+            return None
+        return round(sum(values) * rate / 3600, 8)
+
+    speed = count * 3600 / busy_seconds if busy_complete and busy_seconds else None
     first = min(successes, key=lambda r: r.get("created_at") or 0) if successes else None
     return {
+        "images_per_busy_hour": round(speed, 3) if speed is not None else None,
+        "images_per_billed_hour": round(count * 3600 / billed, 3) if billed else None,
+        "model_load_cost": measured_cost(ended, "model_load_seconds"),
+        "failed_cost": measured_cost([r for r in ended if r.get("status") == "failed"], "generation_seconds"),
+        "retry_cost": measured_cost([r for r in ended if metric(r, "oom_retries")], "retry_overhead_seconds"),
+        "sampled_idle_cost": measured_cost(ended, "sampled_idle_seconds"),
+        "oom_count": sum(int(metric(r, "oom_count") or 0) for r in ended) if all(metric(r, "oom_count") is not None for r in ended) else None,
         "jobs": len(records), "terminal_jobs": len(ended), "successful_jobs": len(successes),
         "failed_jobs": failed, "cancelled_jobs": cancelled, "successful_images": count,
         "failure_rate": failed / (failed + len(successes)) if failed + len(successes) else None,
@@ -90,6 +104,7 @@ def summarize_jobs(rows: Iterable[dict], hourly_rate=None, billed_seconds=None) 
         "hourly_rate": rate, "busy_cost_estimate": costs(busy_seconds) if busy_complete else None,
         "billed_seconds": billed, "allocated_cost": costs(billed),
         "measurement_notes": [
+            "Load, idle samples, failed work and retries may overlap. Do not add them to the job cost.",
             "Missing measurements remain null; sampled memory peaks may miss short spikes.",
             "Cold/warm labels refer to the worker model cache, not OS caches or provisioning.",
             "Busy cost includes observed failed/cancelled work; allocated cost needs actual billed seconds.",

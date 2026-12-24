@@ -222,6 +222,19 @@ test('browser request recovery stores only key and time, resumes across reload, 
   first.clear(); const next = await pendingStudioRequest(body, 'admin', storage); assert.notEqual(next.id, first.id);
 });
 
+test('custom image headroom is bound to the configured worker, including the journaled request', async t => {
+  const {studio,bridge,body}=setup(t,{resolveProvider:p=>({
+    type:'openai',base:BASE,key:KEY,model:p.model,gpuEndpoint:true,performanceMode:'custom',reserveGiB:3.5
+  })});
+  bridge.controls.status='completed';
+  await studio.generate('admin',body);
+  await until(()=>bridge.jobs.size);
+  const posted=JSON.parse(bridge.calls.find(call=>call.init.method==='POST').init.body);
+  assert.equal(posted.performance_mode,'custom');
+  assert.equal(posted.reserve_gib,3.5);
+  await until(()=>studio.list('admin')[0],value=>value.status!=='running');
+});
+
 test('hardware diagnostics preserve unknown measurements and reject nested secret fields', () => {
   const safe = sanitizeRunpodDiagnostics({ resources: { gpu: { name: 'GPU', memoryFreeMiB: null, driverVersion: { apiKey: KEY } }, ram: { availableBytes: null } }, adaptive: { warnings: ['Bearer ' + KEY] }, imageJobs: { last_error: { message: KEY } } }, 'bridge', [KEY]);
   assert.equal(safe.resources.gpu.memoryFreeMiB, null); assert.equal(safe.resources.gpu.driverVersion, undefined);

@@ -15,6 +15,7 @@ import time
 from dataclasses import replace, asdict
 
 from benchmark_stats import summarize_jobs
+from paint_profiler import Profiler
 from errors import BridgeError
 from job_store import JobStore, TERMINAL, fingerprint
 from params import SEED_MAX
@@ -39,6 +40,7 @@ class JobExecution:
         self.current_node = None
         self.loader_started = None
         self.model_seconds = 0.0
+        self.profiler = Profiler()
         self.resources = ResourceManager(storage_path=os.environ.get("STORAGE_PATH") or self.s.job_dir,
                                          mode=os.environ.get("BRIDGE_MEMORY_MODE", "auto"))
 
@@ -75,11 +77,16 @@ class JobExecution:
         if pid and self.record.get("prompt_id") and pid != self.record["prompt_id"]:
             return
         kind = event.get("type")
-        if kind == "executing" and data.get("node") is not None:
+        if kind == "execution_success" or (kind == "executing" and data.get("node") is None):
+            self.profiler.enter()
+            self.current_node = self.loader_started = None
+            self.last_progress = time.monotonic()
+        elif kind == "executing" and data.get("node") is not None:
             node_id = str(data["node"])
             node_type = str((self.workflow.get(node_id) or {}).get("class_type", ""))
             # Only observed execution events are evidence of stage progress.
             if self.current_node != node_id:
+                self.profiler.enter(node_type)
                 self.last_progress = time.monotonic()
                 if self.loader_started is not None:
                     self.model_seconds += time.monotonic() - self.loader_started
@@ -105,6 +112,7 @@ class JobExecution:
                 return
             if math.isfinite(value) and math.isfinite(maximum) and 0 <= value <= maximum and maximum > 0:
                 self.last_progress = time.monotonic()
+                self.profiler.step(value)
                 self.update(progress=round(value * 100 / maximum, 2), progress_scope="current_node",
                             step=value, total_steps=maximum, reconnecting=False)
         elif kind in ("execution_start", "execution_cached", "execution_success", "executed"):
@@ -116,9 +124,10 @@ class JobExecution:
             raise asyncio.CancelledError()
         if now >= self.deadline:
             raise BridgeError(504, "processing_timeout", "งานใช้เวลาเกิน IMAGE_JOB_MAX_SECONDS ที่กำหนด")
-        if now - self.last_sample >= 5:
+        if now - self.last_sample >= 2:
             self.last_sample = now
             observed = await asyncio.to_thread(self.resources.observe)
+            self.profiler.sample(observed["resources"])
             self.metric(peak_vram_bytes=observed.get("peakVramBytes"), peak_ram_bytes=observed.get("peakRamBytes"),
                         peak_measurement="sampled whole GPU/system including other processes")
             gpu = observed.get("resources", {}).get("gpu", {})
@@ -142,13 +151,19 @@ class JobExecution:
     def prompt_submitted(self, prompt_id):
         self.update(prompt_id=prompt_id)
 
-    def save_output(self, index, data, seconds):
+    def save_outputs(self, index, images, seconds):
         self.stage("saving")
-        name = self.manager.store.save_output(self.id, index, data)
-        outputs = self.record["outputs"][:index] + [name]
-        self.update(outputs=outputs, image_index=index + 1, prompt_id=None,
-                    submission_started=False, submission_client_id=None, workflow=None)
-        self.metric(completed_images=len(outputs), per_image_seconds=[*self.record["metrics"].get("per_image_seconds", []), round(seconds, 3) if seconds is not None else None])
+        names = [self.manager.store.save_output(self.id, index + offset, data) for offset, data in enumerate(images)]
+        outputs = self.record["outputs"][:index] + names
+        # A single journal update commits the entire decoder batch. On restart
+        # an unfinished group is re-downloaded from the original ComfyUI id.
+        elapsed = round(seconds / len(images), 3) if seconds is not None else None
+        metrics = {**self.record["metrics"], "completed_images": len(outputs),
+                   "per_image_seconds": [*self.record["metrics"].get("per_image_seconds", []), *([elapsed] * len(images))]}
+        if len(images) > 1:
+            metrics.update(decode_batch=2, per_image_seconds_measurement="amortized wall time for paired decode")
+        self.update(outputs=outputs, image_index=len(outputs), prompt_id=None, metrics=metrics,
+                    submission_started=False, submission_client_id=None, workflow=None, attempt=0)
 
 
 class ImageJobs:
@@ -329,7 +344,12 @@ class ImageJobs:
         while not self.shutting_down:
             rows = [row for row in self.store.records() if row["status"] not in TERMINAL
                     and not (row.get("cleanup_pending") and self.service._quarantined)]
-            rows.sort(key=lambda row: not (row.get("submission_started") or row.get("cleanup_pending")))
+            # Reattach first. Let single images pass fresh multi-image jobs,
+            # then restore timestamp order after 30s to prevent starvation.
+            now = time.time()
+            rows.sort(key=lambda row: (not (row.get("submission_started") or row.get("cleanup_pending")),
+                                       (row.get("request") or {}).get("n", 1) > 1 and now - row["created_at"] < 30,
+                                       row["created_at"]))
             if not rows:
                 self.wake.clear()
                 try:
@@ -426,6 +446,6 @@ class ImageJobs:
                         generated = 0.0
                     elif row["metrics"].get("recovered_executor"):
                         generated = None
-                    context.metric(total_seconds=max(0, time.time() - row["created_at"]),
+                    context.metric(**context.profiler.summary(), total_seconds=max(0, time.time() - row["created_at"]),
                                    generation_seconds=generated)
                     self.store.remove_inputs(record["id"])

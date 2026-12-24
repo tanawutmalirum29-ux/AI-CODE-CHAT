@@ -99,6 +99,7 @@ class ComfyClient:
         self._model_lock = asyncio.Lock()
         self._active_model_id: str | None = None
         self._loaded_model_id: str | None = None
+        self._verified_empty = False
         self.targeted_cancel_supported: bool | None = None
 
     # ---------- ชั้นล่าง (blocking) ----------
@@ -178,16 +179,27 @@ class ComfyClient:
         async with self._model_lock:
             if self._active_model_id == model_id:
                 return False if self._loaded_model_id == model_id else None
-            await asyncio.to_thread(
-                self._json, "POST", "/free",
-                {"unload_models": True, "free_memory": True}, timeout=30.0,
-            )
-            # /free sets asynchronous flags. Wait for large CUDA allocations
-            # to be released before admitting another model on the shared slot.
-            await self._wait_for_unload()
+            if not self._verified_empty:
+                await self._release(wait=True)
+            self._verified_empty = False
             self._active_model_id = model_id
             self._loaded_model_id = None
             return True
+
+    async def _release(self, *, wait):
+        # /free only schedules an unload. Never retain a warm-cache claim
+        # after a failed request, a stale queue reading or a cancelled wait.
+        self._verified_empty = False
+        self._loaded_model_id = None
+        queue = await self.queue_state()
+        if queue.get("queue_running") != [] or queue.get("queue_pending") != []:
+            raise BridgeError(503, "gpu_busy", "ไม่คืน VRAM ขณะที่ยังมีงานในคิว ComfyUI")
+        self._active_model_id = None
+        await asyncio.to_thread(self._json, "POST", "/free",
+                                {"unload_models": True, "free_memory": True}, timeout=30.0)
+        if wait:
+            await self._wait_for_unload()
+            self._verified_empty = True
 
     async def _wait_for_unload(self):
         deadline = time.monotonic() + 60
@@ -207,10 +219,12 @@ class ComfyClient:
 
     def note_model_completed(self, model_id: str) -> None:
         # A recovered/retried prompt is stronger evidence than a startup cache guess.
+        self._verified_empty = False
         self._active_model_id = model_id
         self._loaded_model_id = model_id
 
     def mark_model_unknown(self) -> None:
+        self._verified_empty = False
         self._loaded_model_id = None
 
     async def checkpoints(self) -> list[str]:
@@ -355,6 +369,12 @@ class ComfyClient:
                 if entry is not None:
                     refs = self.result_from_history(entry)
                     if refs:
+                        if context is not None and "91" in context.workflow:
+                            from paint_policy import residency_from_history
+                            report = residency_from_history(entry.get("outputs"))
+                            if report:
+                                context.metric(**report)
+                                context.manager.service.gpu.metrics.update(report)
                         return refs
                 if context is not None and entry is None:
                     queue = await self.queue_state()
@@ -411,11 +431,8 @@ class ComfyClient:
         return await asyncio.to_thread(self._http, "GET", f"/view?{q}", timeout=180.0, max_bytes=MAX_VIDEO_BYTES)
 
     async def free_memory(self, *, wait=False) -> None:
-        await asyncio.to_thread(self._json, "POST", "/free", {"unload_models": True, "free_memory": True})
-        self._active_model_id = None
-        self._loaded_model_id = None
-        if wait:
-            await self._wait_for_unload()
+        async with self._model_lock:
+            await self._release(wait=wait)
 
     async def cancel(self, prompt_id: str) -> bool:
         """Only use atomic targeted cancellation; never call legacy global /interrupt.
