@@ -159,7 +159,7 @@ def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, se
                    size: tuple[int, int], strength: float | None = None,
                    image_name: str | None = None, mask_name: str | None = None,
                    node_schemas: Mapping[str, Any] | None = None,
-                   memory_options: Mapping[str, Any] | None = None) -> dict:
+                   memory_options: Mapping[str, Any] | None = None, focus: bool = False) -> dict:
     if not spec.supported:
         # ห้ามใช้ workflow SDXL กับตระกูลที่ยังไม่มี workflow เฉพาะ เช่น FLUX
         raise BridgeError(400, "model_family_not_supported",
@@ -169,6 +169,18 @@ def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, se
     if spec.family == "qwen":
         graph = _build_qwen_workflow(kind, spec, prompt=prompt, seed=seed, steps=steps, cfg=cfg,
                                      size=size, image_name=image_name, node_schemas=node_schemas)
+        # A second visual reference is optional. The pixel boundary is enforced
+        # independently when the result is composited, even on single-image nodes.
+        if focus and mask_name:
+            encoder = "TextEncodeQwenImageEditPlus"
+            info = _node_schema(node_schemas, encoder)
+            if "image2" in _input_names(info):
+                _validate_input_types(info, encoder, {"image2": "IMAGE"})
+                graph["9"] = {"class_type": "LoadImage", "inputs": {"image": mask_name}}
+                inputs = graph["3"]["inputs"]
+                inputs["image2"] = ["9", 0]
+                inputs["prompt"] = ("Edit image 1 only in the white region of the mask in image 2. "
+                                    "Keep the framing and alignment of image 1. " + inputs["prompt"])
         return apply_memory_options(graph, memory_options, node_schemas)
     wf = copy.deepcopy(_template(kind))
     wf["1"]["inputs"]["ckpt_name"] = spec.checkpoint

@@ -422,3 +422,54 @@ def test_context_auto_manual_reuse_and_rollback(duo):
         assert run(4096, "context07", "long") == "failed"
         assert len(requests.read_text().splitlines()) == 4
         assert "aicc_context" not in requests.read_text()
+
+
+def test_focus_is_planning_only_then_confirmed_crop_is_strictly_masked(duo):
+    app, fake, _ = duo
+    route = DUO + "/choose"
+    plan = {"prompt": "paint it blue", "crop": [80, 100, 820, 760],
+            "polygons": [[[180, 320], [500, 320], [480, 550], [200, 540]]]}
+    complete = app.state.service.mali.complete = AsyncMock(return_value={"tool_calls": [{
+        "type": "function", "function": {"name": "select_edit_region", "arguments": json.dumps(plan)}}]})
+    src = ("photo.png", png_bytes((190, 30, 10)), "image/png")
+    focus = {**HEAD, "X-Mali-Mode": "focus"}
+    edit = {**HEAD, "Idempotency-Key": "edit-focus-001", "X-Mali-Mode": "inpaint", "X-Fictional-Adult-Only": "1"}
+    mask = Image.new("L", (64, 64))
+    mask.paste(255, (18, 20, 49, 45))
+    out = io.BytesIO()
+    mask.save(out, "PNG")
+    inputs = {"image": src, "mask": ("mask.png", out.getvalue(), "image/png")}
+    with TestClient(app) as client:
+        assert client.post(route, headers=focus, json=BODY).status_code == 400
+        assert client.post(route, headers=focus, data=BODY, files=inputs).status_code == 400
+        assert client.post(route, headers=edit, data=BODY, files={"image": src}).status_code == 400
+        assert client.post(route, headers={**edit, "X-Fictional-Adult-Only": "0"}, data=BODY, files=inputs).status_code == 400
+        for bad in (png_bytes((0, 0, 0)), png_bytes((255, 255, 255)), png_bytes(size=(32, 64)), png_bytes()):
+            assert client.post(route, headers=edit, data=BODY, files={**inputs, "mask": ("x.png", bad)}).status_code == 400
+        job = client.post(route, headers=focus, data=BODY, files={"image": src})
+        row = done(client, job.json()["id"])
+        assert json.loads(row["reply"]) == plan and row["image_count"] == 0 and not fake.prompts
+        assert complete.await_args.kwargs["tools"][0]["function"]["name"] == "select_edit_region"
+        assert complete.await_args.args[0][-1]["content"][1]["type"] == "image_url"
+        job = client.post(route, headers=edit, data=BODY, files=inputs)
+        row = done(client, job.json()["id"])
+        assert row["status"] == "completed" and row["image_count"] == 1, row
+        assert complete.await_count == 1
+        graph, = fake.prompts.values()
+        assert graph["3"]["inputs"]["image2"] == ["9", 0]
+        assert graph["9"]["inputs"]["image"] in fake.uploads
+        with Image.open(io.BytesIO(client.get(f"{route.split('/mali')[0]}/{row['id']}/content/0", headers=AUTH).content)) as result:
+            assert result.size == (64, 64)
+            for y in range(64):
+                for x in range(64):
+                    assert (result.getpixel((x, y)) != (190, 30, 10)) == bool(mask.getpixel((x, y)))
+
+
+def test_focus_invalid_calls_cannot_trigger_paint():
+    from mali_runtime import focus_reply
+    plan = {"prompt": "edit here", "crop": [50, 50, 900, 900], "polygons": [[[100, 100], [200, 250], [200, 100]]]}
+    for changes in ({"polygons": []}, {"prompt": ""}, {"crop": [190, 40, 250, 300]}, {"polygons": [[[1, 1]]]},
+                    {"polygons": [[[100, 100], [200, 200], [300, 300]]]}, {"url": "https://example.org"}):
+        with pytest.raises(ValueError):
+            focus_reply({"tool_calls": [{"type": "function", "function": {
+                "name": "select_edit_region", "arguments": json.dumps({**plan, **changes})}}]})

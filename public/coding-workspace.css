@@ -382,3 +382,46 @@ details.sec > summary:hover, details.sec[open] > summary { background: var(--rai
 #memoryStatus { color: var(--lime); }
 .memory-row { margin: 10px 0; }
 .memory-row button { margin-right: 6px; }
+
+/* The mask, brush outline and crop use the same aspect ratio as the photo. */
+#focusDialog {
+  width: min(94vw, 980px); height: min(94dvh, 880px); max-height: 98dvh;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; padding: 16px; overscroll-behavior: contain; margin: auto;
+}
+#focusDialog[open] {
+  display: grid; grid-template-rows: auto auto minmax(185px, 1fr) auto auto auto;
+  gap: 10px; overflow: auto; font-size: 14px; line-height: 1.4;
+}
+#focusDialog::backdrop { background: rgb(4 6 5 / 84%); }
+#focusDialog :is(.focus-row,.focus-top,.focus-bottom) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#focusDialog .focus-top { gap: 6px 12px; }
+#focusTitle { color: var(--lime); font-size: 18px; }
+#focusSize, #focusStatus { color: var(--quiet); font-size: 13px; }
+#focusCancel { margin-left: auto; }
+#focusDialog button { min-height: 36px; font-size: 14px; padding: 6px 12px; }
+#focusDialog button[aria-pressed=true] { background: var(--lime); color: var(--canvas); border-color: var(--lime); }
+#focusTools { display: grid; gap: 6px; min-width: 0; }
+#focusTools label, #focusDialog .focus-bottom label { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+#focusDialog input { width: auto; accent-color: var(--lime); margin: 0; padding: 0; }
+#focusDialog input[type=range] { width: clamp(48px,13vw,150px); }
+#focusViewport { overflow: auto; background: #080909; border-radius: 9px; display: flex; min-width: 0; }
+#focusFrame { position: relative; flex: none; margin: auto; overflow: hidden; }
+#focusFrame canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#focusMask { opacity: .55; cursor: crosshair; touch-action: none; }
+#focusRect, #focusTip { position: absolute; pointer-events: none; border: 2px solid var(--lime); }
+#focusRect { box-shadow: 0 0 0 100vmax rgb(0 0 0 / 65%); }
+#focusTip { transform: translate(-50%, -50%); border-radius: 50%; border: 1px solid white; box-shadow: 0 0 0 1px #111; }
+#focusDialog .focus-prompt { display: grid; gap: 3px; font-size: 13px; min-width: 0; }
+#focusPrompt { width: 100%; min-height: 48px; max-height: 120px; resize: vertical; font-size: 15px; }
+#focusDialog .focus-bottom { gap: 10px; justify-content: space-between; }
+#focusDialog .focus-bottom label { flex: 1 1 270px; }
+#focusSend { margin-left: auto; }
+@media(max-width: 650px) {
+  #focusDialog[open] { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; gap: 7px; border-radius: 0; padding: 10px 10px max(12px,env(safe-area-inset-bottom)); }
+  #focusDialog button { font-size: 13px; padding: 5px 8px; }
+  #focusDialog .focus-top { gap: 6px; }
+  #focusSize { font-size: 11px; }
+  #focusSend { width: 100%; }
+  #focusPrompt { font-size: 16px; }
+}

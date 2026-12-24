@@ -1,3 +1,4 @@
+import {checkDuoFocus} from "./check-duo-focus.mjs";
 import {shareWorkerFixture} from './share-worker-fixture.mjs';
 // Real browser layout smoke test. Uses an isolated local server and fixture credentials.
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
@@ -218,7 +219,7 @@ try {
   await page.locator('#sharedGpu').evaluate(el=>el.open=false);
   console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
   const artist=shareWorkerFixture(base);
-  await artist('join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true});
+  await artist('join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true,duoFocus:true});
   const chat=await context.newPage();
   chat.on('pageerror',error=>errors.push(error.message));
   await chat.goto(base+'/admin/coding');
@@ -347,6 +348,7 @@ try {
   assert.deepEqual(turns.map(t=>t.prompt),[question,next]);
   assert.ok(turns.every(t=>t.maliTurn && !t.messages && !t.tools));
   assert.deepEqual(errors,[]);
+  await checkDuoFocus(chat,artist,turns,image);
   await artist('leave');
   const phukan=shareWorkerFixture(base);
   await phukan('join',{profile:'image',consent:true});
@@ -370,7 +372,7 @@ try {
   const received=await phukan('poll');
   assert.equal(received.prompt,direct);
   await phukan('result',{id:received.id,output:original});
-  await image.nth(2).waitFor({timeout:10000});
+  await image.nth(3).waitFor({timeout:10000});
   assert.equal(await chat.locator('.paint-card').last().locator('strong').innerText(),'พู่กัน');
   assert.doesNotMatch(await chat.locator('.paint-card').last().innerText(),/มะลิ/);
   await chat.click('#paintToggle');

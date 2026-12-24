@@ -282,3 +282,23 @@ test('duo options require an updated peer and cancellation waits for worker ackn
   assert.equal(p.read(id).status,'cancelled');
   assert.ok(p.submit(task).id);
 });
+
+test('duo region jobs never go to a legacy worker or silently drop a mask',async()=>{
+  const {p,act}=pool();
+  const options={profile:'duo',consent:true,maliTurn:true,paintOptions:true};
+  act('a','join',options);
+  const task={...prompt,profile:'duo',kind:'image',maliTurn:true,mode:'focus',review:false,useReference:true,images:[jpeg]};
+  const edit={...task,mode:'inpaint',mask:'data:image/png;base64,iVBORw0KGgo=',fictionalAdultOnly:true};
+  denied(()=>p.submit(task),409);
+  denied(()=>p.submit(edit),409);
+  act('b','join',{...options,duoFocus:true});
+  for(const bad of [{mask:jpeg},{mask:undefined},{mode:'direct'},{fictionalAdultOnly:false},{useReference:false,images:[]}])
+    denied(()=>p.submit({...edit,...bad}),400);
+  const {id}=p.submit(task);
+  assert.equal((await act('b','poll')).mode,'focus');
+  p.result('b',id,Buffer.from('{"reply":"selection"}\n'));
+  p.submit(edit);
+  const job=await act('b','poll');
+  assert.equal(job.mask,edit.mask);
+  assert.equal(job.fictionalAdultOnly,true);
+});

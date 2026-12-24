@@ -273,3 +273,21 @@ def test_busy_upload_retries_only_the_result(monkeypatch):
     api.infer.assert_called_once()
     assert len(client.send.call_args_list) == 2
     assert client.send.call_args_list[0] == client.send.call_args_list[1]
+
+
+def test_duo_focus_requires_explicit_mask_and_one_reference():
+    api = share.LocalAPI("duo", 8001, LOCAL)
+    task = {"kind": "image", "id": str(uuid.uuid4()), "prompt": "แก้ภาพ", "maliTurn": True, "review": False,
+            "useReference": True, "images": [JPEG], "mode": "inpaint", "fictionalAdultOnly": True,
+            "mask": "data:image/png;base64,iVBORw0KGgo="}
+    api.request = Mock(side_effect=[{"id": str(uuid.uuid4()), "status": "completed", "image_count": 1,
+                                     "expanded": "edit"}, b"crop"])
+    for change in ({"mask": None}, {"fictionalAdultOnly": False}, {"mode": "direct"}, {"useReference": False},
+                   {"maliTurn": False}, {"mask": JPEG}):
+        with pytest.raises(ValueError):
+            api.infer({**task, **change})
+    api.request.assert_not_called()
+    assert api.infer(task).endswith(b"\ncrop")
+    first = api.request.call_args_list[0]
+    assert first.args[0].endswith("/mali/choose") and first.kwargs["options"] == ("inpaint", False)
+    assert b'name="mask"; filename="mask.png"' in first.args[1] and b"\x89PNG\r\n\x1a\n" in first.args[1]

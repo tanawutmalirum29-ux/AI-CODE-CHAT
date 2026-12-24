@@ -12,7 +12,7 @@
 <link rel="modulepreload" href="/studio-utils.mjs">
 <link rel="modulepreload" href="/github-workspace.mjs">
 <link rel="modulepreload" href="/chat-render-utils.mjs">
-<meta name="app-version" content="1.66.0">
+<meta name="app-version" content="1.67.0">
 <style>
 .job-watch{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .job-watch small{color:var(--mute);line-height:1.65}
@@ -682,6 +682,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <div id="paintOptions">
         <select id="paintMode" aria-label="วิธีทำงานของมะลิ">
           <option value="auto">ให้มะลิเลือกตอบหรือวาด</option>
+          <option value="focus">แก้เฉพาะจุด · มะลิเลือก</option>
+          <option value="manual">แก้เฉพาะจุด · ระบายเอง</option>
           <option value="chat">คุยกับมะลิอย่างเดียว</option>
           <option value="prompt">เขียนพรอมป์อย่างเดียว</option>
           <option value="expand">ปรับพรอมป์แล้ววาด</option>
@@ -1013,6 +1015,41 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgMsg"><div class="dbox"><div id="dlgMsg"></div><input id="dlgIn" autocomplete="off" hidden><div class="drow"><button class="g" id="dlgNo" type="button">ยกเลิก</button><button class="g" id="dlgCancel" type="button" hidden>ปิดหน้าต่าง</button><button id="dlgOk" type="button">ตกลง</button></div></div></div>
 <script src="/vault-picker.js"></script>
+<dialog id="focusDialog" aria-labelledby="focusTitle">
+  <div class="focus-top"><strong id="focusTitle">แก้เฉพาะจุด</strong><span id="focusSize"></span>
+    <button id="focusCancel" class="g">ยกเลิก</button></div>
+  <div id="focusTools">
+    <div class="focus-row" role="group" aria-label="เครื่องมือ Mask">
+      <button class="g" data-tool="paint">ระบาย</button>
+      <button class="g" data-tool="erase">ลบ</button>
+      <button class="g" data-tool="crop">ครอป</button>
+      <button class="g" id="focusFit">ครอปตาม Mask</button>
+      <button class="g" id="focusUndo" title="Ctrl + Z">ย้อน</button>
+      <button class="g" id="focusRedo" title="Ctrl + Shift + Z">ทำซ้ำ</button>
+      <button class="g" id="focusClear">ล้าง</button>
+      <button class="g" id="focusReset">คืนที่มะลิเลือก</button>
+    </div>
+    <div class="focus-row">
+      <label>หัวแปรง <input type="range" id="focusBrush" min="1" max="120" value="32"></label>
+      <label>ซูม <input type="range" id="focusZoom" min="1" max="5" step="0.25" value="1"></label>
+      <label><input type="checkbox" id="focusShow" checked> แสดง Mask</label>
+    </div>
+  </div>
+  <div id="focusViewport">
+    <div id="focusFrame">
+      <canvas id="focusPhoto"></canvas>
+      <canvas id="focusMask" aria-label="ระบายจุดที่ต้องการแก้ หรือลากกรอบครอป"></canvas>
+      <div id="focusRect"></div><div id="focusTip" hidden></div>
+    </div>
+  </div>
+  <div class="focus-row"><span id="focusStatus" role="status"></span>
+    <button id="focusManual" class="g">ระบายเอง</button></div>
+  <label class="focus-prompt">คำสั่งถึงพู่กัน<textarea id="focusPrompt" rows="2" maxlength="6000"></textarea></label>
+  <div class="focus-bottom">
+    <label><input id="focusConsent" type="checkbox"> ยืนยันว่าใช้ Inpaint กับตัวละครสมมติที่เป็นผู้ใหญ่เท่านั้น ไม่ใช่บุคคลจริงหรือผู้เยาว์</label>
+    <button id="focusSend" disabled>ยืนยันและส่งให้พู่กัน</button>
+  </div>
+</dialog>
 <dialog id="contextDialog" aria-labelledby="contextTitle">
   <div class="row"><strong id="contextTitle">บริบทและความจำ</strong><button class="g" id="contextClose">ปิด</button></div>
   <meter id="contextUsage" min="0" max="100" low="70" high="90" optimum="50" aria-label="สัดส่วนบริบทที่ใช้"></meter>
@@ -1049,7 +1086,8 @@ browserDiagnostics.install(window);
 import { modelLabel, retiredModel, isPhukanProvider } from '/share-profiles.mjs';
 import { chatEvents } from '/mali-reconnect.mjs';
 import { contextMeter } from '/context-meter.mjs';
-import { setPaintMode, showPaintTarget, paintTarget, submitPaint,cancelPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
+import { forgetFocus } from '/duo-focus.mjs';
+import { setPaintMode, showPaintTarget, paintTarget, paintButton, submitFocus, submitPaint,cancelPaint, renderPaint, followPaint, canResumePaint } from '/mali-paint.mjs';
 import { watchAI } from '/ai-status.mjs';
 import { visionMessages } from "/runpod-vision.mjs";
 import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMedia, localPreview, localThumbnail } from "/studio-upload.mjs";
@@ -2055,7 +2093,8 @@ function chips() {
   if(images.length) paintFileError=false;
   if(painting()) {
     $('#paintAttach').disabled=!!images.length || readingAttachments;
-    $('#paintHint').textContent=paintTarget().direct ?
+    const {direct,localized}=paintTarget();
+    $('#paintHint').textContent=localized ? (images.length ? 'เปิดเครื่องมือเพื่อตรวจกรอบครอปและระบาย Mask ก่อนส่งให้พู่กัน' : 'แนบภาพต้นฉบับ 1 ภาพ แล้วบอกจุดที่ต้องการแก้') : direct ?
       (images.length ? 'พู่กันจะใช้ภาพนี้เป็นต้นฉบับ' : 'วาดจากข้อความหรือแนบภาพต้นฉบับ 1 ภาพ') :
       images.length ? 'มะลิจะดูภาพที่แนบ และพู่กันจะใช้ภาพนี้เป็นต้นฉบับ' :
       'แนบภาพต้นฉบับได้ 1 ภาพ หรือบอกให้มะลิวาดภาพใหม่จากข้อความ';
@@ -2514,7 +2553,7 @@ async function enqueueGithub(run, provider, wait) {
 }
 
 let ctl = null;
-const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','qModel','aMode','modeToggle'];
+const projectControls = ['projectSelect','projectCreateBtn','projectDeleteBtn','localImportBtn','localExportBtn','localZip','emptyUpload','projectSnapshotBtn','projectDownloadBtn','projectVersionDeleteBtn','projectRestoreBtn','projectDiffBase','projectDiffBtn','projectFilePath','projectReadFileBtn','projectMemory','projectMemorySaveBtn','paintToggle','paintSource','paintMode','paintReview','qModel','aMode','modeToggle'];
 function setProjectControlsBusy(busy) { for (const id of projectControls) { const el=$('#'+id); if(el)el.disabled=!!busy; } githubWorkspace.setBusy(busy); }
 $('#paintToggle').hidden=!stArchiveAdmin;
 function invalidPaintFiles() {
@@ -2542,14 +2581,17 @@ window.addEventListener('focus',()=>{ if(painting() && !ctl) void showPaintTarge
 
 async function paintTurn(existing,node,cancel=false) {
   if(ctl || activeJob()) return toast('รอให้งานปัจจุบันเสร็จก่อน');
-  const prompt=$('#msg').value.trim(), {source,direct,mode,review}=paintTarget();
+  const prompt=$('#msg').value.trim(), {source,direct,mode,review,localized}=paintTarget();
   const target=direct?'พู่กัน':'มะลิ';
   const reference=images[0], current=chatId;
   if(!existing) {
     if(!prompt || prompt.length>6000) return toast('พิมพ์ข้อความถึง'+target+'ไม่เกิน 6,000 ตัวอักษร');
     if(readingAttachments) return toast('รอให้เตรียมภาพเสร็จก่อน');
     if(paintFileError || invalidPaintFiles()) return toast('ตรวจภาพแนบอีกครั้ง โหมดนี้รองรับภาพอ้างอิง 1 ภาพ');
-    const sharedInput=reference?'ข้อความนี้และภาพอ้างอิง 1 ภาพ (สำเนา JPEG ย่อด้านยาวไม่เกิน 1,280 พิกเซล)':'เฉพาะข้อความนี้';
+    if(localized && !reference) return toast('แนบภาพต้นฉบับก่อนเลือกจุดแก้');
+    const sharedInput=localized ? (mode==='focus' ?
+      'คำสั่งและสำเนาภาพทั้งภาพให้มะลิเลือกจุด แล้วส่งคำสั่ง ภาพครอป และ Mask หลังยืนยัน (ภาพ JPEG ไม่เกิน 1,280 พิกเซล อาจใช้คนละเครื่อง)' :
+      'คำสั่ง ภาพครอป (JPEG ไม่เกิน 1,280 พิกเซล) และ Mask หลังยืนยัน') : reference?'ข้อความนี้และภาพอ้างอิง 1 ภาพ (สำเนา JPEG ย่อด้านยาวไม่เกิน 1,280 พิกเซล)':'เฉพาะข้อความนี้';
     if(!source && !await askConfirm('ส่ง'+sharedInput+' ให้'+(direct?'พู่กัน':'มะลิและพู่กัน')+'บน Pod ที่แชร์จากภายนอก เจ้าของเครื่องอาจเห็นข้อความและภาพได้ หลีกเลี่ยงข้อมูลส่วนตัวหรือโค้ดลับ',{ok:'ส่งให้'+target})) return;
     if(chatId!==current || images[0]!==reference || invalidPaintFiles() || readingAttachments || paintFileError) return;
   }
@@ -2567,10 +2609,13 @@ async function paintTurn(existing,node,cancel=false) {
       if(paint.failed) return;
     }
     if(!paint) {
-      paint=await submitPaint(api,source,prompt,reference,direct,{mode,review});
+      paint=localized ? await submitFocus(api,{source,prompt,reference,mode,review,signal:controller.signal,
+        current:()=>chatId===current && images[0]===reference}) :
+        await submitPaint(api,source,prompt,reference,direct,{mode,review});
+      if(!paint) return;
       const user={r:'u',text:prompt,at:Date.now(),chips:direct?'โหมดภาพ · พู่กัน':'โหมดภาพ · มะลิ + พู่กัน'};
       if(reference) {
-        user.chips+=' · ใช้ภาพอ้างอิง 1 ภาพ';
+        user.chips+=localized ? ' · แก้เฉพาะจุดด้วย Mask' : ' · ใช้ภาพอ้างอิง 1 ภาพ';
         const {vaultId,mediaId,mime}=reference;
         user.attachments=[vaultId ? {vaultId,mime} : mediaId ? {mediaId,mime} : {paintInput:paint.id,mime}];
         if(images[0]===reference) { images.shift(); chips(); }
@@ -2597,7 +2642,7 @@ async function paintTurn(existing,node,cancel=false) {
     ctl=null;
     setProjectControlsBusy(false);
     button.disabled=false;
-    button.textContent=painting()?'ส่งให้'+(paintTarget().direct || paintTarget().mode==='direct'?'พู่กัน':'มะลิ'):'ส่ง';
+    button.textContent=painting()?paintButton():'ส่ง';
     button.classList.remove('stop');
     if(paint) {
       renderPaint(node,paint,(p,cancel)=>paintTurn(p,node,cancel));
@@ -2606,7 +2651,7 @@ async function paintTurn(existing,node,cancel=false) {
         if(node.isConnected && !node.nextElementSibling) $('#log').scrollTop=1e9;
       };
       $('#log').scrollTop=1e9;
-      await persist();
+      if(await persist() && paint.focusKey && (paint.failed || paint.mediaId)) void forgetFocus(paint.focusKey);
     }
   }
 }

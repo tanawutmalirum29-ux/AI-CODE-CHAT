@@ -5,6 +5,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import express from 'express';
 import {registerMaliPaint} from '../mali-paint.mjs';
 import {canResumePaint,followPaint,submitPaint} from '../public/mali-paint.mjs';
+import {parseFocus} from '../public/duo-focus.mjs';
 import {pairRunPod} from '../runpod-pair.mjs';
 import {isDuoProvider,modelLabel} from '../public/share-profiles.mjs';
 
@@ -98,6 +99,20 @@ test('paired Mali and Phukan receive only the current prompt and optional source
   await submitPaint(api,result.id,prompt,ref);
   assert.equal(calls.at(-1).body.get('performance_mode'),'custom');
   assert.equal(calls.at(-1).body.get('reserve_gib'),'4');
+  const patch={...request,mode:'inpaint',review:true,images:[uri],mask:uri,fictionalAdultOnly:true};
+  for(const invalid of [{fictionalAdultOnly:false},{mask:null},{mask:'https://example.org'},{mode:'direct'},{mode:'focus'}]) {
+    const response=await fetch(path,{headers,method:'POST',body:JSON.stringify({...patch,...invalid})});
+    assert.equal(response.status,400);
+  }
+  const accepted=await fetch(path,{headers,method:'POST',body:JSON.stringify(patch)});
+  assert.equal(accepted.status,202);
+  assert.ok(calls.at(-1).url.endsWith('/mali/choose'));
+  assert.equal(calls.at(-1).headers['X-Mali-Mode'],'inpaint');
+  assert.equal(calls.at(-1).headers['X-Fictional-Adult-Only'],'1');
+  assert.equal(calls.at(-1).body.get('mask').name,'mask.png');
+  await submitPaint(api,result.id,prompt,ref,false,{mode:'focus',review:false});
+  assert.equal(calls.at(-1).headers['X-Mali-Mode'],'focus');
+  assert.ok(!calls.at(-1).body.has('mask'));
   saved.models=[result.image];
   assert.equal((await fetch(path,{headers,body,method:'POST'})).status,404);
   const conflict=JSON.stringify({...request,phukanOnly:true,images:[uri]});
@@ -114,5 +129,26 @@ test('paired Mali and Phukan receive only the current prompt and optional source
     assert.equal(request.headers.Authorization,'Bearer '+key);
     assert.match(request.headers['X-Bridge-Owner'],/^[0-9a-f]{64}$/);
     assert.equal(request.headers['X-Bridge-Owner'],calls[0].headers['X-Bridge-Owner']);
+  }
+});
+
+test('region replies are finite bounded polygons in original image coordinates',()=>{
+  const proposal={crop:[50,100,800,700],polygons:[[[120,140],[760,140],[500,660]]],prompt:'edit the hat'};
+  const parse=change=>parseFocus(JSON.stringify({...proposal,...change}),300,100);
+  assert.deepEqual(parse({}).rect,{x:15,y:10,w:225,h:60});
+  assert.deepEqual(parse({}).strokes[0].points[2],[150,66]);
+  for(const bad of [{crop:[2,3,5,6]},{polygons:[]},{polygons:[[[500,500],[500,500],[500,500]]]},
+    {polygons:[[[110,120],[760.9,140],[200,650]]]},{prompt:' '},{prompt:{}},{crop:[0,0,1001,1000]}])
+    assert.throws(()=>parse(bad));
+  assert.throws(()=>parseFocus('<img src=x>',20,20));
+});
+
+test('missing local edit data and unexpected planning images never expose or save raw crops',async()=>{
+  const signal=new AbortController().signal;
+  const api=async()=>({status:'done'});
+  for(const mode of ['focus','inpaint']) {
+    const job={id:randomUUID(),source:'paired',mode};
+    await assert.rejects(followPaint(api,job,signal,()=>{}),/ต้นฉบับ|พื้นที่/);
+    assert.ok(!job.mediaId);
   }
 });

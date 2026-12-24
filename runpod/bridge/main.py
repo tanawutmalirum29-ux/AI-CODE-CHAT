@@ -229,7 +229,7 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         if duo:
             data.append({"id": MODEL, "type": "chat", "object": "model", "owned_by": "llama.cpp",
                          "vision": True, "runtime_context_length": svc.mali.context,
-                         "capabilities": ["chat", "vision", "mali_paint", "mali_turn", "paint_options", "chat_jobs_v1", "mali_context_v1"]})
+                         "capabilities": ["chat", "vision", "mali_paint", "mali_turn", "paint_options", "duo_focus_v1", "chat_jobs_v1", "mali_context_v1"]})
         return {"object": "list", "data": data}
 
     if duo:
@@ -355,18 +355,23 @@ def create_app(settings: Settings | None = None, *, comfy: ComfyClient | None = 
         if turn or request.url.path.endswith("/mali"):
             if not duo:
                 raise BridgeError(409, "duo_required", "กรุณาติดตั้งชุดมะลิ + พู่กัน (duo)")
-            if (req.n != 1 or req.model not in (None, PAINTER) or req.mask is not None
+            mode = request.headers.get("x-mali-mode", "auto") if options else "auto"
+            if mode in ("focus", "inpaint") and len(req.images) != 1:
+                raise BridgeError(400, "missing_reference", "การเลือกจุดแก้ต้องใช้ภาพต้นฉบับหนึ่งภาพ")
+            if mode == "inpaint" and request.headers.get("x-fictional-adult-only") != "1":
+                raise BridgeError(400, "missing_consent", "กรุณายืนยันข้อกำหนดการใช้งาน Mask")
+            if (req.n != 1 or req.model not in (None, PAINTER) or (req.mask is not None) != (mode == "inpaint")
                     or len(req.images) > (1 if turn else 0)):
                 raise BridgeError(400, "invalid_request", "พู่กันสร้างครั้งละหนึ่งภาพ แนบภาพอ้างอิงได้หนึ่งภาพในโหมดแชท")
             req.model, req.mali = PAINTER, True
             # A chat turn may end with text. Existing image-only callers still get an image.
             req.mali_turn = turn
             if options:
-                req.mali_mode = request.headers.get("x-mali-mode", "auto")
+                req.mali_mode = mode
                 review = request.headers.get("x-mali-review", "0")
-                if req.mali_mode not in ("auto", "chat", "prompt", "expand", "direct") or review not in ("0", "1"):
+                if req.mali_mode not in ("auto", "chat", "prompt", "expand", "direct", "focus", "inpaint") or review not in ("0", "1"):
                     raise BridgeError(400, "invalid_mode", "เลือกโหมดมะลิและการตรวจภาพอีกครั้ง")
-                req.review = review == "1" and req.mali_mode not in ("chat", "prompt")
+                req.review = review == "1" and req.mali_mode not in ("chat", "prompt", "focus")
         result = await image_jobs.submit(req, owner, request.headers.get("idempotency-key", ""))
         return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store", "Location": "/v1/images/jobs/" + result["id"], "Retry-After": "2"})
 
