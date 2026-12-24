@@ -94,20 +94,31 @@ MTP_BLOCK = {
 }
 
 
-def check_offload(summary):
-    if not summary.get("totalLayers") or summary.get("gpuLayers") != summary["totalLayers"]:
+def check_offload(summary, *, allow_unknown=False):
+    """Fail on measured mismatch; missing diagnostics need not block a ready-only launch."""
+    total, gpu = summary.get("totalLayers"), summary.get("gpuLayers")
+    layers_known = isinstance(total, int) and total > 0 and isinstance(gpu, int)
+    if layers_known and gpu != total or not layers_known and not allow_unknown:
         raise ValueError("ยืนยันการโหลดเลเยอร์มะลิลง GPU ครบไม่ได้")
     # Both input tables plus the pinned weights (excluding MTP, metadata)
     # total ~28,765 MiB. Leaving just token_embd on host gives ~28,250.
-    if summary.get("pleLazy") or summary.get("cudaModelMiB", 0) < 28500:
+    cuda = summary.get("cudaModelMiB")
+    if summary.get("pleLazy") or cuda is not None and cuda < 28500 or cuda is None and not allow_unknown:
         raise ValueError("ยืนยันการโหลดตาราง PLE และ token embedding ลง GPU ไม่ได้ ตรวจ CUDA0 model buffer และ lazy read ใน log")
+    return layers_known and cuda is not None
 
 
 def log_summary(path):
     # Return fixed fields only. Never forward arbitrary log lines, tensor names or request text.
     try:
         with Path(path).open("rb") as stream:
-            text = stream.read(2 << 20).decode(errors="replace")
+            limit = 2 << 20
+            first = stream.read(limit)
+            length = stream.seek(0, 2)
+            if length > limit:
+                stream.seek(max(limit, length-limit))
+                first += b"\n" + stream.read(limit)
+            text = first.decode(errors="replace")
     except OSError:
         return {}
     summary = {}
