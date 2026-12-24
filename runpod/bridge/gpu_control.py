@@ -68,6 +68,19 @@ def cache_status():
         return ""
 
 
+def resident_memory(pid):
+    """Break down RSS without reading argv, environment or mapped paths."""
+    if not pid:
+        return {}
+    try:
+        fields = {"RssAnon:": "rssAnonBytes", "RssFile:": "rssFileBytes"}
+        rows = (Path("/proc") / str(pid) / "status").read_text().splitlines()
+        return {fields[row[0]]: int(row[1])*1024 for row in map(str.split, rows)
+                if len(row) == 3 and row[0] in fields and row[2] == "kB"}
+    except (OSError, ValueError):
+        return {}
+
+
 class GPUManager:
     """The existing single ComfyUI slot owns all changes to model residency.
     A second, already warm llama server can be borrowed under a shared guard.
@@ -103,7 +116,8 @@ class GPUManager:
     def snapshot(self):
         models, pids = self.models.copy(), self.pids.copy()
         used = process_memory() if pids else {}
-        rows = [{"model": key, "state": state, "vramMiB": used.get(pids.get(key))}
+        rows = [{"model": key, "state": state, "vramMiB": used.get(pids.get(key)),
+                 **resident_memory(pids.get(key))}
                 for key, state in models.items()]
         return {**self.metrics, "models": rows, "parallel": self.parallel, "cache": cache_status(),
                 "state": next((s for s in ("ERROR", "RECOVERING", "UNLOADING", "WAITING_FOR_VRAM", "LOADING",

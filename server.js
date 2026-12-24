@@ -2882,6 +2882,8 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   const scope=ctx.memoryScope || scopeOf(ctx.chatId,ctx.projectId,ctx.github);
   let memory=memoryState(ctx.contextState,scope,messages.length);
   let partialRecoveries = 0, overflowRetries=0, duplicateRounds=0, lastBatch='';
+  let continuations=0;
+  const unfinishedTools=new Set();
   const operationIds=new Set();
   let autoFinished = false, truncated = false, step = 0, ended = false, wrote = false, githubMutations = 0;
   const hasCreditRate = creditRate !== null && creditRate !== undefined && Number.isFinite(Number(creditRate)) && Number(creditRate) >= 0;
@@ -2910,7 +2912,13 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
       try {
         r = await withMeteredRetry(
           sd => stream({...p,maxTokens:budget.maxTokens,autoTokens:p.autoTokens && !Number.isFinite(outputCap)}, prepared.system, prepared.messages, tools, signal, sd),
-          { send, signal, meter, retryDelaysMs: RETRY_DELAYS_MS, shouldRetry, beforeAttempt: beforeRequestAttempt }
+          { send, signal, meter, retryDelaysMs: RETRY_DELAYS_MS, shouldRetry, beforeAttempt: attempt => {
+            const {nextAttempt}=attempt;
+            if (continuations && (nextAttempt > (Number(runtimeEnv.AGENT_MAX_CALLS)||300) ||
+                (rate != null && nextAttempt * rate > (Number(runtimeEnv.AGENT_MAX_CREDITS)||300))))
+              throw Error('ถึงขีดจำกัดจำนวนครั้งหรือเครดิตระหว่างเขียนต่อ');
+            return beforeRequestAttempt?.(attempt);
+          } }
         );
         break;
       } catch (error) {
@@ -2952,10 +2960,23 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
     truncated = r.truncated;
     step++;
 
-    // A length stop is terminal. Leave continuation to an explicit user action.
     if (r.truncated) {
-      send({ activity:'output_limit', detail:'ถึงขีดจำกัดคำตอบแล้ว หยุดเพื่อไม่ส่งคำตอบเดิมซ้ำ' });
-      ended = true;
+      for (const call of r.toolCalls) unfinishedTools.add(call.name);
+      if (continuations >= 3 || (!r.text && !r.toolCalls.length)) {
+        send({ activity:'output_limit', detail:'ยังไม่จบหลังเขียนต่อ เก็บผลล่าสุดแล้ว' });
+        break;
+      }
+      continuations++;
+      // Keep the goal and a bounded tail. Never dispatch, serialize as a
+      // completed tool turn, or replay arguments from a length stop.
+      if (conv.at(-1)?.continuation) conv.splice(-2);
+      conv.push({role:'assistant',text:r.text?.slice(-1600)||'[tool interrupted]'},
+        {role:'user',internal:true,continuation:true,text:'Continue from the last character without repetition. A truncated tool was never executed. Use a smaller complete edit or exact replacements.'});
+      send({activity:'waiting_model',detail:'กำลังเขียนต่อจากจุดเดิม · รอบ '+continuations});
+      continue;
+    }
+    if (unfinishedTools.size && !r.toolCalls.length) {
+      truncated=true;
       break;
     }
     partialRecoveries = 0;
@@ -3046,12 +3067,13 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         }
       }
       send({ res: { id: tc.id, ok: !isError, out: content, ...(toolStatus ? { status: toolStatus } : {}), ...(exitCode !== undefined ? { exitCode } : {}), ...(activityChanges ? { changes: activityChanges } : {}) } });
+      if (!isError) unfinishedTools.delete(tc.name);
       results.push({ id: tc.id, content, isError });
     }
     conv.push({ role: 'tool', results });
     memory=checkpoint(memory,ctx.runId||'',step,r.text||lastUserText(messages),r.toolCalls,results);
     send({contextState:memory,contextCheckpoint:true});
-    if (AUTO_FINISH && !ctx.github && canAutoFinish(r.toolCalls, results)) {
+    if (AUTO_FINISH && !ctx.github && !unfinishedTools.size && canAutoFinish(r.toolCalls, results)) {
       const files = results.map(x => String(x.content || '')).join('\n');
       send({ t: `${r.text?.trim() ? '\n\n' : '\n'}✅ แก้ไฟล์เสร็จแล้ว (จบงานโดยไม่เรียก API เพิ่ม)\n${files}\n` });
       autoFinished = true; ended = true;
@@ -3065,7 +3087,7 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
   const projectChanges = Array.isArray(ctx.initialManifest) && ctx.workspaceLogin
     ? summarizeManifestChanges(ctx.initialManifest, workspace.manifest(ctx.workspaceLogin)) : null;
   send({ done: true, truncated, model: p.model, usage: usageAvailable ? tot : null, usageAvailable, steps: step, requests, estimatedCredits, creditRate: rate, wrote, autoFinished, projectChanges, githubMutations });
-  return { wrote, projectChanges, githubMutations };
+  return { wrote, projectChanges, githubMutations, truncated };
 }
 
 function maliOwner(login, provider, run) {
@@ -3222,7 +3244,7 @@ app.post('/api/chat', async (req, res) => {
         if (!requestAttempted && !(await resumeClaimMonitor.finalize())) throw Object.assign(new Error('ไม่สามารถยืนยัน Resume Claim ได้ จึงหยุดก่อนส่ง Model API Request'),{name:'AbortError'});
       } : undefined
     });
-    if (mode === 'local' && !github && result?.wrote) {
+    if (mode === 'local' && !github && result?.wrote && !result.truncated) {
       try { const snap = await saveProjectSnapshot(req.login, projectId, 'AI ทำงานเสร็จ', 'agent_completed'); send({ projectSnapshot: { project: snap.project, version: snap.version } }); }
       catch (e) { send({ t: `\n\n⚠ บันทึก Snapshot หลังงานเสร็จไม่สำเร็จ: ${e.message} — ไฟล์ใน workspace ยังอยู่ แต่ควรบันทึก Snapshot เอง\n` }); }
     }

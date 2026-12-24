@@ -127,6 +127,11 @@ class AdaptiveResourcesTests(unittest.TestCase):
             self.assertEqual(_cgroup_memory(root), {"limitBytes": 31 * GIB, "availableBytes": 6 * GIB})
             (root / "memory.stat").write_text(f"inactive_file {10*GIB}\nfile_dirty {GIB}\nfile_writeback {2*GIB}\n")
             self.assertEqual(_cgroup_memory(root), {"limitBytes": 31 * GIB, "availableBytes": 13 * GIB})
+            with (root / "memory.stat").open("a") as stats:
+                stats.write(f"anon {6*GIB}\nfile {18*GIB}\n")
+            usage = _cgroup_memory(root)
+            self.assertEqual((usage["chargedBytes"], usage["anonBytes"], usage["fileBytes"],
+                              usage["inactiveCleanBytes"]), (25*GIB, 6*GIB, 18*GIB, 7*GIB))
             (root / "memory.max").write_text("max")
             (root / "memory.limit_in_bytes").write_text(str(16 * GIB))
             (root / "memory.usage_in_bytes").write_text(str(12 * GIB))

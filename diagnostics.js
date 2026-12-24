@@ -149,11 +149,18 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
     const manager = payload.gpuManager;
     out.gpuManager = pick(manager, ['state','context','parallel','cache','promptTps','generationTps','loadSeconds',
       'paintTier','paintMode','reserveMiB','residency','loadedMiB','offloadedMiB','tuned','mediaLoadSeconds','queueSeconds','switchSeconds','imageSeconds','lastError','gpuLayers','totalLayers',
-      'cpuModelMiB','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown']);
+      'cpuModelMiB','batch','microBatch','kvMiB','flashAttention','unusedMtp','unusedUnknown',
+      'slotBusy','firstTokenSeconds','lastTokenSeconds','idleSeconds','promptProcessed','decoded','recoveries',
+      'loadCount','loadingSeconds','zeroGpuSamples','majorFaults','readBytes','processState','warmHandoff']);
     out.gpuManager.models = (Array.isArray(manager.models) ? manager.models : []).slice(0, 8)
-      .map(row => pick(row, ['model','state','vramMiB']));
+      .map(row => pick(row, ['model','state','vramMiB','rssAnonBytes','rssFileBytes']));
   }
+  const ramFields=['totalBytes','availableBytes','usedBytes','cgroupLimitBytes','chargedBytes','anonBytes','fileBytes','inactiveCleanBytes'];
   if (kind === 'gateway') {
+    if (payload.resources) out.resources={
+      gpu:pick(payload.resources.gpu,['name','memoryTotalMiB','memoryUsedMiB','memoryFreeMiB','utilizationPercent']),
+      ram:pick(payload.resources.ram,ramFields)
+    };
     out.versions = pick(payload.versions, ['python', 'vllm']);
     out.gpu = pick(payload.gpu, ['available', 'name', 'computeCapability', 'memoryTotalMiB', 'memoryFreeMiB', 'memoryUsedMiB', 'driverVersion']);
     out.disk = pick(payload.disk, ['workspaceUsedBytes', 'workspaceFreeBytes', 'workspaceTotalBytes', 'modelsSizeBytes']);
@@ -182,7 +189,7 @@ export function sanitizeRunpodDiagnostics(payload, kind, secrets = []) {
   const resources = payload.resources || {};
   out.resources = {
     gpu: pick(resources.gpu, ['available', 'name', 'architecture', 'computeCapability', 'memoryTotalMiB', 'memoryUsedMiB', 'memoryFreeMiB', 'utilizationPercent', 'temperatureC', 'powerW', 'powerLimitW', 'pcieWidth', 'pcieGeneration', 'driverVersion']),
-    ram: pick(resources.ram, ['totalBytes', 'availableBytes', 'usedBytes', 'cgroupLimitBytes']),
+    ram: pick(resources.ram, ramFields),
     cpu: pick(resources.cpu, ['name', 'model', 'logicalCores', 'physicalCores', 'usableCores']),
     disk: pick(resources.disk, ['totalBytes', 'freeBytes', 'usedBytes']),
     runtime: pick(resources.runtime, ['mode', 'profile', 'torch', 'cuda', 'driverVersion'])

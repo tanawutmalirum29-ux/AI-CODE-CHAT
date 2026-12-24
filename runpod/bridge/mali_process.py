@@ -60,6 +60,7 @@ class MaliServer:
                 child.kill()
                 await asyncio.to_thread(child.wait, timeout=5)
         self.pid_file.unlink(missing_ok=True)
+        self.gpu.pids.pop(MODEL, None)
         self.child = None
 
     async def sleep(self, *, keep_media=False):
@@ -144,6 +145,7 @@ class MaliServer:
                 self.child = subprocess.Popen([sys.executable, "-c", EXEC_CHILD, str(os.getpid()), *self.command],
                                               env=env, stdin=subprocess.DEVNULL, stdout=logfile, stderr=subprocess.STDOUT)
             self.pid_file.write_text(str(self.child.pid) + "\n")
+            self.gpu.state(MODEL, "LOADING", self.child.pid)
             deadline = time.monotonic() + 240
             progress_at = started
             previous = None

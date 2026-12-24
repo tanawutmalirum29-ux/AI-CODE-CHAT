@@ -223,6 +223,9 @@ def test_native_openai_tool_chunks(monkeypatch):
     assert calls==["/apply-template","/tokenize"]
     events.pop(2)
     assert model.complete([], [TOOLS["read"]],lambda:None)==("",None,83)
+    events[0]["choices"][0]["delta"]["tool_calls"][0]["function"]["name"]="write"
+    events.insert(2,{"choices":[{"finish_reason":"length","delta":{}}]})
+    assert model.complete([], [TOOLS["read"]],lambda:None)==("__length__","write",83)
 
 
 def test_worker_saves_before_finish_and_hides_terminal_secrets(tmp_path):
@@ -303,3 +306,64 @@ def test_checked_revision_can_proceed_after_duplicate_reads(tmp_path):
     assert state["reviewed"] and state["summary"]
     assert [(t["command"],t["code"]) for t in state["tests"]]==[
         ("node --test",1),("node --test math.test.js",0),("node --test",0)]
+
+
+def test_draft_through_length_compaction_and_replacement_pod(tmp_path,monkeypatch):
+    monkeypatch.setattr(sandbox,"available",lambda: "fixture")
+    def worker(pod,data,model=None):
+        root=tmp_path/pod
+        root.mkdir()
+        work=project(root,{"a.js":"original"})
+        return Agent(work,{**JOB,"round":data.get("round",0)},data,model or Decisions([]),
+                     lambda s:None,lambda _:None,lambda:None)
+    a=worker("one",{"plan":["create"],"inspected":True})
+    def chunk(offset,text,part="more"):
+        return {"path":"a.js","offset":str(offset),"content":text,"part":part}
+    first="// ทดสอบ\n"+"x"*3800
+    a.act("write_chunk",chunk(0,first))
+    assert (a.workspace.work/"a.js").read_text()=="original"
+    size=len(first.encode())
+    assert a.state["draft"]["offset"]==size
+    b=worker("two",json.loads(json.dumps(a.state)))
+    for action,args in [("finish",FINISH[1]),("write_chunk",chunk(0,first)),("write_chunk",chunk(size,first))]:
+        with pytest.raises(ValueError):
+            b.act(action,args)
+    b.act("write_chunk",chunk(size,";\n","end"))
+    assert (b.workspace.work/"a.js").read_text()==first+";\n"
+    assert not b.state["draft"] and not b.state["reviewed"]
+    class Limited(Decisions):
+        def fits(self,messages,tools):
+            return len(messages[1]["content"])<1500
+    c=worker("three",{"plan":["create"],"inspected":True,"memory":["x"*2200]*8},
+             Limited([("__length__",None),("write_chunk",chunk(0,"unfinished"))]))
+    c.job["rounds"]=2
+    with pytest.raises(RuntimeError,match="Iteration limit"):
+        c.loop()
+    assert c.state["draft"]["content"]=="unfinished" and not c.state["summary"]
+    assert (c.workspace.work/"a.js").read_text()=="original"
+    d=worker("four",{"plan":["create"],"inspected":True},Decisions([
+        put("done.js","console.log(1)"),("__length__","write"),FINISH]))
+    d.job["rounds"]=3
+    with pytest.raises(RuntimeError,match="Iteration limit"):
+        d.loop()
+    assert d.state["awaitingWrite"] and not d.state["summary"]
+    assert "finish" not in [t["function"]["name"] for t in d.tools()]
+
+
+@pytest.mark.parametrize("fault,final",[("save","release"),("finish","fail")])
+def test_lost_worker_response_requeues_only_before_publication(tmp_path,monkeypatch,fault,final):
+    from worker import Run
+    calls=[]
+    class Site:
+        def call(self,action,**data):
+            calls.append(action)
+            if action==fault:
+                raise ConnectionError("connection lost")
+            return {}
+    def checkout(root,*_):
+        return project(root,{"file.js":"original"})
+    job={**JOB,"id":"job","lease":"lease","remainingMs":30000}
+    monkeypatch.setattr(sandbox,"available",lambda:"fixture")
+    data={"summary":"ready to publish"} if fault=="finish" else {}
+    Run(Site(),Decisions([]),job).run(tmp_path,data,checkout)
+    assert calls==[fault,final]

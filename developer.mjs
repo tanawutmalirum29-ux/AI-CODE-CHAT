@@ -22,12 +22,17 @@ function settle(job,now,status,reason='') {
   if (job.started) job.elapsed = Math.min(limit(job),job.elapsed+Math.max(0,Math.min(job.until,now)-job.started));
   Object.assign(job,{status,reason,updated:now,started:0,until:0,lease:''});
 }
+function recover(job,now) {
+  job.recoveries=(job.recoveries||0)+1;
+  if (job.recoveries>3) settle(job,now,'paused','กู้คืนอัตโนมัติครบ 3 ครั้งแล้ว เก็บ checkpoint ไว้');
+  else settle(job,now,'queued','รอกู้คืนจาก checkpoint');
+}
 function expire(queue,now) {
   for (const job of queue.jobs) {
     if (job.status!=='running') continue;
     if (now-job.started+job.elapsed>=limit(job) && job.until>=job.started+limit(job)-job.elapsed)
       settle(job,now,'failed','ถึงขีดจำกัดเวลาหรืองบประมาณ');
-    else if (now>=job.until) settle(job,now,'queued','รอกู้คืนจาก checkpoint');
+    else if (now>=job.until) recover(job,now);
   }
 }
 function view(job,now) {
@@ -59,11 +64,35 @@ function checkpoint(job,input) {
   requireValue(Array.isArray(files) && files.length<=40 && (job.mode!=='review'||!files.length));
   const safeFiles=files.map(safeFile);
   requireValue(new Set(safeFiles.map(f=>f.path)).size===files.length && Buffer.byteLength(JSON.stringify(safeFiles))<=1024*1024);
+  let draft=null;
+  if (input.draft != null) {
+    requireValue(job.mode!=='review' && !input.reviewed && !input.summary);
+    const file=safeFile(input.draft);
+    const offset=Buffer.byteLength(file.content);
+    requireValue(offset>0 && input.draft.offset===offset,'ตำแหน่งไฟล์ร่างไม่ตรง');
+    draft={...file,offset};
+  }
+  if (job.draft) {
+    const prior=job.draft;
+    const next=draft || safeFiles.find(f=>f.path===prior.path);
+    const bytes=Buffer.from(next?.content || '');
+    requireValue(next?.path===prior.path && bytes.length>=prior.offset &&
+      hash(bytes.subarray(0,prior.offset))===prior.digest && (draft || bytes.length>prior.offset),
+      'ไฟล์ร่างขาดช่วงหรือถูกเปลี่ยน');
+  }
+  const awaitingWrite=!!input.awaitingWrite;
+  if (awaitingWrite) requireValue(job.mode!=='review' && !input.summary && !input.reviewed);
+  const revision=hash(JSON.stringify(safeFiles));
+  if (job.awaitingWrite && !awaitingWrite)
+    requireValue(job.revision!==revision && !input.reviewed && !input.summary,'ยังไม่ได้เขียนไฟล์ที่ถูกตัด');
+  job.awaitingWrite=awaitingWrite;
+  job.revision=revision;
+  job.draft=draft ? {path:draft.path,offset:draft.offset,digest:hash(Buffer.from(draft.content))} : null;
   job.round=number(round,job.round,job.rounds);
   job.tokens=number(tokens,job.tokens,1e10);
   job.partial=!!input.partial;
   job.paths=safeFiles.map(f=>f.path);
-  const data={files:safeFiles,plan:list(input.plan,16,160),done:list(input.done,16,200),
+  const data={draft,awaitingWrite,continuations:number(input.continuations??0,0,4),files:safeFiles,plan:list(input.plan,16,160),done:list(input.done,16,200),
     memory:list(input.memory,10,3000),errors:list(input.errors,10,800),seen:list(input.seen,24,128),
     summary:clean(input.summary,2500),risks:clean(input.risks,1200),architecture:clean(input.architecture,1200),
     diff:clean(input.diff,120000),diffOffset:number(input.diffOffset??0,0,64*1024*1024),
@@ -202,7 +231,7 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
     if (action==='finish') {
       const job=guard(await load(),bearer,input);
       const data=await store.read(login,job.id);
-      requireValue(data.plan?.length && data.inspected && data.summary,'หลักฐานไม่ครบ',409);
+      requireValue(!job.draft && !data.draft && !job.awaitingWrite && !data.awaitingWrite && data.plan?.length && data.inspected && data.summary,'หลักฐานไม่ครบ',409);
       if (job.mode==='review') {
         return change(q=>{settle(guard(q,bearer,input),now(),'reviewed');return {value:{ok:true}};});
       }
@@ -219,7 +248,7 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
       if (input.log) job.log=(job.log+clean(input.log,6000)).slice(-24000);
       const save=action==='save'?{id:job.id,data:checkpoint(job,input.data)}:null;
       if (action==='fail') settle(job,now(),'failed',clean(input.reason,400)||'Worker หยุดทำงาน');
-      if (action==='release') settle(job,now(),'queued','รอกู้คืนจาก checkpoint');
+      if (action==='release') recover(job,now());
       return {save,value:{remainingMs:view(job,now()).remainingMs}};
     });
   });
@@ -265,7 +294,7 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
     }));
     app.get(prefix+'/jobs/:id',wrap(async req=>{
       const job=view(find(await load(),req.params.id),now());
-      const {files,memory,seen,...data}=await store.read(login,job.id);
+      const {files,draft,memory,seen,...data}=await store.read(login,job.id);
       return {job,data,handoff:handoff(job,data)};
     }));
     app.post(prefix+'/jobs/:id/:action',wrap(async req=>{
@@ -281,6 +310,7 @@ export function developer({store,login,loadSettings,env,clientFactory=createGith
         const transitions={pause:['paused','running','queued'],resume:['queued','paused'],stop:['stopped','paused','queued','running']};
         const allowed=Object.hasOwn(transitions,action) && transitions[action];
         requireValue(allowed && allowed.slice(1).includes(job.status),'สถานะงานเปลี่ยนแล้ว',409);
+        if (action==='resume') job.recoveries=0;
         settle(job,now(),allowed[0]);
         return {value:{ok:true}};
       });

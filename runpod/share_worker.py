@@ -105,6 +105,7 @@ class LocalAPI:
             raise ValueError("unsupported profile")
         self.profile, self.port, self.key = profile, port, key
         self.stage = None
+        self.chat_jobs = False
         self.cancelled = threading.Event()
         self.cancel_confirmed = False
         self.expected = set(MODELS[profile].values())
@@ -119,6 +120,8 @@ class LocalAPI:
         rows = self.request("/models")["data"]
         if not self.expected.issubset({m["id"] for m in rows}):
             raise ValueError("model unavailable")
+        self.chat_jobs = self.profile in ("duo","qwen4") and any(
+            row["id"] == self.model and "chat_jobs_v1" in row.get("capabilities", []) for row in rows)
         return rows
 
     def video(self, prompt, model):
@@ -187,6 +190,84 @@ class LocalAPI:
             raise ValueError("image report too large")
         return header + b"\n" + (b"" if text_only else self.request(path + "/content/0", raw=True, timeout=60))
 
+    def chat_job(self, body, key):
+        """Poll and reattach to the same job, never repeat a POST."""
+        self.stage = "queued"
+        result = self.request("/chat/jobs", body, job_key=key)
+        if not UUID.fullmatch(result["id"]):
+            raise ValueError("bad local id")
+        path = "/chat/jobs/" + result["id"]
+        failures = 0
+        while True:
+            if self.cancelled.is_set():
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                with contextlib.closing(conn):
+                    conn.request("DELETE", "/v1"+path, headers={"Authorization":"Bearer "+self.key})
+                    with conn.getresponse() as response:
+                        self.cancel_confirmed = json.load(response).get("status") == "cancelled"
+                raise ValueError("cancelled")
+            try:
+                self.stage = self.request(path)["status"]
+                if self.stage == "completed":
+                    raw = self.request(path + "/events/0", raw=True)
+                    break
+                if self.stage in ("failed", "cancelled"):
+                    raise ValueError("local inference failed")
+                failures = 0
+            except (OSError, http.client.HTTPException):
+                failures += 1
+                if failures > 3:
+                    raise
+            self.cancelled.wait(.5)
+        text, reason, done = [], None, False
+        for line in raw.splitlines():
+            if not line.startswith(b"data:"):
+                continue
+            if line[5:].strip() == b"[DONE]":
+                done = True
+                break
+            frame = json.loads(line[5:])
+            if frame.get("error"):
+                raise ValueError("model error")
+            for choice in frame.get("choices", []):
+                text.append((choice.get("delta") or {}).get("content") or "")
+                reason = choice.get("finish_reason") or reason
+        if not done or not text:
+            raise ValueError("incomplete result")
+        return {"message":{"content":"".join(text)},"finish_reason":reason}
+
+    def answer(self, task, body):
+        # Text only. Never relay arbitrary messages, tools or repository state.
+        original = body["messages"][0]
+        output = ""
+        for part in range(4):
+            if self.cancelled.is_set():
+                raise ValueError("cancelled")
+            if self.chat_jobs:
+                choice = self.chat_job(body, f'share-{task["id"]}-{part}')
+            else:
+                self.stage = "waiting_first"
+                choice = self.request("/chat/completions", body, timeout=300)["choices"][0]
+            text = choice["message"]["content"]
+            if not isinstance(text, str) or not text or output.endswith(text):
+                raise ValueError("no progress")
+            if part:
+                for n in range(min(len(text), len(output), 1600), 31, -1):
+                    if output.endswith(text[:n]):
+                        text = text[n:]
+                        break
+            output += text
+            if len(output.encode()) > 128*1024:
+                raise ValueError("result too large")
+            if choice.get("finish_reason") in (None, "stop"):
+                return output.encode()
+            if choice.get("finish_reason") != "length":
+                break
+            self.stage = "continuing"
+            body = {**body, "messages":[original, {"role":"assistant","content":output[-1600:]},
+                     {"role":"user","content":"Continue exactly from the last character. Do not repeat previous content."}]}
+        raise ValueError("response incomplete")
+
     def infer(self, task):
         kind = task["kind"]
         model = MODELS[self.profile][kind]
@@ -217,8 +298,7 @@ class LocalAPI:
                 content = [{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":images[0]}}]
             body = {"model":model, "messages":[{"role":"user","content":content}], "stream":False, "max_tokens":2048}
             with pod_job():
-                reply = self.request("/chat/completions", body, timeout=900)
-            return reply["choices"][0]["message"]["content"].encode()
+                return self.answer(task, body)
         if kind == "video":
             return self.video(prompt, model)
         if kind == "image":
@@ -272,7 +352,7 @@ class Session:
 
         print("รับงาน", job[:8], flush=True)
         threading.Thread(target=infer, daemon=True).start()
-        painting = self.api.profile == "duo" and task.get("kind") == "image"
+        painting = (self.api.profile == "duo" and task.get("kind") == "image") or task.get("kind") in ("chat","code","vision")
         while not done.wait(4 if painting else 15):
             try:
                 ack = self.send("beat", id=job, **({"stage": self.api.stage} if painting else {}))
@@ -319,6 +399,8 @@ class Session:
                     models = self.api.check()
                     if not joined:
                         features = {"imageEdit": True} if self.api.profile == "image" else {}
+                        if self.api.chat_jobs is True:
+                            features["chatJobs"] = True
                         if self.api.profile == "duo" and any("mali_turn" in m.get("capabilities", []) for m in models):
                             features["maliTurn"] = True
                             if any("paint_options" in m.get("capabilities", []) for m in models):

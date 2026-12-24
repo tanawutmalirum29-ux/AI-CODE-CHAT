@@ -304,3 +304,18 @@ test('duo region jobs never go to a legacy worker or silently drop a mask',async
   assert.equal(job.mask,edit.mask);
   assert.equal(job.fictionalAdultOnly,true);
 });
+
+test('only reported chat job stages cross the Share boundary and cancellation is confirmed by the same Pod',()=>{
+  const {p,act}=pool();
+  act('a','join',{profile:'duo',consent:true,chatJobs:true});
+  const {id}=p.submit(prompt);
+  assert.equal(act('a','poll').id,id);
+  act('a','beat',{id,stage:'waiting_first'});
+  assert.equal(p.read(id).stage,'waiting_first');
+  act('a','beat',{id,stage:'private text'});
+  assert.equal(p.read(id).stage,'waiting_first');
+  assert.equal(p.cancel(id).status,'running');
+  assert.equal(act('a','beat',{id}).action,'cancel');
+  act('a','fail',{id,cancelled:true});
+  assert.equal(p.read(id).status,'cancelled');
+});

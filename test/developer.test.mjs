@@ -225,3 +225,41 @@ test('HTTP worker resumes after pause and abrupt process loss in three fresh wor
   assert.deepEqual(calls[0].files.map(f=>f.path),['math.js','math.test.js']);
   assert.equal(calls.length,2);
 });
+
+test('draft is encrypted, offset checked and fenced across worker leases',async t=>{
+  const {api,worker,claim,db,tick}=await fixture(t);
+  const {id}=await api('/jobs',task);
+  const {job}=await claim();
+  const file={path:'draft.js',content:'// สวัสดี'};
+  const draft={...file,offset:Buffer.byteLength(file.content)};
+  const data={...snapshot,draft,reviewed:false,summary:''};
+  await worker({action:'save',id,lease:job.lease,data});
+  assert(!JSON.stringify(db).includes(file.content));
+  assert(!JSON.stringify(await api('/jobs/'+id)).includes(file.content));
+  await worker({action:'finish',id,lease:job.lease},409);
+  tick(31000);
+  const restored=await claim();
+  assert.deepEqual(restored.data.draft,draft);
+  const save=(data,status)=>worker({action:'save',id,lease:restored.job.lease,data},status);
+  await save({...data,draft:{...draft,offset:1}},400);
+  await save(snapshot,400);
+  await save({...data,draft:null,files:[{...file,content:file.content+'\nfoo();'}]});
+});
+
+test('interrupted writes fence publication and transient worker recovery is bounded',async t=>{
+  const {api,worker,claim,calls}=await fixture(t);
+  const {id}=await api('/jobs',task);
+  const data={...snapshot,awaitingWrite:true,summary:'',reviewed:false};
+  for (let i=0;i<4;i++) {
+    const {job,data:restored}=await claim();
+    const {lease}=job;
+    if (i===0) await worker({action:'save',id,lease,data});
+    else assert.equal(restored.awaitingWrite,true);
+    await worker({action:'save',id,lease,data:snapshot},400);
+    await worker({action:'finish',id,lease},409);
+    await worker({action:'release',id,lease});
+  }
+  assert.equal((await claim()).job,null);
+  assert.equal((await api('/jobs/'+id)).job.status,'paused');
+  assert.equal(calls.length,0);
+});

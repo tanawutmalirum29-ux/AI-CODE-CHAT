@@ -99,7 +99,7 @@ function render({job,data,handoff}) {
   setText('turns',job.round+' / '+job.rounds);
   setText('tokens',(job.partial?'≥ ':'')+job.tokens.toLocaleString('en'));
   setText('cost','$'+job.cost.toFixed(4));
-  for (const [id,items,empty] of [['plan',data.plan,'รอแผนงาน'],['files',job.paths,'ยังไม่มีการแก้ไข']]) {
+  for (const [id,items,empty] of [['plan',data.plan,'รอแผนงาน'],['files',job.draft ? [...job.paths,job.draft.path+' · ร่าง '+job.draft.offset+' ไบต์ ยังไม่เขียนทับไฟล์จริง'] : job.paths,'ยังไม่มีการแก้ไข']]) {
     $(id).replaceChildren(...(items?.length?items:[empty]).map(p=>text('li',p)));
   }
   const term=$('terminal');

@@ -194,14 +194,26 @@ export function formatGpuDiagnostics(payload) {
   const manager = d.gpuManager;
   if (manager) {
     const state = {IDLE:'ว่าง', LOADING:'กำลังโหลด', READY:'พร้อม', PROCESSING:'กำลังทำงาน',
-      UNLOADING:'กำลังคืน VRAM', WAITING_FOR_VRAM:'รอ VRAM', ERROR:'เกิดข้อผิดพลาด'};
+      UNLOADING:'กำลังคืน VRAM', WAITING_FOR_VRAM:'รอ VRAM', RECOVERING:'กำลังกู้คืนโมเดล', ERROR:'เกิดข้อผิดพลาด'};
     const speed = n => finite(n) ? n.toFixed(2) + ' โทเคน/วินาที' : 'ยังไม่มีข้อมูล';
     const duration = n => finite(n) ? n.toFixed(2) + ' วิ' : 'ยังไม่มีข้อมูล';
     const detail = ['GPU ' + (state[manager.state] || 'ยังไม่มีข้อมูล') + (manager.parallel ? ' · เปิดรับแชทระหว่างวาด' : '')];
+    if (finite(ram.chargedBytes)) {
+      detail.push('RAM ใน Pod รวม ' + gib(ram.chargedBytes) + ' · หน่วยความจำโปรแกรม ' + gib(ram.anonBytes) +
+        ' · ข้อมูลไฟล์ ' + gib(ram.fileBytes) + ' (ส่วนที่ประเมินว่าคืนได้ ' + gib(ram.inactiveCleanBytes) + ')');
+    }
     for (const row of manager.models || []) {
       detail.push([row.model, state[row.state] || 'ไม่ทราบ', 'VRAM ของโปรเซส ' + mib(row.vramMiB)].join(' · '));
+      if (finite(row.rssAnonBytes)) detail.push('RAM ของ ' + row.model + ' · โปรแกรม ' + gib(row.rssAnonBytes) +
+        ' · ไฟล์ที่แมปไว้ ' + gib(row.rssFileBytes) + ' (รวมอยู่ในยอด Pod แล้ว)');
     }
     if (finite(manager.context)) {
+      if (finite(manager.cpuModelMiB)) detail.push('บัฟเฟอร์โมเดลฝั่ง CPU ตาม log ' + mib(manager.cpuModelMiB));
+      if (finite(manager.loadCount)) detail.push('โหลดมะลิ ' + manager.loadCount + ' ครั้ง' + (manager.warmHandoff ? ' · ใช้ตัวที่ทดสอบตอนเปิดเครื่อง' : ''));
+      if (typeof manager.slotBusy==='boolean') detail.push('Slot ' + (manager.slotBusy?'กำลังทำงาน':'ว่าง') +
+        ' · โทเคนแรก ' + duration(manager.firstTokenSeconds) + ' · โทเคนล่าสุดหลังเริ่ม ' + duration(manager.lastTokenSeconds));
+      if (finite(manager.majorFaults)) detail.push('Major page faults ' + manager.majorFaults +
+        ' · อ่านจากดิสก์ตาม Linux ' + gib(manager.readBytes) + ' (อาจไม่รวมการอ่านผ่าน FUSE)');
       detail.push('Context ' + manager.context.toLocaleString('en-US') + ' โทเคน · อ่านพรอมป์ ' +
         speed(manager.promptTps) + ' · ตอบ ' + speed(manager.generationTps));
       if (finite(manager.gpuLayers)) detail.push('เลเยอร์บน GPU ' + manager.gpuLayers + '/' + manager.totalLayers +
