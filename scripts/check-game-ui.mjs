@@ -32,7 +32,13 @@ try {
   const tab=async name=>click('nav [data-id="'+name+'"]');
   const capture=async name=>{
     if (process.env.AICC_UI_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.AICC_UI_ARTIFACT_DIR,name+'.png')});
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+' overflow');
+    assert.ok(await page.evaluate(()=>{
+      window.scrollTo(10000,10000);
+      document.scrollingElement.scrollTop=10000;
+      document.scrollingElement.scrollLeft=10000;
+      return scrollX===0 && scrollY===0 && document.scrollingElement.scrollWidth<=innerWidth+1 &&
+        document.scrollingElement.scrollHeight<=innerHeight+1;
+    }),name+' document overflow');
   };
   const play=async()=>{
     await page.getByText('ขึ้นรถไฟ',{exact:true}).click();
@@ -51,7 +57,17 @@ try {
   for (const width of [1440,820,390]) {
     await page.setViewportSize({width,height:900});
     await tab('board');await capture('board-'+width);
-    await tab('preview');await action('reset');await play();await capture('play-'+width);
+    await tab('preview');await action('reset');
+    const stage=page.locator('.vn-stage');
+    const original=await stage.boundingBox();
+    assert.ok(original && original.height>0 && original.width>0);
+    const stable=async()=>{
+      const next=await stage.boundingBox();
+      for(const key of ['x','y','width','height']) assert.ok(Math.abs(original[key]-next[key])<1,'preview moved: '+key);
+    };
+    await page.locator('[name=debug]').check();await stable();
+    await page.locator('[name=debug]').uncheck();await stable();
+    await play();await stable();await capture('play-'+width);
     for (const view of ['story','bible','assets','git','logs']) {await tab(view);await capture(view+'-'+width);}
     await action('settings');await capture('settings-'+width);await action('close');
     if (width<=820) {

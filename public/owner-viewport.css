@@ -1,0 +1,121 @@
+/* One viewport per owner workspace. Content scroll belongs to panels, never the document. */
+html[data-viewport] {
+  width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none;
+}
+html[data-viewport] body {
+  position: fixed; inset: 0; width: 100%; height: 100vh; height: 100dvh;
+  max-height: 100dvh; min-height: 0; overflow: hidden; overscroll-behavior: none;
+}
+html[data-viewport] :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--lime, currentColor); outline-offset: 2px;
+}
+html[data-viewport] :where(button, summary) { touch-action: manipulation; }
+html[data-viewport] dialog {
+  max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+html[data-viewport] :where(.page-body, #homeMain, .main-content, .project-rail,
+  #welcome, #desk > main, #outline, #inspector, #queue, #player, #monitor) {
+  min-width: 0; min-height: 0; overscroll-behavior: contain;
+}
+/* Admin: existing navigation stays anchored while settings and tables scroll. */
+[data-viewport="admin"] #dashboard { height: 100%; overflow: hidden; }
+[data-viewport="admin"] #adminMain {
+  height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+[data-viewport="admin"] .toolbar { flex: none; }
+[data-viewport="admin"] .page-body {
+  flex: 1; width: 100%; overflow: auto; overflow-x: hidden;
+}
+[data-viewport="admin"] #loginScreen {
+  height: 100%; min-height: 0; overflow: auto; align-items: safe center; overscroll-behavior: contain;
+}
+/* Private media: compact header + contained workspace. Short screens can reach the composer. */
+[data-viewport="studio"] .studio-home {
+  height: 100%; min-height: 0; max-height: 100%; overflow: hidden;
+}
+[data-viewport="studio"] .studio-home #homeMain {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
+}
+[data-viewport="studio"] .studio-home #homeWorkspace { min-width: 0; flex: none; }
+[data-viewport="studio"] .studio-home #adminThreadPicker { flex: none; overflow: visible; }
+[data-viewport="studio"] .studio-home #homeWorkspace .gallery-panel { overscroll-behavior: contain; }
+/* Developer and Manga: stable controls and independently scrollable work panes. */
+[data-viewport="developer"] #app, [data-viewport="manga"] #app,
+[data-viewport="game"] #studio {
+  display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden;
+}
+[data-viewport="developer"] header, [data-viewport="manga"] .topbar,
+[data-viewport="game"] .bar { flex: none; }
+[data-viewport="developer"] main {
+  flex: 1; width: 100%; min-height: 0; margin: 0 auto; padding: 16px clamp(12px,2vw,24px);
+  align-items: stretch; overflow: hidden; grid-template-rows: minmax(0,1fr);
+}
+[data-viewport="developer"] main > :is(form,section) {
+  overflow-y: auto; overflow-x: hidden; min-height: 0; align-content: start;
+  overscroll-behavior: contain;
+}
+[data-viewport="manga"] .workspace {
+  flex: 1; min-height: 0; overflow: hidden; grid-template-rows: minmax(0,1fr);
+}
+[data-viewport="manga"] .project-rail { position: static; height: auto; overflow-y: auto; }
+[data-viewport="manga"] .main-content { overflow-y: auto; overflow-x: hidden; }
+[data-viewport="manga"] #notice {
+  position: fixed; inset: max(12px,env(safe-area-inset-top)) 12px auto auto;
+  max-width: min(480px, calc(100vw - 24px)); z-index: 40;
+}
+@media(max-width:760px) {
+  [data-viewport="developer"] main { overflow-y: auto; overscroll-behavior: contain; }
+  [data-viewport="developer"] main > :is(form,section) { flex: none; overflow: visible; }
+}
+@media(max-width:700px) {
+  [data-viewport="manga"] .workspace { display: grid; grid-template-columns: minmax(0,1fr); }
+  [data-viewport="manga"] .project-rail { position: fixed; height: calc(100dvh - 60px); }
+}
+/* Game Studio: desk and player stay put; job queue and outlines have their own scroll. */
+[data-viewport="game"] #welcome {
+  flex: 1; margin: 0 auto; width: 100%; padding-block: 16px; overflow-y: auto;
+  align-content: safe center;
+}
+[data-viewport="game"] #editor {
+  flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column;
+  margin: 0 auto; padding-bottom: max(8px,env(safe-area-inset-bottom)); overflow: hidden;
+}
+[data-viewport="game"] #tabs { flex: none; padding-block: 8px; }
+[data-viewport="game"] #desk {
+  flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); align-items: stretch; overflow: hidden;
+}
+[data-viewport="game"] #desk > main,
+[data-viewport="game"] #outline, [data-viewport="game"] #inspector {
+  position: static; max-height: none; overflow-y: auto; overflow-x: hidden; align-content: start;
+}
+[data-viewport="game"] #queue {
+  flex: 0 0 clamp(62px, 17dvh, 132px); margin-top: 8px; overflow-y: auto;
+  padding: 8px 12px; align-content: start;
+}
+[data-viewport="game"] #destination { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-viewport="game"] #desk > main:has(#player) {
+  display: flex; flex-direction: column; overflow: hidden;
+}
+[data-viewport="game"] #canvas:has(#player) {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px;
+}
+[data-viewport="game"] #canvas:has(#player) > .row { flex: none; }
+[data-viewport="game"] #player { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+[data-viewport="game"] #player .vn-stage { height: 100%; min-height: 0; }
+@media(max-width:1050px) {
+  [data-viewport="game"] #desk:is(.outline,.properties) > main { display: none; }
+}
+@media(max-height:540px) {
+  [data-viewport="game"] .bar { padding-block: 5px; }
+  [data-viewport="game"] #tabs { padding-block: 3px; }
+  [data-viewport="game"] #tabs button { padding-block: 4px; }
+  [data-viewport="game"] #queue { flex-basis: 62px; }
+}
+/* Phone server: keep status heading visible and its settings reachable. */
+[data-viewport="server"] body { display: flex; flex-direction: column; padding-bottom: max(12px,env(safe-area-inset-bottom)); }
+[data-viewport="server"] body > :not(main) { flex-shrink: 0; }
+[data-viewport="server"] main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+@media(prefers-reduced-motion:reduce) {
+  html[data-viewport] :where(button,a,summary) { transition: none; }
+}

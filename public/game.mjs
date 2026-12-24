@@ -101,6 +101,7 @@ function render() {
   if (!selected()) picked=shots()[0]?.id||'';
   $('#welcome').hidden=true;$('#editor').hidden=false;
   $('#destination').innerHTML=`<strong>${modes[g.mode]}${g.paused?' · พัก':''}</strong> &nbsp; ${g.target?esc(g.target.repository+' / '+g.target.branch):'ยังไม่เชื่อม GitHub'}`;
+  $('#destination').title=$('#destination').textContent;
   $('#tabs').innerHTML=btn('panel','ฉาก','outline','mobile')+Object.entries(pages).map(([id,label])=>btn('tab',label,id,tab===id&&!screen?'selected':'')).join('')+btn('panel','รายละเอียด','properties','mobile');
   $('#desk').className=screen;
   $('#director').hidden=tab!=='board';

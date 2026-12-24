@@ -43,9 +43,9 @@ export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}
   const code=(engine+'\n'+player).replace(/^import .*;$/gm,'').replace(/^export /gm,'');
   add('game.js',code+'\nconst story='+story+', manifest='+media+';\n'+
     'document.title=story.title;\nplayer(document.querySelector("main"),story,(id,v)=>manifest[id]?.versions[v ?? manifest[id].selected] || {status:manifest[id]?.status});\n');
-  add('game.css',css+'\nbody{background:#101625;margin:0}main{max-width:1100px;margin:4vh auto;padding:12px}');
+  add('game.css',css+'\nhtml,body{width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}body{position:fixed;inset:0;height:100dvh;background:#101625}main{position:relative;box-sizing:border-box;max-width:1100px;width:100%;height:100%;margin:0 auto;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));overflow:hidden}main .vn-stage{height:100%}');
   add('story.json',story);
   add('manifest.json',media);
-  add('index.html','<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="game.css"><title>Game</title><main></main><script src="game.js"></script></html>');
+  add('index.html','<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="game.css"><title>Game</title><main></main><script src="game.js"></script></html>');
   return files;
 }
