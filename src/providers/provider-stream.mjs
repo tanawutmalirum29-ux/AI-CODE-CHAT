@@ -19,7 +19,7 @@ function createPayloadDetector() {
   return chunk => {
     let payload = false;
     for (const char of String(chunk || '')) {
-      if (char === '\n') {
+      if (char === '\n' || char === '\r') {
         mode = 'probe'; probe = ''; dataStarted = false;
         continue;
       }
@@ -64,11 +64,60 @@ function createPayloadDetector() {
   };
 }
 
-function ssePayload(frame) {
-  return String(frame || '').split('\n')
-    .filter(line => line.startsWith('data:'))
-    .map(line => line.slice(5).replace(/^ /, ''))
-    .join('\n').trim();
+// The SSE specification allows CRLF, LF and bare CR. A CR at the
+// end of a chunk is a complete delimiter; swallow a following LF even
+// when it appears in the next chunk. Dispatch only a blank-line frame.
+function createFrameReader() {
+  let line = '', afterCR = false, data = [], eventId;
+  const recent = new Map();
+  function acceptLine(value, frames) {
+    if (!value) {
+      if (data.length) {
+        const payload = data.join('\n');
+        // Only explicitly identified frames may be deduplicated. The same
+        // token text can legitimately repeat; do not deduplicate anonymous data.
+        const previous = eventId !== undefined && recent.get(eventId);
+        if (!previous || previous !== payload) {
+          if (eventId !== undefined && payload.length <= 65536) {
+            recent.delete(eventId); recent.set(eventId, payload);
+            if (recent.size > 256) recent.delete(recent.keys().next().value);
+          }
+          if (payload.trim()) frames.push(payload.trim());
+        }
+      }
+      data = []; eventId = undefined;
+      return;
+    }
+    if (value.startsWith(':')) return;
+    const separator = value.indexOf(':');
+    const field = separator < 0 ? value : value.slice(0, separator);
+    const content = separator < 0 ? '' : value.slice(separator + 1).replace(/^ /, '');
+    if (field === 'data') data.push(content);
+    if (field === 'id' && content && !content.includes('\0')) eventId = content;
+  }
+  return {
+    push(chunk) {
+      const frames = [];
+      for (const char of chunk) {
+        if (afterCR) { afterCR = false; if (char === '\n') continue; }
+        if (char === '\n' || char === '\r') {
+          acceptLine(line, frames); line = ''; afterCR = char === '\r';
+        } else line += char;
+      }
+      return frames;
+    },
+    // Metadata/heartbeat alone can end harmlessly; a non-dispatched data
+    // frame is incomplete, even when it looks like valid JSON or [DONE].
+    unfinished: () => data.length > 0 || /^data(?::|$)/.test(line) || (line !== '' && 'data:'.startsWith(line))
+  };
+}
+
+export function parseProviderFrame(frame) {
+  try {
+    const value = JSON.parse(frame);
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch { /* never include raw provider payload in error */ }
+  throw Object.assign(new Error('Provider ส่งข้อมูล Stream ที่ไม่สมบูรณ์'), {code:'ERR_INCOMPLETE_STREAM', phase:'stream_body'});
 }
 
 export async function* sseData(response, options = {}) {
@@ -84,8 +133,8 @@ export async function* sseData(response, options = {}) {
   const idleTimeoutMs = Math.max(warningAfterMs + 1, Number(options.idleTimeoutMs) || DEFAULT_PROVIDER_STREAM_IDLE_TIMEOUT_MS);
   const onSilence = typeof options.onSilence === 'function' ? options.onSilence : () => {};
   const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  const frames = createFrameReader();
   let pendingRead = null;
   let lastPayloadAt = Date.now();
   const detectPayload = createPayloadDetector();
@@ -138,19 +187,11 @@ export async function* sseData(response, options = {}) {
         silenceStartedAt = null;
         if (resumedAfterSilence) notify({ state: 'resumed', silenceSeconds: silenceDuration });
       }
-      buffer += chunk.replace(/\r\n/g, '\n');
-      let boundary;
-      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const data = ssePayload(frame);
-        if (data) yield data;
-      }
+      for (const frame of frames.push(chunk)) yield frame;
     }
 
-    buffer += decoder.decode();
-    const remaining = ssePayload(buffer.replace(/\r\n/g, '\n'));
-    if (remaining) yield remaining;
+    for (const frame of frames.push(decoder.decode())) yield frame;
+    if (frames.unfinished()) throw Object.assign(new Error('Provider stream interrupted before the complete SSE frame'), {code:'ERR_INCOMPLETE_STREAM', phase:'stream_eof'});
   } catch (error) {
     if (!error.phase) error.phase = 'stream_body';
     throw error;

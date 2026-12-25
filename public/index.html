@@ -592,6 +592,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <div class="row" id="cRenRow" hidden><input id="cRenIn" placeholder="ชื่อแชท" maxlength="200"><button id="cRenOk" type="button">บันทึก</button></div>
       <small id="cStat" class="err-note"></small>
       <button class="g" id="cDrafts" type="button">ดาวน์โหลดฉบับร่างที่ยังไม่ได้บันทึก</button>
+      <button class="g" id="cLegacyRetry" type="button">ตรวจและนำเข้าแชทเก่าอีกครั้ง</button>
       <details class="sub"><summary>ส่งออกประวัติ</summary>
         <div class="row"><button class="g" id="cExport" type="button">ส่งออกแชทนี้</button><button class="g" id="cExportAll" type="button">ส่งออกทั้งหมด</button></div>
         <small class="note">ZIP รวม Markdown, JSON และ CSV สำหรับเก็บประวัติ</small>
@@ -1071,6 +1072,7 @@ import { createStudioDeletes } from "/studio-deletes.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap } from "/studio-utils.mjs";
 import { saveConflictDraft, loadConflictDrafts } from '/chat-drafts.mjs';
+import { migrateLegacyChats } from '/legacy-chat-migration.mjs';
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -2926,7 +2928,7 @@ async function send() {
           // NDJSON heartbeat/socket open. Close the reader so the Run UI cannot spin forever.
           if (isTerminalRequestFailure(o.requestFailure)) {
             const failure = Object.assign(new Error(o.requestFailure.message || 'Provider Request failed'), { code: o.requestFailure.code || 'PROVIDER_REQUEST_FAILED', phase: o.requestFailure.phase || 'provider_stream' });
-            rd.cancel().catch(() => {});
+            // Throwing closes chatEvents; its generator releases the reader.
             throw failure;
           }
         }
@@ -3088,8 +3090,8 @@ $('#clear').onclick = newChat;
 const metaAll = () => api('chats').catch(() => null);
 const chatGet = (id, signal) => api('chats/' + encodeURIComponent(id), { signal, cache:'no-store' });
 const chatRevisions=new Map(), conflictDrafts=new Map(), draftIds=new Map();
-async function retainDraft(snapshot,error) {
-  const draftId=draftIds.get(snapshot.id)||uid()+'-'+uid();
+async function retainDraft(snapshot,error,stableId) {
+  const draftId=stableId||draftIds.get(snapshot.id)||uid()+'-'+uid();
   draftIds.set(snapshot.id,draftId);
   const draft={draftId,keptAt:Date.now(),snapshot:structuredClone(snapshot),reason:error.message};
   conflictDrafts.set(draftId,draft);
@@ -3405,10 +3407,29 @@ async function quickKey() {
 }
 $('#qSubmit').onclick = quickKey;
 $('#qKey').addEventListener('keydown', e => { if (e.key === 'Enter') quickKey(); });
-async function oldChats() { // ย้ายแชทเก่าที่อยู่ในเบราว์เซอร์ขึ้นเซิร์ฟเวอร์ (ครั้งเดียว)
-  return new Promise(ok => { const q = indexedDB.open('aicc', 1); q.onupgradeneeded = () => { q.result.createObjectStore('chats', { keyPath: 'id' }); q.result.createObjectStore('meta', { keyPath: 'id' }); };
-    q.onerror = () => ok([]); q.onsuccess = () => { try { const g = q.result.transaction('chats').objectStore('chats').getAll(); g.onsuccess = () => ok(g.result || []); g.onerror = () => ok([]); } catch { ok([]); } }; });
+let migrationInFlight;
+async function migrateOldChats(allowCreate=false) {
+  if(migrationInFlight)return migrationInFlight;
+  const button=$('#cLegacyRetry');button.disabled=true;
+  migrationInFlight=(async()=>{
+    try {
+      const result=await migrateLegacyChats({api,verifyOnly:!allowCreate&&ls('chatsMigrated',false),
+        onFailure:async(row,error)=>{
+          if(row)await retainDraft(row,error,'legacy-migration-'+String(row.id||'unknown'));
+        }});
+      if(result.complete)save('chatsMigrated',true);
+      if(!result.complete)toast('ตรวจแชทเก่าแล้ว '+result.verified+'/'+result.total+' · ต้นฉบับยังอยู่ในเครื่อง กดตรวจและนำเข้าอีกครั้งเมื่อพร้อม');
+      else if(allowCreate&&result.total)toast('ยืนยันแชทเก่าครบ '+result.total+' รายการแล้ว');
+    }catch(error){toast('ยังตรวจแชทเก่าไม่ได้ · '+error.message+' · ไม่ได้เปลี่ยนข้อมูลเดิม');}
+    finally {button.disabled=false;migrationInFlight=null;}
+  })();
+  return migrationInFlight;
 }
+$('#cLegacyRetry').onclick=async()=>{
+  if(!await askConfirm('ตรวจแชทเก่าบนเครื่องนี้อีกครั้งและนำเข้าเฉพาะรายการที่ยังไม่มีบนเซิร์ฟเวอร์? รายการที่ถูกลบหลังมีระบบป้องกันจะไม่สร้างคืน และจะไม่เขียนทับแชทเดิม',{ok:'ตรวจและนำเข้า'}))return;
+  await migrateOldChats(true);await refreshMetas();
+};
+
 (async () => {
   try { $('#me').textContent = 'ส่วนตัว'; } catch { return; }
   let st; // Reconcile already returns the complete, redacted settings.
@@ -3440,12 +3461,7 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
   }
   routeDesk();
   if (cleanupWarning) toast(cleanupWarning);
-  if (!ls('chatsMigrated', false)) {
-    const olds = await oldChats();
-    let migrated=true;
-    for (const c of olds) if(!await chatPut({ id:c.id,title:c.title,updated:c.updated,history:c.history,view:c.view,runs:c.runs||[],expectedRevision:0 }))migrated=false;
-    if(migrated)save('chatsMigrated',true);
-  }
+  await migrateOldChats();
   try { navigator.storage?.persist?.(); } catch {}
   const linkedGame = new URLSearchParams(location.search).get('game');
   await Promise.all([githubWorkspace.init(), refreshProjects(linkedGame || undefined), refreshMetas()]);

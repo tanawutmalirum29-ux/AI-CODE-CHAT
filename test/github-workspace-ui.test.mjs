@@ -42,3 +42,21 @@ test('capability labels distinguish permissions and available runtime without pr
   assert.doesNotMatch(text, /มีสิทธิ์อ่านและเขียน/);
   assert.doesNotMatch(githubCapabilityText(status, { repository: 'other/repo' }), /บัญชีมีสิทธิ์อ่าน/);
 });
+
+test('branch picker follows pagination and preserves more than 100 distinct branches', async () => {
+  const {fetchGithubBranches} = await import('../public/github-workspace.mjs');
+  const calls=[];
+  const result=await fetchGithubBranches(async url=>{
+    calls.push(url);
+    if(url.endsWith('page=1'))return {branches:Array.from({length:100},(_,i)=>({name:'branch-'+i})),pagination:{next:{page:'2',url:'https://untrusted.invalid'}}};
+    return {branches:[{name:'branch-99'},{name:'branch-100'}],pagination:{}};
+  },'org/repo');
+  assert.equal(result.branches.length,101);
+  assert.equal(result.incomplete,false);
+  assert.deepEqual(calls,['github/branches?repository=org%2Frepo&page=1','github/branches?repository=org%2Frepo&page=2']);
+});
+
+test('branch picker ignores stale requests', async () => {
+  const {fetchGithubBranches} = await import('../public/github-workspace.mjs');
+  assert.equal(await fetchGithubBranches(async()=>({branches:[{name:'stale'}]}),'org/repo',()=>false),null);
+});

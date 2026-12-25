@@ -9,6 +9,7 @@
 - [Cloudflare Workers Free และ PostgreSQL](deployment/CLOUDFLARE_FREE_TH.md) — เส้นทางหลักสำหรับ Workers Free
 - [Cloudflare Workers Paid + Containers](deployment/CLOUDFLARE_DEPLOY_TH.md) — รวม [ข้อควรระวังหลังยกเลิก OTP](deployment/CLOUDFLARE_DEPLOY_TH.md#ข้อควรระวังหลังยกเลิก-otp)
 - [Root สำหรับ AWS Amplify และ Elastic Beanstalk](deployment/DEPLOYMENT_ROOT_TH.md)
+- [สำรองและกู้คืน File Store / PostgreSQL อย่างปลอดภัย](deployment/BACKUP_RESTORE_TH.md)
 - [Android / Termux / Linux self-hosted](deployment/android-self-hosted-th.md) และ [คู่มือ Android Server](../android-server/README.md)
 
 ### AI เขียนโค้ด (`coding/`)

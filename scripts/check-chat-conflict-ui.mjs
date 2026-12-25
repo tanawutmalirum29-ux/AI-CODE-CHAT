@@ -75,5 +75,43 @@ try {
    }finally{window.fetch=oldFetch;}
  });
  assert.equal(queueResult.attempts,1);assert.equal(queueResult.starts,0);assert.equal(queueResult.waiting,false);assert.equal(queueResult.saved[0].snapshot.history[0].text,'offline draft');
- console.log('Offline conflict encrypted queue retained: pass');await ctx.close();
+ console.log('Offline conflict encrypted queue retained: pass');
+ const migrations=await page.evaluate(async()=>{
+   const {openLegacyDatabase,migrateLegacyChats}=await import('/legacy-chat-migration.mjs');
+   const db=await openLegacyDatabase(),a='legacy-a',b='legacy-b',c='legacy-c';
+   const write=async(id,text)=>new Promise((resolve,reject)=>{
+     const tx=db.transaction('chats','readwrite');tx.objectStore('chats').put({id,title:text,updated:42,history:[{role:'user',text}],view:[{r:'u',text}],runs:[]});tx.oncomplete=resolve;tx.onabort=reject;
+   });
+   await write(a,'ข้อความทดสอบ ก');await write(b,'ข้อความทดสอบ ข');
+   const calls=[];
+   let lost=true;
+   const api=async(path,opts={})=>{
+     calls.push([path,opts.method||'GET']);
+     const r=await fetch('/api/'+path,{...opts,headers:{'content-type':'application/json'}});
+     const data=await r.json();if(!r.ok)throw Error(data.error);
+     if(lost&&path.endsWith(a)&&opts.method==='PUT'){lost=false;throw Error('fixture lost acknowledgement');}
+     return data;
+   };
+   const first=await migrateLegacyChats({api});
+   const retry=await migrateLegacyChats({api});
+   const bPuts=calls.filter(x=>x[0].endsWith(b)&&x[1]==='PUT').length;
+   // A previously marked migration is not automatically resurrected if the old source remains.
+   await api('chats/'+a,{method:'DELETE',body:JSON.stringify({expectedRevision:1})});
+   const afterDelete=await migrateLegacyChats({api});
+   const deleted=(await fetch('/api/chats/'+a)).status;
+   await write(c,'ต้องยืนยันก่อนนำเข้า');
+   const checkOnly=await migrateLegacyChats({api,verifyOnly:true});
+   const missing=(await fetch('/api/chats/'+c)).status;
+   const manual=await migrateLegacyChats({api});
+   const final=await api('chats/'+c);
+   const read=await new Promise((resolve,reject)=>{const tx=db.transaction('chats');const req=tx.objectStore('chats').getAll();tx.oncomplete=()=>resolve(req.result);tx.onabort=reject;});
+   db.close();
+   return {first,retry,bPuts,afterDelete,deleted,checkOnly,missing,manual,final,readCount:read.length};
+ });
+ assert.equal(migrations.first.verified,1);assert.equal(migrations.first.failed,1);assert.equal(migrations.first.complete,false);
+ assert.equal(migrations.retry.complete,true);assert.equal(migrations.bPuts,1);assert.equal(migrations.afterDelete.complete,true);assert.equal(migrations.deleted,404);
+ assert.equal(migrations.checkOnly.complete,false);assert.equal(migrations.missing,404);assert.equal(migrations.manual.complete,true);
+ assert.equal(migrations.final.history[0].text,'ต้องยืนยันก่อนนำเข้า');assert.equal(migrations.readCount,3);
+ console.log('Legacy IndexedDB: lost ack, per-record resume, deletion guard, verify-only and explicit import pass');
+ await ctx.close();
 } finally {await browser?.close();if(child.exitCode===null){const exited=once(child,'exit');child.kill('SIGTERM');await exited;}await rm(dir,{recursive:true,force:true});}

@@ -41,10 +41,22 @@ test('server preserves Resume lineage metadata across chat persistence', () => {
 });
 
 
-test('a non-retryable provider failure immediately closes a stuck browser stream and marks the Run failed', () => {
+test('a non-retryable provider failure immediately closes a stuck browser stream and marks the Run failed', async () => {
   assert.match(html, /if \(isTerminalRequestFailure\(o\.requestFailure\)\)/);
-  assert.match(html, /rd\.cancel\(\)\.catch\(\(\) => \{\}\)/);
+  assert.match(html, /for await \(const o of chatEvents\(/);
   assert.match(html, /run\.status = aborted \? 'aborted' : 'failed'/);
+  const {chatEvents}=await import('../public/mali-reconnect.mjs');
+  const {isTerminalRequestFailure}=await import('../public/activity-utils.mjs');
+  let cancelled=false;
+  const response=new Response(new ReadableStream({
+    start(controller){controller.enqueue(new TextEncoder().encode(JSON.stringify({requestFailure:{retryable:false,message:'provider rejected'}})+'\n'));},
+    cancel(){cancelled=true;}
+  }));
+  const events=chatEvents(response,'fixture','run',new AbortController().signal,()=>assert.fail('must not reconnect'));
+  await assert.rejects(async()=>{
+    for await(const o of events)if(isTerminalRequestFailure(o.requestFailure))throw Error(o.requestFailure.message);
+  },/provider rejected/);
+  assert.equal(cancelled,true,'actual stream reader must be cancelled even though the server never closes');
 });
 
 test('persisted terminal provider failures are recovered as failed instead of interrupted', () => {

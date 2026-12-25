@@ -156,12 +156,12 @@ test('tree uses repository default branch and reports both pagination and upstre
   assert.equal(calls[2].url.searchParams.get('recursive'), '1');
 });
 
-function commitFixture({ movedHead = false, missingBranch = false, before = '#!/bin/sh\necho old\n' } = {}) {
-  let refsRead = 0;
+function commitFixture({ movedHead = false, lostRef = false, missingBranch = false, before = '#!/bin/sh\necho old\n' } = {}) {
+  let refsRead = 0, published = false;
   return mockClient(call => {
     if (call.method === 'GET' && call.path === root + '/git/ref/heads/feature/test') {
       refsRead++;
-      return missingBranch ? json({ message: 'Not Found' }, 404) : json({ object: { sha: movedHead && refsRead > 1 ? F : A } });
+      return missingBranch ? json({ message: 'Not Found' }, 404) : json({ object: { sha: published || movedHead && refsRead > 1 ? F : A } });
     }
     if (call.method === 'GET' && call.path === root + '/commits/develop') return json({ sha: A, commit: { tree: { sha: B } } });
     if (call.method === 'GET' && call.path === root + '/git/commits/' + A) return json({ sha: A, tree: { sha: B } });
@@ -171,7 +171,10 @@ function commitFixture({ movedHead = false, missingBranch = false, before = '#!/
     if (call.method === 'POST' && call.path === root + '/git/blobs') return json({ sha: E }, 201);
     if (call.method === 'POST' && call.path === root + '/git/trees') return json({ sha: D }, 201);
     if (call.method === 'POST' && call.path === root + '/git/commits') return json({ sha: F }, 201);
-    if (call.method === 'PATCH' && call.path === root + '/git/refs/heads/feature/test') return json({ object: { sha: F } });
+    if (call.method === 'PATCH' && call.path === root + '/git/refs/heads/feature/test') {
+      if (lostRef) { published = lostRef === 'accepted'; throw Error('connection reset'); }
+      return json({ object: { sha: F } });
+    }
     if (call.method === 'POST' && call.path === root + '/git/refs') return json({ object: { sha: F } }, 201);
     throw new Error('Unexpected request: ' + call.method + ' ' + call.path);
   });
@@ -375,4 +378,50 @@ test('explicitly targeting another repository uses its own default branch instea
   assert.equal(captured.at(-1)[2].ref, 'feature/selected-project', 'same repository URLs still use the selected branch');
   await executeGithubTool('github_read_file', { repository: 'owner/other', ref: 'explicit', path: 'a.js' }, context);
   assert.equal(captured.at(-1)[2].ref, 'explicit');
+});
+
+test('unknown Issue and PR write cannot be repeated by the same client', async () => {
+  for (const endpoint of ['issues','pulls']) {
+    const {client,calls}=mockClient(()=>{throw Error('connection lost');});
+    const body={title:'Same write'};
+    for(let i=0;i<2;i++)await assert.rejects(()=>client.request('POST',root+'/'+endpoint,{body}),error=>error.mutationUncertain);
+    assert.equal(calls.length,1);
+  }
+});
+
+test('unknown ref update is verified against exact head before any repeated mutation', async () => {
+  const path=root+'/git/refs/heads/feature/test';
+  const {client,calls}=mockClient(call=> {
+    if(call.method==='PATCH')throw Error('connection lost');
+    return json({object:{sha:F}});
+  });
+  await assert.rejects(()=>client.request('PATCH',path,{body:{sha:F}}),error=>error.mutationUncertain);
+  const result=await client.request('PATCH',path,{body:{sha:F}});
+  assert.equal(result.data.object.sha,F);
+  assert.equal(result.receiptReused,true);
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('commit with lost ref response verifies exact head without recreating a commit', async () => {
+  const {client,calls}=commitFixture({lostRef:'accepted'});
+  const result=await client.commitFiles(REPO,commitArgs());
+  assert.equal(result.commit,F);
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+  assert.equal(calls.filter(c=>c.method==='POST'&&c.path.endsWith('/git/commits')).length,1);
+});
+test('commit with an unconfirmed ref detects unknown outcome without replay', async () => {
+  const {client,calls}=commitFixture({lostRef:'unknown'});
+  await assert.rejects(()=>client.commitFiles(REPO,commitArgs()),e=>e.mutationUncertain&&e.preparedCommit===F);
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('parallel and repeated identical Issue/PR creations reuse the confirmed foreground receipt', async()=>{
+  for(const endpoint of ['issues','pulls']){
+    const {client,calls}=mockClient(async()=>{await new Promise(r=>setTimeout(r,5));return json({number:42});});
+    const path=root+'/'+endpoint;
+    const [a,b]=await Promise.all([client.request('POST',path,{body:{title:'Same',body:'fixture'}}),client.request('POST',path,{body:{body:'fixture',title:'Same'}})]);
+    assert.equal(a.data.number,42);assert.equal(b.data.number,42);
+    const again=await client.request('POST',path,{body:{title:'Same',body:'fixture'}});
+    assert.equal(again.receiptReused,true);assert.equal(calls.length,1);
+  }
 });

@@ -51,11 +51,17 @@ test('v1.28.1: Project Lock is confirmed immediately before writing and secret p
   assert.match(server, /workspace\.write\(workspaceLogin\(req\.login,pid\), \[\{ path, content \}\], \{ blockSensitive: true \}\)/);
 });
 
-test('v1.28.1: host-capacity quotas and heavy-operation rate limit are wired into project routes', () => {
+test('v1.28.1: host-capacity quotas and heavy-operation rate limit are wired into project routes', async () => {
   assert.match(server, /MAX_PROJECTS_PER_USER/);
   assert.match(server, /USER_VAULT_MAX_MB/);
   assert.match(server, /HEAVY_OPS_PER_MINUTE/);
   assert.match(server, /await assertProjectCountQuota\(req\.login\);\s*const now=Date\.now\(\), id=crypto\.randomUUID\(\)/);
-  assert.match(server, /isNew && !QUOTA_EXEMPT_SNAPSHOT_REASONS\.has\(reason\)\) await assertVaultQuota/);
+  // The quota check is now inside the atomic store allocation rather than
+  // an unlocked caller-side preflight. Both adapters must still reject it.
+  const snapshotStore=await readFile(new URL('../src/context/project-snapshot-store.mjs',import.meta.url),'utf8');
+  assert.match(server,/quotaLimit:QUOTA_EXEMPT_SNAPSHOT_REASONS\.has\(reason\)\?0:USER_VAULT_MAX_BYTES/);
+  assert.match(snapshotStore,/function assertQuota[\s\S]*?status:413/);
+  assert.match(snapshotStore,/saveFileSnapshot[\s\S]*?assertQuota\(candidate,used\)[\s\S]*?planSnapshot/);
+  assert.match(snapshotStore,/savePgSnapshot[\s\S]*?pg_advisory_xact_lock[\s\S]*?assertQuota\(candidate,[\s\S]*?insert into project_versions/);
   assert.match(server, /Retry-After/);
 });

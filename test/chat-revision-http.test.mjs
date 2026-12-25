@@ -61,7 +61,26 @@ async function exercise(t,driver,database='') {
   const headers={'x-job-snapshot':jobId};
   const accepted=await request(jobChat,'PUT',job,headers);assert.equal(accepted.status,200,await accepted.clone().text());
   const duplicate=await request(jobChat,'PUT',job,headers);assert.equal(duplicate.status,200);assert.equal((await duplicate.json()).revision,1);
+  // Legacy migration is receipt-based, never an overwrite and never a
+  // resurrection. Lost replies may be retried with expectedRevision=0.
+  const migrationId='legacy-import-'+Date.now(),source={...snapshot(0,'ข้อมูลเก่า'),legacyMigration:true};
+  const imported=await request(migrationId,'PUT',source);assert.equal(imported.status,200,await imported.clone().text());
+  const receipt=await imported.json();assert.match(receipt.legacyImportDigest,/^[a-f0-9]{64}$/);
+  assert.equal((await request(migrationId).then(r=>r.json())).legacyImportDigest,receipt.legacyImportDigest);
+  const repeated=await request(migrationId,'PUT',source);assert.equal(repeated.status,200);
+  assert.equal((await repeated.json()).revision,receipt.revision);
+  assert.equal((await request(migrationId,'PUT',snapshot(1,'new edit'))).status,200);
+  assert.equal((await request(migrationId,'PUT',source)).status,200);
+  const after=await request(migrationId).then(r=>r.json());assert.equal(after.history[0].text,'new edit');assert.equal(after.legacyImportDigest,receipt.legacyImportDigest);
+  assert.equal((await request(migrationId,'PUT',{...snapshot(0,'changed local source'),legacyMigration:true})).status,409);
+  const exactId='legacy-match-'+Date.now();assert.equal((await request(exactId,'PUT',snapshot(0,'identical'))).status,200);
+  assert.equal((await request(exactId,'PUT',{...snapshot(0,'identical'),legacyMigration:true,legacyVerifyOnly:true})).status,200);
+  assert.match((await request(exactId).then(r=>r.json())).legacyImportDigest,/^[a-f0-9]{64}$/);
+  assert.equal((await request('missing-legacy-'+Date.now(),'PUT',{...source,legacyVerifyOnly:true})).status,409);
+  assert.equal((await request(migrationId,'DELETE',{expectedRevision:2})).status,200);
+  assert.equal((await request(migrationId,'PUT',source)).status,409);
   await stop();request=await start();
+  assert.equal((await request(migrationId,'PUT',source)).status,409);
   assert.equal((await request(id)).status,404);assert.equal((await request(id,'PUT',snapshot(0,'after restart'))).status,409);
   assert.equal((await request(jobChat).then(r=>r.json())).revision,1);
 }
