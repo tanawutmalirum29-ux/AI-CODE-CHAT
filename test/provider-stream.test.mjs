@@ -82,3 +82,41 @@ test('SSE parser reports recovery when partial payload arrives after warning', a
   assert.ok(signals.some(signal => signal.state === 'warning'));
   assert.ok(signals.some(signal => signal.state === 'resumed'));
 });
+
+function byteStream(text, size=1) {
+  const raw = bytes(text);
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (let i=0;i<raw.length;i+=size) controller.enqueue(raw.slice(i,i+size));
+      controller.close();
+    }
+  }));
+}
+const collect = async iterable => { const frames=[]; for await(const frame of iterable) frames.push(frame); return frames; };
+
+test('SSE assembles byte-split Thai UTF-8, split CRLF and multiline data',async()=>{
+  const response = byteStream('event: message\r\ndata: {"text":\r\ndata: "สวัสดี"}\r\n\r\ndata: {"text":"ครับ"}\r\rdata: [DONE]\n\n');
+  assert.deepEqual(await collect(sseData(response)),['{"text":\n"สวัสดี"}','{"text":"ครับ"}','[DONE]']);
+});
+test('SSE skips replayed explicit IDs but preserves identical anonymous tokens',async()=>{
+  const frame = 'data: {"t":"ไทย"}\n\n';
+  const response = byteStream('id: 1\n'+frame+'id: 1\n'+frame+'id: 2\n'+frame+frame+frame);
+  assert.deepEqual(await collect(sseData(response)),Array(4).fill('{"t":"ไทย"}'));
+});
+test('SSE never dispatches an unterminated frame or unterminated terminal marker',async()=>{
+  for(const tail of ['data: {"t":"ยัง', 'data: {"t":"ครบ"}\n', 'data: [DONE]', 'data: [DONE]\r\n']){
+    const received=[];
+    await assert.rejects(async()=>{for await(const frame of sseData(byteStream('data: {"ok":true}\n\n'+tail)))received.push(frame);},e=>e.code==='ERR_INCOMPLETE_STREAM');
+    assert.deepEqual(received,['{"ok":true}']);
+  }
+});
+test('SSE refuses invalid UTF-8 instead of replacing invalid bytes',async()=>{
+  const raw=Uint8Array.from([...bytes('data: {"text":"'),0xe0,0xb8,...bytes('"}\n\n')]);
+  const response=new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}));
+  await assert.rejects(collect(sseData(response)));
+});
+test('complete malformed JSON payload fails rather than being skipped',async()=>{
+  const {parseProviderFrame}=await import('../src/providers/provider-stream.mjs');
+  for(const frame of ['{"text":','null','[]','"done"']) assert.throws(()=>parseProviderFrame(frame),e=>e.code==='ERR_INCOMPLETE_STREAM');
+  assert.deepEqual(parseProviderFrame('{"text":"สวัสดี"}'),{text:'สวัสดี'});
+});

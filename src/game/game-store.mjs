@@ -23,13 +23,27 @@ const checkDelete = row => {
 // machine uniqueness check run synchronously until the atomic rename completes.
 export function fileGames(db,dir,touch,{seal,unseal}) {
   const rows = db.games ||= {};
+  const pending = () => db.gameMediaCleanup ||= {};
   const key = (login,pid) => digest(JSON.stringify([login,pid]));
   const folder = (l,p) => path.join(dir,'games',key(l,p));
   const read = (l,p) => {
     const row = rows[key(l,p)];
     return row ? JSON.parse(unseal(row.data)) : null;
   };
+  function cleanup() {
+    for (const [k,record] of Object.entries(pending())) {
+      // Names are derived exclusively from login/project ID and must still
+      // match. A recreated project or live game always takes precedence.
+      if (!record || typeof record.login!=='string' || typeof record.pid!=='string' || k!==key(record.login,record.pid) || rows[k]) continue;
+      if (db.projects[record.login]?.[record.pid] && record.deferred) continue;
+      try { fs.rmSync(folder(record.login,record.pid),{recursive:true,force:true}); }
+      catch { continue; }
+      delete pending()[k];
+      try { touch(true); } catch { pending()[k]=record; }
+    }
+  }
   return {
+    cleanup,
     read,
     list: () => Object.values(rows).map(({login,pid})=>({login,pid})),
     update(l,p,mutate) {
@@ -41,12 +55,23 @@ export function fileGames(db,dir,touch,{seal,unseal}) {
       try { touch(true); } catch (e) { if (old) rows[k]=old; else delete rows[k]; throw e; }
       return game;
     },
-    remove(l,p) {
-      checkDelete(rows[key(l,p)]);
-      delete rows[key(l,p)];
-      fs.rmSync(folder(l,p),{recursive:true,force:true});
+    remove(l,p,{defer=false}={}) {
+      const k=key(l,p), old=rows[k], previous=pending()[k];
+      checkDelete(old);
+      delete rows[k];
+      pending()[k]={login:l,pid:p,deferred:defer};
+      if(defer)return; // caller commits removal of the project and game together
+      try { touch(true); }
+      catch(e) { if(old)rows[k]=old; if(previous)pending()[k]=previous; else delete pending()[k]; throw e; }
+      cleanup();
     },
     saveBytes(l,p,bytes) {
+      const k=key(l,p);
+      if (pending()[k]) {
+        const previous=pending()[k];
+        delete pending()[k];
+        try { touch(true); } catch(e) { pending()[k]=previous; throw e; }
+      }
       const hash=digest(bytes), file=path.join(folder(l,p),hash);
       fs.mkdirSync(folder(l,p),{recursive:true,mode:0o700});
       fs.writeFileSync(file+'.tmp',bytes,{mode:0o600,flush:true});

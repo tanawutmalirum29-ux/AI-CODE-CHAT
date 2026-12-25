@@ -1,18 +1,26 @@
 // A reconnect only reads an accepted text job. Agent runs and other providers
 // retain the normal interruption and explicit resume policy.
 async function* lines(response) {
-  const reader = response.body.getReader(), decoder = new TextDecoder();
+  if (!response?.body?.getReader) throw Error('เซิร์ฟเวอร์ไม่ส่ง Stream');
+  const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', {fatal:true});
   let buffer = '';
   try {
     for (;;) {
       const {done,value} = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, {stream:true});
+      buffer += done ? decoder.decode() : decoder.decode(value, {stream:true});
       let i;
       while ((i = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0,i).trim();
         buffer = buffer.slice(i + 1);
-        if (line) yield JSON.parse(line);
+        if (line) {
+          const event = JSON.parse(line);
+          if (!event || typeof event !== 'object' || Array.isArray(event)) throw new SyntaxError('ข้อมูล Stream ไม่ถูกต้อง');
+          yield event;
+        }
+      }
+      if (done) {
+        if (buffer.trim()) throw Object.assign(Error('Stream ถูกตัดกลางข้อมูล'), {code:'ERR_INCOMPLETE_STREAM',phase:'client_incomplete_stream'});
+        return;
       }
     }
   } finally {
@@ -33,17 +41,21 @@ export async function* chatEvents(initial, providerId, runId, signal, request = 
         }
         for await (const event of lines(response)) {
           if (event.maliJob && providerId && runId) {
-            job = event.maliJob;
-            cursor = 0;
+            if (job && job !== event.maliJob) throw new SyntaxError('หมายเลขงาน Stream เปลี่ยนโดยไม่คาดคิด');
+            if (!job) { job = event.maliJob; cursor = 0; }
           }
           if (event.meter) meter = event.meter;
-          if (job && Number.isSafeInteger(event.maliCursor)) cursor = event.maliCursor;
+          if (job && Number.isSafeInteger(event.maliCursor)) {
+            if (event.maliCursor <= cursor) continue;
+            cursor = event.maliCursor;
+          }
           if (event.done || event.error) done = true;
           if (event.done && event.reconnected && meter && meter.completed < meter.attempted) {
             meter = {...meter,completed:meter.completed+1};
             yield {meter};
           }
           yield event;
+          if (done) return;
         }
         if (!job || done) return;
       } catch (error) {

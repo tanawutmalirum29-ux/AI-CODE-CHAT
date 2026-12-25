@@ -351,7 +351,7 @@ try {
   });
   await historyPage.route('**/api/quick-key',async route=>{
     quickCalls++;
-    assert.deepEqual(route.request().postDataJSON(),{key:'fixture-secret',testReply:false});
+    assert.deepEqual(route.request().postDataJSON(),{key:'fixture-secret',testReply:false,provider:'OPENAI_API_KEY'});
     return route.fulfill({json:{test:{ok:true,skipped:true},settings:{providers:[fixture],cur:0},
       name:'Fixture',host:'example.invalid',models:1,model:'test'}});
   });
@@ -376,6 +376,8 @@ try {
   finishDelete();
   await historyPage.evaluate(()=>{ location.hash='add-key'; });
   await historyPage.fill('#qKey','fixture-secret');
+  // Ambiguous keys must explicitly select a provider; verify the new request contract.
+  await historyPage.selectOption('#qProvider','OPENAI_API_KEY');
   await historyPage.press('#qKey','Enter');
   await historyPage.locator('#qOut').filter({hasText:'โหลดรายการโมเดลสำเร็จ'}).waitFor({timeout:5000});
   assert.equal(quickCalls,1);

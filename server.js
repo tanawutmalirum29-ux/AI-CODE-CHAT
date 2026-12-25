@@ -1,3 +1,5 @@
+import { legacyImportDigest, legacyImportDecision } from './src/context/legacy-chat-import.mjs';
+import { chatRevision, checkChatRevision, chatConflict, deletedChat, markChatDeleted } from './src/context/chat-revision.mjs';
 import { modelLimits } from './src/context/context-budget.mjs';
 import { prepareContext, projectNotes, recoverableContext } from './src/context/adaptive-context.mjs';
 import { memoryState, scopeOf, remember, safeNote, checkpoint, conversationStore } from './src/context/conversation-memory.mjs';
@@ -13,21 +15,23 @@ import { isWorker, workerPool, scopedMap, scopedSet, prepareMedia, durableLoginT
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { readJsonState, restoreJsonState } from './src/runtime/json-state.mjs';
 import { loadSessionSecret } from './src/runtime/runtime-secrets.js';
+import { nodePgOptions } from './src/runtime/postgres-options.mjs';
 import { passwordMatches, SHARED_LOGIN } from './src/runtime/password-auth.js';
 import { workspace } from './src/agent/local-workspace.js';
 import { isPrivateHost, assertPublic, prepHistory, shouldRetry, dropKey, dropAllKeys, dropProvider, normalizeProviderCreditSettings } from './src/runtime/guards.js';
 import { delayWithSignal, createRequestMeter, snapshotRequestMeter, withMeteredRetry, lastUserText, describeToolCall, summarizeManifestChanges, canAutoFinish, stripRunOptions, RUN_DISABLED_NOTE, MODEL_AUTONOMY_NOTE, CHAT_BLOCK_NOTE } from './src/agent/agent-runtime.js';
 import { createDataCrypto, redactSensitiveText } from './src/runtime/data-crypto.js';
-import { prepareExportedVersion } from './src/context/project-vault-utils.js';
+import { saveFileSnapshot, savePgSnapshot, serializeProjectOperation } from './src/context/project-snapshot-store.mjs';
 import { mergeAgentProgressMirror } from './src/context/project-memory-utils.js';
-import { NVIDIA_BASE, NVIDIA_DEFAULT_MAX_TOKENS, isNvidiaBase, isNvidiaKey, normalizeNvidiaKey, rankNvidiaModels, nvidiaMaxTokens, withNvidiaEnvironmentProvider, isKobAIKey, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, shouldPingOnQuickKey, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from './src/providers/provider-utils.js';
+import { NVIDIA_BASE, NVIDIA_DEFAULT_MAX_TOKENS, isNvidiaBase, isNvidiaKey, normalizeNvidiaKey, rankNvidiaModels, nvidiaMaxTokens, withNvidiaEnvironmentProvider, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, shouldPingOnQuickKey, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from './src/providers/provider-utils.js';
 import { isRunpodQwenChatProvider, planRunpodQwenTurnPurge } from './src/context/history-purge.mjs';
 import { buildHistoryArchive } from './src/context/history-export.mjs';
 import { getAppVersionInfo } from './src/runtime/app-version.js';
 import { isSafeRunId } from './public/run-safety-utils.mjs';
 import { startMaliJob } from './src/providers/mali-stream.mjs';
-import { sseData } from './src/providers/provider-stream.mjs';
+import { parseProviderFrame, sseData } from './src/providers/provider-stream.mjs';
 import { retiredModel, visibleProvider } from './public/runpod-profiles.mjs';
 import { createGithubClient, GITHUB_TOOLS, executeGithubTool } from './src/agent/github-agent.mjs';
 import { registerGithubRoutes, publicGithubSettings, githubToken, githubContext, verifyGithubTarget, GITHUB_AGENT_NOTE } from './src/agent/github-settings.mjs';
@@ -136,16 +140,30 @@ const SECRET = isWorker ? runtimeEnv.SESSION_SECRET.trim() : loadSessionSecret({
 const { seal, unseal } = createDataCrypto({ dataKey: runtimeEnv.DATA_KEY || '', sessionSecret: SECRET });
 function fileStore() { // โหมดติดตั้งง่าย: ไม่ต้องมี PostgreSQL; ใช้ไฟล์ใน DATA_DIR และควรใช้ EB แบบ Instance เดียว
   const dir = runtimeEnv.DATA_DIR || './data', f = dir + '/db.json';
-  let d = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createLegacyStudioSettings() }, t = null;
-  try { d = { ...d, ...JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch (error) { if (host && error.code !== 'ENOENT') throw error; }
-  const flush = () => { t = null; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(d), { mode: 0o600, flush:Boolean(host) }); fs.renameSync(f + '.tmp', f); try { fs.chmodSync(f, 0o600); } catch {} };
-  const touch = (durable = false) => { if (durable || host) { if (t) clearTimeout(t); flush(); } else if (!t) t = setTimeout(flush, 500); };
-  if (host) flush();
-  process.on('SIGTERM', () => { if (t) flush(); process.exit(0); });
+  const defaults = { settings: {}, chats: {}, prompts: {}, projects: {}, projectVersions: {}, projectMemory: {}, projectLocks: {}, resumeClaims: {}, publicAccess: createLegacyStudioSettings(), games:{}, chatTombstones:{}, gameMediaCleanup:{} };
+  const d = readJsonState(f, defaults, value => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(defaults).every(k => !Object.hasOwn(value,k) || (value[k] && typeof value[k] === 'object' && !Array.isArray(value[k]))));
+  let committed = JSON.stringify(d);
+  const touch = () => {
+    try {
+      fs.mkdirSync(dir, {recursive:true, mode:0o700});
+      const json=JSON.stringify(d);
+      fs.writeFileSync(f+'.tmp', json, {mode:0o600, flush:true});
+      fs.renameSync(f+'.tmp',f);
+      committed=json;
+      try { fs.chmodSync(f,0o600); } catch {}
+    } catch (cause) {
+      restoreJsonState(d,JSON.parse(committed));
+      throw Object.assign(Error('บันทึกฐานข้อมูลไม่สำเร็จ — ตรวจพื้นที่และสิทธิ์เขียนไฟล์'), {cause,status:507});
+    }
+  };
+  const games = fileGames(d,dir,touch,{seal,unseal});
+  // Retry safely recorded media cleanup only after loading valid metadata.
+  games.cleanup();
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
     developer: developerStore({db:d,touch,seal,unseal}),
-    games: fileGames(d,dir,touch,{seal,unseal}),
+    games,
     async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
     async revokeSession(key, expires) {
       const revoked = d.revokedSessions ||= {};
@@ -168,7 +186,20 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
     async listChats(l) { return Object.values(d.chats[l] || {}).map(({ id, title, updated, projectId, projectVersionId }) => ({ id, title, updated, projectId:projectId||null, projectVersionId:projectVersionId||null })); },
     async listChatsFull(l) { return Object.values(d.chats[l] || {}); },
     async getChat(l, id) { return d.chats[l]?.[id] || null; },
-    async putChat(l, c) { (d.chats[l] ||= {})[c.id] = c; touch(); },
+    async putChat(l, c, expected, jobId, verifyOnly=false) {
+      const old = d.chats[l]?.[c.id];
+      if(c.legacyImportDigest){
+        const decision=legacyImportDecision(old,c,deletedChat(d,l,c.id),verifyOnly);
+        if(decision==='verified')return chatRevision(old);
+        if(decision==='attach'){
+          d.chats[l][c.id]={...old,legacyImportDigest:c.legacyImportDigest};touch(true);return chatRevision(old);
+        }
+      }
+      if (jobId && old?.runs?.at(-1)?.id === jobId) return chatRevision(old);
+      if(c.projectId && !d.projects[l]?.[c.projectId]) throw chatConflict();
+      const revision = checkChatRevision(old, expected, deletedChat(d,l,c.id));
+      (d.chats[l] ||= {})[c.id] = {...c,legacyImportDigest:c.legacyImportDigest||old?.legacyImportDigest,revision}; touch(true); return revision;
+    },
     async jobActive(l, id, runId) {
       const run = d.chats[l]?.[id]?.runs?.at(-1);
       return run?.id === runId && run.background && run.status === 'background';
@@ -179,56 +210,66 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
       const next = structuredClone(chat);
       if (!projectJob(next, result)) return;
       next.updated = Date.now();
+      next.revision = chatRevision(chat) + 1;
       d.chats[l][id] = next;
-      try { touch(true); } catch (error) { d.chats[l][id] = chat; throw error; }
+      touch(true);
     },
-    async delChat(l, id) { delete d.chats[l]?.[id]; touch(); },
+    async delChat(l, id, expected) {
+      const old=d.chats[l]?.[id];
+      if (expected != null && old) checkChatRevision(old,expected);
+      markChatDeleted(d,l,id); delete d.chats[l]?.[id]; touch(true);
+    },
     async applyChatPurge(l, plans, settings) {
-      const oldChats = d.chats[l], oldSettings = d.settings[l];
+      const oldChats = d.chats[l];
       const chats = { ...(oldChats || {}) };
       for (const { chat, plan } of plans) {
         if (!plan.changed) continue;
         if (JSON.stringify(chats[chat.id]) !== JSON.stringify(chat)) throw new Error('ประวัติมีการเปลี่ยนแปลง กรุณาปิดแท็บอื่นแล้วลองใหม่');
-        if (plan.chat) chats[chat.id] = plan.chat;
+        if (plan.chat) chats[chat.id] = {...plan.chat,revision:chatRevision(chat)+1};
         else delete chats[chat.id];
       }
+      for (const {chat,plan} of plans) if (plan.changed && !plan.chat) markChatDeleted(d,l,chat.id);
       d.chats[l] = chats;
       d.settings[l] = settings;
-      try { touch(true); }
-      catch (error) { d.chats[l] = oldChats; d.settings[l] = oldSettings; throw error; }
+      touch(true);
     },
     async copyProjectContext(l, fromPid, toPid, { memory = false, chats = false } = {}) {
       if (memory && d.projectMemory[l]?.[fromPid]) (d.projectMemory[l] ||= {})[toPid] = d.projectMemory[l][fromPid];
       let copiedChats = 0;
       if (chats) for (const c of Object.values(d.chats[l] || {})) if (c.projectId === fromPid) {
         const copy = JSON.parse(JSON.stringify(c));
-        delete copy.memoryEnvelope;
+        delete copy.memoryEnvelope;delete copy.legacyImportDigest;
         copy.id = crypto.randomUUID(); copy.projectId = toPid; copy.projectVersionId = null;
         (d.chats[l] ||= {})[copy.id] = copy; copiedChats++;
       }
       touch(true); return { memoryCopied: !!(memory && d.projectMemory[l]?.[fromPid]), chatsCopied: copiedChats };
     },
     async deleteProject(l, pid) {
-      this.games.remove(l,pid);
+      this.games.remove(l,pid,{defer:true});
       const chats = d.chats[l] || {};
-      for (const [id, c] of Object.entries(chats)) if (c.projectId === pid) delete chats[id];
+      for (const [id, c] of Object.entries(chats)) if (c.projectId === pid) { markChatDeleted(d,l,id); delete chats[id]; }
       delete d.projects[l]?.[pid]; delete d.projectVersions[l]?.[pid]; delete d.projectMemory[l]?.[pid];
-      delete d.projectLocks[`${String(l).toLowerCase()}::${pid}`]; touch(true); return true;
+      delete d.projectLocks[`${String(l).toLowerCase()}::${pid}`]; touch(true); this.games.cleanup(); return true;
     },
-    async deleteProjectVersion(l, pid, vid, project) {
+    async deleteProjectVersion(l, pid, vid, project, expected) {
+      if(JSON.stringify(d.projects[l]?.[pid])!==JSON.stringify(expected))throw Object.assign(Error('โปรเจกต์เปลี่ยนแปลงแล้ว กรุณาลองใหม่'),{status:409});
       const versions = d.projectVersions[l]?.[pid]; if (!versions?.[vid]) return false;
       delete versions[vid]; d.projects[l][pid] = project; touch(true); return true;
     },
-    async renameChat(l, id, title) { const c = d.chats[l]?.[id]; if (!c) return false; c.title = title; touch(); return true; },
+    async renameChat(l,id,title,expected) {
+      const c=d.chats[l]?.[id]; if(!c)return false;
+      const revision=checkChatRevision(c,expected);
+      d.chats[l][id]={...c,title,revision}; touch(true); return revision;
+    },
     async listLinkedChats(l,pid) { return Object.values(d.chats[l]||{}).filter(c=>c.projectId===pid).sort((a,b)=>(b.updated||0)-(a.updated||0)).map(c=>({id:c.id,title:c.title,updated:c.updated,projectVersionId:c.projectVersionId||null})); },
     async listProjects(l) { return Object.values(d.projects[l] || {}).sort((a,b) => (b.updated||0)-(a.updated||0)); },
     async getProject(l,id) { return d.projects[l]?.[id] || null; },
-    async putProject(l,p) { (d.projects[l] ||= {})[p.id] = p; touch(true); },
+    async putProject(l,p) { if(!d.projects[l]?.[p.id]){ (d.projects[l] ||= {})[p.id] = p; touch(true); } },
+    async renameProject(l,pid,name) { const p=d.projects[l]?.[pid]; if(!p||p.archived)throw Object.assign(Error('ไม่พบโปรเจกต์'),{status:404});const next={...p,name,updated:Date.now()};d.projects[l][pid]=next;touch(true);return next; },
     async listProjectVersions(l,pid) { return Object.values(d.projectVersions[l]?.[pid] || {}).map(({encryptedZip,...meta})=>meta).sort((a,b) => (b.created||0)-(a.created||0)); },
     async getProjectVersionMeta(l,pid,vid) { const v=d.projectVersions[l]?.[pid]?.[vid]; if(!v)return null; const {encryptedZip,...meta}=v; return meta; },
     async getProjectVersion(l,pid,vid) { return d.projectVersions[l]?.[pid]?.[vid] || null; },
-    async putProjectVersion(l,pid,v) { (((d.projectVersions[l] ||= {})[pid] ||= {}))[v.id] = v; touch(true); },
-    async saveProjectSnapshot(l,pid,p,v) { if(v) (((d.projectVersions[l] ||= {})[pid] ||= {}))[v.id] = v; (d.projects[l] ||= {})[p.id] = p; touch(true); },
+    async saveProjectSnapshot(l,pid,candidate) { return saveFileSnapshot(d,touch,l,pid,candidate); },
     async markProjectVersionExported(l,pid,vid) {
       const p=d.projects[l]?.[pid],v=d.projectVersions[l]?.[pid]?.[vid];
       if(!p||!v)throw new Error('ไม่พบโปรเจกต์หรือเวอร์ชันที่จะบันทึกการส่งออก');
@@ -249,13 +290,13 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
 }
 async function pgStore(url) {
   const { default: pg } = isWorker ? {} : await import('pg');
-  if (!isWorker) try { const u = new URL(url); u.searchParams.delete('sslmode'); url = u.toString(); } catch { /* ใช้ตามเดิม */ }
   const schema = `create table if not exists settings(login text primary key, data text not null);
     create table if not exists public_access_state(id text primary key, data jsonb not null);
     insert into public_access_state(id,data) values('main','{"version":1,"invites":{},"visitors":{}}'::jsonb) on conflict(id) do nothing;
     create table if not exists saved_prompts(login text not null, id text not null, title text not null, prompt text not null, negative_prompt text not null default '', created_at bigint not null, updated_at bigint not null, primary key(login,id));
     create index if not exists saved_prompts_updated_idx on saved_prompts(login,updated_at desc);
     create table if not exists chats(login text not null, id text not null, title text not null, updated bigint not null, data text not null, primary key(login, id));
+    create table if not exists chat_tombstones(login text not null, id text not null, primary key(login,id));
     create table if not exists project_registry(login text not null, id text not null, created bigint not null, updated bigint not null, data text not null, primary key(login,id));
     ${gameSchema}
     ${developerSchema}
@@ -269,9 +310,22 @@ async function pgStore(url) {
     alter table chats add column if not exists project_id text;
     alter table chats add column if not exists project_version_id text;
     create index if not exists chats_project_idx on chats(login,project_id,updated desc) where project_id is not null;`;
-  const pool = isWorker ? workerPool(url, schema) : new pg.Pool({ connectionString: url, max: 5, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : { rejectUnauthorized: false } });
+  const pool = isWorker ? workerPool(url, schema) : new pg.Pool(nodePgOptions(url, runtimeEnv));
   if (!isWorker) await pool.query(schema);
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
+  const chatTransaction = async (l,id,mutate,projectId=null) => {
+    const client=await pool.connect();
+    try {
+      await client.query('begin');
+      if(projectId && !(await client.query('select id from project_registry where login=$1 and id=$2 for update',[l,projectId])).rows.length)throw chatConflict();
+      // Serializes creation/deletion including the case where the chat row does not exist.
+      await client.query('select pg_advisory_xact_lock(hashtext($1),hashtext($2))',[l,id]);
+      const row=(await client.query('select data from chats where login=$1 and id=$2 for update',[l,id])).rows[0];
+      const result=await mutate(client,row ? JSON.parse(row.data) : null);
+      await client.query('commit'); return result;
+    } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
+    finally { await client.release(); }
+  };
   return {
     developer: developerStore({pool,seal,unseal}),
     games: pgGames(pool,{seal,unseal}),
@@ -319,7 +373,24 @@ async function pgStore(url) {
     async listChats(l) { return (await q('select id,title,updated,project_id,project_version_id from chats where login=$1', [l])).map(r => ({ id:r.id,title:r.title,updated:Number(r.updated),projectId:r.project_id||null,projectVersionId:r.project_version_id||null })); },
     async listChatsFull(l) { return (await q('select id,title,updated,data from chats where login=$1 order by updated asc', [l])).map(r => ({ id:r.id, title:r.title, updated:Number(r.updated), ...JSON.parse(r.data) })); },
     async getChat(l, id) { const r = (await q('select id,title,updated,data from chats where login=$1 and id=$2', [l, id]))[0]; return r && { id: r.id, title: r.title, updated: Number(r.updated), ...JSON.parse(r.data) }; },
-    async putChat(l, c) { await q('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,$7) on conflict(login,id) do update set title=excluded.title, updated=excluded.updated, data=excluded.data, project_id=excluded.project_id, project_version_id=excluded.project_version_id', [l, c.id, c.title, c.updated, JSON.stringify({ history: c.history, view: c.view, runs: c.runs || [], memoryEnvelope:c.memoryEnvelope, projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null }), c.projectId || null, c.projectVersionId || null]); },
+    async putChat(l,c,expected,jobId,verifyOnly=false) {
+      return chatTransaction(l,c.id,async(client,old)=>{
+        if(jobId && old?.runs?.at(-1)?.id===jobId)return chatRevision(old);
+        const deleted=(await client.query('select 1 from chat_tombstones where login=$1 and id=$2',[l,c.id])).rows.length>0;
+        if(c.legacyImportDigest){
+          const title=old?(await client.query('select title from chats where login=$1 and id=$2',[l,c.id])).rows[0]?.title:null;
+          const decision=legacyImportDecision(old&&{...old,id:c.id,title},c,deleted,verifyOnly);
+          if(decision==='verified')return chatRevision(old);
+          if(decision==='attach'){
+            await client.query('update chats set data=$3 where login=$1 and id=$2',[l,c.id,JSON.stringify({...old,legacyImportDigest:c.legacyImportDigest})]);
+            return chatRevision(old);
+          }
+        }
+        const revision=checkChatRevision(old,expected,deleted);
+        await client.query('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,$7) on conflict(login,id) do update set title=excluded.title, updated=excluded.updated, data=excluded.data, project_id=excluded.project_id, project_version_id=excluded.project_version_id', [l,c.id,c.title,c.updated,JSON.stringify({history:c.history,view:c.view,runs:c.runs||[],memoryEnvelope:c.memoryEnvelope,projectId:c.projectId||null,projectVersionId:c.projectVersionId||null,github:c.github||null,legacyImportDigest:c.legacyImportDigest||old?.legacyImportDigest,revision}),c.projectId||null,c.projectVersionId||null]);
+        return revision;
+      },c.projectId);
+    },
     async jobActive(login, id, runId) {
       const rows = await q("select 1 from chats where login=$1 and id=$2 and data::jsonb->'runs'->-1->>'id'=$3 and data::jsonb->'runs'->-1->>'status'='background'", [login,id,runId]);
       return rows.length > 0;
@@ -329,12 +400,19 @@ async function pgStore(url) {
       if (!row) return;
       const chat = JSON.parse(row.data);
       if (!projectJob(chat, result)) return;
+      chat.revision = chatRevision(chat)+1;
       // Compare-and-swap: never resurrect deleted chats or clobber a newer turn.
       const saved = await q('update chats set data=$1, updated=$2 where login=$3 and id=$4 and data=$5 returning id',
         [JSON.stringify(chat), Date.now(), login, id, row.data]);
       if (!saved.length) throw new Error('Concurrent chat update');
     },
-    async delChat(l, id) { await q('delete from chats where login=$1 and id=$2', [l, id]); },
+    async delChat(l,id,expected) {
+      await chatTransaction(l,id,async(client,old)=>{
+        if(expected!=null && old)checkChatRevision(old,expected);
+        await client.query('insert into chat_tombstones(login,id) values($1,$2) on conflict do nothing',[l,id]);
+        await client.query('delete from chats where login=$1 and id=$2',[l,id]);
+      });
+    },
     async applyChatPurge(l, plans, settings) {
       const client = await pool.connect();
       try {
@@ -345,11 +423,14 @@ async function pgStore(url) {
           const row = rows[0];
           const current = row && { id: row.id, title: row.title, updated: Number(row.updated), ...JSON.parse(row.data) };
           if (JSON.stringify(current) !== JSON.stringify(chat)) throw new Error('ประวัติมีการเปลี่ยนแปลง กรุณาปิดแท็บอื่นแล้วลองใหม่');
-          if (!plan.chat) await client.query('delete from chats where login=$1 and id=$2', [l, chat.id]);
+          if (!plan.chat) {
+            await client.query('insert into chat_tombstones(login,id) values($1,$2) on conflict do nothing',[l,chat.id]);
+            await client.query('delete from chats where login=$1 and id=$2',[l,chat.id]);
+          }
           else {
             const c = plan.chat;
             await client.query('update chats set title=$3, data=$4 where login=$1 and id=$2', [l, chat.id, c.title, JSON.stringify({
-              history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null
+              history: c.history, view: c.view, runs: c.runs || [], projectId: c.projectId || null, projectVersionId: c.projectVersionId || null, github: c.github || null, legacyImportDigest:chat.legacyImportDigest, revision:chatRevision(chat)+1
             })]);
           }
         }
@@ -363,7 +444,7 @@ async function pgStore(url) {
       try {
         await client.query('begin');
         if(memory){const r=await client.query('select data from project_memory where login=$1 and project_id=$2',[l,fromPid]);if(r.rows[0]){await client.query('insert into project_memory(login,project_id,data,updated) values($1,$2,$3,$4) on conflict(login,project_id) do update set data=excluded.data,updated=excluded.updated',[l,toPid,r.rows[0].data,Date.now()]);memoryCopied=true;}}
-        if(chats){const r=await client.query('select id,title,updated,data from chats where login=$1 and project_id=$2',[l,fromPid]);for(const row of r.rows){const data=JSON.parse(row.data);delete data.memoryEnvelope;data.projectId=toPid;data.projectVersionId=null;await client.query('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,null)',[l,crypto.randomUUID(),row.title,row.updated,JSON.stringify(data),toPid]);copiedChats++;}}
+        if(chats){const r=await client.query('select id,title,updated,data from chats where login=$1 and project_id=$2',[l,fromPid]);for(const row of r.rows){const data=JSON.parse(row.data);delete data.memoryEnvelope;delete data.legacyImportDigest;data.projectId=toPid;data.projectVersionId=null;await client.query('insert into chats(login,id,title,updated,data,project_id,project_version_id) values($1,$2,$3,$4,$5,$6,null)',[l,crypto.randomUUID(),row.title,row.updated,JSON.stringify(data),toPid]);copiedChats++;}}
         await client.query('commit');
       } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
       finally { await client.release(); }
@@ -371,33 +452,36 @@ async function pgStore(url) {
     },
     async deleteProject(l, pid) {
       const client=await pool.connect();
-      try { await client.query('begin'); await this.games.beforeDelete(client,l,pid); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
+      try { await client.query('begin'); await this.games.beforeDelete(client,l,pid); await client.query('insert into chat_tombstones(login,id) select login,id from chats where login=$1 and project_id=$2 on conflict do nothing',[l,pid]); await client.query('delete from chats where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_memory where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_versions where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_locks where login=$1 and project_id=$2',[l,pid]); await client.query('delete from project_registry where login=$1 and id=$2',[l,pid]); await client.query('commit'); return true; }
       catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
-    async deleteProjectVersion(l, pid, vid, project) {
-      const client=await pool.connect();
-      try { await client.query('begin'); const r=await client.query('delete from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]); if(!r.rowCount)throw new Error('ไม่พบ Snapshot '+vid); await client.query('update project_registry set updated=$3,data=$4 where login=$1 and id=$2',[l,pid,project.updated,JSON.stringify(project)]); await client.query('commit'); return true; }
-      catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
-    },
-    async renameChat(l, id, title) { return (await pool.query('update chats set title=$3 where login=$1 and id=$2', [l, id, title])).rowCount > 0; },
-    async listLinkedChats(l,pid) { return (await q('select id,title,updated,project_version_id from chats where login=$1 and project_id=$2 order by updated desc',[l,pid])).map(r=>({id:r.id,title:r.title,updated:Number(r.updated),projectVersionId:r.project_version_id||null})); },
-    async listProjects(l) { return (await q('select data from project_registry where login=$1 order by updated desc', [l])).map(r => JSON.parse(r.data)); },
-    async getProject(l,id) { const r=(await q('select data from project_registry where login=$1 and id=$2',[l,id]))[0]; return r ? JSON.parse(r.data) : null; },
-    async putProject(l,p) { await q('insert into project_registry(login,id,created,updated,data) values($1,$2,$3,$4,$5) on conflict(login,id) do update set updated=excluded.updated,data=excluded.data', [l,p.id,p.created,p.updated,JSON.stringify(p)]); },
-    async listProjectVersions(l,pid) { return (await q('select data from project_versions where login=$1 and project_id=$2 order by created desc',[l,pid])).map(r=>JSON.parse(r.data)); },
-    async getProjectVersionMeta(l,pid,vid) { const r=(await q('select data from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]))[0]; return r?JSON.parse(r.data):null; },
-    async getProjectVersion(l,pid,vid) { const r=(await q('select data,encrypted_zip from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]))[0]; return r?({...JSON.parse(r.data),encryptedZip:r.encrypted_zip}):null; },
-    async putProjectVersion(l,pid,v) { const {encryptedZip,...meta}=v; await q('insert into project_versions(login,project_id,version_id,created,label,reason,encrypted_zip,sha256,manifest,data) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict(login,project_id,version_id) do update set label=excluded.label,reason=excluded.reason,encrypted_zip=excluded.encrypted_zip,sha256=excluded.sha256,manifest=excluded.manifest,data=excluded.data', [l,pid,v.id,v.created,v.label||'',v.reason||'',encryptedZip,v.sha256,JSON.stringify(v.manifest||[]),JSON.stringify(meta)]); },
-    async saveProjectSnapshot(l,pid,p,v) {
+    async deleteProjectVersion(l, pid, vid, project, expected) {
       const client=await pool.connect();
       try {
         await client.query('begin');
-        if(v){const {encryptedZip,...meta}=v;await client.query('insert into project_versions(login,project_id,version_id,created,label,reason,encrypted_zip,sha256,manifest,data) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict(login,project_id,version_id) do update set label=excluded.label,reason=excluded.reason,encrypted_zip=excluded.encrypted_zip,sha256=excluded.sha256,manifest=excluded.manifest,data=excluded.data',[l,pid,v.id,v.created,v.label||'',v.reason||'',encryptedZip,v.sha256,JSON.stringify(v.manifest||[]),JSON.stringify(meta)]);}
-        await client.query('insert into project_registry(login,id,created,updated,data) values($1,$2,$3,$4,$5) on conflict(login,id) do update set updated=excluded.updated,data=excluded.data',[l,p.id,p.created,p.updated,JSON.stringify(p)]);
-        await client.query('commit');
-      } catch(e) { await client.query('rollback').catch(()=>{}); throw e; }
-      finally { await client.release(); }
+        const pr=await client.query('select data from project_registry where login=$1 and id=$2 for update',[l,pid]);
+        if(!pr.rows[0]||JSON.stringify(JSON.parse(pr.rows[0].data))!==JSON.stringify(expected))throw Object.assign(Error('โปรเจกต์เปลี่ยนแปลงแล้ว กรุณาลองใหม่'),{status:409});
+        const r=await client.query('delete from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]); if(!r.rowCount)throw new Error('ไม่พบ Snapshot '+vid);
+        await client.query('update project_registry set updated=$3,data=$4 where login=$1 and id=$2',[l,pid,project.updated,JSON.stringify(project)]);
+        await client.query('commit'); return true;
+      } catch(e) { await client.query('rollback').catch(()=>{}); throw e; } finally { await client.release(); }
     },
+    async renameChat(l,id,title,expected) {
+      return chatTransaction(l,id,async(client,old)=>{
+        if(!old)return false;
+        const revision=checkChatRevision(old,expected);
+        await client.query('update chats set title=$3,data=$4 where login=$1 and id=$2',[l,id,title,JSON.stringify({...old,revision})]); return revision;
+      });
+    },
+    async listLinkedChats(l,pid) { return (await q('select id,title,updated,project_version_id from chats where login=$1 and project_id=$2 order by updated desc',[l,pid])).map(r=>({id:r.id,title:r.title,updated:Number(r.updated),projectVersionId:r.project_version_id||null})); },
+    async listProjects(l) { return (await q('select data from project_registry where login=$1 order by updated desc', [l])).map(r => JSON.parse(r.data)); },
+    async getProject(l,id) { const r=(await q('select data from project_registry where login=$1 and id=$2',[l,id]))[0]; return r ? JSON.parse(r.data) : null; },
+    async putProject(l,p) { await q('insert into project_registry(login,id,created,updated,data) values($1,$2,$3,$4,$5) on conflict(login,id) do nothing', [l,p.id,p.created,p.updated,JSON.stringify(p)]); },
+    async renameProject(l,pid,name) { const rows=await q("update project_registry set updated=$3,data=(data::jsonb || jsonb_build_object('name',$4::text,'updated',$3::bigint))::text where login=$1 and id=$2 and coalesce((data::jsonb->>'archived')::boolean,false)=false returning data",[l,pid,Date.now(),name]);if(!rows[0])throw Object.assign(Error('ไม่พบโปรเจกต์'),{status:404});return JSON.parse(rows[0].data); },
+    async listProjectVersions(l,pid) { return (await q('select data from project_versions where login=$1 and project_id=$2 order by created desc',[l,pid])).map(r=>JSON.parse(r.data)); },
+    async getProjectVersionMeta(l,pid,vid) { const r=(await q('select data from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]))[0]; return r?JSON.parse(r.data):null; },
+    async getProjectVersion(l,pid,vid) { const r=(await q('select data,encrypted_zip from project_versions where login=$1 and project_id=$2 and version_id=$3',[l,pid,vid]))[0]; return r?({...JSON.parse(r.data),encryptedZip:r.encrypted_zip}):null; },
+    async saveProjectSnapshot(l,pid,candidate) { return savePgSnapshot(pool,l,pid,candidate); },
     async markProjectVersionExported(l,pid,vid) {
       const client=await pool.connect();
       try {
@@ -465,18 +549,10 @@ async function assertProjectCountQuota(login) {
   const count = (await store.listProjects(login)).filter(p => !p.archived).length;
   if (count >= MAX_PROJECTS_PER_USER) throw Object.assign(new Error(`จำนวนโปรเจกต์ถึงขีดจำกัด ${MAX_PROJECTS_PER_USER} โปรเจกต์ต่อพื้นที่ส่วนกลาง (MAX_PROJECTS_PER_USER) — ลบโปรเจกต์ที่ไม่ใช้ก่อนสร้างใหม่`), { status: 429 });
 }
-async function assertVaultQuota(login, incomingBytes) {
-  if (!USER_VAULT_MAX_BYTES) return;
-  let used = 0;
-  for (const p of await store.listProjects(login)) for (const v of await store.listProjectVersions(login, p.id)) used += Number(v.bytes) || 0;
-  if (used + incomingBytes > USER_VAULT_MAX_BYTES) {
-    throw Object.assign(new Error(`พื้นที่ Version Vault เกินโควตา ${(USER_VAULT_MAX_BYTES / 1048576).toFixed(0)} MB (ใช้ ${(used / 1048576).toFixed(1)} MB) — ลบ Snapshot/โปรเจกต์ที่ไม่ใช้ก่อน (USER_VAULT_MAX_MB)`), { status: 413 });
-  }
-}
 const safeProjectId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : null;
 const safeRunId = id => isSafeRunId(id) ? id : null;
 const workspaceLogin = (login, projectId) => !projectId || projectId === 'default' ? login : `${login}::project::${projectId}`;
-const loadedProjectVersions = scopedMap(), projectLocks = scopedMap(), activeProjectAgents = scopedSet();
+const loadedProjectVersions = scopedMap(), projectLocks = scopedMap(), projectOperations = scopedMap(), activeProjectAgents = scopedSet();
 const projectKey = (login, pid) => `${String(login).toLowerCase()}::${pid}`;
 const RESUME_CLAIM_TTL_MS = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Number(runtimeEnv.RESUME_CLAIM_TTL_MS) || 2 * 60 * 1000));
 function monitorResumeClaim(login, sourceRunId, targetRunId, ttl, onLost = () => {}) {
@@ -507,9 +583,11 @@ function monitorResumeClaim(login, sourceRunId, targetRunId, ttl, onLost = () =>
   };
 }
 
-// ผู้ใช้ยืนยันว่าไม่ใช้หลายแชท/หลายเครื่องแก้โปรเจกต์เดียวกัน จึงไม่มี Project Lock อีกต่อไป
-// (ยังคงชื่อฟังก์ชันไว้เพื่อให้เส้นทางเดิมทำงานต่อได้ — การเขียนในโปรเจกต์เดียวกันยังเรียงคิวใน process ผ่าน projectLocks Map)
-async function withProjectLock(login, pid, fn) { return await fn(); }
+// Serialize short workspace mutations + their snapshot in a process. This is
+// not the old long-lived Project Lock: other projects and chats still run.
+async function withProjectLock(login,pid,fn) {
+  return serializeProjectOperation(projectOperations,projectKey(login,pid),fn);
+}
 const shaHex = b => crypto.createHash('sha256').update(b).digest('hex');
 const publicProject = p => p && ({ id:p.id, name:p.name, created:p.created, updated:p.updated, activeVersion:p.activeVersion||null, latestVersion:p.latestVersion||null, lastExportedVersion:p.lastExportedVersion||null, versionCount:p.versionCount||0, archived:!!p.archived });
 const publicVersion = v => v && ({ id:v.id, created:v.created, label:v.label, reason:v.reason, sha256:v.sha256, bytes:v.bytes, fileCount:v.fileCount, parentVersion:v.parentVersion||null, exported:!!v.exported });
@@ -530,36 +608,18 @@ async function getVersionZip(login, pid, vid) {
   return { version:v, zip };
 }
 async function saveProjectSnapshot(login, pid, label='Snapshot', reason='manual', opts={}) {
-  const p = await getOwnedProject(login,pid);
+  const base = await getOwnedProject(login,pid);
   const wlogin = workspaceLogin(login,pid);
   const zip = workspace.zip(wlogin);
   if (zip.length > VAULT_MAX_BYTES) throw new Error(`Snapshot มีขนาด ${(zip.length/1048576).toFixed(1)} MB เกิน PROJECT_VAULT_MAX_MB (${(VAULT_MAX_BYTES/1048576).toFixed(0)} MB)`);
-  const digest = shaHex(zip), manifest = workspace.manifest(wlogin);
-  const versions = await store.listProjectVersions(login,pid);
-  const existing = versions.find(x => x.id === p.activeVersion && x.sha256 === digest);
-  const isNew = !existing;
-  if (isNew && !QUOTA_EXEMPT_SNAPSHOT_REASONS.has(reason)) await assertVaultQuota(login, zip.length);
-  let v = existing, versionToPersist = null;
-  if (!v) {
-    const maxExisting = Math.max(0,...versions.map(x => Number(String(x.id).match(/^v(\d+)$/)?.[1])||0));
-    const next = Math.max(Number(p.versionCount) || 0, maxExisting) + 1;
-    const id = 'v'+next, created = Date.now();
-    v = { id, created, label:String(label||`Snapshot ${id}`).slice(0,120), reason:String(reason||'manual').slice(0,80), sha256:digest, bytes:zip.length, fileCount:manifest.length, manifest, encryptedZip:seal(zip.toString('base64')), parentVersion:p.activeVersion||null, exported:false };
-    versionToPersist = v;
-  }
-  // รายการเวอร์ชันเป็น metadata-only เพื่อไม่โหลด ZIP ทุกเวอร์ชัน แต่การเปลี่ยน exported flag
-  // ต้องอ่าน payload ที่เข้ารหัสฉบับเต็มก่อน ไม่เช่นนั้นจะเขียนทับ encryptedZip ด้วย undefined/null
-  if(opts.exported) {
-    const promoted = await prepareExportedVersion(v, { isNew, loadFull: id => store.getProjectVersion(login,pid,id) });
-    v = promoted.version;
-    if (promoted.versionToPersist) versionToPersist = promoted.versionToPersist;
-  }
-  const allocated = Number(String(v.id).match(/^v(\d+)$/)?.[1]) || Number(p.versionCount) || versions.length;
-  const nextProject = { ...p, updated:Date.now(), latestVersion:v.id, activeVersion:v.id, versionCount:Math.max(Number(p.versionCount)||0, allocated), ...(opts.exported?{lastExportedVersion:v.id}:{} ) };
-  // บันทึก metadata และ ZIP version เป็น transaction เดียวใน PostgreSQL หรือ atomic flush ใน FileStore
-  await store.saveProjectSnapshot(login,pid,nextProject,versionToPersist);
-  loadedProjectVersions.set(projectKey(login,pid),v.id);
-  return { project:publicProject(nextProject), version:publicVersion(v), zip };
+  const {project,version} = await store.saveProjectSnapshot(login,pid,{
+    sha256:shaHex(zip), manifest:workspace.manifest(wlogin), bytes:zip.length, label, reason, exported:!!opts.exported,
+    quotaLimit:QUOTA_EXEMPT_SNAPSHOT_REASONS.has(reason)?0:USER_VAULT_MAX_BYTES,
+    parentVersion:loadedProjectVersions.get(projectKey(login,pid))||base.activeVersion||null,
+    encryptedZip:()=>seal(zip.toString('base64'))
+  });
+  loadedProjectVersions.set(projectKey(login,pid),version.id);
+  return { project:publicProject(project), version:publicVersion(version), zip };
 }
 
 async function ensureProjectWorkspace(login,pid) {
@@ -950,7 +1010,7 @@ app.post('/api/projects', async (req,res) => {
   } catch(e){res.status(400).json({error:e.message});}
 });
 app.patch('/api/projects/:pid', async(req,res)=>{
-  try{const p=await getOwnedProject(req.login,req.params.pid); const name=String(req.body?.name||'').trim().slice(0,100); if(!name)return res.status(400).json({error:'กรุณาระบุชื่อโปรเจกต์'}); const n={...p,name,updated:Date.now()}; await store.putProject(req.login,n); res.json({project:publicProject(n)});}
+  try{const p=await getOwnedProject(req.login,req.params.pid); const name=String(req.body?.name||'').trim().slice(0,100); if(!name)return res.status(400).json({error:'กรุณาระบุชื่อโปรเจกต์'}); const n=await store.renameProject(req.login,p.id,name); res.json({project:publicProject(n)});}
   catch(e){res.status(400).json({error:e.message});}
 });
 app.delete('/api/projects/:pid', async(req,res)=>{
@@ -1000,7 +1060,7 @@ app.delete('/api/projects/:pid/versions/:vid', async(req,res)=>{
       const fallback=wasActive?remaining[0]:null;
       if(wasActive){const restored=await getVersionZip(req.login,pid,fallback.id);workspace.importZipBuffer(wk,restored.zip,VAULT_MAX_BYTES,true);loadedProjectVersions.set(key,fallback.id);}
       const next={...p,updated:Date.now(),activeVersion:wasActive?fallback.id:(p.activeVersion||null),latestVersion:p.latestVersion===vid?(remaining[0]?.id||null):p.latestVersion,lastExportedVersion:p.lastExportedVersion===vid?(remaining.find(v=>v.exported)?.id||null):p.lastExportedVersion};
-      try { await store.deleteProjectVersion(req.login,pid,vid,next); }
+      try { await store.deleteProjectVersion(req.login,pid,vid,next,p); }
       catch(error) {
         if(wasActive){try{workspace.importZipBuffer(wk,oldWorkspace,VAULT_MAX_BYTES,true);if(oldLoaded)loadedProjectVersions.set(key,oldLoaded);else loadedProjectVersions.delete(key);}catch(restoreError){throw new Error(`ลบ Snapshot ไม่สำเร็จ (${error.message}) และคืน Workspace ไม่สำเร็จ (${restoreError.message})`);}}
         throw error;
@@ -1314,7 +1374,7 @@ app.delete('/api/providers/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.delete('/api/keys', mutateSettings(st => dropAllKeys(st)));                                    // ลบคีย์ทั้งหมด (เก็บรายการ/โมเดลไว้)
-const cid = id => /^[\w-]{1,64}$/.test(id) ? id : null;
+const cid = id => /^[\w-]{1,64}$/.test(id) && !Object.hasOwn(Object.prototype,id) ? id : null;
 const boundedText = (value, max = 2000) => String(value ?? '').slice(0, max);
 // เก็บฟิลด์เสริมของ Event (เช่น state/label/detail/kind/fromRunId/requestFailure) แทนการทิ้งทั้งหมด
 // โดยกรองชื่อคีย์ จำกัดความลึก/จำนวน/ความยาว; ฟิลด์ที่กำหนดไว้ชัดเจนจะทับค่าเหล่านี้เสมอ
@@ -1515,7 +1575,7 @@ app.get('/api/chats/:id', async(req,res)=>{
     const {memoryEnvelope,...room}=c;
     let contextState, memoryUnavailable=false;
     try { contextState=readConversation(req.login,c); } catch { memoryUnavailable=true; }
-    res.set('Cache-Control','no-store').json({...room,contextState,memoryUnavailable,runs:normalizeStoredRuns(c.runs)});
+    res.set('Cache-Control','no-store').json({...room,revision:chatRevision(c),contextState,memoryUnavailable,runs:normalizeStoredRuns(c.runs)});
   } catch(e) { res.status(500).json({error:e.message}); }
 });
 app.post('/api/chats/:id/compact', async(req,res)=>{
@@ -1561,12 +1621,12 @@ app.put('/api/chats/:id', async (req, res) => {
       const plan = planRunpodQwenTurnPurge({ history: cleanHistory, view: cleanView, runs: cleanRuns });
       if (plan.changed || plan.skipped) return res.status(409).json({ error: 'ไม่บันทึกประวัติ Qwen Chat ที่ถูกลบแล้ว กรุณาปิดแท็บเก่าหรือรีโหลดหน้าเว็บ' });
     }
-    if (host && req.get('x-job-snapshot')) {
+    if (req.get('x-job-snapshot')) {
       const old = await store.getChat(req.login, id);
       const last = old?.runs?.at(-1);
       const incoming = cleanRuns.at(-1);
       if (!incoming?.background || incoming.id !== req.get('x-job-snapshot')) return res.sendStatus(400);
-      if (last?.id === incoming.id) return res.json({ok:true});
+      if (last?.id === incoming.id) return res.json({ok:true,revision:chatRevision(old)});
       if (last?.status === 'background' || (old && old.updated >= Number(updated)) ||
           (last && last.id !== cleanRuns.at(-2)?.id))
         return res.status(409).json({error:'แชทเปลี่ยนแล้ว ตรวจสอบก่อนส่งงาน'});
@@ -1577,32 +1637,39 @@ app.put('/api/chats/:id', async (req, res) => {
     } else if (req.body.contextState) {
       memoryEnvelope=writeConversation(req.login,{id,projectId,github:githubContext(req.body.github),history},req.body.contextState);
     }
-    await store.putChat(req.login, {
+    const nextChat = {
       id,memoryEnvelope, title: String(title || 'แชทใหม่').slice(0, 200), updated: Number(updated) || Date.now(),
       history: cleanHistory, view: cleanView, runs: cleanRuns, projectId, projectVersionId,
       github: githubContext(req.body?.github)
-    });
-    res.json({ ok: true, storedRuns: cleanRuns.length });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    };
+    const migration=req.body?.legacyMigration===true;
+    if(migration){
+      if(req.body?.expectedRevision!==0 || req.get('x-job-snapshot'))return res.status(400).json({error:'คำขอนำเข้าแชทเก่าไม่ถูกต้อง'});
+      nextChat.legacyImportDigest=legacyImportDigest(nextChat);
+    }
+    const revision=await store.putChat(req.login,nextChat,req.body?.expectedRevision,req.get('x-job-snapshot'),migration&&req.body?.legacyVerifyOnly===true);
+    res.json({ok:true,storedRuns:cleanRuns.length,revision,...(migration?{legacyImportDigest:nextChat.legacyImportDigest}:{})});
+  } catch (e) { res.status(e.status===409?409:e.status===507?507:500).json({ error: e.message, code:e.code==='CHAT_CONFLICT'?e.code:undefined }); }
 });
 app.patch('/api/chats/:id', async (req, res) => {
   try {
     const title = String(req.body?.title || '').trim().slice(0, 200);
     if (!cid(req.params.id) || !title) return res.status(400).json({ error: 'ชื่อไม่ถูกต้อง' });
-    (await store.renameChat(req.login, req.params.id, title)) ? res.json({ ok: true }) : res.status(404).json({ error: 'ไม่พบแชท' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    const revision=await store.renameChat(req.login,req.params.id,title,req.body?.expectedRevision);
+    revision ? res.json({ok:true,revision}) : res.status(404).json({error:'ไม่พบแชท'});
+  } catch (e) { res.status(e.status===409?409:500).json({error:e.message}); }
 });
-app.delete('/api/chats/:id', async (req, res) => { try { cid(req.params.id) && await store.delChat(req.login, req.params.id); res.json({ ok: true }); } catch (e) { res.status(500).json({ error: e.message }); } });
+app.delete('/api/chats/:id', async (req, res) => { try { cid(req.params.id) && await store.delChat(req.login, req.params.id, req.body?.expectedRevision); res.json({ ok: true }); } catch (e) { res.status(e.status===409?409:500).json({ error: e.message }); } });
 
 // ---------- วางคีย์ช่องเดียว: ตรวจจับเจ้า → ทดสอบ → เลือกโมเดล → บันทึก ----------
 const CAND = [
   { name: 'Kob AI', type: 'openai', base: 'https://kob-ai.dev/v1', env: 'KOB_AI_API_KEY', re: /^kob_/i, strong: 1, pref: [] },
   { name: 'Claude', type: 'anthropic', base: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', re: /^sk-ant-/, strong: 1, pref: [/sonnet/, /opus/] },
   { name: 'OpenRouter', type: 'openai', base: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', re: /^sk-or-/, strong: 1, pref: [/^anthropic\/claude-(sonnet|opus)/, /^openai\/gpt-5/] },
-  { name: 'Gemini', type: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', env: 'GEMINI_API_KEY', re: /^(AIza|AQ\.)/, strong: 1, also: 1, pref: [/^gemini-\d+(\.\d+)?-pro(-preview)?$/, /^gemini-\d+(\.\d+)?-flash(-preview)?$/, /^gemini-\d.*-pro/, /^gemini-\d.*-flash/] },
+  { name: 'Gemini', type: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', env: 'GEMINI_API_KEY', re: /^AIza/, strong: 1, pref: [/^gemini-\d+(\.\d+)?-pro(-preview)?$/, /^gemini-\d+(\.\d+)?-flash(-preview)?$/, /^gemini-\d.*-pro/, /^gemini-\d.*-flash/] },
   { name: 'Groq', type: 'openai', base: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', re: /^gsk_/, strong: 1, pref: [/llama-3\.3-70b/, /70b/] },
   { name: 'Grok', type: 'openai', base: 'https://api.x.ai/v1', env: 'XAI_API_KEY', re: /^xai-/, strong: 1, pref: [/^grok-\d+(\.\d+)?$/, /^grok-/] },
-  { name: 'OpenAI', type: 'openai', base: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', pref: [/^gpt-5(\.\d+)?$/, /^gpt-4\.1$/, /^gpt-4o$/] },
+  { name: 'OpenAI', type: 'openai', base: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', re: /^sk-(proj|svcacct)-/, strong: 1, pref: [/^gpt-5(\.\d+)?$/, /^gpt-4\.1$/, /^gpt-4o$/] },
   { name: 'DeepSeek', type: 'openai', base: 'https://api.deepseek.com', env: 'DEEPSEEK_API_KEY', pref: [/^deepseek-chat$/] },
   { name: 'Mistral', type: 'openai', base: 'https://api.mistral.ai/v1', env: 'MISTRAL_API_KEY', pref: [/^mistral-large-latest$/, /large/] },
   { name: 'NVIDIA NIM', type: 'openai', base: NVIDIA_BASE, env: 'NVIDIA_API_KEY', re: /^nvapi-/i, strong: 1, pref: [] },
@@ -1626,49 +1693,56 @@ async function ping(p) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 const isDef = c => c.type !== 'openai' || c.name === 'OpenAI'; // เจ้าที่ใช้ Base URL เริ่มต้นได้
-async function quickKey(login, key, testReply = false) {
+async function quickKey(login, key, testReply = false, provider = '') {
   key = normalizeNvidiaKey(key);
   if (key.length < 8 || /\s/.test(key)) throw new Error('คีย์ไม่ถูกต้อง (ต้องไม่มีช่องว่าง)');
-  const strong = isNvidiaKey(key) ? CAND.filter(c => c.name === 'NVIDIA NIM') : isKobAIKey(key) ? CAND.filter(c => c.name === 'Kob AI') : CAND.filter(c => c.strong && c.re.test(key));
-  const list = strong.length ? strong : CAND.filter(c => !c.strong || c.also); // คีย์ที่ไม่มี prefix เฉพาะ → ลอง OpenAI/DeepSeek/Mistral และ Gemini (กัน Google เปลี่ยนรูปแบบคีย์อีก)
-  const probes = new AbortController();
-  const signal = AbortSignal.any([probes.signal, AbortSignal.timeout(15000)]);
-  const res = [];
+  // Only a distinctive prefix may select a provider automatically. A generic
+  // sk- token (or an unknown format) is never sent anywhere without selection.
+  const matches = CAND.filter(c => c.strong && c.re.test(key));
+  const selected = provider ? CAND.find(c => c.env === provider) : null;
+  if (provider && !selected) throw new Error('กรุณาเลือกผู้ให้บริการที่รองรับ');
+  if (selected && matches.length && !matches.includes(selected)) throw new Error('รูปแบบคีย์ไม่ตรงกับผู้ให้บริการที่เลือก กรุณาตรวจสอบอีกครั้ง');
+  const c = selected || (matches.length === 1 ? matches[0] : null);
+  if (!c) throw new Error('ไม่สามารถระบุผู้ให้บริการจากรูปแบบคีย์ได้ กรุณาเลือกผู้ให้บริการก่อนเชื่อมต่อ');
+  diagnosticSecrets.add([key]);
+  let models;
   try {
-    await Promise.any(list.map(async (c, i) => {
-      try {
-        const value = (await listModelCatalog({ type: c.type, base: c.base, key }, signal)).map(m => m.id);
-        if (!value.length) throw Error('ไม่พบโมเดล');
-        res[i] = {status:'fulfilled', value};
-      } catch (reason) {
-        res[i] = {status:'rejected', reason};
-        throw reason;
-      }
-    }));
-  } catch { /* Return the redacted errors below if all probes failed. */ }
-  finally { probes.abort(); }
-  const tried = list.map((c, i) => { const m = res[i]?.status === 'rejected' ? redactDiagnosticText(String(res[i].reason?.message || res[i].reason), [...diagnosticSecretValues, key], {max: 160}) : ''; return { name: c.name, ok: res[i]?.status === 'fulfilled', error: m.slice(0, 160) + (m && c.type === 'gemini' ? hintFor(m) : '') }; });
-  const hit = res.findIndex(r => r?.status === 'fulfilled');
-  if (hit < 0) throw new Error('คีย์นี้ใช้ไม่ได้กับเจ้าที่ลอง — ' + tried.map(t => `${t.name}: ${t.error}`).join(' | '));
-  const c = list[hit], models = res[hit].value, ranked = rankModels(c, models), cands = ranked.slice(0, 5); // shortlist สำหรับตัวเลือกเริ่มต้น
+    models = (await listModelCatalog({ type: c.type, base: c.base, key }, AbortSignal.timeout(15000)))
+      .map(m => m.id).filter(id => id && !id.includes(key) && !id.includes(encodeURIComponent(key)));
+  } catch {
+    // Provider errors can quote credentials (including transformed or truncated
+    // values). Do not echo the response body, URL, stack or request headers.
+    throw new Error('ตรวจสอบคีย์กับ ' + c.name + ' ไม่สำเร็จ กรุณาตรวจสอบคีย์และการเชื่อมต่อ');
+  }
+  if (!models.length) throw new Error('ไม่พบโมเดลจาก ' + c.name);
+  const tried = [{name:c.name,ok:true,error:''}];
+  const ranked = rankModels(c, models), cands = ranked.slice(0, 5);
   let model = c.name === 'Kob AI' ? selectKobDefaultModel(models) : (cands[0] || ''), test = model ? null : { ok: false, error: 'ไม่พบโมเดลแชทที่เหมาะกับข้อความ' };
   if ((!testReply || !shouldPingOnQuickKey(c.name) || c.swapOnly) && model) {
     // /models ตรวจ API key และสิทธิ์เข้าถึงแล้ว; ไม่ยิง generation เพิ่มเพื่อไม่กินเครดิตตอนตั้งค่า
     test = { ok: true, skipped: true, message: c.swapOnly ? 'ตรวจ API key ผ่าน — Provider นี้ใช้เฉพาะโหมดสลับหน้าใน Studio' : 'ตรวจ API key และรายการโมเดลผ่าน; ข้าม Chat Completion ping เพื่อประหยัดเครดิต' };
   } else {
-    if (model) test = await ping({ type: c.type, base: c.base, key, model });
+    if (model) {
+      const outcome = await ping({ type: c.type, base: c.base, key, model });
+      test = outcome.ok ? { ok: true, ms: outcome.ms } : { ok: false, error: 'ทดสอบการตอบกับผู้ให้บริการที่เลือกไม่สำเร็จ' };
+    }
   }
   const st = await loadSettings(login), providers = st.providers || [];
   const base = baseOf({ type: c.type, baseUrl: isDef(c) ? '' : c.base });
   let i = providers.findIndex(p => kindOf(p) === c.type && baseOf(p) === base && p.apiKey === key); // คีย์เดิม → อัปเดต, คีย์ใหม่ → เพิ่มเป็นอีกรายการ
   const dup = providers.some((p, j) => j !== i && kindOf(p) === c.type && baseOf(p) === base);
-  const rec = { id: providers[i]?.id || crypto.randomUUID(), name: providers[i]?.name || (dup ? `${c.name} …${key.slice(-4)}` : c.name), type: c.type, baseUrl: isDef(c) ? '' : c.base, model, ...(c.name === 'NVIDIA NIM' ? { maxTokens: NVIDIA_DEFAULT_MAX_TOKENS } : {}), envKey: c.env, apiKey: key, models, recommendedModels: ['Kob AI', 'NVIDIA NIM'].includes(c.name) ? ranked.slice(0, 10) : [] };
+  const rec = { id: providers[i]?.id || crypto.randomUUID(), name: providers[i]?.name || (dup ? `${c.name} (เพิ่มเติม)` : c.name), type: c.type, baseUrl: isDef(c) ? '' : c.base, model, ...(c.name === 'NVIDIA NIM' ? { maxTokens: NVIDIA_DEFAULT_MAX_TOKENS } : {}), envKey: c.env, apiKey: key, models, recommendedModels: ['Kob AI', 'NVIDIA NIM'].includes(c.name) ? ranked.slice(0, 10) : [] };
   if (i < 0) { providers.push(rec); i = providers.length - 1; } else providers[i] = rec;
   const out = { ...st, providers, cur: i, sys: st.sys ?? '', amode: st.amode || 'local' };
   await store.putSettings(login, seal(JSON.stringify(out)));
   return { name: c.name, host: new URL(c.base).hostname, models: models.length, model, test, tried, settings: publicSettings(out) };
 }
-app.post('/api/quick-key', async (req, res) => { try { res.json(await quickKey(req.login, req.body?.key, req.body?.testReply === true)); } catch (e) { res.status(400).json({ error: e.message }); } });
+app.post('/api/quick-key', async (req, res) => {
+  const {key,provider} = req.body || {};
+  if (typeof key !== 'string' || (provider != null && typeof provider !== 'string')) return res.status(400).json({error:'ข้อมูลคีย์หรือผู้ให้บริการไม่ถูกต้อง'});
+  try { res.json(await quickKey(req.login, key, req.body?.testReply === true, provider)); }
+  catch (e) { res.status(400).json({ error: redactDiagnosticText(e.message, [...diagnosticSecretValues, normalizeNvidiaKey(key)], {max: 250}) }); }
+});
 
 // ---------- Diagnostics Export (เฟส 7) ----------
 const diagnosticsSelfTests = new Map();
@@ -2201,7 +2275,7 @@ async function streamAnthropic(p, system, messages, tools, signal, send) {
   send({ accepted: true });
   let stop = '', text = '', terminal = false, u = { in: null, out: null, cached: null }; const tb = {};
   for await (const d of providerEvents(r, send)) {
-    let e; try { e = JSON.parse(d); } catch { continue; }
+    const e = parseProviderFrame(d);
     if (e.type === 'content_block_start' && e.content_block?.type === 'tool_use') { tb[e.index] = { id: e.content_block.id, name: e.content_block.name, json: '' }; send({ streamed: true, toolDelta: true }); }
     else if (e.type === 'content_block_delta') {
       if (e.delta?.type === 'text_delta') { text += e.delta.text; send({ t: e.delta.text }); }
@@ -2248,7 +2322,7 @@ async function streamOpenAI(p, system, messages, tools, signal, send) {
   let u = { in: null, out: null, cached: null }; const calls = [];
   for await (const d of job || providerEvents(r, send)) {
     if (d === '[DONE]') { terminal = true; break; }
-    let e; try { e = JSON.parse(d); } catch { continue; }
+    const e = parseProviderFrame(d);
     if (e.error) throw providerStreamError(e);
     const c = e.choices?.[0], delta = c?.delta || {};
     const thinking = extractOpenAIReasoningDelta(delta);
@@ -2324,7 +2398,7 @@ async function streamGemini(p, system, messages, tools, signal, send) {
   send({ accepted: true });
   let text = '', fin = '', terminal = false, u = { in: null, out: null, cached: null }; const calls = [];
   for await (const d of providerEvents(r, send)) {
-    let e; try { e = JSON.parse(d); } catch { continue; }
+    const e = parseProviderFrame(d);
     if (e.error) throw providerStreamError(e);
     const c = e.candidates?.[0];
     for (const part of c?.content?.parts || []) {
@@ -2777,6 +2851,11 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
           const { activityChanges: changes, ...data } = value || {};
           toolOutput = { content: JSON.stringify(data, null, 2), activityChanges: changes };
           if ((tc.name === 'github_commit_files' && !data.unchanged) || (tc.name === 'github_request' && !['GET', 'HEAD'].includes(String(tc.input?.method || 'GET').toUpperCase()))) githubMutations++;
+        } else if (c.projectId && ['local_write_files','local_run','project_restore_version'].includes(tc.name)) {
+          toolOutput=await withProjectLock(c.login,c.projectId,async()=>{
+            if(signal.aborted)throw Object.assign(Error('aborted'),{name:'AbortError'});
+            return IMPL[tc.name](tc.input,c);
+          });
         } else toolOutput = await IMPL[tc.name](tc.input, c);
         if (toolOutput && typeof toolOutput === 'object' && !Array.isArray(toolOutput) && Object.hasOwn(toolOutput, 'content')) {
           content = String(toolOutput.content ?? '');
@@ -2798,7 +2877,7 @@ async function runAgent({ p, system, messages, mode, ctx, signal, send, creditRa
         if (!signal.aborted && c.projectId && (tc.name === 'local_write_files' || tc.name === 'local_run')) {
           try {
             const before = (await getOwnedProject(c.login, c.projectId)).activeVersion;
-            const snap = await saveProjectSnapshot(c.login, c.projectId, 'สำรองหลังเครื่องมือผิดพลาด', 'partial_tool_error');
+            const snap = await withProjectLock(c.login,c.projectId,()=>saveProjectSnapshot(c.login, c.projectId, 'สำรองหลังเครื่องมือผิดพลาด', 'partial_tool_error'));
             if (snap.version.id !== before) { wrote = true; content += `\n[Project Vault] ตรวจพบไฟล์เปลี่ยนบางส่วนและบันทึก Snapshot ${snap.version.id} แล้ว`; }
           } catch (snapshotError) { content += `\n[Project Vault WARNING] สำรองสถานะหลังข้อผิดพลาดไม่ได้: ${snapshotError.message}`; }
         }
@@ -2911,7 +2990,7 @@ app.post('/api/chat', async (req, res) => {
       if (!project) throw Object.assign(new Error('ไม่พบโปรเจกต์นี้ กรุณาอัปโหลด ZIP ใหม่'), { status: 404 });
       lockedProjectId = projectId;
       activeProjectAgents.add(projectKey(req.login, projectId));
-      await ensureProjectWorkspace(req.login, projectId);
+      await withProjectLock(req.login,projectId,()=>ensureProjectWorkspace(req.login, projectId));
     }
     const game=mode==='local' && !github ? await gameStudio.agent(req.login,projectId) : null;
     if (req.body.gameTarget!==undefined && mode==='local' && JSON.stringify(game?.target)!==JSON.stringify(req.body.gameTarget))
@@ -2982,7 +3061,7 @@ app.post('/api/chat', async (req, res) => {
       } : undefined
     });
     if (mode === 'local' && !github && result?.wrote && !result.truncated) {
-      try { const snap = await saveProjectSnapshot(req.login, projectId, 'AI ทำงานเสร็จ', 'agent_completed'); send({ projectSnapshot: { project: snap.project, version: snap.version } }); }
+      try { const snap = await withProjectLock(req.login,projectId,()=>saveProjectSnapshot(req.login, projectId, 'AI ทำงานเสร็จ', 'agent_completed')); send({ projectSnapshot: { project: snap.project, version: snap.version } }); }
       catch (e) { send({ t: `\n\n⚠ บันทึก Snapshot หลังงานเสร็จไม่สำเร็จ: ${e.message} — ไฟล์ใน workspace ยังอยู่ แต่ควรบันทึก Snapshot เอง\n` }); }
     }
     res.end();

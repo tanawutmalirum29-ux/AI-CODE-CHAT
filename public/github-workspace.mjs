@@ -29,6 +29,22 @@ export function githubCapabilityText(status = {}, target = null) {
   return lines.join(' · ');
 }
 
+/** Fetch pages from our own API, not the remote Link URL. Deduplicate movement between pages. */
+export async function fetchGithubBranches(api, repository, isCurrent = () => true) {
+  const branches = new Map();
+  let page = 1;
+  for (let count = 0; count < 200; count++) {
+    const result = await api(`github/branches?repository=${encodeURIComponent(repository)}&page=${page}`);
+    if (!isCurrent()) return null;
+    for (const branch of result.branches || []) if (branch?.name) branches.set(branch.name, branch);
+    if (!result.pagination?.next) return { branches: [...branches.values()], incomplete: false };
+    const next = Number(result.pagination.next.page);
+    if (!Number.isSafeInteger(next) || next <= page) break;
+    page = next;
+  }
+  return { branches: [...branches.values()], incomplete: true };
+}
+
 export function createGithubWorkspace({ api, mount, targetMount, zipSection, getZipLabel = () => '', getGameLabel = () => '', beforeChange = async () => {}, onChange = () => {}, reveal = () => {}, initialSource = 'zip' }) {
   let status = { connected: false }, source = initialSource === 'github' ? 'github' : 'zip';
   let activeTarget = null, busy = false, loading = true, agentEnabled = true, restored = false, repoPage = 0;
@@ -88,10 +104,11 @@ export function createGithubWorkspace({ api, mount, targetMount, zipSection, get
     const input = normalizeGithubTarget({ repository: repositoryField.value });
     if (!input) throw new Error('กรอก Repository เป็น owner/repo หรือ GitHub URL ก่อน');
     const sequence = ++branchRequest;
-    const result = await api(`github/branches?repository=${encodeURIComponent(input.repository)}`);
-    if (sequence !== branchRequest || normalizeGithubTarget({ repository: repositoryField.value })?.repository !== input.repository) return;
+    const current = () => sequence === branchRequest && normalizeGithubTarget({ repository: repositoryField.value })?.repository === input.repository;
+    const result = await fetchGithubBranches(api, input.repository, current);
+    if (!result || !current()) return;
     $('#githubBranchOptions').innerHTML = (result.branches || []).map(branch => `<option value="${escHtml(branch.name)}">${branch.protected ? 'Protected branch' : ''}</option>`).join('');
-    message(`พบ ${result.branches?.length || 0} Branch${result.pagination?.next ? ' · สามารถพิมพ์ชื่อ Branch อื่นได้' : ''}`);
+    message(`พบ ${result.branches?.length || 0} Branch${result.incomplete ? ' · ยังโหลดไม่ครบ สามารถพิมพ์ชื่อ Branch อื่นได้' : ''}`);
   };
   const loadRepositories = async append => {
     const page = append ? repoPage + 1 : 1;

@@ -92,3 +92,25 @@ test('gateway separates cgroup file cache, private RSS, KV and VRAM without leak
   assert.match(text,/โทเคนแรก ยังไม่มีข้อมูล/);
   assert.doesNotMatch(JSON.stringify(diagnostics),/secret/);
 });
+
+test('browser NDJSON decodes byte-split Thai without duplicate replay or terminal emission',async()=>{
+  const text = JSON.stringify({accepted:true,maliJob:id})+'\r\n'+
+    '{"t":"สวัสดี","maliCursor":1}\r\n'+
+    '{"t":"สวัสดี","maliCursor":1}\n'+
+    '{"t":" ครับ","maliCursor":2}\n{"done":true}\n{"done":true}\n';
+  const raw=new TextEncoder().encode(text);
+  const response=new Response(new ReadableStream({start(c){for(const b of raw)c.enqueue(Uint8Array.of(b));c.close();}}));
+  const events=await collect(chatEvents(response,'pod','run',new AbortController().signal,()=>{throw Error('unexpected replay');}));
+  assert.equal(events.map(o=>o.t||'').join(''),'สวัสดี ครับ');
+  assert.equal(events.filter(o=>o.done).length,1);
+});
+
+test('browser retains complete tokens when final NDJSON event is interrupted',async()=>{
+  for(const tail of ['{"done":true','{"done":true}']){
+    const seen=[];
+    await assert.rejects(async()=>{
+      for await(const event of chatEvents(new Response('{"t":"ข้อมูลเดิม"}\n'+tail),'other','run',new AbortController().signal)) seen.push(event);
+    },e=>e.code==='ERR_INCOMPLETE_STREAM');
+    assert.deepEqual(seen,[{t:'ข้อมูลเดิม'}]);
+  }
+});

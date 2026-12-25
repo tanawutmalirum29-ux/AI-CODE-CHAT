@@ -189,9 +189,50 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
   };
   const emit = event => { if (typeof onEvent === 'function') { try { onEvent(clean(event)); } catch { /* UI observers must never change API outcome. */ } } };
 
+  // During a client lifetime never replay an identical write with an unknown receipt.
+  // The durable job journal separately protects writes across restarts.
+  const uncertain = new Map(), pendingWrites=new Map(), creationReceipts=new Map();
   function request(method, path, options = {}) {
-    const run = () => perform(method, path, options);
-    return aroundRequest ? aroundRequest(method, path, options, run) : run();
+    const verb=String(method||'GET').toUpperCase(),write=verb!=='GET';
+    const key=write&&JSON.stringify([verb,path,options.query,options.body],(_key,value)=>
+      value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+    const createOnce=!aroundRequest&&verb==='POST'&&/\/(?:issues|pulls)$/.test(path);
+    if(createOnce&&creationReceipts.has(key))return Promise.resolve({...creationReceipts.get(key),receiptReused:true});
+    if(write&&!aroundRequest&&pendingWrites.has(key))return pendingWrites.get(key);
+    const run = async () => {
+      if (write && uncertain.has(key)) {
+        const previous = uncertain.get(key);
+        const body = options.body;
+        let refPath;
+        if (String(method).toUpperCase() === 'PATCH' && /\/git\/refs\//.test(path)) refPath = path.replace('/git/refs/', '/git/ref/');
+        if (String(method).toUpperCase() === 'POST' && path.endsWith('/git/refs') && /^refs\/heads\//.test(body?.ref)) refPath = path.slice(0,-1) + '/' + encodePath(body.ref.slice(5));
+        if (refPath && SHA.test(body?.sha || '')) {
+          try {
+            const result = await request('GET', refPath);
+            if (result.data?.object?.sha === body.sha) {
+              uncertain.delete(key);
+              return { ...result, receiptReused: true };
+            }
+          } catch { /* Missing/failed read cannot establish the write result. */ }
+        }
+        throw new GithubError('Previous GitHub write has an unknown outcome. Inspect remote state before retrying; the write was not sent again.', {
+          code: 'MUTATION_OUTCOME_UNKNOWN', status: 502, mutationUncertain: true, requestId: previous.requestId
+        });
+      }
+      try { return await perform(method, path, options); }
+      catch (error) {
+        if (write && error.mutationUncertain) uncertain.set(key, error);
+        throw error;
+      }
+    };
+    if(aroundRequest)return aroundRequest(method,path,options,run);
+    const operation=run();
+    if(!write)return operation;
+    const pending=operation.then(result=>{
+      if(createOnce)creationReceipts.set(key,result);
+      return result;
+    }).finally(()=>{if(pendingWrites.get(key)===pending)pendingWrites.delete(key);});
+    pendingWrites.set(key,pending);return pending;
   }
 
   async function perform(method, path, options) {
@@ -264,7 +305,7 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
         : [409, 422].includes(response.status) ? 'GitHub rejected the change or detected a conflict. Read the current remote state and correct the request.'
         : `GitHub returned HTTP ${response.status}.`;
       const detail = redact(typeof data?.message === 'string' ? data.message : typeof data === 'string' ? data : '').slice(0, 1200);
-      const mutationUncertain = mutation && response.status >= 500;
+      const mutationUncertain = mutation && (response.status >= 500 || response.status === 408);
       throw new GithubError(`${advice}${detail ? ` ${detail}` : ''}${mutationUncertain ? ' The write outcome may be unknown; inspect remote state before retrying.' : ''}`, { code: rateLimited ? 'GITHUB_RATE_LIMIT' : `GITHUB_HTTP_${response.status}`, status: response.status, rateLimit: meta.rateLimit, requestId: meta.requestId, acceptedPermissions: meta.acceptedPermissions, mutationUncertain });
     }
     emit({ phase: 'response', method, path, status: response.status });
@@ -413,17 +454,30 @@ export function createGithubClient({ token, fetchImpl = globalThis.fetch, signal
     const commitSha = (await request('POST', root(repo) + '/git/commits', { body: { message, tree: treeSha, parents: [baseSha] } })).data.sha;
     requireSha(commitSha, 'created commit sha');
     let updatedRef;
-    if (creating) {
-      updatedRef = await request('POST', root(repo) + '/git/refs', { body: { ref: 'refs/heads/' + branch, sha: commitSha } });
-    } else {
-      const latest = (await request('GET', refPath)).data.object.sha;
-      if (latest !== baseSha) throw new GithubError('Branch changed while preparing the commit. The branch was not updated. Inspect its new head before retrying.', { code: 'HEAD_CHANGED', status: 409, expectedSha: baseSha, actualSha: latest, preparedCommit: commitSha });
-      // GitHub REST has no atomic expected-head parameter. Checking twice plus a
-      // non-forced update rejects concurrent forward/divergent writes without
-      // overwriting them; this does not claim a server-side compare-and-swap.
-      updatedRef = await request('PATCH', root(repo) + '/git/refs/heads/' + encodePath(branch), { body: { sha: commitSha, force: false } });
+    try {
+      if (creating) {
+        updatedRef = await request('POST', root(repo) + '/git/refs', { body: { ref: 'refs/heads/' + branch, sha: commitSha } });
+      } else {
+        const latest = (await request('GET', refPath)).data.object.sha;
+        if (latest !== baseSha) throw new GithubError('Branch changed while preparing the commit. The branch was not updated. Inspect its new head before retrying.', { code: 'HEAD_CHANGED', status: 409, expectedSha: baseSha, actualSha: latest, preparedCommit: commitSha });
+        // GitHub REST has no atomic expected-head parameter. Checking twice plus a
+        // non-forced update rejects concurrent forward/divergent writes without
+        // overwriting them; this does not claim a server-side compare-and-swap.
+        updatedRef = await request('PATCH', root(repo) + '/git/refs/heads/' + encodePath(branch), { body: { sha: commitSha, force: false } });
+      }
+      if (updatedRef.data?.object?.sha !== commitSha) throw new GithubError('GitHub did not confirm the expected branch head after the write. Inspect the branch before retrying.', { code: 'REF_UPDATE_NOT_CONFIRMED', status: 502, mutationUncertain: true, preparedCommit: commitSha });
+    } catch (error) {
+      // A background journal reconciles its own flight before another tool.
+      // For foreground clients verify exact published head, never replay the PATCH.
+      if (!error.mutationUncertain || aroundRequest) throw error;
+      let observed;
+      try { observed = await request('GET', refPath); } catch { /* inconclusive */ }
+      if (observed?.data?.object?.sha !== commitSha) {
+        error.preparedCommit = commitSha;
+        throw error;
+      }
+      updatedRef = { ...observed, receiptReused: true };
     }
-    if (updatedRef.data?.object?.sha !== commitSha) throw new GithubError('GitHub did not confirm the expected branch head after the write. Inspect the branch before retrying.', { code: 'REF_UPDATE_NOT_CONFIRMED', status: 502, mutationUncertain: true, preparedCommit: commitSha });
     let remainingPreviewChars = MAX_TOOL_CHARS;
     let remainingImageBytes = ACTIVITY_IMAGE_BUDGET;
     const activityChanges = prepared.map(file => {

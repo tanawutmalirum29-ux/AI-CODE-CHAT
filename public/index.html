@@ -591,6 +591,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <div class="row tools"><button class="g" id="cRen" type="button">เปลี่ยนชื่อ</button><button class="danger" id="cDel" type="button">ลบแชทนี้</button></div>
       <div class="row" id="cRenRow" hidden><input id="cRenIn" placeholder="ชื่อแชท" maxlength="200"><button id="cRenOk" type="button">บันทึก</button></div>
       <small id="cStat" class="err-note"></small>
+      <button class="g" id="cDrafts" type="button">ดาวน์โหลดฉบับร่างที่ยังไม่ได้บันทึก</button>
+      <button class="g" id="cLegacyRetry" type="button">ตรวจและนำเข้าแชทเก่าอีกครั้ง</button>
       <details class="sub"><summary>ส่งออกประวัติ</summary>
         <div class="row"><button class="g" id="cExport" type="button">ส่งออกแชทนี้</button><button class="g" id="cExportAll" type="button">ส่งออกทั้งหมด</button></div>
         <small class="note">ZIP รวม Markdown, JSON และ CSV สำหรับเก็บประวัติ</small>
@@ -887,6 +889,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
       <h3><svg class="icon" aria-hidden="true"><use href="/icons.svg#key"></use></svg>ตรวจหาผู้ให้บริการอัตโนมัติ</h3>
       <p>เมื่อกดปุ่ม ระบบจะตรวจสอบคีย์และโมเดล บันทึกคีย์แบบเข้ารหัส และตั้งให้เป็นตัวที่ใช้งาน ใช้รายการโมเดลเพื่อตรวจคีย์</p>
       <label>API Key<input id="qKey" type="password" placeholder="วาง API Key" autocomplete="off"></label>
+      <label>ผู้ให้บริการ<select id="qProvider">
+        <option value="">อัตโนมัติ (เฉพาะคีย์ที่ระบุผู้ให้บริการได้)</option>
+        <option value="KOB_AI_API_KEY">Kob AI</option>
+        <option value="ANTHROPIC_API_KEY">Claude</option>
+        <option value="OPENROUTER_API_KEY">OpenRouter</option>
+        <option value="GEMINI_API_KEY">Gemini</option>
+        <option value="GROQ_API_KEY">Groq</option>
+        <option value="XAI_API_KEY">Grok</option>
+        <option value="OPENAI_API_KEY">OpenAI</option>
+        <option value="DEEPSEEK_API_KEY">DeepSeek</option>
+        <option value="MISTRAL_API_KEY">Mistral</option>
+        <option value="NVIDIA_API_KEY">NVIDIA NIM</option>
+        <option value="HUGGINGFACE_API_KEY">Hugging Face</option>
+        <option value="REPLICATE_API_KEY">Replicate</option>
+      </select></label>
+      <p>หากระบบไม่สามารถระบุผู้ให้บริการได้ ให้เลือกเจ้าของคีย์เอง ระบบจะส่งคีย์ไปตรวจสอบกับผู้ให้บริการรายเดียวเท่านั้น</p>
       <label><input type="checkbox" id="qPing"> ลองให้โมเดลตอบ 1 ครั้งด้วย (อาจใช้เครดิตและต้องรอนานขึ้น)</label>
       <button id="qSubmit" type="button">ตรวจสอบและเชื่อมต่อ</button>
       <div id="qOut" role="status"></div>
@@ -1053,6 +1071,8 @@ import { canvasBlob, isImageFile, isVideoFile, imageName, prepareMedia, uploadMe
 import { createStudioDeletes } from "/studio-deletes.mjs";
 import { pendingStudioRequest, formatGpuDiagnostics, watchStudioJob, pollStudioProgress, sendStudioIntent, reconcileStudioOutputs } from "/studio-job-utils.mjs";
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, modelIdOf, STUDIO_FALLBACK_MODELS, STUDIO_LIMITS, swapModelsOf, pickSwapModel, isSwapOnlyType, isRunPodBase, isPodHyperSwap } from "/studio-utils.mjs";
+import { saveConflictDraft, loadConflictDrafts } from '/chat-drafts.mjs';
+import { migrateLegacyChats } from '/legacy-chat-migration.mjs';
 const $ = s => document.querySelector(s);
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
@@ -2419,11 +2439,35 @@ function watchJob(initial, problem) {
     b.onclick = () => request(command);
     controls.append(b);
   }
-  function show(job) {
+  async function show(job) {
     if (!valid()) return;
-    if (projectJob({ runs:chatRuns, view, history }, job)) {
-      stopWatching();
-      paintChat(); paintUsageStats(); refreshMetas();
+    if (job.finished) {
+      const id=chatId;
+      const adopt=saved=>{
+        if(!valid() || id!==chatId)return;
+        chatRevisions.set(id,saved.revision);history=saved.history;view=saved.view;chatRuns=saved.runs;
+        chatTitle=saved.title;contextState=saved.contextState;memoryUnavailable=!!saved.memoryUnavailable;
+        stopWatching();paintChat();paintUsageStats();refreshMetas();
+      };
+      const preserve=async()=>{
+        if(!valid() || id!==chatId)return;
+        projectJob({runs:chatRuns,view,history},job);
+        await retainDraft(chatSnapshot(),Error('งานจบแล้ว แต่ประวัติบนเซิร์ฟเวอร์เปลี่ยนหรือถูกลบ'));
+        stopWatching();paintChat();paintUsageStats();
+      };
+      try {
+        const saved=await chatGet(id);
+        if(!valid() || id!==chatId)return;
+        if(saved.runs?.some(r=>r.id===job.id && r.finishedAt && r.status!=='background')){adopt(saved);return;}
+        // If terminal publication was interrupted, project onto the latest
+        // server snapshot only. CAS rejects concurrent changes or deletion.
+        if(projectJob(saved,job)){
+          const result=await api('chats/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({...saved,expectedRevision:saved.revision,updated:Date.now()})});
+          adopt({...saved,revision:result.revision});return;
+        }
+        await preserve();return;
+      }catch(error){if(error.providerStatus===404){await preserve();return;}}
+      if(valid()){title.textContent='งานจบแล้ว · รอยืนยันประวัติบนเซิร์ฟเวอร์';timer=setTimeout(refresh,4000);}
       return;
     }
     const paused = job.status === 'paused';
@@ -2884,7 +2928,7 @@ async function send() {
           // NDJSON heartbeat/socket open. Close the reader so the Run UI cannot spin forever.
           if (isTerminalRequestFailure(o.requestFailure)) {
             const failure = Object.assign(new Error(o.requestFailure.message || 'Provider Request failed'), { code: o.requestFailure.code || 'PROVIDER_REQUEST_FAILED', phase: o.requestFailure.phase || 'provider_stream' });
-            rd.cancel().catch(() => {});
+            // Throwing closes chatEvents; its generator releases the reader.
             throw failure;
           }
         }
@@ -3045,8 +3089,38 @@ $('#clear').onclick = newChat;
 // ---- ประวัติแชท (เก็บบนเซิร์ฟเวอร์ ข้ามเครื่อง) ----
 const metaAll = () => api('chats').catch(() => null);
 const chatGet = (id, signal) => api('chats/' + encodeURIComponent(id), { signal, cache:'no-store' });
-const chatPut = c => api('chats/' + encodeURIComponent(c.id), { method: 'PUT', body: JSON.stringify(c) }).then(() => { $('#cStat').textContent = ''; return true; }).catch(e => { $('#cStat').textContent = '⚠ บันทึกแชทขึ้นเซิร์ฟเวอร์ไม่สำเร็จ: ' + e.message; return false; });
-const chatDel = id => api('chats/' + encodeURIComponent(id), { method: 'DELETE' });
+const chatRevisions=new Map(), conflictDrafts=new Map(), draftIds=new Map();
+async function retainDraft(snapshot,error,stableId) {
+  const draftId=stableId||draftIds.get(snapshot.id)||uid()+'-'+uid();
+  draftIds.set(snapshot.id,draftId);
+  const draft={draftId,keptAt:Date.now(),snapshot:structuredClone(snapshot),reason:error.message};
+  conflictDrafts.set(draftId,draft);
+  let stored=false;
+  try {await saveConflictDraft(draft);stored=true;}catch{}
+  $('#cStat').textContent=stored?'⚠ ไม่ได้เขียนทับแชทเดิม · เก็บฉบับร่างในเครื่องแล้ว':'⚠ ไม่ได้เขียนทับแชทเดิม · ฉบับร่างอยู่ในแท็บนี้ กรุณาดาวน์โหลดก่อนปิด';
+  toast($('#cStat').textContent);
+}
+$('#cDrafts').onclick=async()=>{
+  const drafts=new Map();
+  try{for(const d of await loadConflictDrafts())drafts.set(d.draftId,d);}catch{}
+  for(const [id,d] of conflictDrafts)drafts.set(id,d);
+  try{for(const d of await outbox?.drafts()||[])drafts.set(d.draftId,d);}catch{}
+  if(!drafts.size)return toast('ไม่มีฉบับร่างที่ยังไม่ได้บันทึก');
+  const url=URL.createObjectURL(new Blob([JSON.stringify([...drafts.values()],null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='aicc-chat-drafts.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+const chatPut=async c=>{
+  const snapshot={...c,expectedRevision:chatRevisions.get(c.id)??c.expectedRevision??0};
+  try{
+    const result=await api('chats/'+encodeURIComponent(c.id),{method:'PUT',body:JSON.stringify(snapshot)});
+    chatRevisions.set(c.id,result.revision);
+    $('#cStat').textContent=''; return true;
+  }catch(e){
+    await retainDraft(snapshot,e);return false;
+  }
+};
+const chatDel=id=>api('chats/'+encodeURIComponent(id),{method:'DELETE',body:JSON.stringify({expectedRevision:chatRevisions.get(id)??0})});
 const deletingChats = new Set();
 let chatOpenRevision = 0, pendingMetaRead = null, openingChat;
 function cancelOpenChat() {
@@ -3119,13 +3193,13 @@ function chatSnapshot() {
   if (!chatTitle) chatTitle = (view.find(v => v.r === 'u')?.text || '').trim().slice(0, 40) || (chatRuns.length ? 'งานที่บันทึกการทำงาน' : 'แชทใหม่');
   save('lastChat', chatId);
   const github = githubWorkspace.snapshot();
-  return { id: chatId, title: chatTitle, updated: Date.now(), history, view, runs: chatRuns, github, contextState, memoryUnavailable, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
+  return { id: chatId, title: chatTitle, updated: Date.now(), expectedRevision:chatRevisions.get(chatId)??0, history, view, runs: chatRuns, github, contextState, memoryUnavailable, projectId: github ? null : selectedProjectId || null, projectVersionId: github ? null : chatProjectVersionId || null };
 }
 async function persist(refresh = true, submitting = false) {
   // After dispatch the server owns this snapshot, including its terminal write.
   if (activeJob() && !submitting) return true;
   if (!history.length && !chatRuns.length) return true;
-  const snapshot = chatSnapshot();
+  const snapshot = structuredClone(chatSnapshot());
   // serialize writes so a delayed autosave cannot overwrite a newer final snapshot
   const previous = pendingChatWrites.get(snapshot.id);
   const write = previous ? previous.then(() => chatPut(snapshot)) : chatPut(snapshot);
@@ -3220,6 +3294,7 @@ async function openChat(id) {
   }
   if (revision !== chatOpenRevision || ctl || githubWorkspace.pending || deletingChats.has(id)) return;
   const previousProject = selectedProjectId;
+  chatRevisions.set(c.id,c.revision);
   chatId = c.id; chatTitle = c.title; selectedProjectId = c.projectId || null; chatProjectVersionId = c.projectVersionId || null; save('selectedProjectId',selectedProjectId); history = Array.isArray(c.history) ? c.history : []; view = Array.isArray(c.view) ? c.view : []; chatRuns = Array.isArray(c.runs) ? c.runs : [];
   contextState=c.contextState;
   memoryUnavailable=!!c.memoryUnavailable;
@@ -3259,8 +3334,12 @@ async function doRename() {
   const t = $('#cRenIn').value.trim(); $('#cRenRow').hidden = true; if (!t) return;
   chatTitle = t;
   if (!history.length) { if (chatRuns.length) await persist(); else drawChats(); return; } // แชทที่มีเฉพาะ Run ก็ต้องบันทึกชื่อด้วย
-  try { await api('chats/' + encodeURIComponent(chatId), { method: 'PATCH', body: JSON.stringify({ title: t }) }); $('#cStat').textContent = ''; }
-  catch (e) { if (e.message !== 'ไม่พบแชท') $('#cStat').textContent = '⚠ เปลี่ยนชื่อไม่สำเร็จ: ' + e.message; } // ไม่พบ = ยังตอบไม่เสร็จ จะบันทึกพร้อมชื่อนี้ตอนจบ
+  try {
+    const id=chatId; await pendingChatWrites.get(id);
+    const result=await api('chats/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({title:t,expectedRevision:chatRevisions.get(id)??0})});
+    chatRevisions.set(id,result.revision); $('#cStat').textContent='';
+  }
+  catch (e) { if(e.providerStatus===409) await retainDraft(chatSnapshot(),e); else if (e.message !== 'ไม่พบแชท') $('#cStat').textContent = '⚠ เปลี่ยนชื่อไม่สำเร็จ: ' + e.message; } // ไม่พบ = ยังตอบไม่เสร็จ จะบันทึกพร้อมชื่อนี้ตอนจบ
   await refreshMetas();
 }
 $('#cRenOk').onclick = doRename;
@@ -3301,13 +3380,13 @@ $('#cDel').onclick = async () => {
 async function quickKey() {
   const key = $('#qKey').value.trim(), out = $('#qOut'); if (!key) { out.textContent = 'กรุณาวางคีย์ก่อนเชื่อมต่อ'; return; }
   if ($('#qSubmit').disabled) return;
-  $('#qSubmit').disabled = $('#qKey').disabled = true;
+  $('#qSubmit').disabled = $('#qKey').disabled = $('#qProvider').disabled = true;
   out.style.color = 'var(--mute)'; out.textContent = '⏳ กำลังตรวจจับผู้ให้บริการ ตรวจ API key และคัดเลือกโมเดล…';
   try {
-    const testReply = $('#qPing').checked;
+    const testReply = $('#qPing').checked, provider = $('#qProvider').value;
     const r = await queueSettings(async () => {
       const selected = providers[cur]?.id;
-      const result = await api('quick-key', { method: 'POST', body: JSON.stringify({ key, testReply }) });
+      const result = await api('quick-key', { method: 'POST', body: JSON.stringify({ key, testReply, provider }) });
       const next = providers[cur]?.id;
       providers = result.settings.providers;
       const changed = next !== selected ? providers.findIndex(p => p.id === next) : -1;
@@ -3324,14 +3403,33 @@ async function quickKey() {
       : (r.test.ok ? `ทดสอบเรียกจริงผ่าน (${(r.test.ms / 1000).toFixed(1)} วิ)` : 'ทดสอบเรียกจริงไม่ผ่าน — ' + r.test.error);
     out.textContent = `✓ ตรวจพบ: ${r.name} (${r.host})\n• โมเดลที่ใช้ได้ ${r.models} ตัว · เลือกให้: ${r.model}\n• ${testText}\n• บันทึกคีย์แบบเข้ารหัสบนเซิร์ฟเวอร์ ใช้ข้ามเครื่องได้ และตั้งเป็นตัวที่ใช้อยู่ตอนนี้แล้ว\n• วางคีย์เพิ่มได้อีกหลายตัว · เปลี่ยนโมเดลได้ที่เมนูมุมขวาบนของแชท (จำไว้ให้)`;
   } catch (e) { out.style.color = '#ff8a8a'; out.textContent = '✗ ' + e.message; }
-  finally { $('#qSubmit').disabled = $('#qKey').disabled = false; }
+  finally { $('#qSubmit').disabled = $('#qKey').disabled = $('#qProvider').disabled = false; }
 }
 $('#qSubmit').onclick = quickKey;
 $('#qKey').addEventListener('keydown', e => { if (e.key === 'Enter') quickKey(); });
-async function oldChats() { // ย้ายแชทเก่าที่อยู่ในเบราว์เซอร์ขึ้นเซิร์ฟเวอร์ (ครั้งเดียว)
-  return new Promise(ok => { const q = indexedDB.open('aicc', 1); q.onupgradeneeded = () => { q.result.createObjectStore('chats', { keyPath: 'id' }); q.result.createObjectStore('meta', { keyPath: 'id' }); };
-    q.onerror = () => ok([]); q.onsuccess = () => { try { const g = q.result.transaction('chats').objectStore('chats').getAll(); g.onsuccess = () => ok(g.result || []); g.onerror = () => ok([]); } catch { ok([]); } }; });
+let migrationInFlight;
+async function migrateOldChats(allowCreate=false) {
+  if(migrationInFlight)return migrationInFlight;
+  const button=$('#cLegacyRetry');button.disabled=true;
+  migrationInFlight=(async()=>{
+    try {
+      const result=await migrateLegacyChats({api,verifyOnly:!allowCreate&&ls('chatsMigrated',false),
+        onFailure:async(row,error)=>{
+          if(row)await retainDraft(row,error,'legacy-migration-'+String(row.id||'unknown'));
+        }});
+      if(result.complete)save('chatsMigrated',true);
+      if(!result.complete)toast('ตรวจแชทเก่าแล้ว '+result.verified+'/'+result.total+' · ต้นฉบับยังอยู่ในเครื่อง กดตรวจและนำเข้าอีกครั้งเมื่อพร้อม');
+      else if(allowCreate&&result.total)toast('ยืนยันแชทเก่าครบ '+result.total+' รายการแล้ว');
+    }catch(error){toast('ยังตรวจแชทเก่าไม่ได้ · '+error.message+' · ไม่ได้เปลี่ยนข้อมูลเดิม');}
+    finally {button.disabled=false;migrationInFlight=null;}
+  })();
+  return migrationInFlight;
 }
+$('#cLegacyRetry').onclick=async()=>{
+  if(!await askConfirm('ตรวจแชทเก่าบนเครื่องนี้อีกครั้งและนำเข้าเฉพาะรายการที่ยังไม่มีบนเซิร์ฟเวอร์? รายการที่ถูกลบหลังมีระบบป้องกันจะไม่สร้างคืน และจะไม่เขียนทับแชทเดิม',{ok:'ตรวจและนำเข้า'}))return;
+  await migrateOldChats(true);await refreshMetas();
+};
+
 (async () => {
   try { $('#me').textContent = 'ส่วนตัว'; } catch { return; }
   let st; // Reconcile already returns the complete, redacted settings.
@@ -3363,11 +3461,7 @@ async function oldChats() { // ย้ายแชทเก่าที่อย�
   }
   routeDesk();
   if (cleanupWarning) toast(cleanupWarning);
-  if (!ls('chatsMigrated', false)) {
-    const olds = await oldChats();
-    for (const c of olds) await chatPut({ id: c.id, title: c.title, updated: c.updated, history: c.history, view: c.view, runs: c.runs || [] });
-    save('chatsMigrated', true);
-  }
+  await migrateOldChats();
   try { navigator.storage?.persist?.(); } catch {}
   const linkedGame = new URLSearchParams(location.search).get('game');
   await Promise.all([githubWorkspace.init(), refreshProjects(linkedGame || undefined), refreshMetas()]);

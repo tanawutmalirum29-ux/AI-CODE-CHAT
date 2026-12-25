@@ -22,6 +22,10 @@ function mediaType(owner,path){
 export const mediaSchema=`create table if not exists cf_studio_r2_files(
   owner text not null, path text not null, sha256 text not null, size int not null check(size>0),
   primary key(owner,path)
+);
+create table if not exists cf_studio_r2_cleanup(
+  owner text not null,path text not null,sha256 text not null,size int not null check(size>0),
+  primary key(owner,path,sha256)
 )`;
 
 async function request(service,owner,row,method,bytes){
@@ -107,21 +111,39 @@ export async function unlinkR2(client,owner,paths){
   const values=[owner,[...paths]];
   const result=await client.query(`with originals as (
       delete from cf_original_media_files where owner=$1 and path=any($2::text[])
-    ) delete from cf_studio_r2_files where owner=$1 and path=any($2::text[]) returning path,sha256,size`,values);
+    ), removed as (
+      delete from cf_studio_r2_files where owner=$1 and path=any($2::text[]) returning owner,path,sha256,size
+    ) insert into cf_studio_r2_cleanup(owner,path,sha256,size)
+       select owner,path,sha256,size from removed on conflict do nothing returning path,sha256,size`,values);
   return result.rows;
 }
 export async function deleteUnlinked(service,owner,rows){
   // Start only after commit. Bound concurrent binding calls on large threads.
-  const remaining=rows.values();
+  const remaining=rows.values(),completed=[];
   async function cleanup(){
     for(const row of remaining){
       try{
         const response=await request(service,owner,row,'DELETE');
-        await response.body?.cancel();
+        await response.body?.cancel();completed.push(row);
       }catch{console.warn('STUDIO_R2_CLEANUP_PENDING');}
     }
   }
   await Promise.all(Array.from({length:Math.min(3,rows.length)},cleanup));
+  return completed;
+}
+
+// Run under the owner's media lock after the unlink transaction commits.
+// If a path has been linked again, leave its bytes alone. The queue survives
+// network errors, process shutdown and failed acknowledgement of a DELETE.
+export async function drainR2Cleanup(client,service,owner){
+  const {rows}=await client.query(`select c.path,c.sha256,c.size from cf_studio_r2_cleanup c
+    where c.owner=$1 and not exists(select 1 from cf_studio_r2_files f where f.owner=c.owner and f.path=c.path and f.sha256=c.sha256)
+    order by c.path limit 32`,[owner]);
+  const completed=await deleteUnlinked(service,owner,rows);
+  for(const row of completed)await client.query('delete from cf_studio_r2_cleanup where owner=$1 and path=$2 and sha256=$3',[owner,row.path,row.sha256]);
+  // A relinked identical object is live and must not be deleted.
+  await client.query(`delete from cf_studio_r2_cleanup c where c.owner=$1
+    and exists(select 1 from cf_studio_r2_files f where f.owner=c.owner and f.path=c.path and f.sha256=c.sha256)`,[owner]);
 }
 
 // A bounded, owner-scoped backfill. Locking is provided by the caller. The old

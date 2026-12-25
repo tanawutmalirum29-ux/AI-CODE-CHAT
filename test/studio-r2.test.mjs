@@ -242,4 +242,23 @@ test('direct Studio jobs use verified R2 receipts and recover the same job after
     assert.equal((await db.query('select path from '+table+' where owner=$1 and path=$2',[owner,removedPath])).rowCount,0);
   }
   assert.deepEqual((await run(()=>studio.list(login))).map(i=>i.id),[item.id]);
+
+  // A failed physical deletion must retain a durable cleanup receipt after
+  // the logical deletion. A later authenticated write retries it safely.
+  const originalPath='studio/'+owner+'/'+recovered.outputs[0].id+'.png';
+  service.offline=503;
+  const failedCleanup=await workerRequest(async()=>{
+    await pool.query('select 1');await prepareMedia(login,null,{deleting:true});
+    studio.remove(login,item.id);return Response.json({ok:true});
+  },env);
+  assert.equal(failedCleanup.status,200);
+  assert.equal((await db.query('select path from cf_studio_r2_files where owner=$1 and path=$2',[owner,originalPath])).rowCount,0);
+  assert.equal((await db.query('select path from cf_studio_r2_cleanup where owner=$1 and path=$2',[owner,originalPath])).rowCount,1);
+  service.offline=0;
+  const recoveredCleanup=await workerRequest(async()=>{
+    await pool.query('select 1');await prepareMedia(login,null,{deleting:true});
+    return Response.json({ok:true});
+  },env);
+  assert.equal(recoveredCleanup.status,200);
+  assert.equal((await db.query('select path from cf_studio_r2_cleanup where owner=$1 and path=$2',[owner,originalPath])).rowCount,0);
 });
