@@ -3,9 +3,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { MediaStorageError, mediaSchema, saveR2, readStoredMedia, unlinkR2, deleteUnlinked, inspectStorage } from './studio-r2.mjs';
+import { MediaStorageError, mediaSchema, saveR2, readStoredMedia, unlinkR2, deleteUnlinked, inspectStorage } from '../studio/studio-r2.mjs';
 export { MediaStorageError };
-import { existingUpload, uploadResult } from './studio-upload.mjs';
+import { existingUpload, uploadResult } from '../studio/studio-upload.mjs';
 export const isWorker = process.env.CLOUDFLARE_WORKER === '1' || globalThis.navigator?.userAgent === 'Cloudflare-Workers';
 const requests = new AsyncLocalStorage();
 const current = () => {

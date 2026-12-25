@@ -1,7 +1,7 @@
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {createGithubClient, normalizeGithubRepository, normalizeGithubBranch} from './github-agent.mjs';
 import {githubToken} from './github-settings.mjs';
-import {redactSensitiveText} from './data-crypto.js';
+import {redactSensitiveText} from '../runtime/data-crypto.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const key = () => randomBytes(32).toString('base64url');

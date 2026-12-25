@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Script} from 'node:vm';
-import {gameFiles} from '../game-export.mjs';
-import {command,newGame} from '../game-project.mjs';
+import {gameFiles} from '../src/game/game-export.mjs';
+import {command,newGame} from '../src/game/game-project.mjs';
 import {station} from '../public/game-station.mjs';
-import {zipEntries} from '../local-workspace.js';
-import {digest} from '../game-store.mjs';
+import {zipEntries} from '../src/agent/local-workspace.js';
+import {digest} from '../src/game/game-store.mjs';
 test('portable game with shared and pinned paths, no prompts, executable without module fetch',async()=>{
   const g=command(newGame('p'),{op:'save',revision:0,...station()});
   const bytes=Buffer.from('verified library bytes'),hash=digest(bytes);

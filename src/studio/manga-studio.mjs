@@ -1,9 +1,9 @@
 // Manga Studio: private, durable project/asset/scene storage layered over the existing Studio image service.
 import fs from 'node:fs';
-import { scopedMap, materializeMedia, removedMediaFile } from './worker-runtime.mjs';
+import { scopedMap, materializeMedia, removedMediaFile } from '../runtime/worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, classifyMediaModel } from './public/studio-utils.mjs';
+import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia, classifyMediaModel } from '../../public/studio-utils.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);

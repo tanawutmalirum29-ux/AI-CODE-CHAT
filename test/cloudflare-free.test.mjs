@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { createFreeWorker, pgOptions, classifyDatabaseError } from '../cloudflare/free-worker.mjs';
-import { workerConfigurationError } from '../worker-runtime.mjs';
+import { workerConfigurationError } from '../src/runtime/worker-runtime.mjs';
 
 const env={ADMIN_PASSWORD:'a-long-unique-test-password',SESSION_SECRET:'s'.repeat(48),DATABASE_URL:'postgresql://user:pass@public.example/db?sslmode=require'};
 const origin='https://app.example';

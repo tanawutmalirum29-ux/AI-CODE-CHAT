@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRequestMeter, withMeteredRetry, safeRequestError } from '../agent-runtime.js';
+import { createRequestMeter, withMeteredRetry, safeRequestError } from '../src/agent/agent-runtime.js';
 
 const transient = message => /429|500|502|503|504|overload|tempor/i.test(String(message));
 const httpFailure = (status, message = `HTTP ${status} temporary provider failure`) => Object.assign(new Error(message), { status, phase: 'http_response', code: `HTTP_${status}` });
@@ -75,7 +75,7 @@ test('meter: Tool-call stream ที่เริ่มแล้วจะไม�
 });
 
 // ---------- Agent tools: model-controlled capability selection ----------
-import { lastUserText, selectTools, describeToolCall, summarizeManifestChanges, canAutoFinish, MODEL_AUTONOMY_NOTE } from '../agent-runtime.js';
+import { lastUserText, selectTools, describeToolCall, summarizeManifestChanges, canAutoFinish, MODEL_AUTONOMY_NOTE } from '../src/agent/agent-runtime.js';
 
 test('Agent tools: โมเดลได้รับเครื่องมือทั้งหมด ไม่ซ่อนตามการเดาเจตนาหรือ preload', () => {
   const names = ['local_tree', 'local_read', 'local_read_many', 'local_search', 'local_write_files', 'project_versions', 'project_file', 'project_diff', 'project_memory_read', 'project_memory_append', 'project_chat_history', 'project_restore_version'];
@@ -136,7 +136,7 @@ test('v1.27: canAutoFinish ต้อง done=true, เขียนอย่า�
   assert.equal(canAutoFinish([], []), false);
 });
 
-import { stripRunOptions, RUN_DISABLED_NOTE } from '../agent-runtime.js';
+import { stripRunOptions, RUN_DISABLED_NOTE } from '../src/agent/agent-runtime.js';
 
 test('stripRunOptions: ซ่อน then_run/timeout_sec เมื่อ local_run ปิด', () => {
   const tools = [{ name: 'local_write_files', schema: { properties: { files: {}, then_run: {}, timeout_sec: {}, done: {} } } }, { name: 'local_read', schema: { properties: { path: {} } } }];

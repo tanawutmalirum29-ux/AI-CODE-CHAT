@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {station} from '../public/game-station.mjs';
-import {newGame,command} from '../game-project.mjs';
-import {gameGithub} from '../game-github.mjs';
-import {digest} from '../game-store.mjs';
+import {newGame,command} from '../src/game/game-project.mjs';
+import {gameGithub} from '../src/game/game-github.mjs';
+import {digest} from '../src/game/game-store.mjs';
 
 function setup(){
   let g=newGame('p'),head='a'.repeat(40),commits=0,prs=0;
@@ -65,8 +65,8 @@ test('game tool scope enforces repository, branch, generic requests and latest p
 
 test('import pinned Git blobs into a blank project without trusting remote code or settings',async()=>{
   const {encode}=await import('fast-png');
-  const {gameFiles}=await import('../game-export.mjs');
-  const {bindVersion}=await import('../game-queue.mjs');
+  const {gameFiles}=await import('../src/game/game-export.mjs');
+  const {bindVersion}=await import('../src/game/game-queue.mjs');
   const f=setup();
   const original=f.store.read(),png=Buffer.from(encode({width:2,height:2,channels:4,data:new Uint8Array(16)}));
   original.assets['mina-calm'].versions[0].hash=digest(png);

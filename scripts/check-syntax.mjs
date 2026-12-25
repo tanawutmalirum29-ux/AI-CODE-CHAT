@@ -77,7 +77,7 @@ for (const match of html.matchAll(scriptPattern)) {
 }
 
 // v1.38: ตรวจชื่อที่ถูกใช้แต่ไม่ได้ประกาศ (ReferenceError ที่ `node --check` มองไม่เห็น) ในซอร์สของโปรเจกต์เอง
-const { reviewWrittenFile, analysisAvailable } = await import(new URL('../code-analysis.mjs', import.meta.url));
+const { reviewWrittenFile, analysisAvailable } = await import(new URL('../src/agent/code-analysis.mjs', import.meta.url));
 let analysedCount = 0;
 if (!analysisAvailable()) {
   process.stderr.write('\n[analysis] ไม่พบแพ็กเกจ acorn — ข้ามการตรวจชื่อที่ไม่ได้ประกาศ (รัน npm install)\n');

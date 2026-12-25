@@ -52,7 +52,7 @@ test('Studio exposes the advanced image controls and guards the YOUR_POD_ID plac
 });
 
 test('protected security module is not weakened: guards.js still blocks private hosts', async () => {
-  const { isPrivateHost, assertPublic } = await import('../guards.js');
+  const { isPrivateHost, assertPublic } = await import('../src/runtime/guards.js');
   assert.ok(isPrivateHost('127.0.0.1') && isPrivateHost('localhost'));
   // ชื่อโฮสต์ที่ DNS ชี้เข้า IP ภายใน (เช่น พอร์ต ComfyUI 8188) ต้องถูกบล็อกเหมือนเดิม
   await assert.rejects(() => assertPublic('https://pod-8188.example.com', false, async () => [{ address: '10.0.0.5' }]));

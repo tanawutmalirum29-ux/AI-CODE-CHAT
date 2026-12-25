@@ -1,4 +1,4 @@
-import {shotsOf,storyGraph} from './public/game-story.mjs';
+import {shotsOf,storyGraph} from '../../public/game-story.mjs';
 import {command,current,snapshotOf} from './game-project.mjs';
 import {assetBytes} from './game-queue.mjs';
 import {conflict} from './game-store.mjs';

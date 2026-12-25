@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aicc-run-test-'));
 process.env.LOCAL_WORKSPACE_DIR = base;
-const { workspace } = await import('../local-workspace.js');
+const { workspace } = await import('../src/agent/local-workspace.js');
 test.after(() => fs.rmSync(base, { recursive: true, force: true }));
 
 test('runDetailed streams stdout and stderr before completion and reports file changes', async () => {

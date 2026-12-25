@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { getAppVersionInfo } from '../app-version.js';
+import { getAppVersionInfo } from '../src/runtime/app-version.js';
 
 test('runtime version is read from the deployed package.json', async () => {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));

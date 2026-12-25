@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isPrivateIp, isPrivateHost, assertPublic, shouldRetry, prepHistory, compactAgentHistory, messageChars, looksUnfinished, claimsWorkWithoutTools, dropKey, dropAllKeys, dropProvider, normalizeModelRates, normalizeCreditBudget, normalizeProviderCreditSettings } from '../guards.js';
+import { isPrivateIp, isPrivateHost, assertPublic, shouldRetry, prepHistory, compactAgentHistory, messageChars, looksUnfinished, claimsWorkWithoutTools, dropKey, dropAllKeys, dropProvider, normalizeModelRates, normalizeCreditBudget, normalizeProviderCreditSettings } from '../src/runtime/guards.js';
 
 test('private IP / host detection', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.20.0.1', '192.168.1.1', '100.64.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:7f00:1'])

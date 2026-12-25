@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { normalizeGithubBranch, normalizeGithubRepository } from '../github-agent.mjs';
+import { normalizeGithubBranch, normalizeGithubRepository } from '../src/agent/github-agent.mjs';
 
 const execute = promisify(execFile);
 // Never check out or run untrusted files. Import the archive through the same

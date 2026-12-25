@@ -1,4 +1,4 @@
-import packageInfo from './package.json' with { type: 'json' };
+import packageInfo from '../../package.json' with { type: 'json' };
 const rawBuildId = process.env.APP_BUILD_ID
   || process.env.GITHUB_SHA
   || process.env.CODEBUILD_RESOLVED_SOURCE_VERSION

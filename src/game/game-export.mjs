@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import {current} from './game-project.mjs';
 import {assetBytes} from './game-queue.mjs';
-import {storyGraph,shotsOf} from './public/game-story.mjs';
-import {redactSensitiveText} from './data-crypto.js';
+import {storyGraph,shotsOf} from '../../public/game-story.mjs';
+import {redactSensitiveText} from '../runtime/data-crypto.js';
 
 export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}) {
   if (!g.story) throw Error('ยังไม่มีบท');
@@ -14,7 +14,7 @@ export async function gameFiles(store,l,g,assetsBinding,{compareImport=false}={}
       if (!r.ok) throw Error('ไม่พบ '+name);
       return r.text();
     }
-    return fs.readFile(new URL('./public/'+name,import.meta.url),'utf8');
+    return fs.readFile(new URL('../../public/'+name,import.meta.url),'utf8');
   };
   const files=[], paths=new Set(), manifest={};
   function add(path,bytes) {

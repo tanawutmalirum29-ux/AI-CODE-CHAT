@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareExportedVersion } from '../project-vault-utils.js';
+import { prepareExportedVersion } from '../src/context/project-vault-utils.js';
 
 test('Project Vault: marking an existing version exported preserves its encrypted ZIP payload', async () => {
   const encryptedZip = 'ciphertext-payload';

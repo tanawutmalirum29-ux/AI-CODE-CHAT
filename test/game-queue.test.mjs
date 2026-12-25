@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {encode} from 'fast-png';
-import {gameQueue,inspectMedia,videoPlayback} from '../game-queue.mjs';
+import {gameQueue,inspectMedia,videoPlayback} from '../src/game/game-queue.mjs';
 import {station} from '../public/game-station.mjs';
-import {command,newGame,active} from '../game-project.mjs';
-import {digest} from '../game-store.mjs';
+import {command,newGame,active} from '../src/game/game-project.mjs';
+import {digest} from '../src/game/game-store.mjs';
 
 const fixtureImage=(width,height)=>Buffer.from(encode({width,height,data:new Uint8Array(width*height*4).fill(165),channels:4}));
 const png=fixtureImage(768,1024),bg=fixtureImage(1344,768);
@@ -151,7 +151,7 @@ test('an approved upload replaces pending missing-art requests but keeps explici
   const f=fixture();
   f.send({op:'save',...station(),produce:true});
   f.send({op:'generate',asset:'station-rain',count:2});
-  const {bindVersion}=await import('../game-queue.mjs');
+  const {bindVersion}=await import('../src/game/game-queue.mjs');
   f.store.update('l','p',g=>{
     bindVersion(g,g.plans[0],{hash:f.store.saveBytes('l','p',png),...inspectMedia(png,g.plans[0])},false);
     return g;

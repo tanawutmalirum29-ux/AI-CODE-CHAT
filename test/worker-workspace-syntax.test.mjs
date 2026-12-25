@@ -16,8 +16,8 @@ test('Worker workspace validates edited JavaScript without spawning or executing
     childProcess.execFileSync = forbidden;
     childProcess.spawn = forbidden;
     syncBuiltinESMExports();
-    const { workspace } = await import('./local-workspace.js');
-    const { isWorker, workerRequest } = await import('./worker-runtime.mjs');
+    const { workspace } = await import('./src/agent/local-workspace.js');
+    const { isWorker, workerRequest } = await import('./src/runtime/worker-runtime.mjs');
     assert.equal(isWorker, true);
     const files = [
       { path: 'classic.js', content: 'globalThis.__workerSyntaxExecuted = true;' },

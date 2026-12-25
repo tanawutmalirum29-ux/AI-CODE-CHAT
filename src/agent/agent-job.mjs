@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { cloudflareLimit, createGithubClient, executeGithubTool, GITHUB_TOOLS, isGithubWriteTool } from './github-agent.mjs';
 import { verifyGithubTarget } from './github-settings.mjs';
-import { compactAgentHistory, messageChars } from './guards.js';
-import { redactSensitiveText } from './data-crypto.js';
+import { compactAgentHistory, messageChars } from '../runtime/guards.js';
+import { redactSensitiveText } from '../runtime/data-crypto.js';
 
 export const FETCH_BUDGET = 24;
 const MAX_RETRIES = 5;

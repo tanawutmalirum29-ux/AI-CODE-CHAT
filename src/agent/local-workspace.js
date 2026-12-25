@@ -1,12 +1,12 @@
 import fs from 'node:fs';
-import { isWorker, scopedMap } from './worker-runtime.mjs';
+import { isWorker, scopedMap } from '../runtime/worker-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { redactSensitiveText } from './data-crypto.js';
+import { redactSensitiveText } from '../runtime/data-crypto.js';
 import { createUnifiedDiff, createImageActivityPreview, ACTIVITY_IMAGE_BUDGET } from './activity-diff.mjs';
 import { reviewWrittenFile } from './code-analysis.mjs';
 

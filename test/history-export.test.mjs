@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildHistoryArchive, normalizeRuns, redactText, zipStore } from '../history-export.mjs';
+import { buildHistoryArchive, normalizeRuns, redactText, zipStore } from '../src/context/history-export.mjs';
 import { writeFile } from 'node:fs/promises';
 
 function readStoredZip(bytes) {

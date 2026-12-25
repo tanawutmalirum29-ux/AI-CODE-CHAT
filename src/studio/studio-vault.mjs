@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isWorker, scopedMap, workerVaultImport } from './worker-runtime.mjs';
-import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia } from './public/studio-utils.mjs';
+import { isWorker, scopedMap, workerVaultImport } from '../runtime/worker-runtime.mjs';
+import { STUDIO_LIMITS, MEDIA_EXT, sniffMedia } from '../../public/studio-utils.mjs';
 
 const MiB = 1024 * 1024;
 const types = new Set([...Object.keys(MEDIA_EXT), 'video/quicktime']);

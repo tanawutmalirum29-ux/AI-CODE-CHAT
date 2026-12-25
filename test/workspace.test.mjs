@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lfa-test-'));
 process.env.LOCAL_WORKSPACE_DIR = base;
-const { workspace } = await import('../local-workspace.js');
+const { workspace } = await import('../src/agent/local-workspace.js');
 const dirOf = l => path.join(path.resolve(base), crypto.createHash('sha256').update(l).digest('hex'));
 
 const crc = b => zlib.crc32 ? zlib.crc32(b) >>> 0 : (() => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } return ~c >>> 0; })();

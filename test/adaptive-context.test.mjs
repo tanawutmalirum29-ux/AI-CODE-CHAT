@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareContext,contextPolicy,recoverableContext,projectNotes} from '../adaptive-context.mjs';
-import {createDataCrypto} from '../data-crypto.js';
-import {conversationStore,memoryState,remember,rankNotes,relevantNotes,scopeOf,safeNote,checkpoint} from '../conversation-memory.mjs';
+import {prepareContext,contextPolicy,recoverableContext,projectNotes} from '../src/context/adaptive-context.mjs';
+import {createDataCrypto} from '../src/runtime/data-crypto.js';
+import {conversationStore,memoryState,remember,rankNotes,relevantNotes,scopeOf,safeNote,checkpoint} from '../src/context/conversation-memory.mjs';
 import {benchmark,fixture} from '../scripts/benchmark-context.mjs';
-import {tokenBudget} from '../context-budget.mjs';
+import {tokenBudget} from '../src/context/context-budget.mjs';
 
 const p={model:'small',type:'openai',limits:{context_length:4096},autoTokens:true};
 const user=text=>({role:'user',text});

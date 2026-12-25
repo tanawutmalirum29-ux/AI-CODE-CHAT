@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import crypto from 'node:crypto';
-import { createDataCrypto } from '../data-crypto.js';
+import { createDataCrypto } from '../src/runtime/data-crypto.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 

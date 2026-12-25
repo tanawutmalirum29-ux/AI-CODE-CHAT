@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGithubClient, executeGithubTool, GithubError, GITHUB_TOOLS, isGithubWriteTool, normalizeGithubRepository, normalizeGithubBranch } from '../github-agent.mjs';
+import { createGithubClient, executeGithubTool, GithubError, GITHUB_TOOLS, isGithubWriteTool, normalizeGithubRepository, normalizeGithubBranch } from '../src/agent/github-agent.mjs';
 
 const TOKEN = 'github_pat_test_secret_value_that_must_never_escape';
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40), D = 'd'.repeat(40), E = 'e'.repeat(40), F = 'f'.repeat(40);

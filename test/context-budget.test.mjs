@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {modelLimits,tokenBudget} from '../context-budget.mjs';
+import {modelLimits,tokenBudget} from '../src/context/context-budget.mjs';
 
 const messages=[{role:'user',text:'ทดสอบ context'}];
 test('Runtime window beats training length, no fixed low cap and manual limits are respected',()=>{

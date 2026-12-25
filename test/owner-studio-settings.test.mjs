@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeLegacyStudioSettings} from '../owner-studio-settings.mjs';
+import {normalizeLegacyStudioSettings} from '../src/studio/owner-studio-settings.mjs';
 test('retired state retains legacy storage without enabling visitor service',()=>{
   const data={config:{enabled:true,providerId:'old',model:'image'},invites:{legacy:{enabled:true}},visitors:{v:{history:['keep']}}};
   const actual=normalizeLegacyStudioSettings(data);

@@ -3,8 +3,8 @@ import {importGame} from './game-import.mjs';
 import {gameFiles} from './game-export.mjs';
 import {conflict} from './game-store.mjs';
 import {event,forbidden,requirePermission} from './game-project.mjs';
-import {executeGithubTool} from './github-agent.mjs';
-import {redactSensitiveText} from './data-crypto.js';
+import {executeGithubTool} from '../agent/github-agent.mjs';
+import {redactSensitiveText} from '../runtime/data-crypto.js';
 
 const blobId=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);

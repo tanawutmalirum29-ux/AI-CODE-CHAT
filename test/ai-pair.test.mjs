@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { pairAI, resolveAI, revokeAI } from '../ai-pair.mjs';
-import { createAIQueue, digest } from '../ai-queue.mjs';
+import { pairAI, resolveAI, revokeAI } from '../src/providers/ai-pair.mjs';
+import { createAIQueue, digest } from '../src/providers/ai-queue.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 const origin = 'https://chat.example';

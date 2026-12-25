@@ -1,11 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {decode} from 'fast-png';
-import {createBridgeImageClient,bridgeImageCandidate,bridgeOwner,BRIDGE_IMAGE_PROTOCOL} from './bridge-image-jobs.js';
-import {createHttp} from './studio.js';
-import {normalizeCustomSize,sniffMedia,MEDIA_EXT,isLocalQwenModel,openaiVideoSize,openaiImageSize} from './public/studio-utils.mjs';
+import {createBridgeImageClient,bridgeImageCandidate,bridgeOwner,BRIDGE_IMAGE_PROTOCOL} from '../studio/bridge-image-jobs.js';
+import {createHttp} from '../studio/studio.js';
+import {normalizeCustomSize,sniffMedia,MEDIA_EXT,isLocalQwenModel,openaiVideoSize,openaiImageSize} from '../../public/studio-utils.mjs';
 import {active,continuity,current,event,settleWaiting,signature,usage} from './game-project.mjs';
 import {digest,conflict} from './game-store.mjs';
-import {redactSensitiveText} from './data-crypto.js';
+import {redactSensitiveText} from '../runtime/data-crypto.js';
 
 function validVideo(bytes,mime) {
   if (mime==='video/webm') {

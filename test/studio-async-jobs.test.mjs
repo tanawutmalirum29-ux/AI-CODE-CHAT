@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createStudio, createStudioStore, createHttp } from '../studio.js';
-import { BRIDGE_IMAGE_PROTOCOL, bridgeOwner, createBridgeImageClient, safeBridgeStatus } from '../bridge-image-jobs.js';
+import { createStudio, createStudioStore, createHttp } from '../src/studio/studio.js';
+import { BRIDGE_IMAGE_PROTOCOL, bridgeOwner, createBridgeImageClient, safeBridgeStatus } from '../src/studio/bridge-image-jobs.js';
 import { pendingStudioRequest, formatGpuDiagnostics } from '../public/studio-job-utils.mjs';
-import { sanitizeRunpodDiagnostics } from '../diagnostics.js';
+import { sanitizeRunpodDiagnostics } from '../src/runtime/diagnostics.js';
 
 const PNG = Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.alloc(32, 1)]);
 const KEY = 'test-bridge-secret-should-never-persist';

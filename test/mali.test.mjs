@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {pairRunPod} from '../runpod-pair.mjs';
-import {resolveAI, retiredMali} from '../ai-pair.mjs';
+import {pairRunPod} from '../src/providers/runpod-pair.mjs';
+import {resolveAI, retiredMali} from '../src/providers/ai-pair.mjs';
 import {modelLabel,runpodProfiles} from '../public/runpod-profiles.mjs';
 
 test('Mali is the visible name of the Qwen4 prompt assistant only',()=>{

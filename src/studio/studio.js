@@ -3,7 +3,7 @@
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
 import { UploadError, parseUpload, existingUpload, uploadResult, uploadBody } from './studio-upload.mjs';
-import { isWorker, workerStudioUpload, prepareMedia, readMediaBytes, materializeMedia, removedMediaFile, knownMediaSize, mediaReceipts, usingStudioR2, scopedMap, scopedSet, checkpointMedia, isolateStudioTask, MediaStorageError } from './worker-runtime.mjs';
+import { isWorker, workerStudioUpload, prepareMedia, readMediaBytes, materializeMedia, removedMediaFile, knownMediaSize, mediaReceipts, usingStudioR2, scopedMap, scopedSet, checkpointMedia, isolateStudioTask, MediaStorageError } from '../runtime/worker-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BRIDGE_IMAGE_PROTOCOL, bridgeImageCandidate, bridgeOwner, createBridgeImageClient } from './bridge-image-jobs.js';
@@ -11,7 +11,7 @@ import {
   STUDIO_LIMITS, MEDIA_EXT, sniffMedia, normalizeAspect, normalizeSeconds, normalizeCustomSize,
   openaiImageSize, openaiVideoSize, geminiVideoAspect, isLocalQwenModel,
   SWAP_PROFILES, swapProfileFor, isPodHyperSwap, buildSwapPrompt, buildPreservePrompt, isSwapOnlyType, normalizeGenParams
-} from './public/studio-utils.mjs';
+} from '../../public/studio-utils.mjs';
 
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

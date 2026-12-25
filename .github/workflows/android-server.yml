@@ -8,6 +8,7 @@ on:
       - '.github/workflows/android-server.yml'
       - 'self-hosted/**'
       - 'public/**'
+      - 'src/**'
       - '*.js'
       - '*.mjs'
       - 'package*.json'

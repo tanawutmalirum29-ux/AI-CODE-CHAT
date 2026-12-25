@@ -1,5 +1,5 @@
 import { createGithubClient, normalizeGithubRepository, normalizeGithubBranch } from './github-agent.mjs';
-import { redactSensitiveText } from './data-crypto.js';
+import { redactSensitiveText } from '../runtime/data-crypto.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const branchName = value => {

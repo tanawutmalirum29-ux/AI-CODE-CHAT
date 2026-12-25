@@ -1,9 +1,9 @@
 // Short authenticated requests keep a private duo job on one saved RunPod.
 import {duoModes,validFocusInput} from './duo-focus-input.mjs';
-import {paintFields} from './public/paint-settings.mjs';
+import {paintFields} from '../../public/paint-settings.mjs';
 import {createHmac} from 'node:crypto';
-import {isDuoProvider,isPhukanProvider} from './public/runpod-profiles.mjs';
-import {STUDIO_LIMITS} from './public/studio-utils.mjs';
+import {isDuoProvider,isPhukanProvider} from '../../public/runpod-profiles.mjs';
+import {STUDIO_LIMITS} from '../../public/studio-utils.mjs';
 
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 const stages=new Set(['queued','planning','expanding','releasing','loading_model','encoding','processing',

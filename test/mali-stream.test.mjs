@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startMaliJob} from '../mali-stream.mjs';
+import {startMaliJob} from '../src/providers/mali-stream.mjs';
 import {chatEvents} from '../public/mali-reconnect.mjs';
-import {sseData} from '../provider-stream.mjs';
-import {sanitizeRunpodDiagnostics} from '../diagnostics.js';
+import {sseData} from '../src/providers/provider-stream.mjs';
+import {sanitizeRunpodDiagnostics} from '../src/runtime/diagnostics.js';
 import {formatGpuDiagnostics} from '../public/studio-job-utils.mjs';
 
 const id = '11111111-2222-3333-4444-111111111111';

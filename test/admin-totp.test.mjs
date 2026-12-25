@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { encodeBase32, decodeTotpSecret, totpAtCounter, matchTotpCounter, createTotpReplayGuard } from '../admin-totp.mjs';
+import { encodeBase32, decodeTotpSecret, totpAtCounter, matchTotpCounter, createTotpReplayGuard } from '../src/legacy/admin-totp.mjs';
 
 test('Base32 enrollment uses strong canonical keys and rejects invalid keys', () => {
   const key = randomBytes(20), encoded = encodeBase32(key);

@@ -1,4 +1,4 @@
-import { createDataCrypto } from './data-crypto.js';
+import { createDataCrypto } from '../runtime/data-crypto.js';
 
 // A job owns one SQLite database. Keep the hot header independent of the
 // append-only model turns, tool outputs and HTTP receipts. Even a single

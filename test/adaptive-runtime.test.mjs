@@ -11,7 +11,7 @@ const dir=await mkdtemp(path.join(tmpdir(),'memory-session-'));
 Object.assign(process.env,{NODE_ENV:'test',DATA_DIR:dir,STORAGE_DRIVER:'file',LOCAL_WORKSPACE_DIR:path.join(dir,'ws'),
   ADMIN_PASSWORD:'test-admin-local-password',ADMIN_TOTP_SECRET:'',SESSION_SECRET:'local-test-secret-for-projection-123'});
 const {runAgent,app}=await import('../server.js');
-const {workspace}=await import('../local-workspace.js');
+const {workspace}=await import('../src/agent/local-workspace.js');
 let seen=[],replies=[];
 const provider=http.createServer(async(req,res)=>{
   let text='';

@@ -1,7 +1,7 @@
 // Our authenticated GPU Bridge protocol only. Generic providers never enter this path.
 import crypto from 'node:crypto';
-import {paintFields} from './public/paint-settings.mjs';
-import { MEDIA_EXT, isLocalQwenModel, normalizeCustomSize, openaiImageSize } from './public/studio-utils.mjs';
+import {paintFields} from '../../public/paint-settings.mjs';
+import { MEDIA_EXT, isLocalQwenModel, normalizeCustomSize, openaiImageSize } from '../../public/studio-utils.mjs';
 
 export const BRIDGE_IMAGE_PROTOCOL = 'ai-code-chat.image-jobs.v1';
 const ID = /^[A-Za-z0-9_-]{1,128}$/;

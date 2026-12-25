@@ -12,7 +12,7 @@ process.env.LOCAL_WORKSPACE_DIR = path.join(tmp, 'ws');
 process.env.SESSION_SECRET ||= 'test-secret-test-secret-test-secret-123';
 process.env.DATA_KEY ||= 'test-data-key-test-data-key-test-data-key-123';
 
-const fb = await import('../file-blocks.mjs');
+const fb = await import('../src/legacy/file-blocks.mjs');
 const { parseFileBlocks, blocksToWriteFiles, hasFileBlocks, chooseAgentStyle, isSafeRelPath } = fb;
 
 test('parseFileBlocks: FILE / EDIT / DELETE และตัด code fence รอบเนื้อหา', () => {
@@ -76,7 +76,7 @@ test('chooseAgentStyle: auto ใช้ tools เว้นแต่โปรไ�
 
 // ---------- e2e: runAgent + provider จำลอง (OpenAI SSE) ----------
 const { runAgent } = await import('../server.js');
-const { workspace } = await import('../local-workspace.js');
+const { workspace } = await import('../src/agent/local-workspace.js');
 
 // Each run supplies the SSE replies the mock provider should send.
 const state = { replies: [], seen: [] };

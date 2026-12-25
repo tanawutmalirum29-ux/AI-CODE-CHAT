@@ -3,7 +3,7 @@ import {assetPath,command,event} from './game-project.mjs';
 import {digest,conflict} from './game-store.mjs';
 import {inspectMedia} from './game-queue.mjs';
 import {gameFiles} from './game-export.mjs';
-import {shotsOf,storyGraph,validId} from './public/game-story.mjs';
+import {shotsOf,storyGraph,validId} from '../../public/game-story.mjs';
 
 // Import data only. Never run a remote game's JavaScript or accept a manifest
 // URL, remote owner, model, permission, job key or publication target.

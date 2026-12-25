@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { validId, validateStory, shotsOf } from './public/game-story.mjs';
-import { normalizeGithubRepository, normalizeGithubBranch } from './github-agent.mjs';
+import { validId, validateStory, shotsOf } from '../../public/game-story.mjs';
+import { normalizeGithubRepository, normalizeGithubBranch } from '../agent/github-agent.mjs';
 import { conflict, digest } from './game-store.mjs';
-import { redactSensitiveText } from './data-crypto.js';
+import { redactSensitiveText } from '../runtime/data-crypto.js';
 
 export const roles=['director','writer','coding','fallback','continuity','prompt','image','video'];
 export const permissions=['read','edit','image','video','upload','push','pr','merge'];

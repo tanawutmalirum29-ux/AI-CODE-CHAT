@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns';
 import { Agent, setGlobalDispatcher } from 'undici';
-import { isPrivateHost, isPrivateIp } from '../guards.js';
+import { isPrivateHost, isPrivateIp } from '../src/runtime/guards.js';
 
 // Check the address actually used to connect, even after DNS changes.
 // The phone has no reason to send provider credentials over plaintext HTTP.

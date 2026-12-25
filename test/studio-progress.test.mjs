@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pollStudioProgress, watchStudioJob } from '../public/studio-job-utils.mjs';
-import { createBridgeImageClient, BRIDGE_IMAGE_PROTOCOL } from '../bridge-image-jobs.js';
-import { createHttp } from '../studio.js';
+import { createBridgeImageClient, BRIDGE_IMAGE_PROTOCOL } from '../src/studio/bridge-image-jobs.js';
+import { createHttp } from '../src/studio/studio.js';
 
 const base = 'https://example-8001.proxy.runpod.net/v1';
 const ticket = 'a'.repeat(43);

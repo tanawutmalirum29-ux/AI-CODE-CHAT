@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createUnifiedDiff, describeFileChange, createImageActivityPreview } from '../activity-diff.mjs';
+import { createUnifiedDiff, describeFileChange, createImageActivityPreview } from '../src/agent/activity-diff.mjs';
 
 test('unified diff shows exact additions and deletions with context', () => {
   const result = createUnifiedDiff('const a = 1;\nconst b = 2;\n', 'const a = 1;\nconst b = 3;\nconst c = 4;\n', 'src/app.js');

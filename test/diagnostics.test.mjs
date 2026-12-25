@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   redactDiagnosticText, diagnosticHost, createDiagnosticsCollector, safeProviderSummary,
   makeEnvStatus, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, runpodEndpointInfo
-} from '../diagnostics.js';
+} from '../src/runtime/diagnostics.js';
 
 const key = 'custom-secret-value-123456789';
 
@@ -111,7 +111,7 @@ test('browser pretty JSON report cap preserves valid JSON and reports truncation
 });
 
 // ---- Phase 7 audit regressions ----
-import { createSecretRegistry as _createSecretRegistry, sanitizeRunpodDiagnostics as _sanitizeRunpod, redactDiagnosticText as _redact } from '../diagnostics.js';
+import { createSecretRegistry as _createSecretRegistry, sanitizeRunpodDiagnostics as _sanitizeRunpod, redactDiagnosticText as _redact } from '../src/runtime/diagnostics.js';
 
 test('log tails keep the NEWEST lines, not the oldest', () => {
   const lines = Array.from({ length: 1500 }, (_, i) => `line-${String(i).padStart(4, '0')} some log text here`);

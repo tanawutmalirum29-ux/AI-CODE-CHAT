@@ -1,5 +1,5 @@
 import {tokenBudget,modelLimits} from './context-budget.mjs';
-import {compactAgentHistory} from './guards.js';
+import {compactAgentHistory} from '../runtime/guards.js';
 import {memoryState,remember,relevantNotes,safeNote,rankNotes} from './conversation-memory.mjs';
 
 const DEFAULTS=[70,80,90,95];

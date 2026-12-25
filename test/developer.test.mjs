@@ -6,9 +6,9 @@ import {spawn,spawnSync} from 'node:child_process';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {developer} from '../developer.mjs';
-import {developerStore} from '../developer-store.mjs';
-import {createDataCrypto} from '../data-crypto.js';
+import {developer} from '../src/agent/developer.mjs';
+import {developerStore} from '../src/agent/developer-store.mjs';
+import {createDataCrypto} from '../src/runtime/data-crypto.js';
 
 const token='github_pat_'+'X'.repeat(42),base='1'.repeat(40),commit='2'.repeat(40);
 const task={repository:'example/project',branch:'main',mode:'fix',model:'qwen25-coder-14b',

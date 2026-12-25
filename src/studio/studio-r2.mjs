@@ -1,7 +1,7 @@
 // The StudioVault service is the only R2 principal. The gallery and Studio
 // share one quota, but never share mutable objects, names or access policies.
 import { createHash } from 'node:crypto';
-import { MEDIA_EXT, sniffMedia } from './public/studio-utils.mjs';
+import { MEDIA_EXT, sniffMedia } from '../../public/studio-utils.mjs';
 
 export class MediaStorageError extends Error {
   constructor(message,status=503){super(message);this.status=status;}

@@ -59,7 +59,7 @@ test('Resume claims are renewable only while provisional and become permanent be
 
 test('Provider streams enforce provider-specific terminal events and an upstream idle watchdog', async () => {
   const stream = await readFile(new URL('../server.js', import.meta.url), 'utf8');
-  const helper = await readFile(new URL('../provider-stream.mjs', import.meta.url), 'utf8');
+  const helper = await readFile(new URL('../src/providers/provider-stream.mjs', import.meta.url), 'utf8');
   assert.match(stream, /e\.type === 'message_stop'[\s\S]{0,120}terminal = true/);
   assert.match(stream, /if \(!terminal\) throw incompleteProviderStream\('Anthropic'\)/);
   assert.match(stream, /c\?\.finish_reason[\s\S]{0,90}terminal = true; break/);

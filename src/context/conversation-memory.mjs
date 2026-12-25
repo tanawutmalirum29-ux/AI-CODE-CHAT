@@ -1,6 +1,6 @@
 // Bounded extractive memory. Only the original conversation is authoritative.
 // No external service sees messages during indexing, ranking or editing.
-import {redactSensitiveText} from './data-crypto.js';
+import {redactSensitiveText} from '../runtime/data-crypto.js';
 
 const MAX_NOTES=96;
 const types=new Set(['goal','constraint','decision','event','task','issue','note']);

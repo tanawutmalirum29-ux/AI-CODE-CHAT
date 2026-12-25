@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { sniffMedia, STUDIO_LIMITS } from './public/studio-utils.mjs';
+import { sniffMedia, STUDIO_LIMITS } from '../../public/studio-utils.mjs';
 
 export class UploadError extends Error {
   constructor(message, status, code, retryable = false) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isNvidiaBase,isNvidiaKey,normalizeNvidiaKey,rankNvidiaModels,nvidiaMaxTokens,shouldPingOnQuickKey,withNvidiaEnvironmentProvider } from '../provider-utils.js';
+import { isNvidiaBase,isNvidiaKey,normalizeNvidiaKey,rankNvidiaModels,nvidiaMaxTokens,shouldPingOnQuickKey,withNvidiaEnvironmentProvider } from '../src/providers/provider-utils.js';
 import { containerEnvironment,forwardedHeaders } from '../cloudflare/config.mjs';
 
 test('NVIDIA key normalization and exact HTTPS host',()=>{

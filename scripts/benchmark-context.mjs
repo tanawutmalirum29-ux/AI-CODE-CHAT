@@ -1,8 +1,8 @@
 // Reproducible offline input benchmark. No credentials, inference or model timing.
 import {performance} from 'node:perf_hooks';
 import {pathToFileURL} from 'node:url';
-import {prepareContext} from '../adaptive-context.mjs';
-import {tokenBudget} from '../context-budget.mjs';
+import {prepareContext} from '../src/context/adaptive-context.mjs';
+import {tokenBudget} from '../src/context/context-budget.mjs';
 
 export function fixture(size) {
   const history=Array.from({length:size},(_,i)=>({role:i%2?'assistant':'user',

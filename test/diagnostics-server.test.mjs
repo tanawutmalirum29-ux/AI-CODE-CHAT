@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const [server, studio, html, appVersion] = await Promise.all([
   readFile(new URL('../server.js', import.meta.url), 'utf8'),
-  readFile(new URL('../studio.js', import.meta.url), 'utf8'),
+  readFile(new URL('../src/studio/studio.js', import.meta.url), 'utf8'),
   readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../package.json', import.meta.url), 'utf8')
 ]);
