@@ -1,5 +1,5 @@
 import {checkDuoFocus} from "./check-duo-focus.mjs";
-import {shareWorkerFixture} from './share-worker-fixture.mjs';
+import {privatePaintFixture} from './private-paint-fixture.mjs';
 // Real browser layout smoke test. Uses an isolated local server and fixture credentials.
 // Install the optional Playwright test dependency in CI; it is not a production dependency.
 import assert from 'node:assert/strict';
@@ -160,76 +160,38 @@ try {
   assert.equal(await row.locator('[data-field="key"]').inputValue(), '');
   assert.equal(await page.locator('#stModel').inputValue(), 'qwen-rapid-aio-nsfw-v23');
   console.log('GPU setup progress, authentication errors and Pod replacement passed');
-  const providerBeforeShare=await readProvider();
-  const worker=shareWorkerFixture(base);
-  const peer=await worker('join',{profile:'duo',consent:true});
-  await openDetails(page.locator('#sharedGpu'));
-  await page.locator('#shareWorkers').filter({hasText:peer.id.slice(0,8)}).waitFor({timeout:5000});
-  await openDetails(page.locator('#shareCommands'));
-  assert.equal(await page.locator('#shareInstall option').count(),9);
-  assert.equal(await page.locator('#shareInstall option[value="coder48"]').count(),1);
-  assert.ok(await page.isVisible('#shareReopenCopy'));
-  assert.match(await page.inputValue('#shareReopenCommand'),/main\/runpod\/reopen-image\.sh \| bash$/);
-  for (const id of ['shareInstall','shareProfile']) {
-    assert.equal(await page.locator('#'+id+' option[value="qwen4"]').textContent(),'มะลิ');
-    assert.equal(await page.locator('#'+id+' option[value^="mali"]').count(),0);
-  }
-  await page.selectOption('#shareInstall','qwen4');
-  assert.ok(await page.isHidden('#shareReopenCopy'));
-  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local qwen4$/);
-  assert.deepEqual(await page.locator('#shareStorage option').evaluateAll(xs=>xs.map(x=>x.value)),['local']);
-  await page.selectOption('#shareContext','16384');
-  assert.match(await page.inputValue('#shareCommand'),/--context=16384 qwen4$/);
-  await page.selectOption('#shareContext','custom');
-  await page.fill('#shareTokens','100');
-  assert.ok(await page.isDisabled('#shareCopy'));
-  await page.fill('#shareTokens','12288');
-  assert.match(await page.inputValue('#shareCommand'),/--context=12288 qwen4$/);
-  await page.selectOption('#shareInstall','coder30');
-  assert.ok(await page.isHidden('#shareTokens'));
-  await page.selectOption('#shareStorage','local');
-  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder30$/);
-  await page.selectOption('#shareInstall','coder48');
-  await page.selectOption('#shareContext','8192');
-  assert.match(await page.inputValue('#shareCommand'),/\| bash -s -- --share --qr --local coder48$/);
-  await page.selectOption('#shareContext','32768');
-  assert.match(await page.inputValue('#shareCommand'),/--context=32768 coder48$/);
+  await openDetails(page.locator('#podInstall'));
+  assert.equal(await page.locator('#sharedGpu,#shareTask').count(),0);
+  assert.equal((await context.request.get(base+'/api/runpod/share')).status(),404);
+  assert.equal((await context.request.post(base+'/api/runpod/share/worker/join',{data:{profile:'duo'}})).status(),404);
+  assert.equal(await page.locator('#podInstallModel option').count(),9);
+  assert.equal(await page.locator('#podInstallModel option[value="coder48"]').count(),1);
+  await page.selectOption('#podInstallModel','qwen4');
+  assert.match(await page.inputValue('#podInstallCommand'),/\| bash -s -- --qr --local qwen4$/);
+  assert.deepEqual(await page.locator('#podInstallStorage option').evaluateAll(xs=>xs.map(x=>x.value)),['local']);
+  await page.selectOption('#podInstallContext','16384');
+  assert.match(await page.inputValue('#podInstallCommand'),/--context=16384 qwen4$/);
+  await page.selectOption('#podInstallContext','custom');
+  await page.fill('#podInstallTokens','100');
+  assert.ok(await page.isDisabled('#podInstallCopy'));
+  await page.fill('#podInstallTokens','12288');
+  assert.match(await page.inputValue('#podInstallCommand'),/--context=12288 qwen4$/);
+  await page.selectOption('#podInstallModel','coder30');
+  assert.ok(await page.isHidden('#podInstallTokens'));
+  await page.selectOption('#podInstallStorage','local');
+  assert.match(await page.inputValue('#podInstallCommand'),/\| bash -s -- --qr --local coder30$/);
+  await page.selectOption('#podInstallModel','coder48');
+  await page.selectOption('#podInstallContext','8192');
+  assert.match(await page.inputValue('#podInstallCommand'),/\| bash -s -- --qr --local coder48$/);
+  await page.selectOption('#podInstallContext','32768');
+  assert.match(await page.inputValue('#podInstallCommand'),/--context=32768 coder48$/);
 
-  await page.selectOption('#shareKind','swap');
-  for(const width of [390,1180]) {
-    await page.setViewportSize({width,height:900});
-    for(const id of ['Command','Image','Target','Send']) {
-      const box=await page.locator('#share'+id).boundingBox();
-      assert.ok(box && box.x >= 0 && box.x+box.width <= width+1,'Share '+id+' at '+width);
-    }
-  }
-  await page.selectOption('#shareKind','chat');
-  await page.check('#shareConsent');
-  await page.fill('#sharePrompt','ทักทาย');
-  assert.equal(await page.isChecked('#shareConsent'),false);
-  await page.check('#shareConsent');
-  const sent=page.waitForResponse('**/api/runpod/share/jobs');
-  await page.click('#shareSend');
-  const submitted=await sent;
-  assert.equal(submitted.status(),202,await submitted.text());
-  const job=await worker('poll');
-  assert.equal(job.prompt,'ทักทาย');
-  assert.equal(job.id,(await submitted.json()).id);
-  const output='<b>สวัสดี</b>';
-  await worker('result',{id:job.id,output});
-  await page.locator('#shareResult').filter({hasText:output}).waitFor({timeout:8000});
-  assert.equal(await page.locator('#shareResult b').count(),0);
-  assert.equal(await page.isChecked('#shareConsent'),false);
-  assert.deepEqual(await readProvider(),providerBeforeShare);
-  page.once('dialog',dialog=>dialog.accept());
-  await page.click('#shareWorkers button');
-  await page.locator('#shareCount').filter({hasText:'0 เครื่อง'}).waitFor({timeout:5000});
-  await page.locator('#sharedGpu').evaluate(el=>el.open=false);
-  console.log('Opt-in RunPod sharing, mobile controls, result isolation and disconnect passed');
-  const artist=shareWorkerFixture(base);
-  await artist('join',{profile:'duo',consent:true,maliTurn:true,paintOptions:true,duoFocus:true});
+  const settingsAfterGpu=await (await context.request.get(base+'/api/settings')).json();
+  const duoSaved=await context.request.put(base+'/api/settings',{data:{...settingsAfterGpu,providers:settingsAfterGpu.providers.map(p=>p.id==='test-gpu'?{...p,models:['qwen-rapid-aio-nsfw-v23','qwen4-prompt'],apiKey:'replacement-fixture'}:p)}});
+  assert.equal(duoSaved.status(),200);
   const chat=await context.newPage();
   chat.on('pageerror',error=>errors.push(error.message));
+  const artist=await privatePaintFixture(chat);
   await chat.goto(base+'/admin/coding');
   await chat.locator('#paintToggle').waitFor({timeout:8000});
   for(const width of [375,1180]) {
@@ -246,26 +208,24 @@ try {
   await chat.check('#paintReview');
   const prompt='แมวส้มดูท้องฟ้า';
   await chat.fill('#msg',prompt);
+  const submit=chat.waitForResponse('**/api/studio/duo/test-gpu');
   await chat.click('#send');
-  await chat.click('#dlgNo');
-  assert.equal(await chat.inputValue('#msg'),prompt);
-  await chat.click('#send');
-  const submit=chat.waitForResponse('**/api/runpod/share/jobs');
-  await chat.click('#dlgOk');
   const receipt=await submit;
   assert.equal(receipt.status(),202,await receipt.text());
-  assert.deepEqual(receipt.request().postDataJSON(),{prompt,profile:'duo',kind:'image',allowExternal:true,maliTurn:true});
+  assert.equal(receipt.request().postDataJSON().prompt,prompt);
+  assert.equal(receipt.request().postDataJSON().maliTurn,true);
+  assert.ok(receipt.request().postDataJSON().key);
   const task=await artist('poll');
   assert.equal(task.prompt,prompt);
   await artist('beat',{id:task.id,stage:'reviewing'});
   await chat.locator('.paint-card').filter({hasText:'ปลุกมะลิ'}).waitFor({timeout:6000});
   await chat.click('#send');
-  await chat.locator('.paint-card button').waitFor({timeout:5000});
+  await chat.locator('.paint-card button.g').waitFor({timeout:5000});
   const report='ภาพแมวส้ม <b>บนหลังคา</b>', expanded='Orange cat on a roof';
   const png=await chat.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
   const data=Buffer.concat([Buffer.from(JSON.stringify({report,expanded})+'\n'),Buffer.from(png,'base64')]);
   await artist('result',{id:task.id,output:data});
-  await chat.click('.paint-card button');
+  await chat.click('.paint-card button.g');
   const image=chat.locator('.paint-card img[src^="/api/studio/media/"]');
   await image.waitFor({timeout:10000});
   await chat.locator('.paint-card summary').click();
@@ -280,30 +240,23 @@ try {
   assert.ok((await chat.locator('.paint-card').innerText()).includes(report));
   const turns=[];
   chat.on('request',request=>{
-    if(request.method()==='POST' && request.url().endsWith('/api/runpod/share/jobs')) turns.push(request.postDataJSON());
+    if(request.method()==='POST' && request.url().endsWith('/api/studio/duo/test-gpu')) turns.push(request.postDataJSON());
   });
   await chat.click('#paintToggle');
   async function sendTurn(text,reference=false) {
     await chat.fill('#msg',text);
     await chat.click('#send');
-    if(reference) {
-      await chat.locator('#dlgMsg').filter({hasText:'ภาพอ้างอิง 1 ภาพ'}).waitFor({timeout:3000});
-      await chat.click('#dlgNo');
-      assert.equal(await chat.locator('#chips img').count(),1);
-      await chat.click('#send');
-    }
-    await chat.click('#dlgOk');
     const turn=await artist('poll');
     assert.equal(turn.prompt,text);
     assert.equal(turn.maliTurn,true);
     if(reference) {
       assert.equal(turn.useReference,true);
       assert.equal(turn.images.length,1);
-      assert.match(turn.images[0],/^data:image\/jpeg;base64,\/9j\//);
+      assert.match(turn.images[0],/^data:image\/png;base64,/);
       assert.ok(!JSON.stringify(turn).includes('private.png'));
       await chat.locator('#chips img').waitFor({state:'detached',timeout:3000});
       assert.ok(await chat.locator('.chat-photos img').count());
-    } else assert.deepEqual(turn.images,[]);
+    } else assert.equal(turn.images,undefined);
     return turn.id;
   }
   const question='ขอไอเดียสี ยังไม่ต้องวาด', reply='ลองใช้สีฟ้า <b>ตัดกับส้ม</b>';
@@ -344,7 +297,7 @@ try {
   await artist('beat',{id:auto,stage:'processing'});
   await chat.locator('.paint-card').filter({hasText:'พู่กันกำลังวาด'}).waitFor({timeout:6000});
   // A reload and a transient read failure must not require a new message or a second POST.
-  await chat.route('**/api/runpod/share/jobs/'+auto+'?info=1', r=>r.fulfill({status:503,json:{error:'temporary'}}),{times:1});
+  await chat.route('**/api/studio/duo/test-gpu/'+auto+'?info=1', r=>r.fulfill({status:503,json:{error:'temporary'}}),{times:1});
   await chat.reload();
   await chat.locator('.paint-card').filter({hasText:'การเชื่อมต่อสะดุด'}).waitFor({timeout:8000});
   await artist('beat',{id:auto,stage:'reviewing'});
@@ -357,37 +310,25 @@ try {
   assert.ok(turns.every(t=>t.maliTurn && !t.messages && !t.tools));
   assert.deepEqual(errors,[]);
   await checkDuoFocus(chat,artist,turns,image);
-  await artist('leave');
-  const phukan=shareWorkerFixture(base);
-  await phukan('join',{profile:'image',consent:true});
   await chat.setViewportSize({width:375,height:840});
-  await chat.selectOption('#qModel','paint:duo');
-  await chat.locator('#paintAvailability').filter({hasText:'พบพู่กันเดี่ยว'}).waitFor({timeout:5000});
   await chat.selectOption('#qModel','paint:image');
   assert.equal(await chat.innerText('#send'),'ส่งให้พู่กัน');
   assert.equal(await chat.inputValue('#paintSource'),'image:test-gpu');
-  await chat.selectOption('#paintSource','image:');
-  await chat.locator('#paintAvailability').filter({hasText:'พู่กันพร้อมรับข้อความ'}).waitFor({timeout:5000});
-  assert.equal(await chat.inputValue('#qModel'),'paint:image');
   const direct='ดอกไม้สีแดงบนโต๊ะไม้';
   await chat.fill('#msg',direct);
+  const drawing=chat.waitForResponse('**/api/studio/duo/test-gpu');
   await chat.click('#send');
-  const drawing=chat.waitForResponse('**/api/runpod/share/jobs');
-  await chat.click('#dlgOk');
   const response=await drawing;
   assert.equal(response.status(),202);
-  assert.deepEqual(response.request().postDataJSON(),{prompt:direct,kind:'image',profile:'image',allowExternal:true});
-  const received=await phukan('poll');
+  assert.equal(response.request().postDataJSON().phukanOnly,true);
+  const received=await artist('poll');
   assert.equal(received.prompt,direct);
-  await phukan('result',{id:received.id,output:original});
+  await artist('result',{id:received.id,output:original});
   await image.nth(3).waitFor({timeout:10000});
   assert.equal(await chat.locator('.paint-card').last().locator('strong').innerText(),'พู่กัน');
-  assert.doesNotMatch(await chat.locator('.paint-card').last().innerText(),/มะลิ/);
   await chat.click('#paintToggle');
-  assert.equal(await chat.inputValue('#qModel'),'none');
-  await phukan('leave');
   assert.deepEqual(errors,[]);
-  console.log('Phukan from the chat selector without a chat model, private QR and shared image-only routing passed');
+  console.log('Private RunPod paint routing passed');
   await chat.close();
   console.log('Mali + Phukan consent, text, reference, automatic image delivery, pause, reload and reconnection passed');
   // A pending backend request must not hold the UI or reopen an older conversation.

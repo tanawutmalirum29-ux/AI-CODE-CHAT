@@ -148,5 +148,5 @@ if __name__ == "__main__":
     path.chmod(0o600)
     port, upstream = int(sys.argv[1]), int(sys.argv[2])
     uvicorn.run(create_app(port, upstream, sys.argv[3], path.read_text().strip()),
-                host="127.0.0.1" if os.environ.get("AICC_SHARE") == "1" else "0.0.0.0",
+                host="0.0.0.0",
                 port=port, access_log=False)

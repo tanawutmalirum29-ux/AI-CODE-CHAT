@@ -280,7 +280,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         output = subprocess.check_output(["bash", "-s", "--", "--share", "--qr", *options, "duo"],
                                          input=(HERE / "bootstrap.sh").read_bytes(), env=trial).decode()
         assert "duo ephemeral 60445441918 bytes (plan only)" in output
-        assert "--share • duo" in output and "สำรองด้วย QR" in output
+        assert "QR ส่วนตัว • URL และ API Key" in output
     # Named installers and bootstrap must explicitly request sharing on each invocation.
     env["AICC_SHARE"] = env["AICC_BACKUP"] = "1"
     for model, script, args in [
@@ -292,28 +292,27 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
           ["image","qwen4","duo","video","sulphur","coder","hyperswap"])]:
         output = subprocess.check_output(["bash","-s","--",*args,"--share"],
                                          input=(HERE / (script+".sh")).read_bytes(),env=env).decode()
-        assert "--share • "+model+" •" in output and "เจ้าของ Pod" in output
-        assert "Ctrl+C" in output and "READY" not in output
+        assert "QR ส่วนตัว • URL และ API Key" in output
+        assert "READY" not in output
         assert ("qwen3-coder-30b" if model=="coder" else model+" ephemeral ") in output
         combined = subprocess.check_output(["bash","-s","--",*args,"--share","--qr"],
                                             input=(HERE/(script+".sh")).read_bytes(),env=env).decode()
-        assert "--share • "+model+" •" in combined and "สำรองด้วย QR, URL และ API Key" in combined
+        assert "QR ส่วนตัว • URL และ API Key" in combined
         assert "READY" not in combined and "QR PNG" not in combined
     # The old AI Server entry point now delegates to the one Qwen4 installer.
     for flags in ([], ["--share"], ["--share","--qr"]):
         output = subprocess.check_output(["bash", HERE.parent/"ai-server/install.sh", *flags, "--local"],
                                          env={**env, "RUNPOD_POD_ID":"testpod"},text=True)
         assert "qwen4 ephemeral 31991638976 bytes (plan only)" in output
-        assert ("--share • qwen4" in output) == ("--share" in flags)
-        assert ("QR, URL" in output) == ("--qr" in flags)
+        assert ("QR ส่วนตัว • URL และ API Key" in output) == bool(flags)
     for old in ("14","32","vl","mali4", "mali4u", "mali17", "mali06"):
         assert old not in storage.catalog()
         blocked = subprocess.run(["bash", HERE/"bootstrap.sh", "--share","--qr",old],env=env,
                                  capture_output=True,text=True)
         assert blocked.returncode == 2 and "qwen4" in blocked.stderr
     for script in ["bootstrap.sh", "install.sh"]:
-        blocked = subprocess.run(["bash","-s","--","--qr","combo"],input=(HERE/script).read_bytes(),env=env)
-        assert blocked.returncode == 2
+        result = subprocess.check_output(["bash","-s","--","--qr","combo"],input=(HERE/script).read_bytes(),env=env)
+        assert b"duo ephemeral" in result
     for flag in ["--volume","--scan","--migrate","--clean-retired","--unknown"]:
         blocked = subprocess.run(["bash","-s","--","--share",flag],input=(HERE/"bootstrap.sh").read_bytes(),env=env)
         assert blocked.returncode == 2

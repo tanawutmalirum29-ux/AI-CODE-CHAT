@@ -1,4 +1,4 @@
-import {retiredModel} from './public/share-profiles.mjs';
+import {retiredModel} from './public/runpod-profiles.mjs';
 import { modelLimits } from './context-budget.mjs';
 import { randomUUID } from 'node:crypto';
 

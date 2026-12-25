@@ -536,9 +536,8 @@ export async function checkpointMedia(final=false){
     if(removed.length)await deleteUnlinked(current().env.IMAGE_VAULT,owner,removed);
   }catch(error){await client.query('rollback').catch(()=>{});throw safeDbError(error);}
 }
-export const workerSharePool = () => current().sharePool;
-export async function workerRequest(run,env=process.env,sharePool){
-  const scope={collections:new Map(),env,sharePool};
+export async function workerRequest(run,env=process.env){
+  const scope={collections:new Map(),env};
   return requests.run(scope,async()=>{
     let response,streaming=false;
     try{

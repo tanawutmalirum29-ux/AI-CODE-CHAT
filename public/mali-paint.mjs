@@ -1,11 +1,9 @@
-import {isDuoProvider,isPhukanProvider} from './share-profiles.mjs';
+import {isDuoProvider,isPhukanProvider} from './runpod-profiles.mjs';
 import {editFocus, composeFocus, forgetFocus} from './duo-focus.mjs';
-import {publicImage} from './runpod-share-ui.mjs';
 import {STUDIO_LIMITS} from './studio-utils.mjs';
 import {localFile, localPreview, rememberPreview, uploadMedia} from './studio-upload.mjs';
 
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
-const shared='runpod/share/jobs';
 const stages=new Map([
   ['pending','รอ Pod รับงาน'],['running','Pod รับงานแล้ว'],['queued','รอคิว GPU'],
   ['planning','มะลิกำลังอ่านคำขอ'],['expanding','มะลิกำลังเตรียมพรอมป์'],
@@ -19,7 +17,7 @@ const stages=new Map([
 ]);
 const el=id=>document.getElementById(id);
 function endpoint(source) {
-  if(!source) return shared;
+  if(!source) throw Error('เชื่อมต่อ Pod ส่วนตัวผ่าน QR หรือ API Key ก่อน');
   if(typeof source!=='string' || !/^[\w-]{1,100}$/.test(source)) throw Error('ตรวจการเชื่อมต่อ Pod อีกครั้ง');
   return 'studio/duo/'+source;
 }
@@ -52,22 +50,7 @@ export async function showPaintTarget(api) {
     status.textContent='ใช้ Pod ที่จับคู่ไว้ส่วนตัว';
     return;
   }
-  status.textContent='กำลังตรวจ GPU ที่แชร์…';
-  const selected=el('paintSource').value;
-  try {
-    const {workers}=await api('runpod/share',{cache:'no-store'});
-    if(selected!==el('paintSource').value) return;
-    const matching=workers.filter(w=>w.profile===profile && (direct || w.maliTurn) && (!localized || w.duoFocus));
-    const ready=matching.filter(w=>!w.busy);
-    if(ready.length) status.textContent=direct && !ready.some(w=>w.imageEdit) ?
-      'พู่กันพร้อมรับข้อความ หากต้องการแนบภาพให้จับคู่ด้วย QR' : 'GPU ที่แชร์พร้อมใช้งาน '+ready.length+' เครื่อง';
-    else if(matching.length) status.textContent='GPU ที่แชร์กำลังทำงานอยู่';
-    else if(!direct && workers.some(w=>w.profile==='image'))
-      status.textContent='พบพู่กันเดี่ยว เลือกพู่กันเพื่อวาดทันที หรือเปิดชุด duo เพื่อให้มะลิช่วย';
-    else status.textContent='ยังไม่พบ GPU ที่แชร์สำหรับโหมดนี้ เปิดชุด '+profile+' รุ่นล่าสุด หรือจับคู่ด้วย QR';
-  } catch {
-    if(selected===el('paintSource').value) status.textContent='ตรวจสถานะ GPU ที่แชร์ไม่ได้';
-  }
+  status.textContent='ยังไม่ได้เชื่อมต่อ Pod ส่วนตัว · สแกน QR หรือกรอก URL และ API Key';
 }
 
 export function setPaintMode(enabled,providers,current,profile='duo') {
@@ -80,7 +63,7 @@ export function setPaintMode(enabled,providers,current,profile='duo') {
       group.label=title;
       const saved=providers.filter(supports);
       for(const p of saved) group.append(new Option(title+' · '+p.name,kind+':'+p.id));
-      group.append(new Option(title+' · GPU ที่แชร์',kind+':'));
+      if (!saved.length) group.append(new Option(title+' · ยังไม่ได้เชื่อมต่อ',kind+':'));
       source.append(group);
       if(kind===profile) source.value=kind+':'+((saved.includes(current)?current:saved[0])?.id || '');
     }
@@ -128,24 +111,23 @@ function dataUrl(blob) {
 }
 
 export async function submitPaint(api,source,prompt,image,direct=false,options) {
-  const body=source ? {prompt,key:crypto.randomUUID()} :
-    {prompt,kind:'image',profile:direct?'image':'duo',allowExternal:true};
+  endpoint(source);
+  const body={prompt,key:crypto.randomUUID()};
   if(!direct) {
     body.maliTurn=true;
     if(options && (options.mode!=='auto' || !options.review)) Object.assign(body,options);
   }
-  else if(source) body.phukanOnly=true;
+  else body.phukanOnly=true;
   const blob=image instanceof Blob ? image : image && await referenceBlob(image);
   if(blob) {
     body.useReference=true;
-    body.images=[!source ? await publicImage(blob) :
-      !image.data ? await dataUrl(blob) : 'data:'+blob.type+';base64,'+image.data];
+    body.images=[!image.data ? await dataUrl(blob) : 'data:'+blob.type+';base64,'+image.data];
   }
   const send=()=>api(endpoint(source),{method:'POST',body:JSON.stringify(body)});
   let job;
   try { job=await send(); }
   catch(error) {
-    if(!source || !(error instanceof TypeError || error.providerStatus>=500)) throw error;
+    if(!(error instanceof TypeError || error.providerStatus>=500)) throw error;
     job=await send(); // the same private Pod, owner, key and input bytes
   }
   if(!uuid.test(job.id)) throw Error('ยืนยันหมายเลขงานไม่ได้ ตรวจ Pod ก่อนส่งซ้ำ');
@@ -155,7 +137,7 @@ export async function submitPaint(api,source,prompt,image,direct=false,options) 
 
 export async function submitFocus(api,{source,prompt,reference,mode,review,signal,current}) {
   const original=await referenceBlob(reference);
-  const selection=await editFocus({original,prompt,shared:!source,signal,
+  const selection=await editFocus({original,prompt,shared:false,signal,
     plan:mode==='focus' ? async (preview,planning)=>{
       if(!current()) throw Error('ภาพหรือแชทเปลี่ยน');
       const job=await submitPaint(api,source,prompt,preview,false,{mode:'focus',review:false});
@@ -180,7 +162,7 @@ export async function submitFocus(api,{source,prompt,reference,mode,review,signa
 const previewKey=p=>p.mode==='inpaint' ? 'duo-full-'+p.focusKey : 'duo-'+p.id;
 
 export function canResumePaint(p) {
-  return uuid.test(p?.id) && !p.failed && !p.mediaId && !p.reply;
+  return !!p?.source && uuid.test(p.id) && !p.failed && !p.mediaId && !p.reply;
 }
 
 function element(tag,text) {

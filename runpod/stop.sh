@@ -30,6 +30,7 @@ matches_expected() {
   [[ -r "/proc/$pid/cmdline" ]] || return 1
   cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
   case "$name" in
+    coder-gateway) [[ "$cmdline" == *"$SCRIPT_DIR/coder_gateway.py"* ]] ;;
     coder-worker) [[ "$cmdline" == *"$SCRIPT_DIR/coder/worker.py"* ]] ;;
     coder-model) [[ "$cmdline" == "$AICC_LOCAL_ROOT"/coder/build-*/bin/llama-server\ * ]] ;;
     qwen4-model) [[ "$cmdline" == "$AICC_LOCAL_ROOT"/runpod/qwen4-prompt/build-*/bin/llama-server\ * ]] ;;
@@ -107,6 +108,7 @@ if [[ ! -d "$PID_DIR" ]]; then
 fi
 
 if [[ "$TARGET" == all || "$TARGET" == coder ]]; then
+  stop_one coder-gateway
   stop_one coder-worker
   stop_one coder-model
   if [[ "$TARGET" == all ]]; then stop_one qwen4-model; fi

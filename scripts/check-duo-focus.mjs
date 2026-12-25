@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {decode,encode} from 'fast-png';
 
 export async function checkDuoFocus(chat,artist,turns,image) {
-  // The simulated peer paints every pixel red, even the ones it was told to keep.
+  // The simulated private Pod paints every pixel red, even the ones it was told to keep.
   const width=320,height=200,source=new Uint8Array(width*height*4);
   for(let y=0,i=0;y<height;y++) for(let x=0;x<width;x++,i+=4)
     source.set([x%240,y,190,255],i);
@@ -16,7 +16,6 @@ export async function checkDuoFocus(chat,artist,turns,image) {
   await chat.fill('#msg','เปลี่ยนสีหมวก');
   async function begin() {
     await chat.click('#send');
-    await chat.click('#dlgOk');
     await chat.locator('#focusDialog[open]').waitFor({timeout:5000});
   }
   await begin();

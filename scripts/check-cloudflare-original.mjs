@@ -1,4 +1,3 @@
-import {shareWorkerFixture} from './share-worker-fixture.mjs';
 import {encode} from 'fast-png';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -45,7 +44,7 @@ try{
  for(const [route,file] of [['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/manga','manga.html'],['/admin/game','game.html'],['/admin/developer','developer.html']]){
   const response=await call(route);assert.equal(response.status,200,route);assert.equal(await response.text(),await readFile(new URL('../.worker-assets/'+file,import.meta.url),'utf8'),route+' must serve the versioned file byte-for-byte');
  }
- for(const file of ['studio-upload.mjs','vendor/heic-to.mjs','runpod-share-ui.mjs','share-profiles.mjs']){
+ for(const file of ['studio-upload.mjs','vendor/heic-to.mjs','runpod-install-ui.mjs','runpod-profiles.mjs']){
    const response=await call('/'+file);
    assert.equal(response.status,200);
    assert.match(response.headers.get('content-type'),/javascript/);
@@ -57,25 +56,8 @@ try{
  const login=await call('/api/auth/admin/login','POST',{password:pw});
  assert.equal(login.status,200,await login.clone().text());
  const cookie=login.headers.getSetCookie().find(x=>x.startsWith('sid=')).split(';')[0];
- assert.equal((await call('/api/runpod/share')).status,401);
- {
-   const peer=shareWorkerFixture(base);
-   const joined=await peer('join',{profile:'qwen4',consent:true});
-   const list=await jsonCall('/api/runpod/share','GET',undefined,cookie);
-   assert.equal(list.workers[0].id,joined.id);
-   const waiting=peer('poll');
-   await sleep(120);
-   const submit=await call('/api/runpod/share/jobs','POST',{kind:'chat',prompt:'hello',allowExternal:true},cookie);
-   assert.equal(submit.status,202,await submit.clone().text());
-   const job=await submit.json(), task=await waiting;
-   assert.equal(task.id,job.id);
-   assert.equal(task.prompt,'hello');
-   await peer('result',{id:job.id,output:'hello from a test worker'});
-   const result=await call('/api/runpod/share/jobs/'+job.id,'GET',undefined,cookie);
-   assert.equal(result.status,200);
-   assert.equal(await result.text(),'hello from a test worker');
-   await peer('leave');
-   assert.deepEqual((await jsonCall('/api/runpod/share','GET',undefined,cookie)).workers,[]);
+ for(const path of ['/api/runpod/share','/api/runpod/share/worker/join','/api/runpod/share/jobs']){
+   for(const auth of ['',cookie]) assert.equal((await call(path,'POST',{},auth)).status,404);
  }
  assert.equal((await call('/api/developer')).status,401);
  const pair=await jsonCall('/api/developer/pair','POST',{},cookie);

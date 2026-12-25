@@ -129,13 +129,12 @@ def test_chat_proxy_rejects_unauthorized_or_unrelated_requests(monkeypatch):
             "messages": [{"role": "user", "content": [remote]}]}).status_code == 400
 
 
-def test_volunteer_gateway_never_offers_pairing(tmp_path, monkeypatch):
+def test_legacy_share_env_cannot_disable_private_pairing(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNPOD_POD_ID", "testpod")
     monkeypatch.setenv("AICC_SHARE", "1")
     app = FastAPI()
     pod_pair.register_pairing(app, 8001, "chat", "K"*32, root=tmp_path)
-    assert "/v1/pair" not in {route.path for route in app.routes}
-    assert not list(tmp_path.rglob("*.png"))
+    assert "/v1/pair" in {route.path for route in app.routes}
 
 
 def test_health_is_bound_to_current_pod_and_mount_without_storage_reads(tmp_path, monkeypatch):

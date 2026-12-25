@@ -72,6 +72,13 @@ test('production HTTP admin pages and authenticated API work without weakening a
   assert.equal((await get('/api/settings', { cookie: sid })).status, 200);
   assert.equal((await get('/api/settings', { cookie: sid + 'tampered' })).status, 401);
   assert.equal((await get('/api/settings', { cookie: sid, 'sec-fetch-site': 'cross-site' })).status, 403);
+  for (const route of ['/api/runpod/share','/api/runpod/share/jobs','/api/runpod/share/worker/join']) {
+    for (const cookie of ['',sid]) {
+      assert.equal((await fetch(base+route,{method:'POST',headers:{cookie,'content-type':'application/json'},body:'{}'})).status,404,route);
+      assert.equal((await get(route,{cookie})).status,404,route);
+    }
+  }
+  assert.equal((await fetch(base+'/api/runpod/pair',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);
   // Simulate a trusted HTTPS-terminating proxy; verify cookie flags, not TLS itself.
   const secure = await login(password, { 'x-forwarded-proto': 'https' });
   assert.equal(secure.status, 200);

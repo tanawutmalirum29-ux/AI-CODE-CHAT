@@ -103,7 +103,7 @@ case "$profile" in
 esac
 mark_stage service
 # Each service checks its local API. Private pairing also requires the authenticated RunPod proxy.
-if [[ "${AICC_SHARE:-0}" != 1 ]]; then
+{
   # Issue exactly one code, including for combo, using the service's own segno venv.
   case "$profile" in
     image|video|sulphur) role=studio; venv=venvs/bridge ;;
@@ -113,7 +113,7 @@ if [[ "${AICC_SHARE:-0}" != 1 ]]; then
   esac
   "$AICC_LOCAL_ROOT/$venv/bin/python" "$AICC_HOME/bridge/pod_pair.py" "$port" "$role"
   echo "API READY ($profile) • เปิดไฟล์ RunPod-$port.png เพื่อเชื่อมต่อ"
-fi
+}
 if [[ "$profile" == hyperswap && "${AICC_SWAP_CONSENT:-0}" != 1 ]]; then
   python3 prepare.py --unverified
 else
@@ -123,7 +123,4 @@ else
   else
     echo "คำขอแรกอาจใช้เวลาโหลดโมเดลเข้า GPU"
   fi
-fi
-if [[ "${AICC_SHARE:-0}" == 1 ]]; then
-  exec bash "$AICC_HOME/start-share.sh" "$profile" "$port"
 fi

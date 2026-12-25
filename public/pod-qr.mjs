@@ -1,4 +1,4 @@
-import { modelLabel } from './share-profiles.mjs';
+import { modelLabel } from './runpod-profiles.mjs';
 // Only load the decoder after the admin opens the scanner. Frames stay on this device.
 const browser = /** @type {Window & {jsQR?:Function}} */ (window);
 let loading;

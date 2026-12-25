@@ -1,4 +1,4 @@
-import { modelLabel } from './share-profiles.mjs';
+import { modelLabel } from './runpod-profiles.mjs';
 import {gameControls} from './game-controls.mjs';
 import {shotsOf,shotTypes} from './game-story.mjs';
 import {stationPrompt} from './game-station.mjs';
