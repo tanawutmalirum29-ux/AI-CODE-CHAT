@@ -49,7 +49,7 @@ Image นี้อิง FaceFusion รุ่น 3.9.2 และติดตั�
 | Environment | `MAX_JOB_SECONDS=1200` |
 | Persistent storage | แนะนำ mount เก็บ `/facefusion/.assets` และ `/facefusion/.caches` |
 
-**เมื่อใช้ image นี้เป็น Runpod Pod** เลือก [Global, Network หรือดิสก์ Pod](runpod/IMAGE_QUICKSTART_TH.md) ตามการแนบจริง และให้ `/facefusion/.assets` อยู่บน container disk ไม่ต้อง mount ที่นั่น ตัว Worker ตรวจและเตรียมโมเดลที่เลือกเมื่อรับงานแรกของแต่ละรุ่น คงพอร์ต 8080 และ API เดิม ไฟล์ที่ใช้ร่วมกับ HyperSwap จะใช้ SHA-256 เดียวกัน คำขอแรกอาจใช้เวลานาน จึงควรตรวจ Worker log ก่อนส่งงานซ้ำ หากเปลี่ยนเวอร์ชันของ FaceFusion ต้องตรวจรายการโมเดลใน catalog และอัปเดต `STORE_REV` ใน Dockerfile ให้ตรงกัน คำแนะนำการ mount แบบเดิมในตารางใช้สำหรับเครื่องนอก Runpod
+**เมื่อใช้ image นี้เป็น Runpod Pod** เลือก [Global, Network หรือดิสก์ Pod](../../runpod/IMAGE_QUICKSTART_TH.md) ตามการแนบจริง และให้ `/facefusion/.assets` อยู่บน container disk ไม่ต้อง mount ที่นั่น ตัว Worker ตรวจและเตรียมโมเดลที่เลือกเมื่อรับงานแรกของแต่ละรุ่น คงพอร์ต 8080 และ API เดิม ไฟล์ที่ใช้ร่วมกับ HyperSwap จะใช้ SHA-256 เดียวกัน คำขอแรกอาจใช้เวลานาน จึงควรตรวจ Worker log ก่อนส่งงานซ้ำ หากเปลี่ยนเวอร์ชันของ FaceFusion ต้องตรวจรายการโมเดลใน catalog และอัปเดต `STORE_REV` ใน Dockerfile ให้ตรงกัน คำแนะนำการ mount แบบเดิมในตารางใช้สำหรับเครื่องนอก Runpod
 
 Cloud provider ต้องเปิด endpoint **HTTPS** ให้ Worker (เช่น HTTPS reverse proxy / HTTPS service URL) อย่าเปิด API นี้เป็น HTTP สาธารณะ เพราะ API Key ถูกส่งใน Header `x-api-key` และ AI-CODE-CHAT กำหนดให้ Base URL เป็น HTTPS โดยค่าเริ่มต้น
 

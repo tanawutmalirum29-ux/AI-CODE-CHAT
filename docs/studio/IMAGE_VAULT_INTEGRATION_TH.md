@@ -36,7 +36,7 @@
 | FaceSwap | เลือกใบหน้าต้นทางและเป้าหมายแยกกัน รับวิดีโอ MP4 หรือ WebM เป็นเป้าหมายเมื่อใช้ FaceFusion เท่านั้น ต้องยืนยันสิทธิ์ก่อนส่ง MOV ใช้ดูตัวอย่างตาม codec ของเบราว์เซอร์ |
 
 - Full Worker ที่ตั้ง `STUDIO_STORAGE=r2` เก็บภาพแนบและผลงานใน R2 แบบส่วนตัว ใช้โควตาเดียวกับแกลเลอรี ระบบแสดงพื้นที่ว่างจริงของ R2 การอัปโหลดไบนารีส่วนตัวและการนำเข้าจากคลังมีเพดาน 24 MiB **ต่อไฟล์** การรวมไฟล์อินพุตในหน่วยความจำจำกัด 32 MiB ต่อคำขอ ส่วน UI และโมเดลอาจรับไฟล์เล็กกว่านี้
-- ดู [การย้ายไฟล์และการตรวจสอบ](CLOUDFLARE_FREE_TH.md#ย้ายไฟล์เดิมแบบเก็บต้นฉบับ) ก่อนเปลี่ยนระบบจัดเก็บ ข้อผิดพลาด `STUDIO_R2_FULL` หมายถึงโควตา R2 ไม่พอ ส่วน `STUDIO_R2_BINDING` ให้ตรวจ Service Binding และรุ่นของ Worker ทั้งสองตัว
+- ดู [การย้ายไฟล์และการตรวจสอบ](../deployment/CLOUDFLARE_FREE_TH.md#ย้ายไฟล์เดิมแบบเก็บต้นฉบับ) ก่อนเปลี่ยนระบบจัดเก็บ ข้อผิดพลาด `STUDIO_R2_FULL` หมายถึงโควตา R2 ไม่พอ ส่วน `STUDIO_R2_BINDING` ให้ตรวจ Service Binding และรุ่นของ Worker ทั้งสองตัว
 - ฝั่ง Node.js นำเข้าภาพไม่เกิน 64 MiB และวิดีโอเป้าหมายไม่เกิน 128 MiB โดยอาจมีเพดานที่ต่ำกว่าตามโมเดล การบันทึกกลับใช้ PUT ถึง 50 MiB และ multipart สำหรับวิดีโอเกิน 50 ถึง 300 MiB แบ่งส่วนละ 16 MiB เริ่มต่อภายใน 6 ชั่วโมงตามโควตาเดิม การรับผลลัพธ์จาก Provider ยังมีเพดานและการใช้หน่วยความจำของตัวเชื่อมต่อเดิม
 - หากไม่มีปกวิดีโอ หรือไฟล์ภาพเกินขอบเขตสร้างภาพย่อ จะแสดงไอคอนเพื่อให้เลือกดูต้นฉบับเอง ตรวจรุ่น Worker ทั้งสองตัวหากพบ 404 ของ API ตรวจ Service Binding หรือ Bearer เมื่อได้รับข้อความปฏิเสธสิทธิ์จากคลัง หากเซสชันหมดอายุให้เข้าสู่ระบบใหม่
 
@@ -45,15 +45,15 @@
 1. เผยแพร่ [image-save](https://github.com/tanawutmalirum29-ux/image-save/pull/21) ก่อน ใช้ R2 ส่วนตัว, Durable Objects และค่า `VAULT_SERVICE_TOKEN`, `VAULT_VIEW_PASSWORD`, `VAULT_SESSION_SECRET` เดิม ค่า `VAULT_DEFAULT_LOGIN` ต้องสอดคล้องกับเจ้าของ `shared` ซึ่งเป็นค่าเริ่มต้น ตรวจให้ตรงกับข้อมูลเดิมก่อนเปลี่ยนแปลง
 2. สำหรับ Cloudflare Full Worker ตรวจ `wrangler.jsonc` ให้ `IMAGE_VAULT` ชี้ไปยังบริการ `image-save` และ entrypoint `StudioVault` ในบัญชีเดียวกัน ใช้ `ADMIN_PASSWORD`, `SESSION_SECRET` และ `DATABASE_URL` เดิม รวมถึง `DATA_KEY` หากเคยตั้งไว้ เก็บเป็น Secrets คงค่าเข้ารหัสเดิมไว้ บัญชี PostgreSQL ต้องสร้างตาราง `admin_session_revocations` ได้ตอนเริ่มใช้ครั้งแรก
 3. สำหรับ Node.js ที่รันแยกจาก Workers ตั้ง `IMAGE_VAULT_URL` เป็น HTTPS origin ของ Worker และ `IMAGE_VAULT_TOKEN` ให้ตรงกับ `VAULT_SERVICE_TOKEN` ในระบบจัดการ secrets ของเซิร์ฟเวอร์ ห้ามฝังค่าจริงในโค้ดหรือส่งให้เบราว์เซอร์
-4. รันคำสั่งตรวจด้านล่าง แล้วเผยแพร่ AI-CODE-CHAT ตาม [คู่มือ Cloudflare](CLOUDFLARE_FREE_TH.md) ตรวจการออกจากระบบ การปฏิเสธผู้ใช้ทั่วไป การเปิดคลัง และการบันทึกลงอัลบั้มด้วยข้อมูลทดสอบแยก หากต้องย้อนรุ่นให้ย้อน AI-CODE-CHAT ก่อน แล้วค่อยย้อน image-save คงตารางเดิมและไฟล์ใน R2 ไว้
+4. รันคำสั่งตรวจด้านล่าง แล้วเผยแพร่ AI-CODE-CHAT ตาม [คู่มือ Cloudflare](../deployment/CLOUDFLARE_FREE_TH.md) ตรวจการออกจากระบบ การปฏิเสธผู้ใช้ทั่วไป การเปิดคลัง และการบันทึกลงอัลบั้มด้วยข้อมูลทดสอบแยก หากต้องย้อนรุ่นให้ย้อน AI-CODE-CHAT ก่อน แล้วค่อยย้อน image-save คงตารางเดิมและไฟล์ใน R2 ไว้
 
 ## ไฟล์หลักที่เปลี่ยน
 
 - `public/admin-lock.js`, `public/admin.html`, `public/admin.js`, `public/manga.html`, `public/manga.js` เพิ่มปุ่มลอยในหน้าที่ตรวจสิทธิ์แล้วและการล็อกข้ามแท็บ
 - `public/index.html`, `public/home.html` เชื่อมปุ่มล็อก ตัวเลือกไฟล์ ช่องอ้างอิง และการเก็บผลงาน ส่วน `public/vault-picker.js`, `public/vault-picker.css`, `public/studio-renovation.css` ดูแลหน้าต่างคลังร่วมและการแสดงผลแบบสัมผัส
 - `public/studio-utils.mjs` กำหนดความสามารถของช่องรับไฟล์ร่วมกับเซิร์ฟเวอร์ `server.js` ตรวจเซสชันและส่งภาพให้โมเดลแชทหลังตรวจสิทธิ์
-- `studio-vault.mjs` จัดการ API คลัง การอ่านช่วงไฟล์ และ multipart ส่วน `studio.js` เชื่อมเส้นทางแอดมิน ตรวจอินพุตตามโมเดล และแยกข้อผิดพลาดของการเก็บผลงานจากผลการสร้าง
-- `worker-runtime.mjs` อ่านภาพตัวอย่างพร้อมกันได้โดยไม่เขียนทับชุดข้อมูลเจ้าของ `wrangler.jsonc` กำหนด Service Binding ส่วน `.env.example` อธิบายค่า Node.js
+- `src/studio/studio-vault.mjs` จัดการ API คลัง การอ่านช่วงไฟล์ และ multipart ส่วน `src/studio/studio.js` เชื่อมเส้นทางแอดมิน ตรวจอินพุตตามโมเดล และแยกข้อผิดพลาดของการเก็บผลงานจากผลการสร้าง
+- `src/runtime/worker-runtime.mjs` อ่านภาพตัวอย่างพร้อมกันได้โดยไม่เขียนทับชุดข้อมูลเจ้าของ `wrangler.jsonc` กำหนด Service Binding ส่วน `.env.example` อธิบายค่า Node.js
 - `test/admin-http-production.test.mjs`, `test/image-vault*.test.mjs`, `test/history-export-server.test.mjs`, `scripts/check-admin-lock.mjs`, `scripts/check-cloudflare-original.mjs` และ `.github/workflows/ci.yml` ตรวจการล็อก การเลือกสื่อ การป้องกันข้อมูลรั่ว และความเข้ากันได้กับ Worker ที่ตรึงรุ่นไว้
 
 ## ทดสอบในเครื่อง

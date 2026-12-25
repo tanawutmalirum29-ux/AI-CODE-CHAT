@@ -1,5 +1,7 @@
 # AI Code Chat
 
+[สารบัญคู่มือภาษาไทยฉบับเต็ม](docs/README.md) · แยกคู่มือปัจจุบันจากบันทึกรุ่นเก่า
+
 **เว็บและ RunPod รุ่น 1.70.2** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
 
 พื้นที่ทำงาน AI ส่วนตัวสำหรับเจ้าของเท่านั้น เข้าสู่ระบบที่หน้าแอดมินเพื่อใช้ AI Code Chat, นักพัฒนา AI, Media Studio, Game Studio และ Manga Studio ระบบสร้างสื่อและรหัสเชิญสาธารณะถูกยกเลิกแล้ว ไม่ลบข้อมูลหรือ Provider เดิม
@@ -12,7 +14,7 @@
 
 **ความต้องการส่วนตัวข้ามห้อง** ใช้สำหรับความชอบทั่วไปของบัญชี เช่น ภาษาและรูปแบบคำตอบ ส่วนข้อมูลเฉพาะงานให้ใช้ความจำโปรเจกต์ บริการนี้ใช้บัญชีผู้ดูแลร่วมในแต่ละการติดตั้ง ผู้ใช้รหัสผู้ดูแลชุดเดียวกันจะเห็นความจำเดียวกัน
 
-[วิธีปรับเกณฑ์ การแยกข้อมูล ผลวัดและข้อจำกัด](docs/ADAPTIVE_CONTEXT_TH.md)
+[วิธีปรับเกณฑ์ การแยกข้อมูล ผลวัดและข้อจำกัด](docs/coding/ADAPTIVE_CONTEXT_TH.md)
 
 ## RunPod
 
@@ -62,7 +64,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 เว็บนำผลกลับมาวางเฉพาะพิกเซลที่เลือกบนต้นฉบับที่ถอดรหัสแล้ว และบันทึกเป็น PNG ขนาดเท่าเดิม รองรับต้นฉบับไม่เกิน 16,777,216 พิกเซล ขณะรองานให้กลับมาใช้เบราว์เซอร์เดิม เว็บเก็บต้นฉบับและ Mask ชั่วคราวใน IndexedDB ลบเมื่อบันทึกสำเร็จหรือยกเลิก และล้างรายการหมดอายุ 24 ชั่วโมงเมื่อใช้เครื่องมือครั้งถัดไป หากเลือกพื้นที่ไม่ได้ให้ระบายเอง ระบบจะไม่ส่งวาดทั้งภาพแทน
 
-**ภาพอ้างอิง** ใช้ภาพที่แนบในข้อความนี้เท่านั้น [ขนาดไฟล์และการส่งภาพ](docs/media-inputs-th.md)
+**ภาพอ้างอิง** ใช้ภาพที่แนบในข้อความนี้เท่านั้น [ขนาดไฟล์และการส่งภาพ](docs/studio/media-inputs-th.md)
 
 **ใช้ Pod เดิม** อัปเดตเว็บและรันตัวติดตั้ง `duo` รุ่นเดียวกันบน Pod หลังงานเดิมเสร็จ โหมดนี้ต้องใช้เครื่องที่รองรับการเรียกพู่กันจากแชท
 
@@ -90,7 +92,7 @@ Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` 
 
 เมื่อจับคู่ Pod รุ่นนี้ด้วย QR แชทมะลิรองรับการรับข้อความต่อเมื่อเครือข่ายสะดุดชั่วคราว เปิดแท็บเดิมไว้และปิด Agent สำหรับการเชื่อมต่อใหม่จากเบราว์เซอร์ กดหยุดเพื่อขอยกเลิกงานที่ Pod รายละเอียดระยะเวลารับผลอยู่ใน[รายงาน](runpod/PERFORMANCE_TH.md)
 
-มะลิใช้ไฟล์ชุดเดียวกับ `qwen4-prompt` ชุดติดตั้งจะตรวจไฟล์เดิมก่อนและดาวน์โหลดเฉพาะส่วนที่ขาด หากเคยใช้มะลิรุ่นเล็กให้เปลี่ยนมาใช้คำสั่งด้านบน [รายละเอียดการเปลี่ยนรุ่น](docs/ai-server-th.md)
+มะลิใช้ไฟล์ชุดเดียวกับ `qwen4-prompt` ชุดติดตั้งจะตรวจไฟล์เดิมก่อนและดาวน์โหลดเฉพาะส่วนที่ขาด หากเคยใช้มะลิรุ่นเล็กให้เปลี่ยนมาใช้คำสั่งด้านบน [รายละเอียดการเปลี่ยนรุ่น](docs/providers/ai-server-th.md)
 
 ### คำสั่งรายโมเดล
 
@@ -199,7 +201,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ### ล้างเฉพาะโมเดลรุ่นเก่า
 
-ล้างได้เฉพาะไฟล์รุ่นเก่าที่ระบบระบุบน Pod Disk เท่านั้น [ตรวจเงื่อนไขก่อนลบ](REMOVE_CHAT_GUIDE_TH.md)
+ล้างได้เฉพาะไฟล์รุ่นเก่าที่ระบบระบุบน Pod Disk เท่านั้น [ตรวจเงื่อนไขก่อนลบ](runpod/IMAGE_QUICKSTART_TH.md#remove)
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired --local
@@ -221,7 +223,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
 ```
 
-**เชื่อม API ที่เปิดอยู่แล้ว** ใช้ [AI Server](docs/ai-server-th.md#upstream) สำหรับ Ollama, llama.cpp หรือ API ที่รองรับ OpenAI บนเครื่องของคุณ แล้วจับคู่ด้วย QR ส่วนตัว
+**เชื่อม API ที่เปิดอยู่แล้ว** ใช้ [AI Server](docs/providers/ai-server-th.md#upstream) สำหรับ Ollama, llama.cpp หรือ API ที่รองรับ OpenAI บนเครื่องของคุณ แล้วจับคู่ด้วย QR ส่วนตัว
 
 <a id="server"></a>
 
@@ -231,7 +233,9 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 <a id="android"></a>
 
-## Android Self-hosted · 1.64.0\n\nคำสั่งด้านล่างตรึงตัวติดตั้ง Android ตามรุ่นที่เผยแพร่พร้อม SHA-256 แยกจากเวอร์ชันเว็บ
+## Android Self-hosted · 1.64.0
+
+คำสั่งด้านล่างตรึงตัวติดตั้ง Android ตามรุ่นที่เผยแพร่พร้อม SHA-256 แยกจากเวอร์ชันเว็บ
 
 **ติดตั้งด้วย APK** ดู[คู่มือ AI Code Chat Server สำหรับ Android](android-server/README.md) หากใช้ Termux อยู่แล้ว ให้สำรองข้อมูลก่อนย้าย
 
@@ -269,7 +273,7 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 | สำรองข้อมูลรวมคีย์ | `aicc backup` |
 | ถอนบริการ เก็บข้อมูลไว้ | `aicc uninstall` |
 
-[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/android-self-hosted-th.md) · คำสั่ง RunPod ด้านบนใช้บน GPU แยกจากโทรศัพท์
+[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/deployment/android-self-hosted-th.md) · คำสั่ง RunPod ด้านบนใช้บน GPU แยกจากโทรศัพท์
 
 อัปเดต Termux บนเครื่องเดิมด้วย `aicc backup && aicc update && aicc status` เก็บไฟล์ใน `~/.aicc/backups` เป็นความลับเพราะมีคีย์และรหัสผ่าน
 
@@ -281,13 +285,15 @@ pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubuse
 
 | งาน | คู่มือ |
 | --- | --- |
-| เขียนโค้ดกับ AI | [GitHub Agent](GITHUB_AGENT_TH.md) · [Agent บน Cloudflare](docs/github-agent-th.md) · [Local workspace](LOCAL_FILE_AGENT.md) · [ความจำโปรเจกต์](PROJECT_MEMORY_GUIDE.md) |
-| เกมเนื้อเรื่อง | [Game Studio](GAME_STUDIO_TH.md) · สร้างบท ทางเลือก และไฟล์เกมที่เปิดแบบออฟไลน์ได้ |
-| จัดการ Studio | [สิทธิ์และเครดิต](PUBLIC_STUDIO_SETUP_TH.md) · [Image Vault และปุ่มล็อกด่วน](IMAGE_VAULT_INTEGRATION_TH.md) · [Manga](MANGA_STUDIO_GUIDE_TH.md) |
+| เขียนโค้ดกับ AI | [GitHub Agent](docs/coding/GITHUB_AGENT_TH.md) · [Agent บน Cloudflare](docs/coding/github-agent-th.md) · [Local workspace](docs/coding/LOCAL_FILE_AGENT.md) · [ความจำโปรเจกต์](docs/coding/PROJECT_MEMORY_GUIDE.md) |
+| เกมเนื้อเรื่อง | [Game Studio](docs/studio/GAME_STUDIO_TH.md) · สร้างบท ทางเลือก และไฟล์เกมที่เปิดแบบออฟไลน์ได้ |
+| จัดการ Studio | [Image Vault และปุ่มล็อกด่วน](docs/studio/IMAGE_VAULT_INTEGRATION_TH.md) · [Manga](docs/studio/MANGA_STUDIO_GUIDE_TH.md) |
 | จัดการ GPU | [Bridge API](runpod/bridge/README.md) · [คิวงาน](runpod/ASYNC_IMAGE_JOBS_TH.md) · [หน่วยความจำ](runpod/ADAPTIVE_GPU_TH.md) · [Local Worker](local-worker/README_TH.md) |
-| ติดตั้งเว็บ | [Cloudflare Free](CLOUDFLARE_FREE_TH.md) · [Cloudflare Containers](CLOUDFLARE_DEPLOY_TH.md) · [AWS](DEPLOYMENT_ROOT_TH.md) |
-| ส่งภาพและวิดีโอ | [ไฟล์แนบและการเลือกโมเดล](docs/media-inputs-th.md) · [ส่งออกประวัติ](HISTORY_EXPORT_GUIDE.md) |
+| ติดตั้งเว็บ | [Cloudflare Free](docs/deployment/CLOUDFLARE_FREE_TH.md) · [Cloudflare Containers](docs/deployment/CLOUDFLARE_DEPLOY_TH.md) · [AWS](docs/deployment/DEPLOYMENT_ROOT_TH.md) |
+| ส่งภาพและวิดีโอ | [ไฟล์แนบและการเลือกโมเดล](docs/studio/media-inputs-th.md) · [ส่งออกประวัติ](docs/coding/HISTORY_EXPORT_GUIDE.md) |
 | ติดตั้งโมเดล | [RunPod](runpod/IMAGE_QUICKSTART_TH.md) · [ผลทดสอบ](runpod/VALIDATION_TH.md) · [นักพัฒนา AI](runpod/CODER_TH.md) |
+
+คู่มือระบบสิทธิ์และเครดิตของ public Studio รุ่นเก่าเก็บไว้ใน [บันทึกประวัติ](docs/archive/PUBLIC_STUDIO_SETUP_TH.md) เท่านั้น
 
 ## ตรวจสอบโค้ด
 

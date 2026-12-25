@@ -1,4 +1,4 @@
-> เอกสารนี้บันทึกการออกรุ่นก่อนหน้า สำหรับวิธีติดตั้งปัจจุบันดู [Image Vault และปุ่มล็อกด่วน](IMAGE_VAULT_INTEGRATION_TH.md)
+> เอกสารนี้บันทึกการออกรุ่นก่อนหน้า สำหรับวิธีติดตั้งปัจจุบันดู [Image Vault และปุ่มล็อกด่วน](../studio/IMAGE_VAULT_INTEGRATION_TH.md)
 
 # AI-CODE-CHAT v1.55.8 — Image Vault
 

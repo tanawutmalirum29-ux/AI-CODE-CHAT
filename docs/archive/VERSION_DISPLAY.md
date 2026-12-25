@@ -8,7 +8,7 @@
 
 ## 1.63.0 · Android Self-hosted
 
-เพิ่ม Gateway, คิว GitHub Agent แบบ SQLite บน Node, ตัวติดตั้ง Termux และหน้าแอดมินสำหรับเซิร์ฟเวอร์ส่วนตัว Cloudflare ใช้ระบบเดิมจนกว่าจะตั้ง SELF_HOSTED_ORIGIN ดู [คู่มือ](docs/android-self-hosted-th.md)
+เพิ่ม Gateway, คิว GitHub Agent แบบ SQLite บน Node, ตัวติดตั้ง Termux และหน้าแอดมินสำหรับเซิร์ฟเวอร์ส่วนตัว Cloudflare ใช้ระบบเดิมจนกว่าจะตั้ง SELF_HOSTED_ORIGIN ดู [คู่มือ](../deployment/android-self-hosted-th.md)
 
 ## v1.61.1 — แชทภาพ Qwen3.5 27B
 

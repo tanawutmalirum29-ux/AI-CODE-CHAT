@@ -4,7 +4,7 @@
 
 ## การตั้งค่า
 
-เผยแพร่ Worker ชื่อ `image-save` ที่มี entrypoint `StudioVault` ในบัญชีเดียวกันก่อน เพื่อให้ Service Binding ใน `wrangler.jsonc` พร้อมใช้งาน ดู[คู่มือเชื่อมคลังส่วนตัวและปุ่มล็อก](IMAGE_VAULT_INTEGRATION_TH.md) หากใช้เฉพาะตัวแอปโดยไม่มี Vault ให้นำรายการ `IMAGE_VAULT` ออกจาก `services` ในไฟล์ตั้งค่าที่ใช้ deploy ฟังก์ชันคลังจะแจ้งว่ายังไม่ได้ตั้งค่า
+เผยแพร่ Worker ชื่อ `image-save` ที่มี entrypoint `StudioVault` ในบัญชีเดียวกันก่อน เพื่อให้ Service Binding ใน `wrangler.jsonc` พร้อมใช้งาน ดู[คู่มือเชื่อมคลังส่วนตัวและปุ่มล็อก](../studio/IMAGE_VAULT_INTEGRATION_TH.md) หากใช้เฉพาะตัวแอปโดยไม่มี Vault ให้นำรายการ `IMAGE_VAULT` ออกจาก `services` ในไฟล์ตั้งค่าที่ใช้ deploy ฟังก์ชันคลังจะแจ้งว่ายังไม่ได้ตั้งค่า
 
 - Cloudflare Builds: production branch `main`, root `/`, build command ว่างได้ เพราะ Wrangler เรียก `scripts/prepare-cloudflare.mjs` ตาม `build.command` อยู่แล้ว ส่วน `npm run build` สร้าง bundle สำหรับ AWS Amplify และไม่ใช่ขั้น build ของ Worker
 - Production deploy command: `npx --yes wrangler@4.172.1 deploy`

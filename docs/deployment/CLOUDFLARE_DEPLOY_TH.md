@@ -40,4 +40,7 @@ npx --yes wrangler@latest deploy --config wrangler.containers.jsonc
 Docs: https://developers.cloudflare.com/containers/ · https://developers.cloudflare.com/containers/guides/deploy/ · https://docs.api.nvidia.com/nim/reference/llm-apis
 
 ## ข้อควรระวังหลังยกเลิก OTP
+
+ระบบปัจจุบันใช้ `ADMIN_PASSWORD` เพียงอย่างเดียวในการล็อกอิน ไม่ใช้ชื่อผู้ใช้หรือ TOTP 6 หลัก (Google Authenticator). ค่า `ADMIN_TOTP_SECRET` เดิมสามารถลบออกจาก Hosting Secrets ได้หลังอัปเดตแล้ว โดยไม่ต้องเปลี่ยนคีย์ session หรือคีย์เข้ารหัสข้อมูลเดิม.
+
 ADMIN_TOTP_SECRET ไม่ต้องตั้งและไม่มีผลต่อการล็อกอินอีกต่อไป. ใช้รหัสผ่านแบบสุ่มที่ยาวอย่างน้อย 20 ตัวอักษร, HTTPS เท่านั้น และพิจารณา Cloudflare Access เพิ่มสำหรับเส้นทางแอดมิน. ระบบคง signed session, cookie HttpOnly/SameSite/Secure บน HTTPS, same-origin checks และ rate limit ต่อ IP/รวมไว้. Session เก่าต้องล็อกอินใหม่. อย่าเปลี่ยน SESSION_SECRET หรือ DATA_KEY ของฐานข้อมูลเดิม. สร้าง SESSION_SECRET ใหม่ได้จาก `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` บนเครื่องที่ไว้ใจได้.

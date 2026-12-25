@@ -1,7 +1,7 @@
 # คู่มือโหมดสลับใบหน้า (Studio · v1.30.1)
 
 ## วิธีใช้
-1. ⚙ ตั้งค่า → เพิ่มคีย์ของ **Replicate** หรือ **fal.ai** (เลือกเทมเพลต "🎭 …สลับหน้า"), เชื่อม **FaceFusion Cloud GPU** ตาม `FACEFUSION_CLOUD_SETUP_TH.md` หรือใช้คีย์ OpenAI / Gemini ที่มีอยู่
+1. ⚙ ตั้งค่า → เพิ่มคีย์ของ **Replicate** หรือ **fal.ai** (เลือกเทมเพลต "🎭 …สลับหน้า"), เชื่อม **FaceFusion Cloud GPU** ตาม [คู่มือ FaceFusion Cloud GPU](../providers/FACEFUSION_CLOUD_SETUP_TH.md) หรือใช้คีย์ OpenAI / Gemini ที่มีอยู่
 2. เปิด 🎨 Studio → แท็บ **🎭 สลับหน้า** → เลือก Provider และโมเดล (กด "โหลดโมเดล" ได้)
 3. ช่อง ① **ใบหน้าต้นทาง** = ใบหน้าที่จะนำไปใช้ · ช่อง ② **ภาพเป้าหมาย** = ภาพที่จะถูกเปลี่ยนใบหน้า (PNG/JPG/WebP); เมื่อเลือก FaceFusion รองรับเป้าหมาย MP4/WebM สูงสุด 128 MB
 4. ติ๊กยืนยันสิทธิ์ → กด **สลับหน้า** (ผลลัพธ์ขึ้นในฟีด ดาวน์โหลด หรือกด "🎭 ใบหน้า / 🎯 เป้าหมาย" เพื่อนำไปสลับต่อ)
@@ -16,7 +16,7 @@
 | OpenAI-compatible / Gemini | `gpt-image-1`, `gemini-2.5-flash-image` ฯลฯ | ส่งภาพ 2 ใบ + คำสั่ง (ช่องข้อความใช้เพิ่มคำสั่งได้) |
 
 - โมเดล Replicate/fal อื่นพิมพ์ชื่อเองได้ ระบบใช้ชื่อฟิลด์เริ่มต้นของเจ้านั้น; ถ้าโมเดลใช้ชื่อฟิลด์ต่างออกไปให้เพิ่มใน `SWAP_PROFILES` (`public/studio-utils.mjs`)
-- FaceFusion ต้องมี GPU Worker แยกต่างหาก ดูขั้นตอนใน `FACEFUSION_CLOUD_SETUP_TH.md`; Base URL ต้องเป็น HTTPS และใช้ API Key ให้ตรงกับ Worker; ถ้าใช้ env key ต้องอนุญาต hostname ผ่าน `EXTRA_ALLOWED_HOSTS`
+- FaceFusion ต้องมี GPU Worker แยกต่างหาก ดูขั้นตอนใน [คู่มือ FaceFusion Cloud GPU](../providers/FACEFUSION_CLOUD_SETUP_TH.md); Base URL ต้องเป็น HTTPS และใช้ API Key ให้ตรงกับ Worker; ถ้าใช้ env key ต้องอนุญาต hostname ผ่าน `EXTRA_ALLOWED_HOSTS`
 - ชื่อฟิลด์ตรวจจากหน้า API ของแต่ละโมเดล ณ เวลาที่เขียน โมเดลชุมชนอาจเปลี่ยน/ถูกถอนได้ — ถ้า Provider ตอบ error จะแสดงข้อความในฟีด
 - Replicate: ภาพ > 700 KB อัปโหลดผ่าน Files API ก่อน; fal: ส่งเป็น data URI
 

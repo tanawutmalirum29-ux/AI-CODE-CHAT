@@ -1,6 +1,6 @@
 # v1.55.15 — Vault security hardening
 
-Historical release note: v1.55.16 restores HTTP compatibility for admin pages and signed sessions; HTTPS is still recommended. See ADMIN_HTTP_v1_55_16_TH.md.
+Historical release note: v1.55.16 restores HTTP compatibility for admin pages and signed sessions; HTTPS is still recommended. See [ADMIN_HTTP_v1_55_16_TH.md](ADMIN_HTTP_v1_55_16_TH.md).
 
 Base: v1.55.14. Keeps existing image/video archive, quota, receipts, import and admin authorization. No RunPod / FaceFusion changes.
 

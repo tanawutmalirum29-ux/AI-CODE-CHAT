@@ -1,11 +1,12 @@
 # ตำแหน่ง Root สำหรับ Deploy
 
-โปรเจกต์นี้ต้องถูก Deploy จากโฟลเดอร์ที่มีไฟล์เหล่านี้อยู่ระดับเดียวกัน:
+โปรเจกต์นี้ต้องถูก Deploy จาก Repository Root เดิม ซึ่งมีไฟล์และโฟลเดอร์เหล่านี้:
 
 - `package.json`
 - `amplify.yml`
 - `Procfile`
 - `server.js`
+- `src/` (Backend Modules)
 - `public/index.html`
 - `.platform/hooks/predeploy/01-prepare-storage.sh`
 
@@ -17,10 +18,12 @@
 2. รัน `npm test`
 3. รัน `npm run check`
 4. ตรวจว่า Amplify App Root Directory ตั้งเป็น `/` หรือเว้นว่างให้ใช้ Repository Root (ไม่ใช่ `/ai-code-chat`)
-5. Deploy แล้วตรวจป้ายเวอร์ชันในหน้าเว็บว่ารายงาน UI/Server เป็น `1.27.19`
+5. หลังการ Deploy ที่ได้รับอนุญาต ให้ตรวจ UI/Server ว่าตรงกับรุ่นใน `package.json` ของ commit ที่เผยแพร่
 
 ถ้าต้องการใช้โฟลเดอร์ย่อยเป็น App Root จริง ต้องตั้งค่า App Root Directory และ monorepo configuration ให้ตรงกันทั้งระบบ ไม่ใช่ย้ายไฟล์เพียงด้านเดียว
 
+
+ส่วนถัดไปเป็นประวัติขั้นตอนและข้อกำหนดสำหรับรุ่นเก่า ไม่ใช่ข้อกำหนดการ deploy รุ่นปัจจุบัน
 
 ## v1.27.11
 

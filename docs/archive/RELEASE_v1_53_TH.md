@@ -58,4 +58,4 @@
 
 นี่คือ source update ไม่ได้เป็นการตรวจหรือ deploy บน AWS/RunPod จริง ไม่มีการเปลี่ยนคีย์ URL โมเดล หรือฐานข้อมูลจริงของผู้ใช้
 กรุณาเก็บ environment, `.env` ของ RunPod, DATA_KEY/SESSION_SECRET, ฐานข้อมูลและโฟลเดอร์ข้อมูลเดิมไว้เมื่ออัปเดต
-ดูขั้นตอนตั้งค่าเพิ่มเติมใน `PUBLIC_STUDIO_SETUP_TH.md`
+ดูขั้นตอนตั้งค่าเพิ่มเติมใน [บันทึกการตั้งค่า public Studio รุ่นเก่า](PUBLIC_STUDIO_SETUP_TH.md)
