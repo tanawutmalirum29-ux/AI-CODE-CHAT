@@ -21,6 +21,12 @@
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | bash
 ```
 
+ทางเลือก bootstrap เดิม (ค่าเริ่มต้น image และเชื่อมส่วนตัว):
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
+```
+
 <a id="ports"></a>
 
 ## เปลี่ยนชุด AI จาก Terminal ที่สอง
@@ -31,7 +37,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 - เลือกอัตโนมัติจาก [GET /v2/pods/{id}](https://docs.runpod.io/api-reference-v2/pods/get-a-pod) เมื่อ Pod มี `RUNPOD_API_KEY` ที่อ่าน Pod นี้ได้ อ่านเฉพาะ `ports` ที่ลงท้ายด้วย `/http` ค่าอัตโนมัติข้าม 22 และ 8888 ไม่ใช้หมายเลข TCP ภายนอก ไม่ต้องใส่คีย์บัญชีเพิ่ม
 - ถ้าไม่มีสิทธิ์อ่านรายการ ระบบจะลอง 8001 แล้ว 8000 ถ้าใช้เลขอื่นให้ตั้ง `AICC_PORT=9008` หรือระบุรายการ `AICC_HTTP_PORTS=9008,12041` ตาม [HTTP services](https://docs.runpod.io/pods/configuration/expose-ports) ที่เปิดจริง ตัวเลือกพอร์ตเดียวมาก่อนรายการ รองรับ `IMAGE_PORT` สำหรับชุดภาพและวิดีโอ
-- หากพอร์ตถูกใช้โดยบริการอื่น ระบบจะไม่ส่งสัญญาณปิด ให้เลือกพอร์ตว่างใน HTTP services โหมดส่วนตัวตรวจคำตอบสุ่มผ่าน HTTPS ก่อนโหลดโมเดล ส่วน QR สำรองตรวจเมื่อบริการภายในพร้อมแล้ว ทั้งสองแบบยังไม่ส่งคีย์โมเดลในขั้นตรวจเส้นทาง
+- หากพอร์ตถูกใช้โดยบริการอื่น ระบบจะไม่ส่งสัญญาณปิด ให้เลือกพอร์ตว่างใน HTTP services ระบบตรวจคำตอบสุ่มผ่าน HTTPS ก่อนโหลดโมเดล และตรวจ API อีกครั้งเมื่อบริการพร้อม โดยไม่ส่งคีย์โมเดลในขั้นตรวจเส้นทาง
 - เว้น PID 1, ตัวติดตั้งและโปรเซสแม่, Jupyter และ SSH ถ้าไม่มีสิทธิ์เปิดพอร์ตหรือหยุดโปรเซส ระบบจะแจ้งเหตุใน Terminal
 - หลังกำหนดพอร์ตแล้ว ระบบจะตรวจ API ในเครื่องและผ่าน Proxy ก่อนออก QR ใช้เลขเดียวกับที่ Terminal แสดงในการดูสถานะหน้า GPU พอร์ตภายใน Ollama ที่สุ่มขึ้นไม่ต้องเปิดสาธารณะ
 - ถ้าเคยเจอ `Check HTTP port 8000` แต่เปิด 8001 ไว้ ให้รันคำสั่ง 14B เดิมบน Pod เดิม ระบบตรวจและใช้ไฟล์ที่มีอยู่แล้ว แล้วตรวจ API ใหม่ ดูแลไฟล์สำคัญก่อน [แก้ไข Pod](https://docs.runpod.io/pods/storage/types) เพราะข้อมูลใน container disk อาจถูกล้าง
@@ -62,6 +68,11 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ใช้ `--scan` เพื่อค้นหาไฟล์ที่ตรง SHA-256 บนดิสก์ Pod นี้เท่านั้น ไม่สแกน mount อื่นหรืออ่านโมเดลผ่าน symlink
 
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --scan
+```
+
+
 | ตัวแปรก่อน bash | ความหมาย |
 |---|---|
 | `AICC_LOCAL_ROOT=/opt/aicc` | โฟลเดอร์บน container disk ต้องไม่มี mount ซ้อนหรือ symlink |
@@ -75,7 +86,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ตรวจและลบเฉพาะไฟล์รุ่นเก่าที่จำแนกได้บนดิสก์ Pod นี้ ไม่ลบโมเดลปัจจุบันหรือข้อมูลใน Global/Network Volume
 
 ```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired --local
 ```
 
 ตรวจรายการและขนาดก่อนพิมพ์รหัสยืนยันจาก Terminal กด Enter เปล่าเพื่อยกเลิก ไม่มีการลบอัตโนมัติเมื่อเปลี่ยนโปรไฟล์
@@ -122,7 +133,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 **Context ของ Qwen4** ชุด qwen4 และ duo ใช้ llama.cpp b13005 ที่ 8,192 โทเคน ปิด auto fit กำหนด GPU ทุกเลเยอร์และไม่เปิด CPU MoE โดยปริยาย เพิ่ม --context=16K หรือจำนวนเต็มที่ท้ายคำสั่งได้ ระบบปัดขึ้นตามขนาดบล็อก 256 โทเคน ตรวจค่าที่เซิร์ฟเวอร์ใช้จริงและขีดจำกัดโมเดล หากตรวจไม่ผ่านหรือเหลือ VRAM ต่ำกว่า 1 GiB ในการทดสอบติดตั้ง ระบบหยุดพร้อมชี้ไปยัง llama.log รุ่นที่ทดสอบแล้วในแคชอาจข้ามการทดสอบซ้ำตอนติดตั้ง duo และตรวจความพร้อมอีกครั้งตอนปลุก ดู [ขั้นตอนตรวจการกระจายงานและ VRAM](PERFORMANCE_TH.md)
 
-ระหว่างติดตั้ง ข้อความ `Building CUDA object ...` และเปอร์เซ็นต์ที่เพิ่มขึ้นเป็นการคอมไพล์ระบบประมวลผล GPU หลังดาวน์โหลดและตรวจสอบไฟล์โมเดล ไม่ใช่การดาวน์โหลดหลายโมเดล เปอร์เซ็นต์ไม่ใช่เวลาที่เหลือโดยตรง ในโหมดแชร์ให้รอข้อความยืนยันการแชร์และตรวจสถานะทางสำรองแยกกัน ในโหมดส่วนตัวให้รอ `MODEL READY (qwen4-prompt)` และ QR หากคอมไพล์ล้มเหลว ให้รันใหม่ใน Pod เดิมด้วยจำนวนงานที่ต่ำลง สคริปต์สามารถใช้ไฟล์โมเดลที่ตรวจสอบแล้วและไดเรกทอรี build เดิมซ้ำได้ โดยไม่จำเป็นต้องเริ่มจาก Pod ใหม่
+ระหว่างติดตั้ง ข้อความ `Building CUDA object ...` และเปอร์เซ็นต์ที่เพิ่มขึ้นเป็นการคอมไพล์ระบบประมวลผล GPU หลังดาวน์โหลดและตรวจสอบไฟล์โมเดล ไม่ใช่การดาวน์โหลดหลายโมเดล เปอร์เซ็นต์ไม่ใช่เวลาที่เหลือโดยตรง ให้รอ `MODEL READY (qwen4-prompt)` และ QR หากคอมไพล์ล้มเหลว ให้รันใหม่ใน Pod เดิมด้วยจำนวนงานที่ต่ำลง สคริปต์สามารถใช้ไฟล์โมเดลที่ตรวจสอบแล้วและไดเรกทอรี build เดิมซ้ำได้ โดยไม่จำเป็นต้องเริ่มจาก Pod ใหม่
 
 ดาวน์โหลด GGUF สองส่วนและ Repair LoRA จาก [ต้นทาง](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) (ประมาณ 31.1 GB) ตรวจ SHA-256 และสร้าง llama.cpp CUDA จาก tag b13005 โดยอัตโนมัติ จับคู่ด้วย QR เดิม เลือก **มะลิ** ในแชท พิมพ์คำอธิบายภาษาไทยแล้วรับ Prompt ข้อความพร้อมคัดลอก ไม่สร้างภาพเอง รองรับการวิเคราะห์ภาพด้วย MMProj F16 จาก v6 (899 MB; ตรวจ SHA-256) ไม่โหลด ComfyUI หรือโมเดลเจนภาพ เก็บทั้ง 4 ไฟล์ตามโหมดที่เลือก ไม่รองรับ `AICC_REMOVE` ร่วมกับการติดตั้งชุดนี้ สำเนาสำหรับรันอยู่ในดิสก์ Pod (`/opt/aicc/runpod/qwen4-prompt/models`) การ Terminate จะลบไฟล์ใน Pod ตามปกติ ตัวติดตั้งตรวจ inference ข้อความและภาพทดสอบสีแดง/น้ำเงินก่อนออก QR โดยจะแสดง `Qwen4 VISION OK (red/blue image tests)` เมื่อผ่าน หากอัปเดต Pod เดิมใช้คำสั่งเดิมด้านบน ระบบใช้ไฟล์โมเดลและไบนารีที่ตรวจสอบแล้วซ้ำและดาวน์โหลดเฉพาะไฟล์ที่ขาด บริการจะเริ่มใหม่และปรับ Context ตาม VRAM รวม MMProj ไม่รับประกันการวิเคราะห์วิดีโอโดยตรงหรือคุณภาพภาพทุกชนิดจนกว่าจะทดสอบบน RunPod จริง
 
@@ -133,7 +144,7 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 ### Sulphur 2 รุ่นทดลอง
 
 - [SulphurAI/Sulphur-2-base](https://huggingface.co/SulphurAI/Sulphur-2-base) ใช้ FP8 mixed พร้อม distill LoRA และ Gemma text encoder ขนาดรวมประมาณ 39.27 GB ก่อนรวม Qwen Rapid และ runtime
-- แนะนำ GPU 48 GB ขึ้นไป RAM 64 GB และดิสก์ 120 GB ใน Studio ใช้ `sulphur-2-ltx-2.3` สร้างวิดีโอพร้อมเสียงจากข้อความหรือภาพ 1–5 วินาทีที่ 24 fps สำหรับการส่งผ่านคิวแชร์ใช้ขนาด 640 × 640 ยาว 2 วินาที
+- แนะนำ GPU 48 GB ขึ้นไป RAM 64 GB และดิสก์ 120 GB ใน Studio ใช้ `sulphur-2-ltx-2.3` สร้างวิดีโอพร้อมเสียงจากข้อความหรือภาพ 1–5 วินาทีที่ 24 fps
 - หากต้องการทดสอบการสร้างผลงานจริงก่อนเปิดบริการ ให้กำหนด `AICC_TEST_INFERENCE=1` ก่อน `bash` ตรวจใบอนุญาตและทดสอบกับ GPU ที่ใช้จริงก่อนนำไปใช้งาน
 
 ## เพิ่มโมเดล
@@ -166,3 +177,25 @@ Bridge ใช้การเก็บผลตามอายุเดิม 7 �
 - ค่าเช่า GPU และดิสก์ดูจาก RunPod Console ของ Pod จริง ระยะเวลาเริ่มระบบขึ้นอยู่กับความเร็วดาวน์โหลดจากต้นทางและการโหลดโมเดลเข้า GPU
 - ดิสก์ Pod ไม่ใช่พื้นที่ถาวร หยุดหรือเปลี่ยน Pod อาจต้องดาวน์โหลดใหม่ ระบบไม่แก้ไขหรือยกเลิกค่าบริการของ Volume เดิม ให้จัดการ Volume ใน Console แยกต่างหาก
 - ยังไม่มีผลวัดความเร็ว RunPod จริงสำหรับรุ่นนี้
+
+<a id="runtime-options"></a>
+
+## ตัวเลือกติดตั้งและ Runtime บน Pod Disk
+
+ตัวอย่างเมื่อยืนยันว่าต้องการคืนพอร์ต 8001 สำหรับมะลิ:
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PORT=8001 bash -s -- qwen4 --reclaim-port
+```
+
+| ตัวเลือก | การทำงาน |
+| --- | --- |
+| `--local` | ค่าเริ่มต้นใช้ Pod Disk เท่านั้น |
+| `--qr` | เปิด API ส่วนตัวพร้อม QR เมื่อพอร์ต HTTP เข้าถึงได้ |
+| `--context=8192` | กำหนด Context ตามหน่วยความจำจริง |
+| `--verify-full` | ตรวจโมเดลเต็มและทดสอบตามโปรไฟล์ |
+| `--reclaim-port` | ใช้คู่กับ `AICC_PORT=8001` เพื่อหยุดโปรเซสที่ครองพอร์ตนี้ อาจหยุดพอร์ตอื่นของบริการเดียวกัน ไม่หยุด SSH/Jupyter |
+| `--rebuild` | สร้าง Runtime ที่ต้องการใหม่บน Pod Disk |
+| `--re-pair` | ใช้กับ Developer Worker ส่วนตัว ไม่ใช่ QR API [คู่มือ Coder](CODER_TH.md) |
+
+เก็บไฟล์เดิมที่ตรวจ SHA-256 ผ่านและดาวน์โหลดเฉพาะส่วนที่ขาด ไม่ใช้แคช Runtime ข้าม Pod ไม่ตรวจ/ย้าย Volume และข้อมูลบน container disk อาจหายเมื่อ Stop หรือเปลี่ยนเครื่อง
