@@ -220,12 +220,12 @@ try {
   await artist('beat',{id:task.id,stage:'reviewing'});
   await chat.locator('.paint-card').filter({hasText:'ปลุกมะลิ'}).waitFor({timeout:6000});
   await chat.click('#send');
-  await chat.locator('.paint-card button').waitFor({timeout:5000});
+  await chat.locator('.paint-card button.g').waitFor({timeout:5000});
   const report='ภาพแมวส้ม <b>บนหลังคา</b>', expanded='Orange cat on a roof';
   const png=await chat.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
   const data=Buffer.concat([Buffer.from(JSON.stringify({report,expanded})+'\n'),Buffer.from(png,'base64')]);
   await artist('result',{id:task.id,output:data});
-  await chat.click('.paint-card button');
+  await chat.click('.paint-card button.g');
   const image=chat.locator('.paint-card img[src^="/api/studio/media/"]');
   await image.waitFor({timeout:10000});
   await chat.locator('.paint-card summary').click();
