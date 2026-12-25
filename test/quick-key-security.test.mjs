@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+test('Quick Key only contacts the selected provider, never retries elsewhere or echoes provider errors', {timeout:20000}, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(),'aicc-quick-key-'));
+  Object.assign(process.env,{NODE_ENV:'test',STORAGE_DRIVER:'file',DATA_DIR:dir,LOCAL_WORKSPACE_DIR:path.join(dir,'workspace'),SESSION_SECRET:'test-session-secret-'.repeat(4),DATA_KEY:'',ADMIN_PASSWORD:'fixture-only-password',APP_PASSWORD:'',LOCAL_RUN_ENABLED:'0',DATABASE_URL:''});
+  const calls = [], nativeFetch = globalThis.fetch;
+  const key = 'sk-generic-fixture-DO-NOT-LEAK';
+  let fail = false, failPing = false;
+  globalThis.fetch = async (input,opts) => {
+    const url = new URL(String(input));
+    calls.push({host:url.hostname,path:url.pathname,headers:opts.headers});
+    if(fail || (failPing && url.pathname.includes('completions'))) return Response.json({error:{message:'Credential rejected: '+key}}, {status:401});
+    return Response.json({data:[{id:'deepseek-chat'}]});
+  };
+  const {app} = await import('../server.js');
+  const server = app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(async()=>{globalThis.fetch=nativeFetch;await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+  const base = 'http://127.0.0.1:'+server.address().port;
+  const login=await nativeFetch(base+'/api/auth/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:process.env.ADMIN_PASSWORD})});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const request=async (body)=> {
+    const r=await nativeFetch(base+'/api/quick-key',{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)});
+    const data=await r.json();assert.ok(!JSON.stringify(data).includes(body.key),'no full API key in response');return {status:r.status,data};
+  };
+  calls.length=0;
+  assert.equal((await request({key})).status,400);
+  assert.equal((await request({key,provider:'unknown'})).status,400);
+  assert.equal((await request({key:'sk-or-fixture-12345678',provider:'OPENAI_API_KEY'})).status,400);
+  assert.equal(calls.length,0,'ambiguous, invalid and mismatched inputs contact no endpoint');
+  const explicit=await request({key,provider:'DEEPSEEK_API_KEY'});
+  assert.equal(explicit.status,200,JSON.stringify(explicit.data));
+  assert.deepEqual(calls.map(c=>c.host),['api.deepseek.com']);
+  assert.equal(calls[0].headers.Authorization,'Bearer '+key);
+  calls.length=0;
+  const automatic=await request({key:'sk-or-fixture-12345678'});
+  assert.equal(automatic.status,200,JSON.stringify(automatic.data));
+  assert.deepEqual(calls.map(c=>c.host),['openrouter.ai']);
+  fail=true;
+  calls.length=0;
+  const rejected=await request({key,provider:'DEEPSEEK_API_KEY'});
+  assert.equal(rejected.status,400);
+  assert.deepEqual(calls.map(c=>c.host),['api.deepseek.com']);
+  fail=false;failPing=true;calls.length=0;
+  const ping=await request({key,provider:'DEEPSEEK_API_KEY',testReply:true});
+  assert.equal(ping.status,200,JSON.stringify(ping.data));
+  assert.equal(ping.data.test.ok,false);
+  assert.equal(new Set(calls.map(c=>c.host)).size,1);
+  assert.deepEqual(calls.map(c=>c.host),['api.deepseek.com','api.deepseek.com']);
+});

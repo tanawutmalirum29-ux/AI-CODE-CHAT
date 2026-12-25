@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { MediaStorageError, mediaSchema, saveR2, readStoredMedia, unlinkR2, deleteUnlinked, inspectStorage } from '../studio/studio-r2.mjs';
+import { MediaStorageError, mediaSchema, saveR2, readStoredMedia, unlinkR2, drainR2Cleanup, inspectStorage } from '../studio/studio-r2.mjs';
 export { MediaStorageError };
 import { existingUpload, uploadResult } from '../studio/studio-upload.mjs';
 export const isWorker = process.env.CLOUDFLARE_WORKER === '1' || globalThis.navigator?.userAgent === 'Cloudflare-Workers';
@@ -519,13 +519,12 @@ export async function checkpointMedia(final=false){
   try{
     if(!final)await client.query('begin');
     const staged=[];
-    let removed=[];
     if(session.r2){
       for(const [rel,row] of rows)if(row.file && !session.removed.has(rel)){
         await saveR2(client,current().env.IMAGE_VAULT,owner,rel,fs.readFileSync(row.file));
         staged.push(rel);
       }
-      removed=await unlinkR2(client,owner,session.removed);
+      await unlinkR2(client,owner,session.removed);
     }else{
       for(const rel of session.baseline.keys())if(!next.has(rel))await client.query('delete from cf_original_media_files where owner=$1 and path=$2',[owner,rel]);
     }
@@ -533,7 +532,18 @@ export async function checkpointMedia(final=false){
     await client.query('commit');session.baseline=next;
     for(const rel of staged)session.present.add(rel);
     session.removed.clear();
-    if(removed.length)await deleteUnlinked(current().env.IMAGE_VAULT,owner,removed);
+    // The logical unlink and queue are committed first. Only the final
+    // checkpoint can reacquire the owner lock without deadlocking a writer.
+    if(final && session.r2){
+      try {
+        await beginMediaWrite(client,owner);
+        await drainR2Cleanup(client,current().env.IMAGE_VAULT,owner);
+        await client.query('commit');
+      } catch {
+        await client.query('rollback').catch(()=>{});
+        console.warn('STUDIO_R2_CLEANUP_PENDING');
+      }
+    }
   }catch(error){await client.query('rollback').catch(()=>{});throw safeDbError(error);}
 }
 export async function workerRequest(run,env=process.env){

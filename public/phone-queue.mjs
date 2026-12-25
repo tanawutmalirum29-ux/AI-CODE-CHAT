@@ -32,12 +32,13 @@ export async function phoneQueue(owner, announce) {
     key = await transaction(db,'get','key');
   }
   const running = new Map();
-  const ids = new Set((await transaction(db,'getAllKeys')).filter(id=>id!=='key'));
+  const ids = new Set();
+  for(const id of (await transaction(db,'getAllKeys')).filter(id=>id!=='key')){const row=await transaction(db,'get',id);if(row&&!row.blocked)ids.add(id);}
   const remove = async id => { await transaction(db,'delete',id); ids.delete(id); };
   async function dispatch(id) {
     if (window.AdminLock.locked() || window.AdminLock.leaving) return;
     const row = await transaction(db,'get',id);
-    if (!row) { ids.delete(id); return; }
+    if (!row || row.blocked) { ids.delete(id); return; }
     const decoded = await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv},key,row.data);
     const {snapshot,body} = JSON.parse(new TextDecoder().decode(decoded));
     const me = await fetch('/api/me',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.json());
@@ -57,8 +58,11 @@ export async function phoneQueue(owner, announce) {
   }
   function attempt(id) {
     if (!running.has(id)) running.set(id,dispatch(id).catch(async error=>{
-      if ([400,403,409,413,422].includes(error.status)) {
-        await remove(id);
+      if ([400,403,409,412,413,422].includes(error.status)) {
+        // Permanent conflicts are not retried or discarded. Keep the encrypted original
+        // for manual recovery, even if the server no longer has this chat.
+        const row=await transaction(db,'get',id);
+        if(row){await transaction(db,'put',{...row,blocked:true,reason:error.message},id);ids.delete(id);}
         announce('หยุดส่งงาน · '+error.message);
         throw error;
       }
@@ -74,6 +78,16 @@ export async function phoneQueue(owner, announce) {
   retry();
   return {
     waiting:id=>ids.has(id),
+    async drafts(){
+      const result=[];
+      for(const id of (await transaction(db,'getAllKeys')).filter(id=>id!=='key')){
+        const row=await transaction(db,'get',id);if(!row?.blocked)continue;
+        const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv},key,row.data);
+        const {snapshot}=JSON.parse(new TextDecoder().decode(decoded));
+        result.push({draftId:'offline-'+id,reason:row.reason,snapshot});
+      }
+      return result;
+    },
     async submit(id,snapshot,body) {
       if (body.provider.apiKey) throw Error('บันทึกคีย์ในเซิร์ฟเวอร์ก่อนเข้าคิว');
       const iv = crypto.getRandomValues(new Uint8Array(12));

@@ -2,6 +2,7 @@
 // รองรับ OpenAI-compatible (images/generations, images/edits, videos), Google Gemini/Imagen/Veo
 // งานรันเบื้องหลังเป็น job (กัน proxy timeout ของ Elastic Beanstalk) และเก็บผลไว้ใน DATA_DIR/studio/<ผู้ใช้>/
 import fs from 'node:fs';
+import {readJsonState, restoreJsonState} from '../runtime/json-state.mjs';
 import { UploadError, parseUpload, existingUpload, uploadResult, uploadBody } from './studio-upload.mjs';
 import { isWorker, workerStudioUpload, prepareMedia, readMediaBytes, materializeMedia, removedMediaFile, knownMediaSize, mediaReceipts, usingStudioR2, scopedMap, scopedSet, checkpointMedia, isolateStudioTask, MediaStorageError } from '../runtime/worker-runtime.mjs';
 import path from 'node:path';
@@ -465,17 +466,22 @@ export function createStudioStore({ dataDir }) {
   function load(login) {
     if (users.has(login)) return users.get(login);
     const dir = dirOf(login), file = path.join(dir, 'state.json');
-    let state = { items: [], uploads: [] };
-    try { state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* ยังไม่มีข้อมูล */ }
+    const state = readJsonState(file, {items:[],uploads:[],mediaCleanup:[]}, value => value &&
+      Array.isArray(value.items) && Array.isArray(value.uploads) &&
+      value.items.every(row=>row && typeof row==='object' && ['outputs','stagedOutputs'].every(k=>!Object.hasOwn(row,k) || Array.isArray(row[k]) && row[k].every(o=>o && typeof o==='object')) && (!Object.hasOwn(row,'refIds') || Array.isArray(row.refIds))) &&
+      value.uploads.every(row=>row && typeof row==='object') &&
+      (!Object.hasOwn(value,'mediaCleanup') || Array.isArray(value.mediaCleanup)) &&
+      (!value.ownerLogin || value.ownerLogin===String(login)));
     // แชทภาพหลายเธรด: ข้อมูลเก่าที่ไม่มี threadId ถูกรวมเข้าแชทแรก
     if (!Array.isArray(state.threads) || !state.threads.length) state.threads = [{ id: crypto.randomUUID(), name: 'แชทภาพ 1', createdAt: Date.now(), updatedAt: Date.now() }];
     const threadIds = new Set(state.threads.map(t => t.id));
     for (const it of state.items) if (!threadIds.has(it.threadId)) it.threadId = state.threads[0].id;
     for (const it of state.items) if (it.status === 'running' && !it.bridgeJob && !(isWorker && it.workerUntil > Date.now())) { it.status = 'error'; it.error = 'ถูกขัดจังหวะเพราะเซิร์ฟเวอร์รีสตาร์ท — ลองส่งใหม่'; }
     state.ownerLogin = String(login);
-    const entry = { dir, file, state };
+    const entry = { dir, file, state, committed:structuredClone(state) };
+    // Do not cache errors or retry cleanup against uncommitted metadata.
+    if(isWorker || state.mediaCleanup.length)persist(entry);
     users.set(login, entry);
-    if(isWorker)persist(entry); // stable default thread and recovered status across requests
     return entry;
   }
   function persist(entry) {
@@ -486,13 +492,23 @@ export function createStudioStore({ dataDir }) {
       fs.writeFileSync(descriptor, JSON.stringify(entry.state));
       if (!isWorker) fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
       fs.renameSync(entry.file + '.tmp', entry.file);
+      entry.committed=structuredClone(entry.state);
+      // The rename is the commit point. A directory fsync failure is
+      // uncertain durability; leave all media queued rather than unlinking.
       if (!isWorker && process.platform !== 'win32') {
-        descriptor = fs.openSync(entry.dir, 'r'); fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
+        try {
+          descriptor = fs.openSync(entry.dir, 'r'); fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
+        } catch {
+          if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch {}
+          return;
+        }
       }
     } catch (error) {
       if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch { /* preserve the original storage error */ }
+      restoreJsonState(entry.state,entry.committed);
       throw Object.assign(new StudioError('บันทึกสถานะงานไม่สำเร็จ — ตรวจพื้นที่และสิทธิ์จัดเก็บก่อนติดตามงานต่อ', 507), { code: 'STUDIO_PERSISTENCE_FAILED', cause: error });
     }
+    cleanupMedia(entry);
   }
   const mediaFile = (entry, id, mime) => path.join(entry.dir, `${id}.${MEDIA_EXT[mime]}`);
   function writeMedia(entry, buffer, mime) {
@@ -502,9 +518,27 @@ export function createStudioStore({ dataDir }) {
     return id;
   }
   function removeMedia(entry, id, mime) {
-    const file=mediaFile(entry,id,mime);
-    removedMediaFile(file);
-    try { fs.unlinkSync(file); } catch { /* ไฟล์หายไปแล้ว */ }
+    if (!ID_RE.test(id) || !MEDIA_EXT[mime]) return;
+    const pending = entry.state.mediaCleanup ||= [];
+    if (!pending.some(row=>row.id===id && row.mime===mime)) pending.push({id,mime});
+  }
+  function cleanupMedia(entry) {
+    const live = new Set([
+      ...entry.state.uploads.map(u=>u.id),
+      ...entry.state.items.flatMap(i=>[...(i.outputs||[]).map(o=>o.id), ...(i.stagedOutputs||[]).map(o=>o.id), ...(i.refIds||[]), i.maskId])
+    ]);
+    // Only explicitly retired files are candidates. Never infer that
+    // an unindexed file is disposable (e.g. after emergency recovery).
+    entry.state.mediaCleanup = (entry.state.mediaCleanup||[]).filter(row=>{
+      if (!row || !ID_RE.test(row.id) || !MEDIA_EXT[row.mime] || live.has(row.id)) return true;
+      const file=mediaFile(entry,row.id,row.mime);
+      try { fs.unlinkSync(file); }
+      catch(e) { if(e.code!=='ENOENT')return true; }
+      // In Workers this registers the deletion for the database transaction;
+      // durable R2 bytes are only unlinked after the metadata commits.
+      removedMediaFile(file);
+      return false;
+    });
   }
   function findMedia(entry, id) {
     const up = entry.state.uploads.find(u => u.id === id);
@@ -521,20 +555,14 @@ export function createStudioStore({ dataDir }) {
       const idx = entry.state.items.findIndex(i => !usingStudioR2() && !i.isPublic && i.status !== 'running' && i.mangaJob !== true);
       if (idx < 0) break;
       const [gone] = entry.state.items.splice(idx, 1);
-      for (const o of gone.outputs || []) removeMedia(entry, o.id, o.mime);
+      for (const o of [...(gone.outputs || []), ...(gone.stagedOutputs || [])]) removeMedia(entry, o.id, o.mime);
     }
     sweepOrphanFiles(entry);
   }
   function sweepOrphanFiles(entry) {
-    const live = new Set([
-      ...entry.state.uploads.map(u => u.id),
-      ...entry.state.items.flatMap(i => [...(i.outputs || []), ...(i.stagedOutputs || [])].map(o => o.id))
-    ]);
-    let names = []; try { names = fs.readdirSync(entry.dir); } catch { return; }
-    for (const n of names) {
-      const m = /^([0-9a-f-]{36})\.(png|jpg|webp|mp4|webm)$/.exec(n);
-      if (m && !live.has(m[1])) { try { fs.unlinkSync(path.join(entry.dir, n)); } catch { /* ignore */ } }
-    }
+    // Cleanup happens only after persist; never delete from an uncommitted
+    // or incomplete index. Retain explicit candidates across restarts.
+    return entry.state.mediaCleanup?.length || 0;
   }
   function recoverableEntries() {
     const entries = [...users.entries()];
@@ -609,7 +637,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const gone = entry.state.items.filter(i => i.threadId === t.id && i.mangaJob !== true);
     if (gone.some(row=>usedByRunningJob(entry,row))) throw new StudioError('มีงานที่ยังใช้ภาพในแชทนี้อยู่',409);
     entry.state.items = entry.state.items.filter(i => i.threadId !== t.id);
-    for (const it of gone) for (const o of it.outputs || []) store.removeMedia(entry, o.id, o.mime);
+    for (const it of gone) for (const o of [...(it.outputs || []), ...(it.stagedOutputs || [])]) store.removeMedia(entry, o.id, o.mime);
     entry.state.threads = entry.state.threads.filter(x => x !== t);
     store.sweepOrphanFiles(entry); store.persist(entry);
   }
@@ -986,7 +1014,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     if (entry.state.items[idx].status === 'running') throw new StudioError('งานกำลังรันอยู่ — รอให้เสร็จก่อนลบ', 409);
     if (usedByRunningJob(entry,entry.state.items[idx])) throw new StudioError('งานที่กำลังรันยังใช้ภาพนี้อยู่ รอให้เสร็จก่อนลบ',409);
     const [gone] = entry.state.items.splice(idx, 1);
-    for (const o of gone.outputs || []) store.removeMedia(entry, o.id, o.mime);
+    for (const o of [...(gone.outputs || []), ...(gone.stagedOutputs || [])]) store.removeMedia(entry, o.id, o.mime);
     store.sweepOrphanFiles(entry);
     store.persist(entry);
   }
@@ -1000,7 +1028,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     const item = entry.state.items[idx];
     if (item.status === 'running') throw new StudioError('งาน Manga ยังทำงานอยู่', 409);
     entry.state.items.splice(idx, 1);
-    for (const output of item.outputs || []) store.removeMedia(entry, output.id, output.mime);
+    for (const output of [...(item.outputs || []), ...(item.stagedOutputs || [])]) store.removeMedia(entry, output.id, output.mime);
     const refs = new Set(item.refIds || []);
     entry.state.uploads = entry.state.uploads.filter(upload => {
       const stillUsed = entry.state.items.some(other => (other.refIds || []).includes(upload.id) || other.maskId === upload.id);
@@ -1033,7 +1061,7 @@ export function createStudio({ dataDir, resolveProvider, loadSettings, assertPub
     if (!gone.length) return { removed: 0, skippedRunning: entry.state.items.length, removedIds: [] };
     const goneIds = new Set(gone.map(i => i.id));
     entry.state.items = entry.state.items.filter(i => !goneIds.has(i.id));
-    for (const it of gone) for (const o of it.outputs || []) store.removeMedia(entry, o.id, o.mime);
+    for (const it of gone) for (const o of [...(it.outputs || []), ...(it.stagedOutputs || [])]) store.removeMedia(entry, o.id, o.mime);
     store.sweepOrphanFiles(entry);
     store.persist(entry);
     return { removed: gone.length, skippedRunning: entry.state.items.length, removedIds: [...goneIds] };
