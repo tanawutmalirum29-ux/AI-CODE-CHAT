@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {newGame,command} from '../game-project.mjs';
-import {editRecord,checkProject} from '../game-edit.mjs';
+import {newGame,command} from '../src/game/game-project.mjs';
+import {editRecord,checkProject} from '../src/game/game-edit.mjs';
 import {station} from '../public/game-station.mjs';
 
 test('targeted story edits preview shared impact and preserve other nodes, IDs and revisions',async()=>{

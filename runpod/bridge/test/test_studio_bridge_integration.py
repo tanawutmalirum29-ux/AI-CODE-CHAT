@@ -55,7 +55,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createStudio } from './studio.js';
+import { createStudio } from './src/studio/studio.js';
 const base=process.env.TEST_BRIDGE_BASE, key=process.env.TEST_BRIDGE_KEY, dataDir=process.env.TEST_STUDIO_DATA;
 const model='qwen-rapid-aio-nsfw-v23';
 const provider={id:'gpu',name:'HTTP integration worker',type:'openai',baseUrl:base,apiKey:key,gpuEndpoint:true};

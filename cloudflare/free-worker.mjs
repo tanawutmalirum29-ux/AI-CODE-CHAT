@@ -1,8 +1,8 @@
 import pg from 'pg';
 import crypto from 'node:crypto';
-import { createDataCrypto } from '../data-crypto.js';
-import { passwordMatches } from '../password-auth.js';
-import { normalizeNvidiaKey, isNvidiaKey, rankNvidiaModels } from '../provider-utils.js';
+import { createDataCrypto } from '../src/runtime/data-crypto.js';
+import { passwordMatches } from '../src/runtime/password-auth.js';
+import { normalizeNvidiaKey, isNvidiaKey, rankNvidiaModels } from '../src/providers/provider-utils.js';
 
 const PRESETS = Object.freeze({
   nvidia: { name:'NVIDIA NIM', base:'https://integrate.api.nvidia.com/v1', type:'openai' },

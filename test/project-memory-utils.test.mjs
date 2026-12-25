@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeAgentProgressMirror } from '../project-memory-utils.js';
+import { mergeAgentProgressMirror } from '../src/context/project-memory-utils.js';
 
 test('Project Memory: progress mirror preserves user notes and replaces only the reserved block', () => {
   const old = 'Architecture: modules are isolated.\n\n[Agent Progress Mirror]\nold progress\n[/Agent Progress Mirror]\n\nUser note after mirror';

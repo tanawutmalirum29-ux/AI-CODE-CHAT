@@ -4,7 +4,7 @@ from subprocess import check_output
 import sys
 import zipfile
 
-paths = check_output(['git','ls-files','-z','--','public',':(top,glob)*.js',':(top,glob)*.mjs',
+paths = check_output(['git','ls-files','-z','--','public','server.js',':(glob)src/**/*.js',':(glob)src/**/*.mjs',
                       'package.json',':(glob)self-hosted/*.mjs']).decode().split('\0')
 files = {Path(p) for p in paths if p}
 files.add(Path('self-hosted/apk.mjs'))

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID, createHash } from 'node:crypto';
 import pg from 'pg';
-import { saveR2, readStoredMedia, deleteUnlinked } from '../studio-r2.mjs';
+import { saveR2, readStoredMedia, deleteUnlinked } from '../src/studio/studio-r2.mjs';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mOsWHCCgYGBiYGBgYGBAQAWWgHks5ChOwAAAABJRU5ErkJggg==','base64');
 const hash=data=>createHash('sha256').update(data).digest('hex');
@@ -69,7 +69,7 @@ test('R2 migration is owner-scoped, bounded, repeatable and reversible without a
   assert.equal(new URL(url).hostname,'127.0.0.1');
   process.env.CLOUDFLARE_WORKER='1';
   process.env.CF_LOCAL_TEST='1';
-  const {workerRequest,studioStorage,workerStudioUpload}=await import('../worker-runtime.mjs');
+  const {workerRequest,studioStorage,workerStudioUpload}=await import('../src/runtime/worker-runtime.mjs');
   const service=binding(),env={DATABASE_URL:url+'?sslmode=disable',STUDIO_STORAGE:'r2',IMAGE_VAULT:service};
   const db=new pg.Client({connectionString:url});
   await db.connect();
@@ -145,9 +145,9 @@ test('direct Studio jobs use verified R2 receipts and recover the same job after
   assert.equal(new URL(url).hostname,'127.0.0.1');
   process.env.CLOUDFLARE_WORKER='1';
   process.env.CF_LOCAL_TEST='1';
-  const {workerRequest,prepareMedia,workerPool}=await import('../worker-runtime.mjs');
-  const {createStudio}=await import('../studio.js');
-  const {BRIDGE_IMAGE_PROTOCOL}=await import('../bridge-image-jobs.js');
+  const {workerRequest,prepareMedia,workerPool}=await import('../src/runtime/worker-runtime.mjs');
+  const {createStudio}=await import('../src/studio/studio.js');
+  const {BRIDGE_IMAGE_PROTOCOL}=await import('../src/studio/bridge-image-jobs.js');
   const service=binding(),env={DATABASE_URL:url+'?sslmode=disable',STUDIO_STORAGE:'r2',IMAGE_VAULT:service};
   const pool=workerPool(env.DATABASE_URL,'select 1');
   const login='direct-'+randomUUID(), owner=hash(login).slice(0,32);

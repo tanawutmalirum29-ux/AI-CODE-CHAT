@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FETCH_BUDGET, startJob, runSlice, controlJob, statusOf } from '../agent-job.mjs';
-import { createGithubClient } from '../github-agent.mjs';
+import { FETCH_BUDGET, startJob, runSlice, controlJob, statusOf } from '../src/agent/agent-job.mjs';
+import { createGithubClient } from '../src/agent/github-agent.mjs';
 import { projectJob } from '../public/job-progress.mjs';
 
 const sha = c => c.repeat(40);

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {station} from '../public/game-station.mjs';
-import {command,newGame} from '../game-project.mjs';
+import {command,newGame} from '../src/game/game-project.mjs';
 
 const create=()=>command(newGame('p'),{op:'save',revision:0,...station(),produce:true});
 test('revision guards, permissions, approvals, multiple versions and dependency queue',()=>{

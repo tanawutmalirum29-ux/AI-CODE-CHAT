@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isKobAIKey, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, kobModelTier, shouldPingOnQuickKey, isMiniMaxM31Flash, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from '../provider-utils.js';
+import { isKobAIKey, isKobAIBase, rankKobCodingModels, selectKobDefaultModel, kobModelTier, shouldPingOnQuickKey, isMiniMaxM31Flash, extractOpenAIReasoningDelta, buildOpenAIAssistantMessage } from '../src/providers/provider-utils.js';
 
 test('recognizes Kob AI keys by the provider prefix without exposing or parsing the secret', () => {
   assert.equal(isKobAIKey('kob_example:secret'), true);

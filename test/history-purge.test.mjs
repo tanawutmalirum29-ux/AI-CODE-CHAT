@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRunpodQwenChatProvider, planRunpodQwenTurnPurge } from '../history-purge.mjs';
+import { isRunpodQwenChatProvider, planRunpodQwenTurnPurge } from '../src/context/history-purge.mjs';
 
 const viewFor = history => history.map((message, index) => ({
   r: message.role === 'user' ? 'u' : 'a',

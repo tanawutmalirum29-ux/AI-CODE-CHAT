@@ -1,4 +1,4 @@
-import { createAIQueue } from '../ai-queue.mjs';
+import { createAIQueue } from '../src/providers/ai-queue.mjs';
 import { phoneOrigin } from './phone-origin.mjs';
 export { CodingJob } from './agent-object.mjs';
 import { createServer } from 'node:http';
@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto';
 import { httpServerHandler } from 'cloudflare:node';
 import { DurableObject } from 'cloudflare:workers';
 import { app, initializeWorkerApplication } from '../server.js';
-import { workerRequest, workerConfigurationError } from '../worker-runtime.mjs';
+import { workerRequest, workerConfigurationError } from '../src/runtime/worker-runtime.mjs';
 
 // The HTTP adapter can be loaded without initializing secret-dependent routes.
 const server=createServer((req,res)=>app(req,res));

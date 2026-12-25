@@ -9,9 +9,9 @@ import crypto from 'node:crypto';
 // service with local disk standing in for hydrated/checkpointed media files;
 // the separate Cloudflare integration suite verifies the real PostgreSQL VFS.
 process.env.CLOUDFLARE_WORKER = '1';
-const { workerRequest, prepareMedia } = await import('../worker-runtime.mjs');
-const { createStudio } = await import('../studio.js');
-const { BRIDGE_IMAGE_PROTOCOL } = await import('../bridge-image-jobs.js');
+const { workerRequest, prepareMedia } = await import('../src/runtime/worker-runtime.mjs');
+const { createStudio } = await import('../src/studio/studio.js');
+const { BRIDGE_IMAGE_PROTOCOL } = await import('../src/studio/bridge-image-jobs.js');
 
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(32, 1)]);
 const MODEL = 'qwen-rapid-aio-nsfw-v23', BASE = 'https://worker-test.example/v1';

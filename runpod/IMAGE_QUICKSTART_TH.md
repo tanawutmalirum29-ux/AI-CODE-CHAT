@@ -72,7 +72,13 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CO
 
 ## คืนพื้นที่บน Pod
 
-ใช้[ขั้นตอนตรวจและยืนยันลบรุ่นเก่า](../REMOVE_CHAT_GUIDE_TH.md) เฉพาะดิสก์ Pod เท่านั้น ไม่ลบ Global หรือ Network Volume
+ตรวจและลบเฉพาะไฟล์รุ่นเก่าที่จำแนกได้บนดิสก์ Pod นี้ ไม่ลบโมเดลปัจจุบันหรือข้อมูลใน Global/Network Volume
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired
+```
+
+ตรวจรายการและขนาดก่อนพิมพ์รหัสยืนยันจาก Terminal กด Enter เปล่าเพื่อยกเลิก ไม่มีการลบอัตโนมัติเมื่อเปลี่ยนโปรไฟล์
 
 <a id="duo-test"></a>
 

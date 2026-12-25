@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { pairRunPod } from '../runpod-pair.mjs';
+import { pairRunPod } from '../src/providers/runpod-pair.mjs';
 
 const pod='testpod42', key=randomBytes(36).toString('base64url'), token=randomBytes(32).toString('base64url');
 for (const [role,port] of [['studio',8001],['combo',8001],['chat',8000],['chat',9008],['chat',8001],['studio',80],['combo',8000],['combo',8188],['studio',65535]]) {
@@ -49,7 +49,7 @@ test('reject foreign URLs, invalid ports, redirects, replay and empty catalogs b
 });
 
 test('only expose recognized installation fields, never private Pod files or keys', async()=>{
-  const {installationStatus}=await import('../runpod-pair.mjs');
+  const {installationStatus}=await import('../src/providers/runpod-pair.mjs');
   const info=installationStatus({status:'ok',installation:{phase:'ready',mode:'global',verified:['vl','qwen4','duo','image',key],
     key, token, path:'/private', percent:111, budget:-1, gpuRate:1.23, gpu:'invalid\nname', cacheBytes:120}});
   assert.deepEqual(info,{status:'online',phase:'ready',mode:'global',verified:['image','qwen4','duo'],percent:100,gpuRate:1.23,cacheBytes:120});
@@ -65,7 +65,7 @@ test('HyperSwap pairing uses the two-image provider and requires consent on infe
   assert.equal(provider.type,'facefusion');
   assert.equal(provider.model,'hyperswap_1a_256');
   assert(!JSON.stringify(result).includes(key));
-  const {createAdapters,createHttp}=await import('../studio.js');
+  const {createAdapters,createHttp}=await import('../src/studio/studio.js');
   let calls=0;
   const adapters=createAdapters(createHttp({fetchImpl:async(url,request)=>{
     calls++;
@@ -85,7 +85,7 @@ test('HyperSwap pairing uses the two-image provider and requires consent on infe
 });
 
 test('Global Volume status exposes bounded names, byte counts and probe results only',async()=>{
-  const {installationStatus}=await import('../runpod-pair.mjs');
+  const {installationStatus}=await import('../src/providers/runpod-pair.mjs');
   const state={mode:'global',connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',mountPath:'/models/data',
     inventory:{qwen4:{bytes:123,complete:true}},reused:['qwen4'],damaged:1};
   const info=installationStatus({installation:{...state,inventory:{...state.inventory,
@@ -101,7 +101,7 @@ test('Global Volume status exposes bounded names, byte counts and probe results 
 });
 
 test('temporary and network model status never borrow a Global Volume identity',async()=>{
-  const {installationStatus}=await import('../runpod-pair.mjs');
+  const {installationStatus}=await import('../src/providers/runpod-pair.mjs');
   const payload={status:'installing',mode:'ephemeral',reused:['image'],inventory:{image:{bytes:42,complete:true}}};
   assert.deepEqual(installationStatus({...payload,connected:true,volumeId:'cmxxeunli000007kx7du8h9ye',
     mountPath:'/private',token}),payload);

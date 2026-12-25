@@ -3,7 +3,8 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 DATA_DIR=/app/data LOCAL_WORKSPACE_DIR=/app/data/workspaces
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY *.js *.mjs ./
+COPY server.js ./
+COPY src/ ./src/
 COPY public ./public
 RUN mkdir -p /app/data/workspaces && chown -R node:node /app/data
 USER node

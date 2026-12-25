@@ -12,10 +12,17 @@ await mkdir(compute, { recursive: true });
 await mkdir(staticDir, { recursive: true });
 
 // Copy only runtime entry files and their local modules; test/docs/build scripts stay out of compute.
-const runtimeFiles = (await readdir(root, { withFileTypes: true }))
-  .filter(entry => entry.isFile() && /\.(?:js|mjs|cjs)$/.test(entry.name))
-  .map(entry => entry.name);
-for (const name of runtimeFiles) await copyFile(path.join(root, name), path.join(compute, name));
+await copyFile(path.join(root, 'server.js'), path.join(compute, 'server.js'));
+await cp(path.join(root, 'src'), path.join(compute, 'src'), { recursive: true });
+async function countRuntimeFiles(dir) {
+  let count = 0;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) count += await countRuntimeFiles(path.join(dir, entry.name));
+    else if (entry.isFile()) count++;
+  }
+  return count;
+}
+const runtimeFileCount = 1 + await countRuntimeFiles(path.join(compute, 'src'));
 await copyFile(path.join(root, 'package.json'), path.join(compute, 'package.json'));
 
 const modulesDir = path.join(root, 'node_modules');
@@ -41,5 +48,5 @@ const computeMiB = computeBytes / (1024 * 1024);
 if (computeMiB > 220) throw new Error(`Amplify Compute bundle มีขนาด ${computeMiB.toFixed(1)} MiB เกินเพดาน 220 MiB`);
 
 console.log(`Amplify bundle created: ${path.relative(root, output)}`);
-console.log(`Compute files: ${runtimeFiles.length + 2}; static files copied from public/`);
+console.log(`Compute files: ${runtimeFileCount + 2}; static files copied from public/`);
 console.log(`Compute size: ${computeMiB.toFixed(1)} MiB (limit 220 MiB)`);

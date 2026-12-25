@@ -7,7 +7,7 @@ import { mobile } from './pair.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { root, read, write, preferences } from './config.mjs';
 import { forward } from './proxy.mjs';
-import { getAppVersionInfo } from '../app-version.js';
+import { getAppVersionInfo } from '../src/runtime/app-version.js';
 import { latestRelease } from './release.mjs';
 
 process.umask(0o077);

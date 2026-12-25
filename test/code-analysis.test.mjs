@@ -6,8 +6,8 @@ import path from 'node:path';
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-test-'));
 process.env.LOCAL_WORKSPACE_DIR = base;
-const { workspace } = await import('../local-workspace.js');
-const { analysisAvailable, reviewWrittenFile, deferralComments } = await import('../code-analysis.mjs');
+const { workspace } = await import('../src/agent/local-workspace.js');
+const { analysisAvailable, reviewWrittenFile, deferralComments } = await import('../src/agent/code-analysis.mjs');
 
 const page = (script, body = '') => `<!doctype html><html><body>${body}<script>\n${script}\n</script></body></html>`;
 const write = (login, files) => { workspace.write(login, files); return workspace.check(login, files); };

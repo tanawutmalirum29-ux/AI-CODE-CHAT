@@ -3,10 +3,10 @@ import {test} from 'node:test';
 import {once} from 'node:events';
 import {randomBytes,randomUUID} from 'node:crypto';
 import express from 'express';
-import {registerMaliPaint} from '../mali-paint.mjs';
+import {registerMaliPaint} from '../src/studio/mali-paint.mjs';
 import {canResumePaint,followPaint,submitPaint} from '../public/mali-paint.mjs';
 import {parseFocus} from '../public/duo-focus.mjs';
-import {pairRunPod} from '../runpod-pair.mjs';
+import {pairRunPod} from '../src/providers/runpod-pair.mjs';
 import {isDuoProvider,modelLabel} from '../public/runpod-profiles.mjs';
 
 test('paired Mali and Phukan receive only the current prompt and optional source on one owner-scoped Pod',async t=>{

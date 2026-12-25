@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { initializeWorkerApplication, agentServices } from '../server.js';
-import { workerRequest } from '../worker-runtime.mjs';
-import { checkpointStore } from '../agent-checkpoint.mjs';
-import { controlJob, jobTools, advanceJob, startJob, statusOf } from '../agent-job.mjs';
+import { workerRequest } from '../src/runtime/worker-runtime.mjs';
+import { checkpointStore } from '../src/agent/agent-checkpoint.mjs';
+import { controlJob, jobTools, advanceJob, startJob, statusOf } from '../src/agent/agent-job.mjs';
 
 const WEEK = 7 * 86400000;
 

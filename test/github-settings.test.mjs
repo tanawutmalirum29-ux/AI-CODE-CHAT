@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { registerGithubRoutes, githubToken, verifyGithubTarget } from '../github-settings.mjs';
+import { registerGithubRoutes, githubToken, verifyGithubTarget } from '../src/agent/github-settings.mjs';
 
 const credential = 'fixture-opaque-github-credential-12345';
 

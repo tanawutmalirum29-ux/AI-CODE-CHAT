@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { createGithubClient } from '../github-agent.mjs';
+import { createGithubClient } from '../src/agent/github-agent.mjs';
 
 // These are explicitly fake GitHub/model fixtures. No real repository is changed.
 test('authenticated GitHub agent works without a ZIP and preserves its repository across chat storage', { timeout: 20000 }, async t => {

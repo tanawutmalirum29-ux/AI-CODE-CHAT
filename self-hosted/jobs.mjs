@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkpointStore } from '../agent-checkpoint.mjs';
-import { advanceJob, controlJob, jobTools, startJob, statusOf } from '../agent-job.mjs';
+import { checkpointStore } from '../src/agent/agent-checkpoint.mjs';
+import { advanceJob, controlJob, jobTools, startJob, statusOf } from '../src/agent/agent-job.mjs';
 
 const week = 7 * 86400000;
 

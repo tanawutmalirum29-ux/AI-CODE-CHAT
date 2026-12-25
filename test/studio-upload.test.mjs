@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { parseUpload, existingUpload } from '../studio-upload.mjs';
+import { parseUpload, existingUpload } from '../src/studio/studio-upload.mjs';
 import { prepareImage, uploadFailure } from '../public/studio-upload.mjs';
 
 const jpeg = Buffer.from('ffd8ffe000104a4649460001010000010001','hex');

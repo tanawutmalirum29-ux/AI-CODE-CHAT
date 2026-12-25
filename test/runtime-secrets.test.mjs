@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadSessionSecret } from '../runtime-secrets.js';
+import { loadSessionSecret } from '../src/runtime/runtime-secrets.js';
 
  test('creates a strong session secret once and reuses it across restarts', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-code-chat-secrets-'));

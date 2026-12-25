@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createStudio } from '../studio.js';
+import { createStudio } from '../src/studio/studio.js';
 import { classifyMediaModel, mediaModelsOf, pickStudioModel, openaiImageSize, openaiVideoSize, normalizeAspect, normalizeCustomSize, sniffMedia, STUDIO_LIMITS } from '../public/studio-utils.mjs';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -306,7 +306,7 @@ test('delete removes item and its output files', async () => {
 });
 
 test('routes: upload/items/media/generate/delete work through the express handlers', async () => {
-  const { registerStudioRoutes } = await import('../studio.js');
+  const { registerStudioRoutes } = await import('../src/studio/studio.js');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-routes-'));
   const routes = {};
   const app = ['get', 'post', 'delete'].reduce((a, m) => (a[m] = (p, h) => { routes[m.toUpperCase() + ' ' + p] = h; }, a), {});
@@ -757,7 +757,7 @@ test('threads: deleting a chat removes only its items and media; running chats c
 });
 
 test('threads: old data without threadId is migrated into the first chat', async () => {
-  const { createStudioStore } = await import('../studio.js');
+  const { createStudioStore } = await import('../src/studio/studio.js');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-mig-'));
   const store = createStudioStore({ dataDir });
   const entry = store.load('u1');
@@ -769,7 +769,7 @@ test('threads: old data without threadId is migrated into the first chat', async
 });
 
 test('threads: routes expose list/create/rename/delete', async () => {
-  const { registerStudioRoutes } = await import('../studio.js');
+  const { registerStudioRoutes } = await import('../src/studio/studio.js');
   const routes = {};
   const app = ['get', 'post', 'delete'].reduce((a, m) => (a[m] = (p, h) => { routes[m.toUpperCase() + ' ' + p] = h; }, a), {});
   registerStudioRoutes(app, { dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'studio-thr-')), allowPrivate: false, pollMs: 5, fetchImpl: async () => okPng(), loadSettings: async () => ({ providers: [] }), resolveProvider: p => ({ type: 'openai', base: 'https://api.example.com/v1', key: 'sk-x-test-key-123', model: p.model }), assertPublic: async () => {} });
@@ -814,7 +814,7 @@ test('removeAll skips jobs that are still running', async () => {
 });
 
 test('routes: only private owners can delete items, obsolete visitor routes are absent', async () => {
-  const { registerStudioRoutes } = await import('../studio.js');
+  const { registerStudioRoutes } = await import('../src/studio/studio.js');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-del-routes-'));
   const routes = {};
   const app = ['get', 'post', 'delete'].reduce((a, m) => (a[m] = (p, h) => { routes[m.toUpperCase() + ' ' + p] = h; }, a), {});

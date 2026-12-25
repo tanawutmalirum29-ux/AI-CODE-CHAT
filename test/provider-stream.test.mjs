@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sseData } from '../provider-stream.mjs';
+import { sseData } from '../src/providers/provider-stream.mjs';
 
 const bytes = value => new TextEncoder().encode(value);
 

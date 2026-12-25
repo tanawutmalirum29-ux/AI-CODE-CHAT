@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordMatches, SHARED_LOGIN } from '../password-auth.js';
+import { passwordMatches, SHARED_LOGIN } from '../src/runtime/password-auth.js';
 
 test('all authenticated visitors use one shared data namespace', () => {
   assert.equal(SHARED_LOGIN, 'shared');

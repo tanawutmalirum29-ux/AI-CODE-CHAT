@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDataCrypto, redactSensitiveText } from '../data-crypto.js';
+import { createDataCrypto, redactSensitiveText } from '../src/runtime/data-crypto.js';
 
 test('AES-256-GCM: เข้ารหัส/ถอดรหัสข้อมูลปกติและภาษาไทย', () => {
   const crypto = createDataCrypto({ dataKey: 'stable-data-key-for-test', sessionSecret: 'stable-session-secret-for-test' });

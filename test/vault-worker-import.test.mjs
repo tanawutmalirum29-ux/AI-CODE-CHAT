@@ -10,8 +10,8 @@ test('Worker Vault imports serialize briefly, retry safely and preserve unrelate
   assert.equal(new URL(url).hostname,'127.0.0.1');
   process.env.CLOUDFLARE_WORKER='1';
   process.env.CF_LOCAL_TEST='1';
-  const {workerRequest,prepareMedia}=await import('../worker-runtime.mjs');
-  const {createStudio}=await import('../studio.js');
+  const {workerRequest,prepareMedia}=await import('../src/runtime/worker-runtime.mjs');
+  const {createStudio}=await import('../src/studio/studio.js');
   const env={DATABASE_URL:url+'?sslmode=disable'};
   const client=new pg.Client({connectionString:url});
   await client.connect();
