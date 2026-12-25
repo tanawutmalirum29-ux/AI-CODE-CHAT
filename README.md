@@ -1,321 +1,180 @@
 # AI Code Chat
 
-[สารบัญคู่มือภาษาไทยฉบับเต็ม](docs/README.md) · แยกคู่มือปัจจุบันจากบันทึกรุ่นเก่า
+พื้นที่ทำงานส่วนตัวสำหรับเขียนโค้ดกับ AI ทำงานกับ GitHub และสร้างภาพ วิดีโอ เกม หรือมังงะในเว็บเดียว เข้าสู่ระบบแอดมินเพื่อใช้เครื่องมือของเจ้าของเท่านั้น
 
-**เว็บและ RunPod รุ่น 1.70.2** · [การเปลี่ยนแปลง](CHANGELOG.md) · [โหมดพู่กันและการสลับดูโอ้](runpod/ADAPTIVE_GPU_TH.md) · [ผลตรวจและวิธีวัดบน A40](runpod/PERFORMANCE_TH.md)
+**เว็บ 1.70.2** · Node.js 22+ · [มีอะไรใหม่](CHANGELOG.md) · [คู่มือไทย](docs/README.md)
 
-พื้นที่ทำงาน AI ส่วนตัวสำหรับเจ้าของเท่านั้น เข้าสู่ระบบที่หน้าแอดมินเพื่อใช้ AI Code Chat, นักพัฒนา AI, Media Studio, Game Studio และ Manga Studio ระบบสร้างสื่อและรหัสเชิญสาธารณะถูกยกเลิกแล้ว ไม่ลบข้อมูลหรือ Provider เดิม
+[รันเว็บ](#server) · [RunPod](#runpod) · [Android](#android) · [คู่มือตามงาน](#guides)
 
-[มะลิ + พู่กัน](#duo) · [มะลิ](#mali) · [คำสั่งรายโมเดล](#runpod) · [วิธีเชื่อมต่อ](#connection) · [เก็บและย้ายโมเดล](#storage) · [รันเว็บ](#server) · [Android](#android) · [คู่มือ](#guides)
+<a id="server"></a>
 
-## สนทนาต่อเมื่อบริบทใกล้เต็ม
+## รันเว็บบนเครื่อง
 
-ในหน้าแชทกด **บริบทและความจำ** เหนือช่องพิมพ์เพื่อดูงบโทเคน แหล่งข้อมูล และผลเครื่องมือล่าสุด เลือก **ย่อบริบทตอนนี้** หรือปล่อยให้ระบบย่อเมื่อใกล้เต็ม การย่อเก็บข้อความต้นฉบับไว้ในห้อง เปิดดู แก้ไข หรือลบเฉพาะบันทึกได้จากหน้าต่างเดียวกัน
+1. ติดตั้ง Node.js 22+ ตาม [.nvmrc](.nvmrc)
+2. ตั้ง `ADMIN_PASSWORD` ผ่าน Environment ของเครื่องที่รันเว็บ ดูตัวเลือกใน [.env.example](.env.example)
+3. รันคำสั่งจาก Root ของโปรเจกต์
 
-**ความต้องการส่วนตัวข้ามห้อง** ใช้สำหรับความชอบทั่วไปของบัญชี เช่น ภาษาและรูปแบบคำตอบ ส่วนข้อมูลเฉพาะงานให้ใช้ความจำโปรเจกต์ บริการนี้ใช้บัญชีผู้ดูแลร่วมในแต่ละการติดตั้ง ผู้ใช้รหัสผู้ดูแลชุดเดียวกันจะเห็นความจำเดียวกัน
+```bash
+npm ci
+npm start
+```
 
-[วิธีปรับเกณฑ์ การแยกข้อมูล ผลวัดและข้อจำกัด](docs/coding/ADAPTIVE_CONTEXT_TH.md)
+4. เปิด [localhost:3000/admin](http://localhost:3000/admin) เข้าสู่ระบบและเพิ่ม AI Provider
+5. เริ่มเขียนโค้ดที่ [/admin/coding](http://localhost:3000/admin/coding)
+
+มี Ollama, llama.cpp หรือ OpenAI-compatible API อยู่แล้ว? [เชื่อมด้วย AI Server ส่วนตัว](docs/providers/ai-server-th.md#upstream)
 
 ## RunPod
 
-**เลือกชุดเดียว แล้วคัดลอกคำสั่งทั้งบรรทัดลง Terminal ของ Pod** ทุกคำสั่งในหมวด RunPod ติดตั้งโมเดล เชื่อมเว็บอัตโนมัติ และเตรียม QR, URL กับ API Key สำรองในครั้งเดียว
+เปิดหมวดด้านล่างเพื่อคัดลอกคำสั่งลง Terminal ของ Pod หรือเลือกจากหน้า **GPU และ RunPod** ตัวเลขดิสก์เป็นพื้นที่แนะนำรวม Runtime [รายละเอียดสเปก](runpod/IMAGE_QUICKSTART_TH.md#hardware)
 
-1. เปิด Pod ที่คุณมีสิทธิ์ใช้งาน เลือก PyTorch พร้อม CUDA และพื้นที่ดิสก์พอสำหรับชุดที่เลือก [ดูขนาดโมเดลและสเปก](runpod/IMAGE_QUICKSTART_TH.md#hardware)
-2. ถ้าต้องการ QR และลิงก์สำรอง ให้เปิด **HTTP 8001** หรือพอร์ต HTTP อื่นใน RunPod แยกจาก Jupyter ถ้าไม่มีพอร์ตที่เข้าถึงได้ ระบบยังเชื่อมออกไปหาเว็บได้
-3. ไม่ต้องแนบ Global หรือ Network Volume ระบบติดตั้งใช้ Pod Disk เท่านั้น เตรียมพื้นที่ให้ครบก่อนเริ่มเช่า GPU
-
-**ทั้ง 9 โปรไฟล์ใช้ VRAM ก่อนโดยอัตโนมัติ** ใช้คำสั่งเดิมได้ทั้ง QR และ API Key ส่วนตัว ระบบเผื่อพื้นที่สำหรับคำนวณและตรวจหน่วยความจำว่างก่อนโหลด RAM ยังใช้กับไฟล์ที่อ่านเข้ามา งานบน CPU และส่วนเกินที่ GPU รับไม่ไหว [ดูรายละเอียดแยกตามโปรไฟล์](runpod/ADAPTIVE_GPU_TH.md)
-
-> **คำสั่งเปิด AI ล่าสุดจะแทนที่งานเดิมทั้ง Pod** ทั้ง QR และ API Key ส่วนตัว รวมถึงงานที่ยังไม่เสร็จและตัวติดตั้ง ใช้ Terminal ที่สองได้เลย ระบบสงวน Jupyter, SSH และโปรเซสอื่น หากพอร์ตถูกใช้โดยบริการอื่นให้เลือกพอร์ตว่าง
-
-กฎสำหรับผู้พัฒนา ทุกโปรไฟล์ต้องใช้คำสั่ง QR เดียวกับปุ่มคัดลอก เปลี่ยนเฉพาะชื่อท้ายบรรทัด
-
-> **ก่อนรัน** เปิด HTTP 8001 ใน RunPod และรอให้งานเดิมเสร็จ ตัวติดตั้งอาจหยุดบริการ AI เดิม เชื่อมต่อผ่าน QR หรือ URL และ API Key เท่านั้น
+- ใช้ Pod ที่คุณมีสิทธิ์ใช้ GPU; เตรียม HTTP 8001 สำหรับ QR หรือ URL + API Key
+- เลือกคำสั่งเพียงชุดเดียว รอให้งานเดิมเสร็จก่อนเปลี่ยนโมเดล คำสั่งใหม่อาจหยุดบริการ AI เดิม
+- เก็บ QR และ API Key เป็นความลับ ระบบใช้ Pod Disk ที่ `/opt/aicc` เท่านั้น ไฟล์อาจหายเมื่อ Stop หรือเปลี่ยนเครื่อง
 
 <a id="duo"></a>
 
-### มะลิ + พู่กัน · สร้างภาพในแชทเขียนโค้ด
+<details>
+<summary><strong>มะลิ + พู่กัน · สนทนาและสร้างภาพ</strong></summary>
 
-**Qwen4 Prompt และ Qwen Rapid AIO v23 ใช้ GPU เดียวกัน** เลือก CUDA development ที่มี `nvcc` บน Linux x86-64, GPU ระดับ 48 GB (รวม A40 ที่รายงาน 45 GiB), RAM รวมอย่างน้อย 32 GiB ไฟล์โมเดลรวมประมาณ 60.45 GB แนะนำจัดสรรดิสก์ Pod 100 GB เพื่อให้พอสำหรับโมเดลและ Runtime
+**Qwen4 Prompt + Qwen Rapid AIO v23 (`duo`)** · GPU 48 GB class · RAM รวม 32 GiB · ดิสก์ 100 GB · CUDA development พร้อม `nvcc`
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local duo
 ```
 
-**กู้มะลิโดยรักษางานปกติ** เปิด Terminal ที่สองบน Pod ที่เริ่มด้วยรุ่นนี้ ใช้ `duo` หรือ `qwen4` ตามชุดที่เปิด ระบบตรวจ GPU และคิวผ่าน Bridge เดิม ไม่ติดตั้งใหม่และไม่ส่งงานเดิมซ้ำ [หลักฐานและข้อจำกัด](runpod/RECOVERY_TH.md)
+[การสร้างภาพและ Mask](docs/studio/media-inputs-th.md) · [ตรวจการสลับ GPU](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
 
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/recover.sh | bash -s -- duo
-```
-
-**ถ้าเพิ่งใช้พู่กันเดี่ยว** รันคำสั่ง `bootstrap.sh` สำหรับ duoจาก Terminal ใหม่ได้เลย ตัวติดตั้งตรวจขนาดรวมก่อนหยุดบริการเดิม แล้ววัดอีกครั้งเมื่อคืนหน่วยความจำ ต้องมี VRAM ว่าง 34 GiB และ RAM ระบบว่างอย่างน้อย 8 GiB ก่อนลองเปิดชุดคู่ [ดูวิธีตรวจหน่วยความจำ](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
-
-1. เปิด [แชทเขียนโค้ด](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding) แล้วเลือก **มะลิ + พู่กัน · โหมดภาพ** ในเมนูโมเดลด้านบน หรือกด **สร้างภาพ** ข้างปุ่มพรอมต์
-2. เลือก Pod ส่วนตัวที่จับคู่ไว้ผ่าน QR หรือ API Key
-3. เลือกวิธีทำงาน ระบบเริ่มที่ **ให้มะลิเลือกตอบหรือวาด** ถ้าต้องการข้อความอย่างเดียวให้เลือก **คุยกับมะลิอย่างเดียว** หรือ **เขียนพรอมป์อย่างเดียว** ถ้าอยากให้มะลิช่วยก่อนวาดให้เลือก **ปรับพรอมป์แล้ววาด**
-4. ถ้ามีพรอมป์พร้อมใช้ ให้เลือก **ส่งพรอมป์ให้พู่กันทันที** และเว้นช่อง **ให้มะลิตรวจภาพ** ว่างไว้ งานนี้จะข้ามมะลิทั้งก่อนและหลังวาด เปิดการตรวจภาพได้เมื่อต้องการเทียบผลกับคำขอ การตรวจใช้เวลาเพิ่มและอาจต้องสลับโมเดลอีกครั้ง
-5. พิมพ์ข้อความเพื่อสร้างภาพใหม่ 1024 × 1024 หรือกด **แนบภาพ** แล้วเลือกภาพหนึ่งภาพจากเครื่องหรือ Image Vault เช่น “เปลี่ยนฉากหลังเป็นสวนหลังฝนตก คงแมวตัวเดิมกับท่านั่งไว้” ระบบส่งภาพเข้ากระบวนการแก้ไขภาพของพู่กันโดยตรง ดูพรอมป์และดาวน์โหลดผลได้ในแชท แม้ขั้นตรวจภาพจะล้มเหลว
-
-#### แก้เฉพาะจุดในดูโอ้
-
-แนบภาพหนึ่งภาพ บอกจุดที่จะแก้ เช่น “เปลี่ยนหมวกเป็นสีแดง” แล้วเลือก **แก้เฉพาะจุด · มะลิเลือก** เพื่อให้มะลิครอปและเสนอ Mask หรือ **แก้เฉพาะจุด · ระบายเอง** เพื่อเริ่มจากพื้นที่ว่าง ใช้ **ระบาย** และ **ลบ** ปรับส่วนสีชมพู ย้อนหรือทำซ้ำได้ กด **ครอป** เพื่อลากขอบหรือย้ายกรอบ หรือเลือก **ครอปตาม Mask** ให้ครอบจุดที่แก้ทั้งหมด
-
-ตรวจคำสั่งและยืนยันการใช้ Inpaint กับตัวละครสมมติที่เป็นผู้ใหญ่ตามเงื่อนไข Studio ก่อนส่งให้พู่กัน การเลือกอัตโนมัติส่งภาพย่อทั้งภาพให้มะลิดู ส่วนการระบายเองข้ามขั้นนี้ พู่กันรับเฉพาะภาพในกรอบและ Mask หลังยืนยัน
-
-เว็บนำผลกลับมาวางเฉพาะพิกเซลที่เลือกบนต้นฉบับที่ถอดรหัสแล้ว และบันทึกเป็น PNG ขนาดเท่าเดิม รองรับต้นฉบับไม่เกิน 16,777,216 พิกเซล ขณะรองานให้กลับมาใช้เบราว์เซอร์เดิม เว็บเก็บต้นฉบับและ Mask ชั่วคราวใน IndexedDB ลบเมื่อบันทึกสำเร็จหรือยกเลิก และล้างรายการหมดอายุ 24 ชั่วโมงเมื่อใช้เครื่องมือครั้งถัดไป หากเลือกพื้นที่ไม่ได้ให้ระบายเอง ระบบจะไม่ส่งวาดทั้งภาพแทน
-
-**ภาพอ้างอิง** ใช้ภาพที่แนบในข้อความนี้เท่านั้น [ขนาดไฟล์และการส่งภาพ](docs/studio/media-inputs-th.md)
-
-**ใช้ Pod เดิม** อัปเดตเว็บและรันตัวติดตั้ง `duo` รุ่นเดียวกันบน Pod หลังงานเดิมเสร็จ โหมดนี้ต้องใช้เครื่องที่รองรับการเรียกพู่กันจากแชท
-
-ถ้าต้องการหยุดงานที่เครื่อง ให้ใช้ปุ่มยกเลิกและรอการยืนยันจาก Pod ส่วน **พักรอ** หยุดติดตามบนเว็บเท่านั้น กด **ติดตามงานเดิม** เพื่อรับผลโดยไม่สั่งสร้างซ้ำ ถ้ารีโหลดหน้าระหว่างรอ เว็บจะติดตามงานล่าสุดต่อเมื่อเปิดแชทเดิม เว็บจะเก็บไฟล์ที่รับแล้วใน Studio หากบันทึกไม่ได้ให้ดาวน์โหลดก่อนปิดหน้า
-
-[วิธีตรวจการสลับ GPU ด้วยภาพทดสอบบน Pod จริง](runpod/IMAGE_QUICKSTART_TH.md#duo-test)
+</details>
 
 <a id="mali"></a>
 
-### มะลิ · สนทนาและวิเคราะห์ภาพ
+<details>
+<summary><strong>มะลิ · สนทนาและวิเคราะห์ภาพ</strong></summary>
 
-**สนทนา เขียนพรอมป์ และวิเคราะห์ภาพด้วย Qwen4-35B-A3B-Uncensored พร้อม Vision และ Repair LoRA** ใช้ GPU 48 GB ขึ้นไป เลือก CUDA development ที่มี `nvcc` แนะนำดิสก์ 64 GB
+**Qwen4-35B-A3B พร้อม Vision และ Repair LoRA (`qwen4`)** · GPU 48 GB class · ดิสก์ 64 GB · CUDA development พร้อม `nvcc`
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local qwen4
 ```
 
-เลือก **มะลิ** ในช่องเลือก AI ของแชตหลังจับคู่ด้วย QR พิมพ์ฉากที่ต้องการเพื่อรับพรอมป์ภาษาอังกฤษพร้อมคัดลอก หรือระบุภาษาที่ต้องการ มะลิช่วยเขียนพรอมป์ หากต้องการให้มะลิวาดและตรวจภาพในแชท ให้เลือก[ชุดมะลิ + พู่กัน](#duo)
+[การใช้งานมะลิ](docs/providers/ai-server-th.md) · [Context และการกู้คืน](runpod/RECOVERY_TH.md)
 
-Context เริ่มที่ **8,192 โทเคน** ทั้ง `qwen4` และ `duo` เลือก 4K, 8K, 16K, 32K, 64K หรือกำหนดเองจากหน้า GPU ตอนสร้างคำสั่ง หรือเติม `--context=16K` ก่อนชื่อชุด เช่น `--qr --context=12288 duo` ค่า `AICC_CONTEXT` ใช้ได้เช่นกัน ระบบปัดขึ้นทีละ 256 โทเคนและตรวจขีดจำกัดของโมเดลกับหน่วยความจำจริง หากเปิดไม่ได้ให้ลด Context แล้วลองใหม่
-
-มะลิรุ่นนี้โหลดตาราง PLE ขนาด 10.73 GiB และตาราง token ขนาด 515 MiB ลง GPU ตอนเปิด ลดการอ่านไฟล์จากดิสก์ระหว่างตอบ จึงอาจเห็น VRAM สูงขึ้นและใช้เวลาโหลดครั้งแรกเพิ่มขึ้น [ดูวิธีอ่านค่า RAM, VRAM และการตรวจ tensor](runpod/RECOVERY_TH.md)
-
-ในแชทมะลิที่จับคู่ Pod รุ่นนี้และรองรับ `mali_context_v1` เลือก **Context มะลิ** เหนือช่องพิมพ์เพื่อปรับเอง หรือเลือก **อัตโนมัติถึง 64K** ให้ขยายเมื่อพื้นที่สำหรับคำตอบใกล้หมด มีผลตอนส่งข้อความถัดไป การเปลี่ยนขนาดต้องรอคิวว่างและโหลดโมเดลใหม่ ขนาดที่ใช้จริงเป็นค่าร่วมของ Pod ถ้าไม่ต้องการเปลี่ยนให้ใช้ **ตาม Pod**
-
-เมื่อจับคู่ Pod รุ่นนี้ด้วย QR แชทมะลิรองรับการรับข้อความต่อเมื่อเครือข่ายสะดุดชั่วคราว เปิดแท็บเดิมไว้และปิด Agent สำหรับการเชื่อมต่อใหม่จากเบราว์เซอร์ กดหยุดเพื่อขอยกเลิกงานที่ Pod รายละเอียดระยะเวลารับผลอยู่ใน[รายงาน](runpod/PERFORMANCE_TH.md)
-
-มะลิใช้ไฟล์ชุดเดียวกับ `qwen4-prompt` ชุดติดตั้งจะตรวจไฟล์เดิมก่อนและดาวน์โหลดเฉพาะส่วนที่ขาด หากเคยใช้มะลิรุ่นเล็กให้เปลี่ยนมาใช้คำสั่งด้านบน [รายละเอียดการเปลี่ยนรุ่น](docs/providers/ai-server-th.md)
-
-### คำสั่งรายโมเดล
-
-กดชื่อหมวดเพื่อดูคำสั่ง หรือเลือกชุด AI ในหน้า **GPU และ RunPod → ติดตั้ง AI ส่วนตัว · QR / API Key** แล้วกด **คัดลอกคำสั่ง**
+</details>
 
 <details>
-<summary><strong>AI Coder · เขียนโค้ดและพัฒนาโปรเจกต์ · Qwen2.5 Coder และ Qwen3 Coder</strong></summary>
+<summary><strong>AI Coder · เขียนโค้ด</strong></summary>
 
-**Qwen2.5 Coder 14B · VRAM ว่างอย่างน้อย 12 GiB**
+**Qwen2.5 Coder 14B · VRAM ว่าง ≥ 12 GiB · ดิสก์แนะนำ 40 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local coder14
 ```
 
-**Qwen3 Coder 30B · VRAM ว่างอย่างน้อย 22,000 MiB**
+**Qwen3 Coder 30B · VRAM ว่าง ≥ 22,000 MiB · ดิสก์แนะนำ 40 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local coder30
 ```
 
-**AI เขียนโค้ดระดับสูง · VRAM 48 GB**
-
-Qwen3-Coder-Next 80B GGUF Q3_K_M · 38,322,487,328 bytes (38.32 GB / 35.69 GiB) · NVIDIA A40 / RTX A6000 / L40S ระดับ 48 GB; ต้องมีพื้นที่ Pod Disk ว่างอย่างน้อยประมาณ 42 GiB ถ้ายังไม่มีไฟล์เดิม และ CUDA development template. เริ่ม Context 8K; ระบุ `--context=16K` หรือ `--context=32K` เมื่อ VRAM ผ่านเกณฑ์ ตัวติดตั้งตรวจ VRAM ก่อนดาวน์โหลดและโหลดเต็ม GPU ไม่แบ่งลง CPU. QR/API ใช้พอร์ต HTTP 8001 เป็นค่าเริ่มต้น (เปิด 8001 ใน RunPod). หาก VRAM ไม่ถึงเกณฑ์ Q3_K_M จะเลือก UD-Q3_K_M ขนาด 35.94 GB จากโมเดลเดียวกันก่อนดาวน์โหลด พร้อมแสดงชื่อไฟล์จริง; กำหนด `AICC_CODER_QUANT=q3_k_m` เพื่อบังคับรุ่นหลัก.
+**Qwen3-Coder-Next 80B Q3_K_M · GPU 48 GB class · ดิสก์ว่างประมาณ 42 GiB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local coder48
 ```
 
-ทดสอบจริงตอนเปิด Pod: health, model alias, Context, CUDA allocation, streaming/tool calling; ยังไม่รับรองผลบน A40 จริงจนกว่าขั้นตอนดังกล่าวจะผ่าน. [ไฟล์ที่ตรึง revision](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/blob/ce09c67b53bc8739eef83fe67b2f5d293c270632/Qwen3-Coder-Next-Q3_K_M.gguf) และ [สถาปัตยกรรม Qwen](https://huggingface.co/Qwen/Qwen3-Coder-Next/blob/main/config.json).
-
-**นักพัฒนา AI ส่วนตัว (อ่าน/แก้ GitHub ผ่าน Worker)**
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_SITE=https://ai-code-chat.tanawutmalirum29.workers.dev bash -s -- --local coder30
-```
-
-เปลี่ยน `coder30` เป็น `coder14` สำหรับ GPU เล็ก หรือ `coder48` สำหรับ 48 GB ตัวรันใช้ไฟล์เดิมและปรับจำนวนงานคอมไพล์ตามทรัพยากรเมื่อจำเป็น จับคู่ครั้งแรกจากหน้า นักพัฒนา AI; หากจับคู่เว็บเดิมแล้วไม่ต้องใส่รหัสใหม่ เพิ่ม `--re-pair` ท้ายคำสั่งเมื่อต้องการจับคู่ใหม่ ไม่ใช้ Global/Network Volume
+ทุก Coder ใช้ CUDA development พร้อม `nvcc`; Coder48 ใช้ Context 8K/16K/32K ตาม VRAM จริง อาจเลือก UD-Q3_K_M เมื่อรุ่นหลักไม่พอดี [รายละเอียดโมเดล](runpod/CODER_TH.md#โมเดลและเครื่อง) · [Developer Worker แก้ไฟล์ GitHub](runpod/CODER_TH.md#เริ่มงานแรก)
 
 </details>
 
 <details>
 <summary><strong>พู่กัน · สร้างและแก้ไขภาพ</strong></summary>
 
-**Qwen Rapid AIO v23 · สร้างภาพ · แนะนำ VRAM 24 GB และ RAM 48 GB**
+**Qwen Rapid AIO v23 · แนะนำ VRAM 24 GB, RAM 48 GB · ดิสก์ 60 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local image
 ```
 
-เปิด [แชท](https://ai-code-chat.tanawutmalirum29.workers.dev/admin/coding) แล้วเลือก **พู่กัน · สร้างภาพ** จากเมนูโมเดลด้านบนได้เลยแม้ยังไม่มีโมเดลแชท เลือก Pod ที่จับคู่ แล้วกด **ส่งให้พู่กัน** พู่กันรับข้อความหรือภาพต้นฉบับหนึ่งภาพ ถ้าต้องการให้มะลิดูภาพและกลับมาตอบเมื่อวาดเสร็จ ให้เปิด [ชุด duo](#duo)
-
-**HyperSwap 1a · ภาพที่ได้รับอนุญาตเท่านั้น · Python 3.12, CUDA 12 และ ffmpeg**
+**HyperSwap 1a · CUDA GPU (เกณฑ์เริ่มต้น 4,096 MiB), Python 3.12, CUDA 12, ffmpeg · ดิสก์ 30 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local hyperswap
 ```
+
+HyperSwap ใช้เฉพาะภาพที่ได้รับอนุญาต [คู่มือ Face Swap](docs/studio/FACE_SWAP_GUIDE_TH.md) · [ภาพอ้างอิงและพู่กัน](docs/studio/media-inputs-th.md)
 
 </details>
 
 <details>
 <summary><strong>Video AI · สร้างวิดีโอ</strong></summary>
 
-**Qwen Rapid + Wan 2.2 TI2V-5B · สร้างภาพและวิดีโอ**
+**Qwen Rapid + Wan 2.2 TI2V-5B · VRAM รวม ≥ 15,000 MiB · ดิสก์ 85 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local video
 ```
 
-**Qwen Rapid + Sulphur 2 · วิดีโอพร้อมเสียง รุ่นทดลอง · GPU 48 GB ขึ้นไป**
+**Qwen Rapid + Sulphur 2 · วิดีโอพร้อมเสียง (ทดลอง) · GPU 48 GB class, RAM 64 GB · ดิสก์ 120 GB**
 
 ```bash
 curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local sulphur
 ```
 
-</details>
+[คู่มือ RunPod และสเปก](runpod/IMAGE_QUICKSTART_TH.md#hardware) · [การใช้หน่วยความจำ](runpod/ADAPTIVE_GPU_TH.md)
 
-Coder ทั้งสองรุ่นต้องใช้ CUDA development ที่มี `nvcc` แบบ QR/API ใช้โมเดลผ่านแชตและ API หากต้องการให้แก้ไฟล์ รันทดสอบ หรือเปิด PR ให้ใช้[ตัวติดตั้งนักพัฒนาแบบส่วนตัว](runpod/CODER_TH.md)
+</details>
 
 <a id="connection"></a>
 
-## เชื่อมต่อและตรวจสถานะ
+### เชื่อมต่อและตรวจสถานะ
 
-### เชื่อม RunPod ส่วนตัว
-
-| วิธี | วิธีใช้งาน |
-|---|---|
-| QR | เปิดหน้า GPU → สแกน QR เชื่อมต่อ AI ใช้ QR ใน Terminal หรือ PNG ภายใน 10 นาที ใช้ครั้งเดียว |
-| URL + API Key | กรอก URL ที่ลงท้าย /v1 และ API Key ในหน้าตั้งค่า Provider หรือ GPU |
-
-- เปิด HTTP 8001 ใน RunPod ก่อนรัน หากต้องการพอร์ตอื่นให้กำหนด `AICC_PORT` ก่อน bash
-- QR หมดอายุให้ใช้คำสั่ง Renew ที่แสดงใน Terminal ไม่ต้องดาวน์โหลดใหม่
-- เก็บ QR และคีย์เป็นความลับ บริการ Share เดิมถูกยกเลิก คำสั่งเก่าที่มี `--share` จะเปลี่ยนเป็น QR ส่วนตัว
-- งานนักพัฒนา AI ใช้การจับคู่ส่วนตัวจากหน้า Developer ตามเดิม
+- **QR:** หน้า GPU → สแกน QR เชื่อมต่อ AI; ใช้ครั้งเดียวใน 10 นาที หมดอายุใช้ Renew ที่ Terminal
+- **URL + API Key:** ตั้ง Provider หรือ GPU ด้วย URL ลงท้าย `/v1` และคีย์จาก Terminal [เลือกหรือคืนพอร์ต](runpod/IMAGE_QUICKSTART_TH.md#ports)
 
 <a id="storage"></a>
 
-## ที่เก็บโมเดล RunPod: Pod Disk เท่านั้น
-
-ทุกคำสั่งติดตั้งใช้ container disk ที่ `/opt/aicc` โดยอัตโนมัติ ไม่อ่าน ไม่เขียน ไม่ย้าย และไม่ลบไฟล์บน Global หรือ Network Volume แม้ยังแนบอยู่ ไม่ต้องตั้ง Secret สำหรับจัดเก็บโมเดล การใช้ Pod ใหม่ที่ไม่มีไฟล์เดิมต้องดาวน์โหลดจากต้นทางอีกครั้ง และข้อมูลใน Pod อาจหายเมื่อหยุดหรือเปลี่ยนเครื่อง
-
-**ค้นหาโมเดลเดิมที่อยู่บนดิสก์ของ Pod นี้** โดยไม่สแกน Volume:
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --scan
-```
-
-### ล้างเฉพาะโมเดลรุ่นเก่า
-
-ล้างได้เฉพาะไฟล์รุ่นเก่าที่ระบบระบุบน Pod Disk เท่านั้น [ตรวจเงื่อนไขก่อนลบ](runpod/IMAGE_QUICKSTART_TH.md#remove)
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --clean-retired --local
-```
-
-ตรวจรายชื่อไฟล์แล้วพิมพ์รหัสยืนยันที่ Terminal แสดง กด Enter เปล่าเพื่อยกเลิก การเปลี่ยนชุดติดตั้งตามปกติเก็บไฟล์เดิมไว้
-
-### เปลี่ยนโมเดลบน Pod เดิม
-
-รอให้งานเดิมเสร็จแล้วรันคำสั่งของรุ่นใหม่ ระบบจะเก็บไฟล์โมเดลเดิมไว้ หากต้องการคืนพื้นที่ค่อย[ตรวจแผนลบสำเนาบนดิสก์ Pod](runpod/IMAGE_QUICKSTART_TH.md#remove)
+**Pod Disk:** ใช้ไฟล์เดิมที่ตรวจ SHA-256 แล้ว ดาวน์โหลดเฉพาะที่ขาด ไม่แตะ Global/Network Volume [ตรวจไฟล์และคืนพื้นที่](runpod/IMAGE_QUICKSTART_TH.md#remove) · [ตัวเลือก Runtime](runpod/IMAGE_QUICKSTART_TH.md#runtime-options) · [ผลทดสอบ](runpod/PERFORMANCE_TH.md)
 
 <a id="private"></a>
 
-## ใช้งานส่วนตัว
-
-**RunPod ส่วนตัว** คำสั่งเดิมสำหรับชุดสร้างภาพใช้ QR หรือกรอก URL และคีย์เอง ไม่มีการลงทะเบียนแชร์อัตโนมัติ [ดูวิธีเลือกชุดอื่น](runpod/IMAGE_QUICKSTART_TH.md#private)
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash
-```
-
-**เชื่อม API ที่เปิดอยู่แล้ว** ใช้ [AI Server](docs/providers/ai-server-th.md#upstream) สำหรับ Ollama, llama.cpp หรือ API ที่รองรับ OpenAI บนเครื่องของคุณ แล้วจับคู่ด้วย QR ส่วนตัว
-
-<a id="server"></a>
-
-## รันเว็บไซต์
-
-ใช้ Node.js 22 ขึ้นไป ตั้ง `ADMIN_PASSWORD` ผ่าน environment ก่อนรัน `npm ci` และ `npm start` เปิด [หน้าแอดมิน](http://localhost:3000/admin/coding) แล้วเพิ่ม Provider ในการตั้งค่า ดูตัวเลือกอื่นใน [.env.example](.env.example) เก็บคีย์จริงในระบบ Secrets ของเครื่องที่รันเว็บ
+**การเชื่อมต่อส่วนตัวอื่น ๆ:** [เมนูติดตั้ง RunPod](runpod/IMAGE_QUICKSTART_TH.md#private) · [นักพัฒนา AI แบบ Worker](runpod/CODER_TH.md) · [AI Server](docs/providers/ai-server-th.md#upstream)
 
 <a id="android"></a>
 
 ## Android Self-hosted · 1.64.0
 
-คำสั่งด้านล่างตรึงตัวติดตั้ง Android ตามรุ่นที่เผยแพร่พร้อม SHA-256 แยกจากเวอร์ชันเว็บ
-
-**ติดตั้งด้วย APK** ดู[คู่มือ AI Code Chat Server สำหรับ Android](android-server/README.md) หากใช้ Termux อยู่แล้ว ให้สำรองข้อมูลก่อนย้าย
+เวอร์ชันตัวติดตั้งแยกจากเว็บ; [ติดตั้งด้วย APK](android-server/README.md) หรือใช้ Termux ด้านล่าง สำรองข้อมูลก่อนอัปเดตหรือย้ายเครื่อง เก็บไฟล์สำรองเป็นความลับและรันเพียงเครื่องที่จับคู่เดิม
 
 <details>
 <summary><strong>ติดตั้งหรืออัปเดตด้วย Termux</strong></summary>
 
-**สำหรับเจ้าของเว็บ AI Code Chat เดิม** ใช้คำสั่งนี้บนโทรศัพท์เครื่องเดียว จะได้ URL คงที่ `https://ai-code-chat-android.tanawutmalirum29.workers.dev/admin` โดยไม่ต้องซื้อโดเมน
+**เจ้าของเว็บ AI Code Chat เดิม · จับคู่ครั้งแรกด้วยรหัสแอดมินเดิม**
 
 ```bash
 bash -c "$(curl -fsSL --retry 3 https://ai-code-chat-android.tanawutmalirum29.workers.dev/install)"
 ```
 
-ตั้งรหัสแอดมินใหม่สำหรับมือถือ แล้วกรอกรหัสแอดมินของเว็บเดิมเพื่อยืนยันสิทธิ์จับคู่ครั้งแรก ไม่ต้องกรอก Tunnel Token เอง เปิด Termux:Boot และอนุญาตการทำงานเบื้องหลังตามข้อ 4 ห้ามติดตั้งบนหลายเครื่องพร้อมกัน เพราะ Tunnel อาจกระจายคำขอไปคนละเครื่อง คำสั่งนี้ต้องใช้สิทธิ์แอดมินเว็บเดิมและไม่เปลี่ยนการเชื่อมต่อของเครื่องที่ตั้งค่าแล้ว
-
-**ติดตั้งครั้งแรกสำหรับโดเมนอื่นหรือ URL ทดลอง** เปิด Termux แล้ววางทั้งบรรทัดครั้งเดียว ไม่ต้อง root หรือเปิดพอร์ตเราเตอร์
+**โดเมนอื่นหรือ URL ทดลอง**
 
 ```bash
 pkg install -y curl && f=$(mktemp) && curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/v1.64.0/self-hosted/android/bootstrap.sh -o "$f" && echo "71eb203446437fb6056a767bba4f2644a2790590435a97659059d39356fe53ca  $f" | sha256sum -c - && bash "$f"
 ```
 
-1. ตั้งรหัส Admin 14–256 ตัวอักษร **ถ้าต้องการลิงก์เดิมหลังรีบูต** ใส่ชื่อใหม่ในโดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` เปิดลิงก์อนุญาตและเลือกโดเมนนั้น ตัวติดตั้งสร้าง Named Tunnel และ DNS โดยไม่สั่งทับรายการเดิม หากมี Tunnel อยู่แล้วพิมพ์ `token` แล้วทำตามหน้าจอ
-2. ถ้าไม่มีโดเมน กด Enter เพื่อทดลอง Quick Tunnel ฟรี URL อาจเปลี่ยนทุกครั้งที่ Tunnel เริ่มใหม่ ข้อมูลบนเครื่องยังอยู่ ลิงก์ `workers.dev` เดิมใช้เป็น DNS ของ Named Tunnel โดยตรงไม่ได้
-3. รอจนตรวจหน้าเว็บผ่าน HTTPS แล้วเปิดลิงก์ `/admin` ที่พิมพ์ใน Terminal ล็อกอินและเชื่อม GitHub กับ Provider หรือ RunPod ในเว็บ เลือก **เซิร์ฟเวอร์ส่วนตัว** เพื่อดูสถานะและตั้งค่า
-4. ติดตั้ง **Termux:Boot** จากแหล่งเดียวกับ Termux แล้วเปิดแอปนี้หนึ่งครั้ง อนุญาต Auto Start และ Background Activity ตั้งแบตเตอรี่เป็น Unrestricted ให้ทั้งสองแอป เปิดการแจ้งเตือนของ Termux หลังรีบูตอาจต้องปลดล็อกเครื่องก่อน อย่า Force Stop หรือล้างข้อมูลแอป
-
-| จัดการใน Termux | คำสั่ง |
-|---|---|
-| เปิดและตรวจ URL | `aicc start` |
-| หยุดบริการ | `aicc stop` |
-| เริ่มบริการใหม่ | `aicc restart` |
-| ดูสถานะและ URL | `aicc status` |
-| อัปเดตจาก GitHub Releases | `aicc update` |
-| ฟื้นบริการและตรวจ URL อีกครั้ง | `aicc repair` |
-| ปลด Wi-Fi Only เมื่ออ่าน Wi-Fi ไม่ได้ | `aicc mobile` |
-| สำรองข้อมูลรวมคีย์ | `aicc backup` |
-| ถอนบริการ เก็บข้อมูลไว้ | `aicc uninstall` |
-
-[การทำงาน การตั้งโดเมนเดิม Linux/VPS การกู้คืนและข้อจำกัด](docs/deployment/android-self-hosted-th.md) · คำสั่ง RunPod ด้านบนใช้บน GPU แยกจากโทรศัพท์
-
-อัปเดต Termux บนเครื่องเดิมด้วย `aicc backup && aicc update && aicc status` เก็บไฟล์ใน `~/.aicc/backups` เป็นความลับเพราะมีคีย์และรหัสผ่าน
+คำสั่งนี้ตรวจ SHA-256 ก่อนติดตั้ง [ตั้งโดเมน, จับคู่, Termux:Boot และสำรองข้อมูล](docs/deployment/android-self-hosted-th.md)
 
 </details>
 
 <a id="guides"></a>
 
-## คู่มือเพิ่มเติม
+## คู่มือตามงาน
 
-| งาน | คู่มือ |
+| ต้องการทำอะไร | เริ่มที่นี่ |
 | --- | --- |
-| เขียนโค้ดกับ AI | [GitHub Agent](docs/coding/GITHUB_AGENT_TH.md) · [Agent บน Cloudflare](docs/coding/github-agent-th.md) · [Local workspace](docs/coding/LOCAL_FILE_AGENT.md) · [ความจำโปรเจกต์](docs/coding/PROJECT_MEMORY_GUIDE.md) |
-| เกมเนื้อเรื่อง | [Game Studio](docs/studio/GAME_STUDIO_TH.md) · สร้างบท ทางเลือก และไฟล์เกมที่เปิดแบบออฟไลน์ได้ |
-| จัดการ Studio | [Image Vault และปุ่มล็อกด่วน](docs/studio/IMAGE_VAULT_INTEGRATION_TH.md) · [Manga](docs/studio/MANGA_STUDIO_GUIDE_TH.md) |
-| จัดการ GPU | [Bridge API](runpod/bridge/README.md) · [คิวงาน](runpod/ASYNC_IMAGE_JOBS_TH.md) · [หน่วยความจำ](runpod/ADAPTIVE_GPU_TH.md) · [Local Worker](local-worker/README_TH.md) |
-| ติดตั้งเว็บ | [Cloudflare Free](docs/deployment/CLOUDFLARE_FREE_TH.md) · [Cloudflare Containers](docs/deployment/CLOUDFLARE_DEPLOY_TH.md) · [AWS](docs/deployment/DEPLOYMENT_ROOT_TH.md) |
-| ส่งภาพและวิดีโอ | [ไฟล์แนบและการเลือกโมเดล](docs/studio/media-inputs-th.md) · [ส่งออกประวัติ](docs/coding/HISTORY_EXPORT_GUIDE.md) |
-| ติดตั้งโมเดล | [RunPod](runpod/IMAGE_QUICKSTART_TH.md) · [ผลทดสอบ](runpod/VALIDATION_TH.md) · [นักพัฒนา AI](runpod/CODER_TH.md) |
+| เขียนโค้ดกับ AI | [GitHub Agent](docs/coding/GITHUB_AGENT_TH.md) |
+| บริบทและความจำ | [Adaptive Context](docs/coding/ADAPTIVE_CONTEXT_TH.md) |
+| จัดการภาพและวิดีโอ | [Media และ Image Vault](docs/studio/media-inputs-th.md) |
+| Game Studio และ Manga Studio | [Game](docs/studio/GAME_STUDIO_TH.md) · [Manga](docs/studio/MANGA_STUDIO_GUIDE_TH.md) |
+| ติดตั้งเว็บไซต์ | [Cloudflare Free](docs/deployment/CLOUDFLARE_FREE_TH.md) · [AWS](docs/deployment/DEPLOYMENT_ROOT_TH.md) |
 
-คู่มือระบบสิทธิ์และเครดิตของ public Studio รุ่นเก่าเก็บไว้ใน [บันทึกประวัติ](docs/archive/PUBLIC_STUDIO_SETUP_TH.md) เท่านั้น
-
-## ตรวจสอบโค้ด
-
-ใช้ `npm run check`, `npm test` และ `npm run build` สำหรับเว็บ สำหรับ Bridge ติดตั้ง `runpod/bridge/requirements-dev.txt` ใน Python venv แล้วรัน `python -m pytest runpod/bridge/test runpod/test_*.py -q` ดูขั้นตอน CI ใน [workflow](.github/workflows/ci.yml) และ [วิธีทดสอบบน GPU](runpod/benchmark/README_TH.md)
-
-Cloudflare Workers Builds เผยแพร่จาก `main` ตรวจรุ่นและเนื้อหาบน Production ด้วย `node scripts/prepare-cloudflare.mjs && node scripts/verify-production.mjs` จาก commit ที่เผยแพร่แล้ว
-
-### ตัวเลือกติดตั้งและ Runtime บน Pod Disk
-
-`bootstrap.sh` และ `install.sh` ใช้ดิสก์ Pod เท่านั้นกับทุกชุด ตัวอย่างมะลิแบบส่วนตัวที่พอร์ต 8001:
-
-```bash
-curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/install.sh | AICC_PORT=8001 bash -s -- qwen4 --reclaim-port
-```
-
-| ตัวเลือก | การทำงาน |
-| --- | --- |
-| `--local` | รองรับไว้เพื่อความเข้ากันได้ ค่าเริ่มต้นใช้ Pod Disk อยู่แล้ว |
-| `--qr` | เปิด API ส่วนตัวพร้อม QR เมื่อพอร์ต HTTP เข้าถึงได้ |
-| `--context=8192` | กำหนด context มะลิ ตามหน่วยความจำจริง |
-| `--verify-full` | ตรวจโมเดลเต็มและทดสอบข้อความ/ภาพมะลิ |
-| `--reclaim-port` | ใช้กับ `AICC_PORT=8001` เพื่อหยุดโปรเซสที่ครองพอร์ตที่ระบุ (อาจหยุดพอร์ตอื่นของบริการเดียวกันด้วย ไม่หยุด SSH/Jupyter) |
-| `--rebuild` | สร้าง Runtime ที่ต้องการใหม่บน Pod Disk |
-
-โมเดลและ Runtime ที่เข้ากันได้ถูกเก็บในดิสก์ Pod เดิม ใช้ไฟล์ที่มีอยู่และดาวน์โหลดส่วนที่ขาดโดยตรวจ SHA-256 ไม่ใช้แคช Runtime ข้าม Pod อีกต่อไป คำสั่งเดิมที่ระบุพื้นที่แบบอื่นจะใช้ Pod Disk แทน ส่วนคำสั่งตรวจ/ย้าย Volume ถูกยกเลิก รายละเอียดความจุและเวลา [คู่มือ RunPod](runpod/IMAGE_QUICKSTART_TH.md) และ [การวัดประสิทธิภาพ](runpod/PERFORMANCE_TH.md)
+[สารบัญคู่มือไทยทั้งหมด](docs/README.md) · [ตรวจสอบโค้ดและ Build](docs/README.md#ตรวจสอบสำหรับผู้พัฒนา)

@@ -65,3 +65,18 @@
 | [STUDIO_RENOVATION_v1_55_10_TH](archive/STUDIO_RENOVATION_v1_55_10_TH.md) | การปรับ Studio รุ่นก่อนหน้า |
 | [UI-REDESIGN-CHANGELOG_TH](archive/UI-REDESIGN-CHANGELOG_TH.md) | UI Redesign v2 |
 | [VERSION_DISPLAY](archive/VERSION_DISPLAY.md) | ประวัติการแสดงเวอร์ชัน |
+
+## ตรวจสอบสำหรับผู้พัฒนา
+
+จาก Root ของโปรเจกต์ ใช้ Node.js ตาม `.nvmrc` และติดตั้ง dependency ตาม lockfile:
+
+```bash
+npm ci --no-audit --no-fund
+npm run check
+npm test
+npm run build
+```
+
+Bridge ใช้ Python venv และ `runpod/bridge/requirements-dev.txt` แล้วรัน `python -m pytest runpod/bridge/test runpod/test_*.py -q` ดู [CI workflow](../.github/workflows/ci.yml) และ [วิธีวัดผลบน GPU](../runpod/benchmark/README_TH.md) การทดสอบ GPU จริงใช้เวลาและค่าเช่า
+
+Cloudflare Workers Builds เผยแพร่จาก `main` โดยอัตโนมัติ ตรวจรุ่นและเนื้อหาบนเว็บจริงจาก revision ที่เผยแพร่แล้วด้วย `node scripts/prepare-cloudflare.mjs && node scripts/verify-production.mjs` หากต้องการตรวจ bundle โดยไม่เผยแพร่ ใช้ Wrangler dry-run ตาม [คู่มือ Cloudflare Free](deployment/CLOUDFLARE_FREE_TH.md).

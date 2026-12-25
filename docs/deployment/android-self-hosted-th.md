@@ -1,6 +1,6 @@
 # เซิร์ฟเวอร์ส่วนตัวบน Android
 
-ใช้ [คำสั่งเดียวจาก README](../../README.md#android-self-hosted--1640) บน Termux รุ่นปัจจุบัน แนะนำ Android 64 บิต RAM 4 GB ขึ้นไป พื้นที่ว่างเริ่มต้นอย่างน้อย 1 GiB เผื่อพื้นที่เพิ่มสำหรับภาพ ประวัติ โปรเจกต์ และสำรองข้อมูล ติดตั้ง Termux และส่วนเสริมจากแหล่งเดียวกัน เช่น F-Droid
+ใช้ [คำสั่งเดียวจาก README](../../README.md#android) บน Termux รุ่นปัจจุบัน แนะนำ Android 64 บิต RAM 4 GB ขึ้นไป พื้นที่ว่างเริ่มต้นอย่างน้อย 1 GiB เผื่อพื้นที่เพิ่มสำหรับภาพ ประวัติ โปรเจกต์ และสำรองข้อมูล ติดตั้ง Termux และส่วนเสริมจากแหล่งเดียวกัน เช่น F-Droid
 
 ### หากติดตั้งค้างหลังขึ้น CANNOT LINK EXECUTABLE "node"
 
@@ -58,3 +58,26 @@ bash self-hosted/manage.sh start
 Worker `ai-code-chat-android` แยกจาก `ai-code-chat` ใช้ VPC Service ในบัญชีเดียวกันชี้ไปที่ Named Tunnel เฉพาะมือถือและ HTTP 127.0.0.1:28763 ผู้ติดตั้งระบุรหัสแอดมินเว็บเดิมใน Termux เพื่อขอ session จากเว็บเดิมโดยตรง ระบบส่ง session ใหม่ผ่าน HTTPS ไปยัง Worker มือถือเพื่อตรวจสิทธิ์กับ Worker เดิมผ่าน Service Binding และพยายาม logout เมื่อจบการจับคู่ เก็บเฉพาะ Tunnel Token ในพื้นที่ส่วนตัวและรหัสแอดมินใหม่ของโทรศัพท์ ผู้ที่มีสิทธิ์แอดมินเว็บเดิมสามารถขอ Token นี้ได้ ให้จำกัดสิทธิ์และหมุน Token หากอุปกรณ์สูญหาย
 
 Worker มือถือเก็บ Token เป็น Secret ชื่อ TUNNEL_TOKEN ไม่เก็บในซอร์สหรือ Log กรณีหมุนคีย์ต้องเปลี่ยนทั้งฝั่ง Worker และ connector บนโทรศัพท์ ผู้ดูแล deploy Worker นี้แยกด้วย `wrangler deploy -c cloudflare/wrangler.android.jsonc` ตรวจชื่อบัญชี บริการ VPC และ hash ตัวติดตั้งก่อน deploy ระบบนี้ใช้ Workers VPC รุ่น beta ทุกคำขอเว็บเชื่อมไปโทรศัพท์ได้เพียงหนึ่งครั้ง การเรียกโมเดลและ GitHub ทำใน Node เมื่อมือถือหยุดทำงาน Worker จะแสดงคำแนะนำและพยายามเชื่อมใหม่
+
+### ขั้นตอน Termux ครั้งแรก
+
+- สำหรับเจ้าของเว็บเดิม ใช้คำสั่งใน [README](../../README.md#android) บนมือถือเครื่องเดียว URL คงที่คือ [หน้าแอดมินมือถือ](https://ai-code-chat-android.tanawutmalirum29.workers.dev/admin) ตั้งรหัสแอดมินใหม่สำหรับมือถือและกรอกรหัสเว็บเดิมเพื่อยืนยันครั้งแรก ไม่ต้องกรอก Tunnel Token เอง ไม่ติดตั้งหลายเครื่องพร้อมกัน คำสั่งไม่เปลี่ยนการเชื่อมต่อเครื่องที่ตั้งค่าแล้ว
+- สำหรับโดเมนอื่นหรือ URL ทดลอง ตั้งรหัส Admin 14–256 ตัวอักษร หากต้องการ URL เดิมหลังรีบูต ให้ใช้โดเมนที่ควบคุมบน Cloudflare เช่น `phone.example.com` หรือพิมพ์ `token` หากมี Tunnel แยกอยู่แล้ว ไม่ทับ DNS เดิม; หากไม่มีโดเมน กด Enter เพื่อทดลอง Quick Tunnel ซึ่ง URL อาจเปลี่ยน แต่ข้อมูลในเครื่องยังอยู่ ไม่ใช้ชื่อ workers.dev เป็น DNS ของ Named Tunnel โดยตรง
+- รอจนตรวจหน้า HTTPS ผ่าน เปิดลิงก์ `/admin` ที่ Terminal แสดง ล็อกอิน เชื่อม GitHub และ Provider หรือ RunPod แล้วเปิด **เซิร์ฟเวอร์ส่วนตัว** เพื่อดูสถานะ
+- ติดตั้ง Termux:Boot จากแหล่งเดียวกับ Termux เปิดแอปหนึ่งครั้ง อนุญาต Auto Start/Background Activity ตั้งแบตเตอรี่ Unrestricted ทั้งสองแอป เปิดการแจ้งเตือน อาจต้องปลดล็อกหลังรีบูต ห้าม Force Stop หรือล้างข้อมูลแอป
+
+### คำสั่งจัดการ Termux
+
+| ทำอะไร | คำสั่ง |
+| --- | --- |
+| เปิดและตรวจ URL | `aicc start` |
+| หยุดบริการ | `aicc stop` |
+| รีสตาร์ต | `aicc restart` |
+| สถานะและ URL | `aicc status` |
+| อัปเดต release | `aicc update` |
+| ฟื้นบริการ/ตรวจ URL | `aicc repair` |
+| ปลด Wi-Fi Only เมื่ออ่าน Wi-Fi ไม่ได้ | `aicc mobile` |
+| สำรองรวมคีย์ | `aicc backup` |
+| ถอนบริการแต่เก็บข้อมูล | `aicc uninstall` |
+
+ก่อนอัปเดตบนเครื่องเดิม ใช้ `aicc backup && aicc update && aicc status` เก็บไฟล์ใน `~/.aicc/backups` เป็นความลับ เพราะมีคีย์และรหัสผ่าน คำสั่ง RunPod ใช้กับ GPU แยกจากมือถือ
