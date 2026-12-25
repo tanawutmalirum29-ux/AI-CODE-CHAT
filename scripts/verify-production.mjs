@@ -28,9 +28,9 @@ for (let attempt=0; attempt<48; attempt++) {
     await sleep(10000);
   }
 }
-const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-share-ui.mjs','mali-paint.mjs','duo-focus.mjs','mali-reconnect.mjs','context-meter.mjs','paint-settings.mjs'];
+const chatFiles = ['chat-render-utils.mjs','coding-workspace.css','runpod-install-ui.mjs','mali-paint.mjs','duo-focus.mjs','mali-reconnect.mjs','context-meter.mjs','paint-settings.mjs'];
 const routes = [['/admin','admin.html'],['/admin/coding','index.html'],['/admin/studio','home.html'],['/admin/developer','developer.html'],['/admin/game','game.html'],['/admin/manga','manga.html'],['/admin/server','server.html'],
-    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','share-profiles.mjs','owner-viewport.css','game-player.css',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
+    ...['vault-picker.js','studio-utils.mjs','studio-upload.mjs','runpod-vision.mjs','runpod-profiles.mjs','owner-viewport.css','game-player.css',...chatFiles].map(file=>['/'+file+'?v='+sha,file])];
 const verified = await readDeployedAssets(routes,expected.assets,deployed,get,sleep);
 console.log('Production Worker',deployed,'commit',sha);
 for (const [route,file,content] of verified) {
@@ -50,7 +50,7 @@ for (const route of ['/','/index.html','/home.html']) {
   assert.equal(response.status,302,route);
   assert.equal(new URL(response.headers.get('location'),origin).pathname,'/admin');
 }
-for (const route of ['/api/public/me','/api/public/studio/generate','/api/admin/invites','/api/admin/public-config']) {
+for (const route of ['/api/public/me','/api/public/studio/generate','/api/admin/invites','/api/admin/public-config','/api/runpod/share','/api/runpod/share/worker','/api/runpod/share/jobs']) {
   const response=await fetch(origin+route,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
   assert.equal(response.status,404,route);
 }

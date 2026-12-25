@@ -106,10 +106,6 @@ def verify_route(pod, port, reclaim=False):
             thread.join()
 
 
-def backup_ports(env):
-    return {port_number(raw) for raw in env.get("AICC_BACKUP_PORTS", "").split(",") if raw}
-
-
 def local_port(reserved):
     # A port already assigned to an API may not be reused by its backend.
     for _ in range(32):
@@ -122,10 +118,6 @@ def local_port(reserved):
 
 
 def choose(env):
-    if env.get("AICC_SHARE") == "1":
-        port = local_port(backup_ports(env))
-        note(f"โหมดแชร์ ใช้พอร์ตภายใน Pod {port} สำหรับบริการในเครื่อง")
-        return port
     ports = candidates(env)
     reclaim = env.get("AICC_RECLAIM_PORT") == "1"
     if reclaim and (not env.get("AICC_PORT") or ports[0] in (22, 8888)):
@@ -160,16 +152,14 @@ def choose(env):
 def private_ports(public):
     # check_ports() reclaims 8188 before starting ComfyUI. Move it only
     # when we need that very port for the Bridge or the public QR endpoint.
-    reserved = backup_ports(os.environ) | {public}
+    reserved = {public}
     comfy = local_port(reserved) if 8188 in reserved else 8188
     return comfy, local_port(reserved | {comfy})
 
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--backup-ports"]:
-            print(",".join(str(p) for p in candidates(os.environ) if p not in (22, 8888)))
-        elif sys.argv[1:] == ["--private"]:
+        if sys.argv[1:] == ["--private"]:
             print(*private_ports(port_number(os.environ["AICC_PUBLIC_PORT"])))
         else:
             print(choose(os.environ))

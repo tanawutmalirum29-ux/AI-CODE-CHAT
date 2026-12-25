@@ -1,5 +1,5 @@
-// Labels and capabilities only. The share protocol never accepts a provider URL or an arbitrary model.
-export const shareProfiles = new Map([
+// Private RunPod profile labels and capabilities.
+export const runpodProfiles = new Map([
   ['qwen4', ['มะลิ', 'chat', 'vision']],
   ['duo', ['มะลิ + พู่กัน', 'chat', 'vision', 'image']],
   ['coder14', ['AI Coder · Qwen2.5 Coder 14B', 'code']],
@@ -10,19 +10,14 @@ export const shareProfiles = new Map([
   ['video', ['Video AI · Wan 2.2 + พู่กัน', 'video', 'image']],
   ['sulphur', ['Video AI · Sulphur 2 + พู่กัน', 'video', 'image']]
 ]);
-export const shareKinds = new Map([
-  ['chat','ข้อความ'], ['code','เขียนโค้ด'], ['vision','อ่านภาพ'], ['image','สร้างภาพ'],
-  ['video','สร้างวิดีโอ'], ['swap','สลับใบหน้า']
-]);
-
 // Keep the upstream model ID in request payloads and saved selections.
 export function modelLabel(id) {
   if (id === 'wan-2.2-ti2v-5b') return 'Video AI · Wan 2.2';
   if (id === 'sulphur-2-ltx-2.3') return 'Video AI · Sulphur 2';
-  if (id === 'qwen3-coder-next-80b') return shareProfiles.get('coder48')[0];
-  if (id === 'qwen25-coder-14b' || id === 'qwen3-coder-30b') return shareProfiles.get(id === 'qwen25-coder-14b'?'coder14':'coder30')[0];
+  if (id === 'qwen3-coder-next-80b') return runpodProfiles.get('coder48')[0];
+  if (id === 'qwen25-coder-14b' || id === 'qwen3-coder-30b') return runpodProfiles.get(id === 'qwen25-coder-14b'?'coder14':'coder30')[0];
   if (id === 'qwen-rapid-aio-nsfw-v23') return 'พู่กัน';
-  return id === 'qwen4-prompt' ? shareProfiles.get('qwen4')[0] : id;
+  return id === 'qwen4-prompt' ? runpodProfiles.get('qwen4')[0] : id;
 }
 
 // Only offer a saved RunPod advertising the requested image model.

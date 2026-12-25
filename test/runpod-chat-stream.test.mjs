@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {retiredModel,visibleProvider} from '../public/share-profiles.mjs';
+import {retiredModel,visibleProvider} from '../public/runpod-profiles.mjs';
 
 test('Retired chat IDs cannot enter a mixed image, video and coder picker',()=>{
   const old=['ai-code-chat-fiction','wut-friend:latest','wut-friend','hf.co/mradermacher/Qwen3-14B-abliterated-GGUF:Q4_K_M',

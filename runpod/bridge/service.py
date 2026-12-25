@@ -419,7 +419,7 @@ class ImageService:
                 self.gpu.metrics["queueSeconds"] = context.record["metrics"]["queue_seconds"]
             media_start = time.monotonic()
             resources = context.resources if context else ResourceManager(storage_path=self.s.job_dir)
-            # Synchronous private and Share requests use the same placement as queued jobs.
+            # Synchronous private requests use the same placement as queued jobs.
             paint_nodes = await self._paint_capabilities(spec, req)
             plan = await self._paint_plan(resources, spec, req, size)
             # Only the pre-handoff sample can determine if co-residency is safe.

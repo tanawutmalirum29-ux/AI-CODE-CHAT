@@ -6,8 +6,8 @@ install_aicc() (
   export GIT_TERMINAL_PROMPT=0 AICC_STARTED="${AICC_BOOT_TIME:-$(date +%s)}"
   export AICC_RUN_ID="$BASHPID-$(date +%s%N)"
   local profile="${AICC_MODEL:-}" ref="${AICC_REF:-main}" arg chosen="" storage=""
-  export AICC_SHARE=0 AICC_BACKUP=0
-  unset AICC_BACKUP_PORTS
+  unset AICC_SHARE AICC_BACKUP AICC_BACKUP_PORTS
+  export AICC_PRIVATE_QR=0
   for arg in "$@"; do
     case "$arg" in
       --context=*) export AICC_CONTEXT="${arg#*=}" ;;
@@ -18,8 +18,8 @@ install_aicc() (
       --replica-models) echo "ใช้ Pod Disk เท่านั้น ไม่คัดลอกจาก Volume" >&2 ;;
       --reclaim-port) export AICC_RECLAIM_PORT=1 ;;
       --re-pair) export AICC_REPAIR_PAIR=1 ;;
-      --share) export AICC_SHARE=1 ;;
-      --qr) export AICC_BACKUP=1 ;;
+      --share) echo "ยกเลิก Share แล้ว ใช้ QR ส่วนตัวแทน" >&2; export AICC_PRIVATE_QR=1 ;;
+      --qr) export AICC_PRIVATE_QR=1 ;;
       --local|--global|--network|--auto)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
         storage=local; if [[ "$arg" != --local ]]; then echo "เลิกใช้ตัวเลือก $arg — ใช้ Pod Disk เท่านั้น" >&2; fi ;;
@@ -27,10 +27,6 @@ install_aicc() (
       *) [[ -z "$chosen" ]] || exit 2; chosen="$arg" ;;
     esac
   done
-  if [[ "$AICC_BACKUP" == 1 && "$AICC_SHARE" != 1 ]]; then
-    echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
-    exit 2
-  fi
   profile="${chosen:-$profile}"
   export AICC_STORAGE=local AICC_POD_DISK_ONLY=1 AICC_DIRECT_MODELS=0 AICC_WORKSPACE_QR=0
   echo "[storage] Pod Disk only • ไม่อ่านหรือเขียน Global/Network Volume"
@@ -57,12 +53,13 @@ install_aicc() (
     remove) [[ -n "${AICC_REMOVE:-}" ]] || { echo 'ระบุชุดเดิมด้วย AICC_REMOVE' >&2; exit 2; } ;;
     *) echo 'ไม่รู้จักชุด AI' >&2; exit 2 ;;
   esac
-  # coder48 uses the requested public QR/API port; private inference stays loopback.
-  if [[ "$profile" == coder && "${AICC_CODER:-}" == 48 && "$AICC_SHARE" == 1 ]]; then
+  # Private APIs use HTTP 8001 by default.
+  if [[ "$AICC_PRIVATE_QR" == 1 ]]; then
+    [[ "$profile" != wan ]] || profile=video
     export AICC_PORT="${AICC_PORT:-8001}"
   fi
-  if [[ "${AICC_REPAIR_PAIR:-0}" == 1 && ( "$profile" != coder || "$AICC_SHARE" == 1 ) ]]; then
-    echo 'ใช้ --re-pair เฉพาะ Coder ส่วนตัว ไม่ใช้กับ Share' >&2; exit 2
+  if [[ "${AICC_REPAIR_PAIR:-0}" == 1 && ( "$profile" != coder || "$AICC_PRIVATE_QR" == 1 ) ]]; then
+    echo 'ใช้ --re-pair เฉพาะ Coder ส่วนตัว ไม่ใช้กับ QR API' >&2; exit 2
   fi
   if [[ "${AICC_RECLAIM_PORT:-0}" == 1 ]]; then
     [[ "${AICC_PORT:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( AICC_PORT <= 65535 && AICC_PORT != 22 && AICC_PORT != 8888 )) ||
@@ -70,22 +67,11 @@ install_aicc() (
     echo "อนุญาตหยุดบริการที่ครองพอร์ต $AICC_PORT (บริการเดียวกันอาจครองพอร์ตอื่นด้วย)"
   fi
   if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
-    echo 'คำสั่งใหม่จะแทนที่งาน AI เดิมใน Pod รวมถึงคิวและการแชร์'
+    echo 'คำสั่งใหม่จะแทนที่งาน AI เดิมใน Pod รวมถึงคิวเดิม'
   fi
-  if [[ "$AICC_SHARE" == 1 ]]; then
-    case "$profile" in
-      volume|migrate|scan|remove|clean-retired) echo 'คำสั่งจัดการไฟล์ไม่รองรับ --share' >&2; exit 2 ;;
-      wan) echo 'โหมดแชร์ Wan จะติดตั้งชุด video และเปิด API'; profile=video ;;
-    esac
-    echo "--share • $profile • อนุญาตให้ ai-code-chat.tanawutmalirum29.workers.dev ส่งงาน AI มายัง GPU นี้"
-    echo 'เจ้าของ Pod รับค่าเช่าและค่าบริการ กด Ctrl+C เพื่อหยุดแชร์ การหยุดแชร์ไม่ได้ปิด Pod'
-    if [[ "$AICC_BACKUP" == 1 ]]; then
-      echo 'สำรองด้วย QR, URL และ API Key บนพอร์ต HTTP ของ Pod ที่ตรวจผ่าน เก็บข้อมูลเชื่อมต่อเป็นความลับ'
-    fi
-    [[ -z "${AICC_REMOVE:-}" ]] || { echo 'แยกคำสั่งลบโมเดลออกจาก --share' >&2; exit 2; }
-    if [[ "${AICC_PLAN:-0}" != 1 ]]; then
-      [[ -n "${RUNPOD_POD_ID:-}" ]] || { echo 'ใช้ --share ภายใน Runpod เท่านั้น' >&2; exit 2; }
-    fi
+  if [[ "$AICC_PRIVATE_QR" == 1 ]]; then
+    [[ "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]] || { echo 'QR ใช้กับชุด AI ที่เปิด API เท่านั้น' >&2; exit 2; }
+    echo 'QR ส่วนตัว • URL และ API Key'
   fi
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
     local packages=()
@@ -102,7 +88,7 @@ install_aicc() (
           if [[ "$cmd" == xz ]]; then packages+=(xz-utils); else packages+=("$cmd"); fi
         fi
       done
-      if [[ "$AICC_SHARE" == 0 ]]; then
+      if [[ "$AICC_PRIVATE_QR" == 0 ]]; then
         command -v bwrap >/dev/null || packages+=(bubblewrap)
         dpkg-query -W libseccomp2 >/dev/null 2>&1 || packages+=(libseccomp2)
       fi
@@ -286,12 +272,6 @@ PY
   export XDG_CONFIG_HOME="$HOME/.config" HF_HOME="$XDG_CACHE_HOME/huggingface"
   export CUDA_CACHE_PATH="$XDG_CACHE_HOME/cuda" TORCH_HOME="$XDG_CACHE_HOME/torch"
   mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-  if [[ "$AICC_BACKUP" == 1 && "${AICC_PLAN:-0}" != 1 ]]; then
-    # Capture candidate numbers before local runtimes replace AICC_PUBLIC_PORT
-    # and discard Runpod credentials. Never make sharing depend on a proxy.
-    AICC_BACKUP_PORTS="$(python3 "$AICC_HOME/pod_ports.py" --backup-ports)" || AICC_BACKUP_PORTS=""
-    export AICC_BACKUP_PORTS
-  fi
   bash "$AICC_HOME/launch.sh" 9>&-
 )
 install_aicc "$@"

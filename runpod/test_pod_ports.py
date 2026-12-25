@@ -171,13 +171,6 @@ def test_permission_denied_does_not_signal_any_process(monkeypatch):
         ports.port_cleanup.acquire(8001, denied)
 
 
-def test_private_services_stay_off_backup_ports(monkeypatch):
-    monkeypatch.setenv("AICC_BACKUP_PORTS", "8188,8001")
-    public = ports.choose({"AICC_SHARE": "1", "AICC_BACKUP_PORTS": "8188,8001"})
-    internal = {public, *ports.private_ports(public)}
-    assert len(internal) == 3 and internal.isdisjoint({8188, 8001})
-
-
 def test_image_config_on_private_port_collision(tmp_path, monkeypatch):
     monkeypatch.setattr(image_install, "HERE", tmp_path)
     monkeypatch.setattr(image_install, "ROOT", tmp_path)

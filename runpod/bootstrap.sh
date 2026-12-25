@@ -6,12 +6,12 @@ main() (
   local tmp
   tmp="$(mktemp /tmp/aicc.XXXXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  # Sharing requires an explicit flag on this invocation. Keep the old ref/profile syntax.
-  local args=() share=() qr=() arg storage="" options=()
+  # Old --share commands migrate to private QR access.
+  local args=() qr=() arg storage="" options=()
   for arg in "$@"; do
     case "$arg" in
       --context=*|--verify-full|--rebuild|--no-runtime-cache|--direct-models|--replica-models|--reclaim-port|--re-pair) options+=("$arg") ;;
-      --share) share=(--share) ;;
+      --share) echo "ยกเลิก Share แล้ว ใช้ QR ส่วนตัวแทน" >&2; qr=(--qr) ;;
       --qr) qr=(--qr) ;;
       --local|--global|--network|--auto)
         [[ -z "$storage" ]] || { echo 'เลือกพื้นที่เก็บเพียงแบบเดียว' >&2; exit 2; }
@@ -20,10 +20,6 @@ main() (
       *) args+=("$arg") ;;
     esac
   done
-  if (( ${#qr[@]} && ! ${#share[@]} )); then
-    echo 'ใช้ --share --qr ด้วยกัน หรือเอา --qr ออกเพื่อใช้การติดตั้งส่วนตัว' >&2
-    exit 2
-  fi
   set -- "${args[@]}"
   if (( $# > 2 )); then echo 'ระบุชุด AI ครั้งละชุด' >&2; exit 2; fi
   export AICC_STORAGE=local AICC_POD_DISK_ONLY=1 AICC_DIRECT_MODELS=0 AICC_WORKSPACE_QR=0
@@ -35,7 +31,7 @@ main() (
       if (( $# == 1 )); then export AICC_MODEL="$1" AICC_REF="${AICC_REF:-main}"; else export AICC_REF="$1" AICC_MODEL="$2"; fi ;;
     --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
     *)
-      if [[ ( -n "$storage" || ${#share[@]} == 1 ) && $# -lt 2 ]]; then
+      if [[ ( -n "$storage" || ${#qr[@]} == 1 ) && $# -lt 2 ]]; then
         export AICC_MODEL="${1:-${AICC_MODEL:-image}}" AICC_REF=main
       else
         export AICC_MODEL="${2:-image}" AICC_REF="${1:-main}"
@@ -43,6 +39,6 @@ main() (
   esac
   export AICC_STORAGE=local
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/$AICC_REF/runpod/install.sh" -o "$tmp"
-  bash "$tmp" "${share[@]}" "${qr[@]}" "${options[@]}"
+  bash "$tmp" "${qr[@]}" "${options[@]}"
 )
 main "$@"

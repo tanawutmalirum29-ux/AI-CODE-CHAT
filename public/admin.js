@@ -1,4 +1,4 @@
-import { modelLabel } from './share-profiles.mjs';
+import { modelLabel } from './runpod-profiles.mjs';
 import { watchAI } from './ai-status.mjs';
 import { classifyMediaModel } from './studio-utils.mjs';
 

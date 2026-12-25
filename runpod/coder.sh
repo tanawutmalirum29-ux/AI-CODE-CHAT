@@ -16,6 +16,11 @@ begin_gpu_handoff
 bash stop.sh all
 python3 chat-takeover.py
 end_gpu_handoff
+port=18175
+if [[ "${AICC_PRIVATE_QR:-0}" == 1 ]]; then
+  public="$(python3 "$AICC_HOME/pod_ports.py")"
+  if [[ "$public" == "$port" ]]; then port="$(python3 -c 'import pod_ports; print(pod_ports.local_port({18175}))')"; fi
+fi
 unset GITHUB_TOKEN
 python3 -u coder/preflight.py
 unset HF_TOKEN HUGGING_FACE_HUB_TOKEN RUNPOD_API_KEY AICC_RUNPOD_READ_KEY
@@ -32,7 +37,7 @@ export AICC_CODER_ASSET="$(read_setting asset)"
 context="$(read_setting context)"
 arch="$(read_setting compute)"
 file="$(read_setting file)"
-if [[ "${AICC_SHARE:-0}" != 1 ]]; then
+if [[ "${AICC_PRIVATE_QR:-0}" != 1 ]]; then
   # The bundled npm must enforce allow-git/file/remote/directory for transitive dependencies.
   node_home="$root/node-v24.22.3"
   if [[ ! -e "$node_home" ]]; then runtime_restore coder-node "$node_home" v24.22.3-linux-x64-sha4f2b175a || true; fi
@@ -69,8 +74,6 @@ if [[ ! -x "$build/bin/llama-server" ]] || ! "$build/bin/llama-server" --version
   printf '%s\n' "$recipe" > "$build/bin/.aicc-recipe"
 fi
 "$build/bin/llama-server" --version >/dev/null
-port=18175
-if [[ ",${AICC_BACKUP_PORTS:-}," == *,18175,* ]]; then port="$(python3 "$AICC_HOME/pod_ports.py")"; fi
 python3 "$AICC_HOME/port_cleanup.py" "$port"
 export CUDA_VISIBLE_DEVICES=0
 export AICC_CODER_KEY_FILE="$root/local.key"
@@ -108,23 +111,18 @@ python3 -m coder.placement check "$model" "$root/llama.log" "${gpu_args[1]}" "$b
 if [[ -f "$build/bin/.aicc-recipe" && "$(<"$build/bin/.aicc-recipe")" == "$recipe" ]]; then
   runtime_save llama-coder "$build/bin" "$recipe"
 fi
-# For the new high-tier architecture, even Share must pass the small
+# For the new high-tier architecture, the API must pass the small
 # native tool-calling/streaming smoke on the actual Pod before advertising.
 options=(--model "$model" --port "$port" --context "$ctx" --gpu "$gpu")
 if [[ "$model" == qwen3-coder-next-80b ]]; then
   python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health
 fi
-# Volunteers only expose text inference. Never start the GitHub agent, tools or command runner.
-if [[ "${AICC_SHARE:-0}" == 1 ]]; then
-  case "$model" in
-    qwen3-coder-30b) share_profile=coder30 ;;
-    qwen3-coder-next-80b) share_profile=coder48 ;;
-    qwen25-coder-14b) share_profile=coder14 ;;
-    *) exit 2 ;;
-  esac
+# The QR/API route exposes inference only; the Developer worker keeps its own pairing.
+if [[ "${AICC_PRIVATE_QR:-0}" == 1 ]]; then
+  bash "$AICC_HOME/coder-qr.sh" "$public" "$port" "$model"
   AICC_PROFILE="$AICC_CODER_ASSET" python3 prepare.py --ready
   trap - ERR
-  exec bash "$AICC_HOME/start-share.sh" "$share_profile" "$port"
+  exit 0
 fi
 if [[ "$model" != qwen3-coder-next-80b ]]; then
   python3 "$AICC_HOME/coder/worker.py" "${options[@]}" --health

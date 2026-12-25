@@ -178,7 +178,7 @@ def revoke_all(root):
 
 def register_pairing(app, port, role, key, *, root=ROOT):
     pod = os.environ.get("RUNPOD_POD_ID")
-    if not pod or os.environ.get("AICC_SHARE") == "1":
+    if not pod:
         return
     pair = Pairing(pod, port, role, root=root)
     if not os.environ.get("AICC_STATUS"):

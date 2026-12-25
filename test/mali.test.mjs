@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {pairRunPod} from '../runpod-pair.mjs';
 import {resolveAI, retiredMali} from '../ai-pair.mjs';
-import {modelLabel,shareProfiles} from '../public/share-profiles.mjs';
+import {modelLabel,runpodProfiles} from '../public/runpod-profiles.mjs';
 
 test('Mali is the visible name of the Qwen4 prompt assistant only',()=>{
   assert.equal(modelLabel('qwen4-prompt'),'มะลิ');
   for (const id of ['wut-friend','qwen4','unrelated','qwen4-prompt-other']) assert.equal(modelLabel(id),id);
-  assert.deepEqual([...shareProfiles].filter(([,p])=>p[0]==='มะลิ').map(([id])=>id),['qwen4']);
+  assert.deepEqual([...runpodProfiles].filter(([,p])=>p[0]==='มะลิ').map(([id])=>id),['qwen4']);
 });
 
 test('pairing Mali keeps the Qwen4 API ID and vision support without overwriting custom names',async()=>{

@@ -2,7 +2,7 @@
 import {duoModes,validFocusInput} from './duo-focus-input.mjs';
 import {paintFields} from './public/paint-settings.mjs';
 import {createHmac} from 'node:crypto';
-import {isDuoProvider,isPhukanProvider} from './public/share-profiles.mjs';
+import {isDuoProvider,isPhukanProvider} from './public/runpod-profiles.mjs';
 import {STUDIO_LIMITS} from './public/studio-utils.mjs';
 
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;

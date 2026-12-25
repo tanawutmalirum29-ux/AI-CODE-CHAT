@@ -7,7 +7,7 @@ import {registerMaliPaint} from '../mali-paint.mjs';
 import {canResumePaint,followPaint,submitPaint} from '../public/mali-paint.mjs';
 import {parseFocus} from '../public/duo-focus.mjs';
 import {pairRunPod} from '../runpod-pair.mjs';
-import {isDuoProvider,modelLabel} from '../public/share-profiles.mjs';
+import {isDuoProvider,modelLabel} from '../public/runpod-profiles.mjs';
 
 test('paired Mali and Phukan receive only the current prompt and optional source on one owner-scoped Pod',async t=>{
   const pod='duotest123', port=8001, job=randomUUID(), key=randomBytes(36).toString('base64url');

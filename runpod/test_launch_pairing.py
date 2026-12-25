@@ -19,7 +19,7 @@ def launch(tmp_path):
     (home / "bridge/gpu_control.py").write_text("print(46000)")
     shutil.copy(HERE / "bridge/mali_config.py", home / "bridge")
     (root / "runpod").mkdir(parents=True)
-    for script in ("launch.sh", "model-env.sh", "start-share.sh"):
+    for script in ("launch.sh", "model-env.sh"):
         shutil.copy(HERE / script, home)
     # Do not run any real installers, port cleanup or process takeover during a test.
     for name in ("stop.sh", "prepare.py", "chat-takeover.py"):
@@ -38,10 +38,9 @@ def launch(tmp_path):
         f'sys.path.insert(0, {str(HERE / "bridge")!r})\nimport pod_pair\n'
         f'pod_pair.WORKSPACE = Path({str(tmp_path / "workspace")!r})\n'
         'pod_pair.Pairing("testpod", int(sys.argv[1]), sys.argv[2]).issue()\n')
-    (home / "share_worker.py").write_text('import sys\nprint("SHARE", *sys.argv[1:])')
-    def run(profile, status=0, share=False):
+    def run(profile, status=0):
         env = dict(PATH=str(home) + os.pathsep + os.environ["PATH"], RUNPOD_POD_ID="testpod",
-                   AICC_HOME=str(home), AICC_SHARE="1" if share else "0", AICC_LOCAL_ROOT=str(root), AICC_PROFILE=profile, CHECK_STATUS=str(status))
+                   AICC_HOME=str(home), AICC_PRIVATE_QR="1", AICC_LOCAL_ROOT=str(root), AICC_PROFILE=profile, CHECK_STATUS=str(status))
         return subprocess.run(["bash", home / "launch.sh"], env=env, capture_output=True, text=True, timeout=10)
     return run
 
@@ -74,14 +73,3 @@ def test_no_code_on_failed_api_or_download_only(launch, tmp_path):
     assert launch("duo", 42).returncode == 42
     assert launch("wan").returncode == 0
     assert not (tmp_path / "workspace").exists()
-
-
-@pytest.mark.parametrize("profile", ["duo", "image", "video", "sulphur", "hyperswap"])
-def test_share_only_after_api_and_without_pairing(profile, launch, tmp_path):
-    result = launch(profile, share=True)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.index("checked 8001") < result.stdout.index("SHARE " + profile + " 8001")
-    assert "QR PNG" not in result.stdout and not (tmp_path / "workspace").exists()
-    failed = launch(profile, status=42, share=True)
-    assert failed.returncode == 42
-    assert "SHARE " not in failed.stdout

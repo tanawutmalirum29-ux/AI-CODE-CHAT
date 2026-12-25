@@ -123,7 +123,7 @@ class Progress:
                 request.settimeout(2)
                 return request, address
 
-        host = "127.0.0.1" if os.environ.get("AICC_SHARE") == "1" else "0.0.0.0"
+        host = "0.0.0.0"
         with port_cleanup.acquire(BRIDGE_PORT, lambda: Server((host, BRIDGE_PORT), Handler)) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -337,14 +337,11 @@ def main():
     ready(f"http://127.0.0.1:{BRIDGE_PORT}", key)
     atomic_write(stamp, revision)
     bases = [f"http://127.0.0.1:{BRIDGE_PORT}"]
-    if os.environ.get("AICC_SHARE") == "1":
-        print("[6/6] ตรวจ API สำหรับแชร์ภายใน Pod แล้ว")
-    else:
-        print("[6/6] ตรวจ RunPod HTTP Proxy")
-        proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
-        check_proxy(proxy)
-        ready(proxy, key)
-        bases.append(proxy)
+    print("[6/6] ตรวจ RunPod HTTP Proxy")
+    proxy = f"https://{pod}-{BRIDGE_PORT}.proxy.runpod.net"
+    check_proxy(proxy)
+    ready(proxy, key)
+    bases.append(proxy)
     duo = os.environ.get("AICC_PROFILE") == "duo"
     if duo:
         chat = "qwen4-prompt"
@@ -353,8 +350,7 @@ def main():
         python = ROOT / "venvs/bridge/bin/python"
         subprocess.run([python, HERE / "verify_media.py", os.environ["AICC_PROFILE"]],
                        env={**os.environ, "IMAGE_API_KEY": key}, check=True)
-    if os.environ.get("AICC_SHARE") != "1":
-        print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
+    print(f"พร้อมเชื่อม Studio\nPod ID  {pod}\nURL     {proxy}/v1\nโมเดล   {MODEL}\nAPI Key {key}")
 
 
 if __name__ == "__main__":
