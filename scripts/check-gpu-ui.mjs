@@ -164,8 +164,17 @@ try {
   assert.equal(await page.locator('#sharedGpu,#shareTask').count(),0);
   assert.equal((await context.request.get(base+'/api/runpod/share')).status(),404);
   assert.equal((await context.request.post(base+'/api/runpod/share/worker/join',{data:{profile:'duo'}})).status(),404);
-  assert.equal(await page.locator('#podInstallModel option').count(),9);
-  assert.equal(await page.locator('#podInstallModel option[value="coder48"]').count(),1);
+  const profiles = await page.locator('#podInstallModel option').evaluateAll(xs=>xs.map(x=>x.value));
+  assert.deepEqual(profiles.sort(), [
+    'coder14','coder30','coder48','duo','hyperswap','image','movie-image','movie-video','qwen4','sulphur','video'
+  ]);
+  for (const [id,label] of [['movie-image','ทิวา'],['movie-video','เวหา']]) {
+    await page.selectOption('#podInstallModel',id);
+    assert.ok((await page.locator('#podInstallModel option:checked').innerText()).includes(label));
+    const command = await page.inputValue('#podInstallCommand');
+    assert.ok(command.endsWith('| bash -s -- --qr --local '+id));
+    assert.ok(!command.includes('AICC_REMOVE'), 'The general installer must not remove a storyboard model');
+  }
   await page.selectOption('#podInstallModel','qwen4');
   assert.match(await page.inputValue('#podInstallCommand'),/\| bash -s -- --qr --local qwen4$/);
   assert.deepEqual(await page.locator('#podInstallStorage option').evaluateAll(xs=>xs.map(x=>x.value)),['local']);

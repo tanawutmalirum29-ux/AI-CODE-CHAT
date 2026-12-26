@@ -5,7 +5,7 @@ import {runpodProfiles} from '../public/runpod-profiles.mjs';
 import {installCommand,} from '../public/runpod-install-ui.mjs';
 import {canResumePaint,submitPaint} from '../public/mali-paint.mjs';
 
-test('README and private installer picker agree for all nine profiles',()=>{
+test('README and private installer picker agree for every RunPod profile',()=>{
   const readme=readFileSync(new URL('../README.md',import.meta.url),'utf8');
   for(const id of runpodProfiles.keys()){
     const cmd=installCommand(id,'local');
