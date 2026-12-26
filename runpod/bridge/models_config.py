@@ -87,7 +87,11 @@ def _spec(raw: dict) -> ModelSpec:
     )
 
 
-def parse_models(data) -> tuple[str, dict[str, ModelSpec]]:
+def parse_models(data) -> tuple[str | None, dict[str, ModelSpec]]:
+    if isinstance(data, dict) and data.get("models") == [] and data.get("default_model") is None and data.get("video_models"):
+        from video_models import parse_video_models
+        if any(v.enabled for v in parse_video_models(data).values()):
+            return None, {}
     if not isinstance(data, dict) or not isinstance(data.get("models"), list) or not data["models"]:
         raise ConfigError('ไฟล์ config ต้องเป็น {"models": [ ... ]} และมีอย่างน้อย 1 โมเดล')
     models: dict[str, ModelSpec] = {}
@@ -104,7 +108,7 @@ def parse_models(data) -> tuple[str, dict[str, ModelSpec]]:
     return default, models
 
 
-def load_models(path: Path) -> tuple[str, dict[str, ModelSpec]]:
+def load_models(path: Path) -> tuple[str | None, dict[str, ModelSpec]]:
     path = Path(path)
     if not path.is_file():
         raise ConfigError(f"ไม่พบไฟล์ {path} — คัดลอกจาก config/models.example.json แล้วใส่ชื่อไฟล์ checkpoint จริง")

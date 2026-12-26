@@ -94,7 +94,7 @@ export async function pairRunPod(code,{load,save,fetchPod=fetch}) {
 export function installationStatus(info) {
   const state = info.status === 'installing' ? info : info.installation || {};
   const out = { status: info.status === 'installing' ? 'installing' : 'online' };
-  const known = ['image','wan','hyperswap','sulphur','qwen4','duo','moderation',
+  const known = ['movie-image','movie-video','image','wan','hyperswap','sulphur','qwen4','duo','moderation',
     'qwen25-coder-14b','qwen3-coder-30b','qwen3-coder-next-80b','qwen3-coder-next-80b-ud-q3km'];
   for (const name of ['common','alphaface_256','blendswap_256','ghost_1_256','ghost_2_256','ghost_3_256',
     'hififace_unofficial_256','hyperswap_1a_256','hyperswap_1b_256','hyperswap_1c_256','inswapper_128',

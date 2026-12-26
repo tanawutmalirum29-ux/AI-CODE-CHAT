@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="th" class="console" data-viewport="movie">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101318">
+<title>Movie Studio · AI Code Chat</title>
+<link rel="icon" href="/admin-mark.svg">
+<link rel="stylesheet" href="/studio-system.css">
+<link rel="stylesheet" href="/admin-design.css">
+<link rel="stylesheet" href="/owner-viewport.css">
+<link rel="stylesheet" href="/movie.css">
+<script src="/admin-lock.js"></script>
+<script src="/admin-hub.js" defer></script>
+<script type="module" src="/movie.mjs"></script>
+</head>
+<body>
+<div role="status" hidden id="notice"></div>
+<div id="studio" hidden>
+<header>
+  <a href="/admin" title="ศูนย์ควบคุม" class="brand"><svg class="icon"><use href="/icons.svg#video"/></svg>Movie Studio</a>
+  <select id="library" aria-label="เลือกหนัง"></select>
+  <button data-act="create">＋ เรื่องใหม่</button>
+  <div class="spacer"></div>
+  <button data-act="settings"><svg class="icon"><use href="/icons.svg#settings"/></svg> <span>โมเดล</span></button>
+  <button data-act="git">GitHub</button>
+  <button data-act="save" class="primary" id="save">บันทึก</button>
+</header>
+<div id="desk"></div>
+</div>
+<dialog id="modal"><form id="form"><div class="row"><h2 id="title"></h2><button type="button" data-act="close" aria-label="ปิด">×</button></div>
+<div id="fields"></div><button class="primary" id="accept">ยืนยัน</button></form></dialog>
+</body>
+</html>

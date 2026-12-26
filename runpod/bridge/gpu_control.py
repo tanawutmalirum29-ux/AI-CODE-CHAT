@@ -246,7 +246,7 @@ def handoff_target(profile, before, tracked, total=None):
     # minimum working set as the profile, then require its own kernel checks.
     required = {"duo": 34*1024, "qwen4": 34*1024, "coder": 12288,
                 "hyperswap": 4096, "image": image_admission_mib(total), "video": 12000,
-                "sulphur": 12000}.get(profile, 0)
+                "sulphur": 12000, "movie-image": 36*1024, "movie-video": 36*1024}.get(profile, 0)
     return max(required, before + tracked - 1024 if tracked else 0)
 
 

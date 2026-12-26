@@ -1,6 +1,6 @@
 # AI Code Chat
 
-พื้นที่ทำงานส่วนตัวสำหรับเขียนโค้ดกับ AI ทำงานกับ GitHub และสร้างภาพ วิดีโอ เกม หรือมังงะในเว็บเดียว เข้าสู่ระบบแอดมินเพื่อใช้เครื่องมือของเจ้าของเท่านั้น
+พื้นที่ทำงานส่วนตัวสำหรับเขียนโค้ดกับ AI ทำงานกับ GitHub และสร้างภาพ วิดีโอ เกม ภาพยนตร์ หรือมังงะในเว็บเดียว เข้าสู่ระบบแอดมินเพื่อใช้เครื่องมือของเจ้าของเท่านั้น
 
 **เว็บ 1.70.2** · Node.js 22+ · [มีอะไรใหม่](CHANGELOG.md) · [คู่มือไทย](docs/README.md)
 
@@ -31,6 +31,31 @@ npm start
 - ใช้ Pod ที่คุณมีสิทธิ์ใช้ GPU; เตรียม HTTP 8001 สำหรับ QR หรือ URL + API Key
 - เลือกคำสั่งเพียงชุดเดียว รอให้งานเดิมเสร็จก่อนเปลี่ยนโมเดล คำสั่งใหม่อาจหยุดบริการ AI เดิม
 - เก็บ QR และ API Key เป็นความลับ ระบบใช้ Pod Disk ที่ `/opt/aicc` เท่านั้น ไฟล์อาจหายเมื่อ Stop หรือเปลี่ยนเครื่อง
+
+<details>
+<summary><strong>Movie Studio · ทิวา แล้วตามด้วยเวหา · 48 GB</strong></summary>
+
+เปิด [Movie Studio](http://localhost:3000/admin/movie) และอ่าน [คู่มือสลับชุดภาพเป็นวิดีโอ](docs/studio/MOVIE_STUDIO_TH.md) ก่อนเริ่ม ใช้ HTTP 8001 และ Pod Disk แนะนำ 100 GB ขึ้นไป ติดตั้งทีละชุด
+
+1. ทิวา (Qwen Image 2512) และทิวา Edit (2511) สำหรับสร้างภาพและอ้างอิงตัวละคร
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local movie-image
+```
+
+2. เมื่ออนุมัติและตรวจไฟล์ทั้งเรื่องแล้ว รอทุกคิวบน Pod ให้เสร็จ จากนั้นใช้คำสั่งนี้บน Pod เดิมเพื่อลบน้ำหนักทิวาและไฟล์ดาวน์โหลดค้างก่อนติดตั้งเวหา (Wan 2.2 I2V A14B)
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | AICC_REMOVE=movie-image bash -s -- --qr --local movie-video
+```
+
+สำหรับ Pod ใหม่ที่ไม่มีทิวา ใช้คำสั่งติดตั้งเวหาอย่างเดียว
+
+```bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/tanawutmalirum29-ux/AI-CODE-CHAT/main/runpod/bootstrap.sh | bash -s -- --qr --local movie-video
+```
+
+</details>
 
 <a id="duo"></a>
 

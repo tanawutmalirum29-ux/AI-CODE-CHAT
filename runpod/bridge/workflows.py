@@ -21,6 +21,7 @@ from typing import Any, Mapping
 from errors import BridgeError
 from models_config import ModelSpec
 from video_models import VideoModelSpec
+from movie_workflows import TIWA, EDIT, image_graph
 
 WORKFLOW_DIR = Path(__file__).resolve().parent / "workflows"
 KIND_FILES = {"txt2img": "sdxl_txt2img.json", "img2img": "sdxl_img2img.json", "inpaint": "sdxl_inpaint.json"}
@@ -159,13 +160,17 @@ def build_workflow(kind: str, spec: ModelSpec, *, prompt: str, negative: str, se
                    size: tuple[int, int], strength: float | None = None,
                    image_name: str | None = None, mask_name: str | None = None,
                    node_schemas: Mapping[str, Any] | None = None,
-                   memory_options: Mapping[str, Any] | None = None, focus: bool = False) -> dict:
+                   memory_options: Mapping[str, Any] | None = None, focus: bool = False, extra_names=()) -> dict:
     if not spec.supported:
         # ห้ามใช้ workflow SDXL กับตระกูลที่ยังไม่มี workflow เฉพาะ เช่น FLUX
         raise BridgeError(400, "model_family_not_supported",
                           f"โมเดลตระกูล '{spec.family}' ยังไม่รองรับ")
     if kind not in KIND_FILES:
         raise ValueError(f"unknown workflow kind: {kind}")
+    if spec.id in (TIWA, EDIT):
+        names = [image_name, *extra_names] if image_name else []
+        graph = image_graph(spec, prompt, negative, seed, size, steps, cfg, names)
+        return apply_memory_options(graph, memory_options, node_schemas)
     if spec.family == "qwen":
         graph = _build_qwen_workflow(kind, spec, prompt=prompt, seed=seed, steps=steps, cfg=cfg,
                                      size=size, image_name=image_name, node_schemas=node_schemas)

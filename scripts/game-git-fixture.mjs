@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import assert from 'node:assert/strict';
 
-export function gameGitFixture(repo) {
+export function gameGitFixture(repo,acceptPath=path=>path.startsWith('game/')) {
   mkdirSync(repo);
   const run=(args,input)=>execFileSync('git',args,{cwd:repo,input,stdio:['pipe','pipe','pipe'],maxBuffer:16*1024*1024});
   const git=(...args)=>run(args).toString().trim();
@@ -71,7 +71,7 @@ export function gameGitFixture(repo) {
       if (route==='/git/trees') {
         git('read-tree',data.base_tree);
         for (const entry of data.tree) {
-          assert.ok(entry.path.startsWith('game/'));
+          assert.ok(acceptPath(entry.path));
           if (entry.sha) git('update-index','--add','--cacheinfo',entry.mode,entry.sha,entry.path);
           else git('update-index','--force-remove','--',entry.path);
         }

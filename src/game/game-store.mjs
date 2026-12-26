@@ -21,10 +21,10 @@ const checkDelete = row => {
 
 // File storage is single-instance, like the host fileStore. Mutations and the
 // machine uniqueness check run synchronously until the atomic rename completes.
-export function fileGames(db,dir,touch,{seal,unseal}) {
-  const rows = db.games ||= {};
+export function fileGames(db,dir,touch,{seal,unseal},movie=false) {
+  const rows = db[movie?'movies':'games'] ||= {};
   const key = (login,pid) => digest(JSON.stringify([login,pid]));
-  const folder = (l,p) => path.join(dir,'games',key(l,p));
+  const folder = (l,p) => path.join(dir,movie?'movies':'games',key(l,p));
   const read = (l,p) => {
     const row = rows[key(l,p)];
     return row ? JSON.parse(unseal(row.data)) : null;
@@ -33,7 +33,7 @@ export function fileGames(db,dir,touch,{seal,unseal}) {
     read,
     list: () => Object.values(rows).map(({login,pid})=>({login,pid})),
     update(l,p,mutate) {
-      if (!db.projects[l]?.[p]) throw missing();
+      if (!movie && !db.projects[l]?.[p]) throw missing();
       const k=key(l,p), old=rows[k], game=mutate(read(l,p));
       if (!game) return;
       if (game.machine && Object.values(rows).some(r=>r!==old && r.machine===game.machine)) throw busy();
@@ -60,22 +60,29 @@ export function fileGames(db,dir,touch,{seal,unseal}) {
   };
 }
 
-export function pgGames(pool,{seal,unseal}) {
+export function pgGames(pool,{seal,unseal},movie=false) {
+  // Table names are selected at application boot, never from request data.
+  const projects=movie?'movie_projects':'game_projects';
+  const assets=movie?'movie_assets':'game_assets';
   const decode = row => row ? JSON.parse(unseal(row.data)) : null;
   return {
     async read(l,p) {
-      return decode((await pool.query('select data from game_projects where login=$1 and pid=$2',[l,p])).rows[0]);
+      return decode((await pool.query(`select data from ${projects} where login=$1 and pid=$2`,[l,p])).rows[0]);
     },
-    async list() { return (await pool.query('select login,pid from game_projects')).rows; },
+    async list() { return (await pool.query(`select login,pid from ${projects}`)).rows; },
     async update(l,p,mutate) {
       const client=await pool.connect();
       try {
         await client.query('begin');
-        const project=await client.query('select id from project_registry where login=$1 and id=$2 for update',[l,p]);
-        if (!project.rows.length) throw missing();
-        const row=(await client.query('select data from game_projects where login=$1 and pid=$2 for update',[l,p])).rows[0];
+        if (movie) {
+          await client.query('select pg_advisory_xact_lock(hashtext($1))',[JSON.stringify([l,p])]);
+        } else {
+          const project=await client.query('select id from project_registry where login=$1 and id=$2 for update',[l,p]);
+          if (!project.rows.length) throw missing();
+        }
+        const row=(await client.query(`select data from ${projects} where login=$1 and pid=$2 for update`,[l,p])).rows[0];
         const game=mutate(decode(row));
-        if (game) await client.query(`insert into game_projects(login,pid,data,machine) values($1,$2,$3,$4)
+        if (game) await client.query(`insert into ${projects}(login,pid,data,machine) values($1,$2,$3,$4)
           on conflict(login,pid) do update set data=excluded.data,machine=excluded.machine`,[l,p,seal(JSON.stringify(game)),game.machine||null]);
         await client.query('commit');
         return game;
@@ -87,15 +94,15 @@ export function pgGames(pool,{seal,unseal}) {
     },
     async beforeDelete(client,l,p) {
       await client.query('select id from project_registry where login=$1 and id=$2 for update',[l,p]);
-      checkDelete((await client.query('select machine from game_projects where login=$1 and pid=$2',[l,p])).rows[0]);
+      checkDelete((await client.query(`select machine from ${projects} where login=$1 and pid=$2`,[l,p])).rows[0]);
     },
     async saveBytes(l,p,bytes) {
       const hash=digest(bytes);
-      await pool.query('insert into game_assets(login,pid,hash,data) values($1,$2,$3,$4) on conflict do nothing',[l,p,hash,bytes]);
+      await pool.query(`insert into ${assets}(login,pid,hash,data) values($1,$2,$3,$4) on conflict do nothing`,[l,p,hash,bytes]);
       return hash;
     },
     async bytes(l,p,hash) {
-      const row=(await pool.query('select data from game_assets where login=$1 and pid=$2 and hash=$3',[l,p,hash])).rows[0];
+      const row=(await pool.query(`select data from ${assets} where login=$1 and pid=$2 and hash=$3`,[l,p,hash])).rows[0];
       if (!row) throw missing();
       return row.data;
     }

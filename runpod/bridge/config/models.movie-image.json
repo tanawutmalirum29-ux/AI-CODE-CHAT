@@ -1,0 +1,32 @@
+{
+  "default_model": "qwen-image-2512",
+  "models": [
+    {
+      "id": "qwen-image-2512",
+      "display_name": "ทิวา · Qwen Image 2512",
+      "family": "qwen",
+      "checkpoint": "qwen_image_2512_fp8_e4m3fn.safetensors",
+      "enabled": true,
+      "defaults": {
+        "steps": 40,
+        "cfg_scale": 4.0,
+        "sampler": "euler",
+        "scheduler": "simple"
+      }
+    },
+    {
+      "id": "qwen-image-edit-2511",
+      "display_name": "ทิวา Edit · Qwen Image Edit 2511",
+      "family": "qwen",
+      "checkpoint": "qwen_image_edit_2511_fp8mixed.safetensors",
+      "enabled": true,
+      "defaults": {
+        "steps": 40,
+        "cfg_scale": 4.0,
+        "sampler": "euler",
+        "scheduler": "simple"
+      }
+    }
+  ],
+  "video_models": []
+}

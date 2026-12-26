@@ -1,0 +1,17 @@
+{
+  "default_model": null,
+  "models": [],
+  "default_video_model": "wan-2.2-i2v-a14b",
+  "video_models": [
+    {
+      "id": "wan-2.2-i2v-a14b",
+      "display_name": "เวหา · Wan 2.2 I2V A14B",
+      "diffusion_model": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "text_encoder": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "vae": "wan_2.1_vae.safetensors",
+      "fps": 16,
+      "max_seconds": 6,
+      "enabled": true
+    }
+  ]
+}

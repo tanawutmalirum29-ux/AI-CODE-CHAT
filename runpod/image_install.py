@@ -26,7 +26,9 @@ import port_cleanup
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("AICC_LOCAL_ROOT", "/opt/aicc"))
 STATE = ROOT / "runpod"
-MODEL = "qwen-rapid-aio-nsfw-v23"
+MOVIE_MODELS = {"movie-image": ("qwen-image-2512", "qwen-image-edit-2511"),
+                "movie-video": ("wan-2.2-i2v-a14b",)}
+MODEL = MOVIE_MODELS.get(os.getenv("AICC_PROFILE"), ("qwen-rapid-aio-nsfw-v23",))[0]
 BRIDGE_PORT = int(os.environ.get("AICC_PUBLIC_PORT", "8001"))
 COMFY_PORT = int(os.environ.get("AICC_COMFY_PORT", "8188"))
 GIB = weights.GIB
@@ -160,6 +162,9 @@ def ready(base, key=None):
         raise RuntimeError("Bridge ไม่ปฏิเสธคำขอที่ไม่มี Key")
     if key:
         catalog = get(base + "/v1/models", key)
+        required = MOVIE_MODELS.get(os.getenv("AICC_PROFILE"))
+        if required and set(required) != {m["id"] for m in catalog.get("data", [])}:
+            raise RuntimeError("ตรวจไฟล์และโหนดของชุด Movie Studio " + str(required))
         if MODEL not in {m["id"] for m in catalog.get("data", [])}:
             raise RuntimeError("Bridge ไม่พบ Qwen v23 หรือโหนดไม่พร้อม")
         if os.environ.get("AICC_PROFILE") == "sulphur" and "sulphur-2-ltx-2.3" not in {m["id"] for m in catalog.get("data", [])}:
@@ -262,7 +267,7 @@ def preflight(gpu=None, ram=None):
     if gpu["memoryTotalMiB"] is None or gpu["memoryFreeMiB"] is None:
         raise HardwareError("nvidia-smi ไม่รายงานปริมาณ VRAM")
     image_only = os.environ.get("AICC_PROFILE") == "image"
-    minimum = 3800 if image_only else 15000
+    minimum = 45000 if os.getenv("AICC_PROFILE") in MOVIE_MODELS else 3800 if image_only else 15000
     if gpu["memoryTotalMiB"] < minimum or torch["computeCapability"][0] < 8:
         raise HardwareError(f"ใช้ NVIDIA Ampere ขึ้นไป VRAM อย่างน้อย {minimum} MiB")
     if os.environ.get("AICC_PROFILE") == "duo":
@@ -296,7 +301,9 @@ def main():
     os.environ.update(IMAGE_BOOTSTRAP="1", PYTHON_BIN=sys.executable, ENV_FILE=str(HERE / ".env"))
     print("[2/6] ตรวจ GPU, CUDA, RAM, Volume และพอร์ต")
     import storage
-    target = storage.model_path(ROOT, weights.image_asset())
+    profile = os.getenv("AICC_PROFILE")
+    required = storage.catalog()[profile] if profile in MOVIE_MODELS else [weights.image_asset()]
+    target = storage.model_path(ROOT, required[0])
     for folder in (STATE, ROOT / "venvs", ROOT / ".cache", target.parent):
         if not folder.resolve().is_relative_to(ROOT):
             raise RuntimeError("ตำแหน่งไฟล์อยู่นอก ดิสก์ใน Pod")
@@ -317,7 +324,7 @@ def main():
     runtime = preflight()
     stamp = STATE / "image-runtime.sha256"
     revision = None if fresh else fingerprint(runtime)
-    if weights.length(target.resolve()) != weights.SIZE or not os.environ.get("AICC_STATUS"):
+    if not os.environ.get("AICC_STATUS") or any(weights.length(storage.model_path(ROOT, a).resolve()) != a.size for a in required):
         raise RuntimeError("ใช้ runpod/install.sh เพื่อตรวจ SHA-256 ก่อนติดตั้ง")
     progress = Progress()
     if fresh:

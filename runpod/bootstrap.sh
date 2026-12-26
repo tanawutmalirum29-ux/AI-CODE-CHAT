@@ -27,7 +27,7 @@ main() (
     --volume|--migrate|volume|migrate) echo "เลิกใช้การตรวจ/ย้าย Volume แล้ว ไม่แตะไฟล์เดิม" >&2; exit 2 ;;
     --scan|--clean-retired) export AICC_MODEL="${1#--}" AICC_REF=main ;;
     14|14B|32|32B|vl|mali4|mali4u|mali17|mali06) echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 หรือ duo' >&2; exit 2 ;;
-    image|video|wan|duo|combo|qwen4|coder|coder14|coder30|coder48|hyperswap|sulphur|4|5|6|7|8|9|10|11|volume|scan|migrate|clean-retired)
+    movie-image|movie-video|image|video|wan|duo|combo|qwen4|coder|coder14|coder30|coder48|hyperswap|sulphur|4|5|6|7|8|9|10|11|volume|scan|migrate|clean-retired)
       if (( $# == 1 )); then export AICC_MODEL="$1" AICC_REF="${AICC_REF:-main}"; else export AICC_REF="$1" AICC_MODEL="$2"; fi ;;
     --*) echo 'ไม่รู้จักตัวเลือกการติดตั้ง' >&2; exit 2 ;;
     *)

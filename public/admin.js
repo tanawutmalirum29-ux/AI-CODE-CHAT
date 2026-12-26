@@ -295,7 +295,7 @@ async function boot() {
     }
     if (!window.AdminLock.enable()) return;
     const workspace = new URLSearchParams(location.search).get('workspace');
-    if (['studio', 'manga', 'game'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
+    if (['studio', 'manga', 'game', 'movie'].includes(workspace)) { location.replace('/admin/' + workspace); return; }
     $('loginScreen').hidden = true; $('dashboard').hidden = false; $('adminName').textContent = me.login || 'แอดมิน';
     if (me.selfHosted) {
       $('phoneLink').hidden = false;

@@ -54,6 +54,11 @@ def main(action):
         # Keep cached model files unless the operator explicitly requests removal.
         return
     reclaim = 0
+    if profile == "movie-video" and action in ("--check", "--plan", "--stage") and (
+            action == "--stage" or env.get("AICC_REMOVE") != "movie-image"):
+        import remove_model
+        if remove_model.plan(root, "movie-image", profile):
+            raise ValueError("ยังมีทิวาบน Pod ตรวจภาพทั้งเรื่องแล้วใช้คำสั่งสลับชุดจาก Movie Studio")
     if env.get("AICC_REMOVE") and action in ("--plan", "--check", "--remove"):
         import remove_model
         reclaim = remove_model.cleanup(root, env["AICC_REMOVE"], profile, apply=action == "--remove")
@@ -119,7 +124,7 @@ def main(action):
         store.audit(migrate=action == "--migrate")
         return
     token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN", "")
-    reserve = {"image": 10, "video": 10, "sulphur": 15, "duo": 18, "hyperswap": 12,
+    reserve = {"image": 10, "video": 10, "sulphur": 15, "movie-image": 16, "movie-video": 16, "duo": 18, "hyperswap": 12,
                "wan": 2, "qwen4": 12, "moderation": 2}.get(profile, 6)
     if not 1 <= int(env.get("AICC_DOWNLOAD_WORKERS","4")) <= 8:
         raise ValueError("AICC_DOWNLOAD_WORKERS ต้องเป็น 1–8")
@@ -136,6 +141,10 @@ def main(action):
         else:
             if not gpu.get("memoryTotalMiB") or not ram.get("availableBytes"):
                 raise image_install.HardwareError("ตรวจ GPU, VRAM หรือ RAM ไม่ผ่าน")
+            if profile in ("movie-image", "movie-video"):
+                available = ram.get("totalBytes") if action == "--check" else ram["availableBytes"]
+                if gpu["memoryTotalMiB"] < 45000 or (available or 0) < 32 * GIB:
+                    raise image_install.HardwareError("Movie Studio ต้องใช้ VRAM ระดับ 48 GB และ RAM อย่างน้อย 32 GiB")
             if profile == "sulphur":
                 sulphur_memory(gpu, ram, assets, before_stop=action == "--check")
             print(gpu["name"], gpu["memoryTotalMiB"], "MiB VRAM", ram["availableBytes"], "bytes RAM ว่าง")

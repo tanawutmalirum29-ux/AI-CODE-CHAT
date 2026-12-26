@@ -258,6 +258,17 @@ def model_resource_info(spec, model_roots=None) -> dict:
                             Path(os.environ.get("COMFYUI_PATH", "/workspace/ComfyUI")) / "models" / "checkpoints"]
     result = {"id": mid, "family": getattr(spec, "family", None), "format": Path(name).suffix.lstrip(".") or None,
               "sizeBytes": None, "weightDtypes": [], "found": False}
+    if __package__:
+        from .movie_workflows import TIWA, EDIT, WEHA, LOW, ENCODER, VAE
+    else:
+        from movie_workflows import TIWA, EDIT, WEHA, LOW, ENCODER, VAE
+    if mid in (TIWA, EDIT):
+        from types import SimpleNamespace
+        parts = [model_resource_info(SimpleNamespace(checkpoint=f), [Path(root).parent / folder for root in roots])
+                 for folder, f in (("diffusion_models", name), ("text_encoders", ENCODER), ("vae", VAE))]
+        result.update(found=all(c["found"] for c in parts), sizeBytes=sum(c["sizeBytes"] or 0 for c in parts),
+                      weightDtypes=sorted({t for c in parts for t in c["weightDtypes"]}))
+        return result
     if getattr(spec, "diffusion_model", None):
         from types import SimpleNamespace
         components = []
@@ -268,6 +279,8 @@ def model_resource_info(spec, model_roots=None) -> dict:
                   ("loras", SULPHUR_LORA)] if mid == SULPHUR_ID else
                  [("diffusion_models", spec.diffusion_model), ("text_encoders", spec.text_encoder),
                   ("vae", spec.vae)])
+        if mid == WEHA:
+            files.append(("diffusion_models", LOW))
         for directory, filename in files:
             parts = [Path(root).parent / directory for root in roots]
             components.append(model_resource_info(SimpleNamespace(checkpoint=filename), parts))
@@ -612,7 +625,12 @@ def write_launch_plan(args):
     default, models = load_models(Path(args.models_config))
     roots = [Path(args.model_dir) / "checkpoints", Path(args.comfy_path) / "models" / "checkpoints"]
     resources = collect_resources(storage, args.gpu_index)
-    model = model_resource_info(models[default], roots)
+    if not models:
+        from video_models import load_video_models
+        spec = next(v for v in load_video_models(Path(args.models_config)).values() if v.enabled)
+    else:
+        spec = models[default]
+    model = model_resource_info(spec, roots)
     plan = select_profile(resources, model, args.mode)
     profile = os.getenv("AICC_PROFILE")
     if os.getenv("AICC_PAINT_NODES", "1") == "1":

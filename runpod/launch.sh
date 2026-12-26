@@ -76,6 +76,12 @@ python3 chat-takeover.py
 end_gpu_handoff
 if [[ -n "${AICC_REMOVE:-}" ]]; then
   python3 prepare.py --remove
+  if [[ "$profile" == movie-video && "$AICC_REMOVE" == movie-image ]]; then
+    python3 -c 'import os, pathlib, remove_model
+root = pathlib.Path(os.environ["AICC_LOCAL_ROOT"])
+if remove_model.plan(root, "movie-image", "movie-video"):
+    raise SystemExit("ยังมีไฟล์ทิวาอยู่ หยุดก่อนดาวน์โหลดเวหา")'
+  fi
   unset AICC_REMOVE
 fi
 port=0
@@ -87,7 +93,7 @@ if [[ "$profile" != wan ]]; then
   export AICC_COMFY_PORT AICC_OLLAMA_PORT
   # Invalidate a previous pairing before the new service can accept claims.
   rm -f -- "$AICC_LOCAL_ROOT/runpod/.pair-$port.json" "$AICC_LOCAL_ROOT/RunPod-$port.png"
-  if [[ "$profile" =~ ^(image|video|duo|sulphur)$ ]]; then python3 prepare.py --ports; fi
+  if [[ "$profile" =~ ^(movie-image|movie-video|image|video|duo|sulphur)$ ]]; then python3 prepare.py --ports; fi
 fi
 mark_stage handoff
 python3 -u prepare.py "$port"
@@ -97,7 +103,7 @@ source "$AICC_HOME/model-env.sh"
 trap 'python3 prepare.py --failed' ERR
 case "$profile" in
   duo) bash qwen4-prompt.sh --duo; mark_stage mali; bash image_quickstart.sh ;;
-  image|video|sulphur) bash image_quickstart.sh ;;
+  movie-image|movie-video|image|video|sulphur) bash image_quickstart.sh ;;
   hyperswap) bash hyperswap-1a.sh ;;
   wan) echo 'ตรวจไฟล์ Wan แล้ว ไม่เปิดบริการใหม่'; exit 0 ;;
 esac
@@ -106,7 +112,7 @@ mark_stage service
 {
   # Issue exactly one code, including for combo, using the service's own segno venv.
   case "$profile" in
-    image|video|sulphur) role=studio; venv=venvs/bridge ;;
+    movie-image|movie-video|image|video|sulphur) role=studio; venv=venvs/bridge ;;
     duo) role=combo; venv=venvs/bridge ;;
     hyperswap) role=hyperswap; venv=runpod/hyperswap/venv ;;
     *) exit 2 ;;

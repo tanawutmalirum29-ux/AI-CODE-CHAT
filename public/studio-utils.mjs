@@ -23,7 +23,7 @@ export const STUDIO_ASPECTS = ['auto', '1:1', '16:9', '9:16', '4:3', '3:4'];
 // ชื่อ Checkpoint SDXL ที่ใช้บน ComfyUI — ไม่มีบริการเชิงพาณิชย์ใช้ชื่อเหล่านี้ จึงใช้ตรวจโมเดลโลคัลได้
 export const LOCAL_SD_RE = /juggernaut|pony|dreamshaper/i;
 export const isLocalSdModel = id => LOCAL_SD_RE.test(String(id || ''));
-export const LOCAL_QWEN_RE = /qwen.*(?:rapid|image[-_.]?edit)|(?:rapid|image[-_.]?edit).*qwen/i;
+export const LOCAL_QWEN_RE = /qwen.*(?:rapid|image[-_.]?(?:edit|2512))|(?:rapid|image[-_.]?edit).*qwen/i;
 export const isLocalQwenModel = id => LOCAL_QWEN_RE.test(String(id || ''));
 export function isRunPodBase(base) {
   try { return /\.proxy\.runpod\.net$/i.test(new URL(String(base || '')).hostname); } catch { return false; }
@@ -207,7 +207,7 @@ export function mediaModelsOf(kind, models, overrides = {}) {
 }
 
 const PREFERRED = {
-  image: [/qwen.*(?:rapid|image[-_.]?edit)|(?:rapid|image[-_.]?edit).*qwen/i, /gpt-image/i, /nano-banana|gemini.*flash.*image/i, /imagen/i, /flux/i, /juggernaut/i, /dreamshaper/i, /pony/i],
+  image: [/qwen.*(?:rapid|image[-_.]?(?:edit|2512))|(?:rapid|image[-_.]?edit).*qwen/i, /gpt-image/i, /nano-banana|gemini.*flash.*image/i, /imagen/i, /flux/i, /juggernaut/i, /dreamshaper/i, /pony/i],
   video: [/sora/i, /veo.*fast/i, /veo/i, /kling|wan|seedance|hailuo/i]
 };
 export function pickStudioModel(kind, models, overrides = {}) {

@@ -289,7 +289,7 @@ def test_streamed_installer_all_profiles_and_legacy(tmp_path):
         ("image","bootstrap",[]),("image","image_quickstart",[]),
         ("video","install",["video"]),("qwen4","install",["qwen4"]),
         *((profile,"bootstrap",["--local",profile]) for profile in
-          ["image","qwen4","duo","video","sulphur","coder","hyperswap"])]:
+          ["image","qwen4","duo","video","sulphur","coder","hyperswap","movie-image","movie-video"])]:
         output = subprocess.check_output(["bash","-s","--",*args,"--share"],
                                          input=(HERE / (script+".sh")).read_bytes(),env=env).decode()
         assert "QR ส่วนตัว • URL และ API Key" in output

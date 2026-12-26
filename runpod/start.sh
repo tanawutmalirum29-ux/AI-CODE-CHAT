@@ -36,6 +36,13 @@ fi
 : "${GPU_INDEX:=0}"
 if [[ "${AICC_PROFILE:-}" == duo ]]; then GPU_INDEX=0; fi
 : "${IMAGE_MODELS_CONFIG:=$SCRIPT_DIR/bridge/config/models.json}"
+case "${AICC_PROFILE:-}" in
+  movie-image|movie-video)
+    IMAGE_MODELS_CONFIG="$SCRIPT_DIR/bridge/config/models.$AICC_PROFILE.json"
+    IMAGE_CONCURRENCY=1
+    GPU_INDEX=0
+    ;;
+esac
 : "${MODEL_DIR:=$STORAGE_PATH/models}"
 : "${BRIDGE_MEMORY_MODE:=auto}"
 : "${GPU_RUNTIME_PROFILE:=$STORAGE_PATH/runpod/resource-profile.json}"
@@ -227,7 +234,7 @@ PY
   if ! python3 - "$IMAGE_MODELS_CONFIG" <<'PY'
 import json,sys
 obj=json.load(open(sys.argv[1],encoding="utf-8"))
-raise SystemExit(0 if any(isinstance(m,dict) and m.get("enabled") is True for m in obj.get("models",[])) else 1)
+raise SystemExit(0 if any(isinstance(m,dict) and m.get("enabled") is True for m in obj.get("models",[]) + obj.get("video_models",[])) else 1)
 PY
   then
     log "คำเตือน: config ไม่มี image model ที่ enabled; Bridge จะขึ้นได้แต่ /v1/models จะว่างและยัง Generate ไม่ได้"

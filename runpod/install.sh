@@ -46,7 +46,7 @@ install_aicc() (
     7|video) profile=video ;; 8|coder) profile=coder ;; 9|qwen4) profile=qwen4 ;;
     10|sulphur) profile=sulphur ;; 5|combo|11|duo) profile=duo ;;
     volume|migrate) echo "เลิกใช้การตรวจ/ย้าย Volume แล้ว ไม่แตะไฟล์เดิม" >&2; exit 2 ;;
-    wan|scan|clean-retired) ;;
+    movie-image|movie-video|wan|scan|clean-retired) ;;
     1|14|14B|2|32|32B|3|vl|mali4|mali4u|mali17|mali06)
       echo 'ชุดแชทนี้เลิกใช้แล้ว ใช้ qwen4 สำหรับมะลิ หรือ duo สำหรับมะลิ + พู่กัน' >&2
       exit 2 ;;
@@ -66,11 +66,11 @@ install_aicc() (
       { echo 'ใช้ --reclaim-port พร้อม AICC_PORT ที่ระบุ ห้ามใช้ 22 หรือ 8888' >&2; exit 2; }
     echo "อนุญาตหยุดบริการที่ครองพอร์ต $AICC_PORT (บริการเดียวกันอาจครองพอร์ตอื่นด้วย)"
   fi
-  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(movie-image|movie-video|image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
     echo 'คำสั่งใหม่จะแทนที่งาน AI เดิมใน Pod รวมถึงคิวเดิม'
   fi
   if [[ "$AICC_PRIVATE_QR" == 1 ]]; then
-    [[ "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]] || { echo 'QR ใช้กับชุด AI ที่เปิด API เท่านั้น' >&2; exit 2; }
+    [[ "$profile" =~ ^(movie-image|movie-video|image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]] || { echo 'QR ใช้กับชุด AI ที่เปิด API เท่านั้น' >&2; exit 2; }
     echo 'QR ส่วนตัว • URL และ API Key'
   fi
   if [[ "${AICC_PLAN:-0}" != 1 && $EUID == 0 ]] && command -v apt-get >/dev/null; then
@@ -125,7 +125,7 @@ PY
   cd "$AICC_LOCAL_ROOT"
   # A share worker can hold the old bootstrap lock indefinitely. Elect before
   # taking it. The launch child unlocks fd 6 only after inheriting its run ID.
-  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+  if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(movie-image|movie-video|image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
     [[ "${RUNPOD_POD_ID:-}" =~ ^[a-z0-9][a-z0-9-]{4,55}$ ]] || exit 2
     [[ ! -L "$root/election.lock" ]] || exit 1
     git check-ref-format --branch "$ref" >/dev/null
@@ -151,8 +151,22 @@ if profile in ("duo", "qwen4"):
 total = int(subprocess.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.total",
                                      "--format=csv,noheader,nounits"], timeout=5))
 if total < {"duo":45000, "qwen4":45000, "coder":{"48":45000,"30":22000}.get(os.getenv("AICC_CODER"),12288),
-            "video":15000, "sulphur":45000}.get(profile, 4096):
+            "video":15000, "sulphur":45000, "movie-image":45000, "movie-video":45000}.get(profile, 4096):
     sys.exit("VRAM รวมไม่พอสำหรับโปรไฟล์นี้")
+# Previous managed services may be stopped by the election below. Inspect
+# the durable Bridge queue first, before signalling even a single process.
+if profile == "movie-video":
+    import json, sqlite3
+    manifest = home / "manifests/assets.json"
+    if manifest.is_file() and os.getenv("AICC_REMOVE") != "movie-image":
+        for item in json.loads(manifest.read_text()).get("movie-image", []):
+            if any((root.parent / (item["path"] + suffix)).exists() for suffix in ("", ".part", ".part.ranges")):
+                sys.exit("ยังมีทิวาบน Pod ตรวจภาพทั้งเรื่องแล้วใช้คำสั่งสลับชุดจาก Movie Studio")
+    journal = root / "jobs/images/jobs.sqlite3"
+    if journal.exists():
+        with sqlite3.connect(journal.as_uri()+"?mode=ro", uri=True) as db:
+            if db.execute("select 1 from jobs where status not in ('completed','cancelled','failed') limit 1").fetchone():
+                sys.exit("ยังมีงานภาพค้างใน Bridge รอให้เสร็จก่อนเปิดเวหา")
 latest = root / "latest-start"
 if latest.is_symlink() or (latest.exists() and int(latest.read_text()) >= int(order)):
     sys.exit("มีคำสั่งเปิดชุดใหม่กว่าแล้ว")
@@ -215,7 +229,7 @@ PY
   if ! flock -n 9; then
     # An older install.sh keeps fd 9 while its foreground share worker is
     # running. Replace only that worker, never a still-installing process.
-    if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
+    if [[ "${AICC_PLAN:-0}" != 1 && "$profile" =~ ^(movie-image|movie-video|image|video|duo|sulphur|hyperswap|qwen4|coder)$ ]]; then
       python3 - "$root" <<'PY'
 import os, select, signal, sys
 from pathlib import Path

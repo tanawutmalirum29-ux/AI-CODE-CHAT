@@ -9,11 +9,22 @@ import httpx
 from PIL import Image
 
 
-def verify(client, video, video_model="wan-2.2-ti2v-5b"):
+def verify(client, video, video_model="wan-2.2-ti2v-5b", movie_image=False):
     prompt = "A yellow paper kite in a blue sky"
-    reply = client.post("/images/generations",
-                        json={"prompt": prompt, "model": "qwen-rapid-aio-nsfw-v23", "size": "512x512"})
-    raw = base64.b64decode(reply.raise_for_status().json()["data"][0]["b64_json"], validate=True)
+    movie_video = video_model == "wan-2.2-i2v-a14b"
+    if movie_video:
+        # The video-only install must never submit a text-to-image job.
+        source = io.BytesIO()
+        Image.new("RGB", (512, 512), "skyblue").save(source, "PNG")
+        raw = source.getvalue()
+    else:
+        model = "qwen-image-2512" if movie_image else "qwen-rapid-aio-nsfw-v23"
+        reply = client.post("/images/generations", json={"prompt": prompt, "model": model, "size": "512x512"})
+        raw = base64.b64decode(reply.raise_for_status().json()["data"][0]["b64_json"], validate=True)
+        if movie_image:
+            reply = client.post("/images/edits", data={"prompt": "Turn the kite red", "model": "qwen-image-edit-2511",
+                                "size": "512x512"}, files={"image": ("source.png", raw, "image/png")})
+            raw = base64.b64decode(reply.raise_for_status().json()["data"][0]["b64_json"], validate=True)
     with Image.open(io.BytesIO(raw)) as image:
         image.load()
         if image.size != (512, 512):
@@ -21,7 +32,10 @@ def verify(client, video, video_model="wan-2.2-ti2v-5b"):
     if not video:
         return
     fields = {"prompt": prompt, "model": video_model, "size": "640x640", "seconds": "1"}
-    job = client.post("/videos", files={k: (None, v) for k, v in fields.items()}).raise_for_status().json()
+    files = {k: (None, v) for k, v in fields.items()}
+    if movie_video:
+        files["input_reference"] = ("source.png", raw, "image/png")
+    job = client.post("/videos", files=files).raise_for_status().json()
     path = "/videos/" + job["id"]
     deadline = time.monotonic() + 1800
     while job["status"] != "completed":
@@ -70,5 +84,9 @@ if __name__ == "__main__":
                       headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}) as client:
         if sys.argv[1] == "duo":
             verify_duo(client)
+        elif sys.argv[1] == "movie-image":
+            verify(client, False, movie_image=True)
+        elif sys.argv[1] == "movie-video":
+            verify(client, True, "wan-2.2-i2v-a14b")
         else:
             verify(client, sys.argv[1] in ("video", "sulphur"), "sulphur-2-ltx-2.3" if sys.argv[1] == "sulphur" else "wan-2.2-ti2v-5b")

@@ -35,6 +35,8 @@ import { paintSettings } from './public/paint-settings.mjs';
 import { registerMaliPaint } from './src/studio/mali-paint.mjs';
 import { registerStudioRoutes } from './src/studio/studio.js';
 import { registerGameStudio, GAME_TOOLS } from './src/game/game-studio.mjs';
+import { registerMovieStudio } from './src/movie/movie-studio.mjs';
+import { movieSchema, movieStorage } from './src/movie/movie-storage.mjs';
 import { registerMangaRoutes } from './src/studio/manga-studio.mjs';
 import {createLegacyStudioSettings, normalizeLegacyStudioSettings} from './src/studio/owner-studio-settings.mjs';
 import { createDiagnosticsCollector, createSecretRegistry, DIAGNOSTIC_ENV_KEYS, makeEnvStatus, redactDiagnosticText, safeProviderSummary, sanitizeBrowserErrors, sanitizeRunpodDiagnostics, capDiagnosticObject, diagnosticHost, runpodEndpointInfo } from './src/runtime/diagnostics.js';
@@ -71,7 +73,7 @@ app.set('trust proxy', 1);
 // reverse proxy; restrict direct access when using that proxy (trust proxy = one hop).
 app.use((req, res, next) => {
   const p = req.path.toLowerCase();
-  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/developer.html' || p === '/game.html' || p === '/manga.html' || p === '/index.html';
+  const adminPage = /^\/admin(?:\/|\.html$|$)/.test(p) || p === '/developer.html' || p === '/movie.html' || p === '/game.html' || p === '/manga.html' || p === '/index.html';
   const privateApi = p.startsWith('/api/')  && !['/api/me','/api/meta/version'].includes(p);
   if (!adminPage && !privateApi) return next();
   res.set({'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY'});
@@ -114,6 +116,7 @@ app.get('/admin', (_req, res) => res.sendFile(ADMIN_PAGE_FILE));
 app.get('/admin/coding', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_CODING_FILE));
 app.get('/admin/studio', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PRIVATE_STUDIO_FILE));
 app.get('/admin/developer', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/developer.html',import.meta.url))));
+app.get('/admin/movie', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/movie.html',import.meta.url))));
 app.get('/admin/game', (_req,res) => res.sendFile(fileURLToPath(new URL('./public/game.html',import.meta.url))));
 app.get('/admin/manga', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(ADMIN_MANGA_FILE));
 
@@ -145,6 +148,7 @@ function fileStore() { // โหมดติดตั้งง่าย: ไม�
   console.warn(`⚠ ใช้ที่เก็บข้อมูลแบบไฟล์ที่ ${dir} — เหมาะกับ EB แบบ Single Instance; สำรองข้อมูลก่อนเปลี่ยน/สร้าง Instance ใหม่`);
   return {
     developer: developerStore({db:d,touch,seal,unseal}),
+    movies: movieStorage(fileGames(d,dir,touch,{seal,unseal},true),runtimeEnv),
     games: fileGames(d,dir,touch,{seal,unseal}),
     async isRevoked(key) { return d.revokedSessions?.[key] > Date.now(); },
     async revokeSession(key, expires) {
@@ -258,6 +262,7 @@ async function pgStore(url) {
     create table if not exists chats(login text not null, id text not null, title text not null, updated bigint not null, data text not null, primary key(login, id));
     create table if not exists project_registry(login text not null, id text not null, created bigint not null, updated bigint not null, data text not null, primary key(login,id));
     ${gameSchema}
+    ${movieSchema}
     ${developerSchema}
     create table if not exists project_versions(login text not null, project_id text not null, version_id text not null, created bigint not null, label text not null, reason text not null, encrypted_zip text not null, sha256 text not null, manifest text not null, data text not null, primary key(login,project_id,version_id));
     create index if not exists project_versions_created_idx on project_versions(login,project_id,created desc);
@@ -274,6 +279,7 @@ async function pgStore(url) {
   const q = (t, v) => pool.query(t, v).then(r => r.rows);
   return {
     developer: developerStore({pool,seal,unseal}),
+    movies: movieStorage(pgGames(pool,{seal,unseal},true),runtimeEnv),
     games: pgGames(pool,{seal,unseal}),
     async isRevoked(key) {
       return (await q('select 1 from admin_session_revocations where digest=$1 and expires>$2', [key, Date.now()])).length > 0;
@@ -2021,13 +2027,13 @@ registerMangaRoutes(app, {
 async function gameProvider(login,selection) {
   const {providers=[]}=await loadSettings(login);
   const saved=providers.find(item=>item.id===selection?.providerId);
-  if (!saved || !selection.model) throw new Error('เลือก Provider และ Model ใน Game Studio');
+  if (!saved || !selection.model) throw new Error('เลือก Provider และ Model ในสตูดิโอ');
   const provider=resolveProvider({...saved,model:selection.model},providers);
   if (!provider.aiKey) await assertPublic(provider.base,ALLOW_PRIVATE);
   if (isSwapOnlyType(provider.type)) throw new Error('เลือกโมเดลที่รองรับงานนี้');
   return provider;
 }
-const gameStudio=registerGameStudio(app,{
+const productionDeps={
   store:store.games, owned:getOwnedProject, worker:isWorker, assetsBinding:isWorker?runtimeEnv.ASSETS:null,
   namespace:SECRET, memory:readProjectMemory, providerFor:gameProvider,
   studioBytes:async(login,id)=>{
@@ -2053,7 +2059,10 @@ const gameStudio=registerGameStudio(app,{
     const result=await streamerOf(provider)(provider,system,[{role:'user',text}],null,AbortSignal.timeout(300000),()=>{});
     return result.text;
   }
-});
+};
+const gameStudio=registerGameStudio(app,productionDeps);
+registerMovieStudio(app,{...productionDeps,store:store.movies,env:runtimeEnv,
+  connected:async login=>!!githubToken(await loadSettings(login),runtimeEnv)});
 
 const sig = () => ({});
 const psig = () => ({ redirect: 'error' }); // API stream อยู่ได้จนโมเดลจบหรือผู้ใช้กดหยุด; ป้องกัน key รั่วด้วย redirect:error

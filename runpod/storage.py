@@ -58,6 +58,9 @@ def selection(profile):
             if profile.startswith("ff-" + family + "_"):
                 shared.append("ff-crossface_" + family)
         return [*shared, profile]
+    if profile in ("movie-image", "movie-video"):
+        # install_packages.py verifies this shared Bridge wheel for both phases.
+        return [profile, "moderation"]
     return {"duo": ["qwen4", "image", "moderation"],
             "image": ["image", "moderation"],
             "video": ["image", "moderation", "wan"],

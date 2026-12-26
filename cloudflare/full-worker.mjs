@@ -35,7 +35,7 @@ export class StudioSession extends DurableObject {
   }
 }
 
-const pages=new Map([['/admin/server','/server.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
+const pages=new Map([['/admin/server','/server.html'],['/admin','/admin.html'],['/admin/','/admin.html'],['/admin/coding','/index.html'],['/admin/coding/','/index.html'],['/admin/studio','/home.html'],['/admin/studio/','/home.html'],['/admin/developer','/developer.html'],['/admin/developer/','/developer.html'],['/admin/movie','/movie.html'],['/admin/movie/','/movie.html'],['/admin/game','/game.html'],['/admin/game/','/game.html'],['/admin/manga','/manga.html'],['/admin/manga/','/manga.html']]);
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url);
@@ -46,7 +46,7 @@ export default {
       if(url.pathname==='/index.html')return Response.redirect(new URL('/',url),302);
       const page=pages.get(url.pathname);
       const response=await env.ASSETS.fetch(page?new Request(new URL(page,url),request):request);
-      if(url.pathname.startsWith('/admin')||url.pathname==='/manga.html'||url.pathname==='/game.html'||url.pathname==='/developer.html'){
+      if(url.pathname.startsWith('/admin')||url.pathname==='/manga.html'||url.pathname==='/movie.html'||url.pathname==='/game.html'||url.pathname==='/developer.html'){
         const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','no-referrer');
         if (env.WORKER_VERSION?.id) headers.set('X-Worker-Version',env.WORKER_VERSION.id);
         return new Response(response.body,{status:response.status,headers});
@@ -70,7 +70,7 @@ export default {
     // The Free fetch CPU allowance is too short for large JSON histories,
     // PostgreSQL saves and streaming /api/chat, even without GitHub tools.
     const coding = /^\/api\/(?:chats?|agent-jobs)(?:\/|$)/i.test(url.pathname);
-    if(coding||url.pathname.startsWith('/api/developer')||/^\/api\/studio(?:\/|$)/.test(url.pathname)){
+    if(coding||url.pathname.startsWith('/api/developer')||/^\/api\/(?:studio|movies)(?:\/|$)/.test(url.pathname)){
       // Keep requests from the same network together for public throttling.
       // Neither the IP nor a session credential is used as an object name.
       const key=createHmac('sha256',env.SESSION_SECRET).update(headers.get('x-forwarded-for') || 'local').digest('hex');

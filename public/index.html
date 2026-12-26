@@ -4544,7 +4544,7 @@ function renderInstallation(target, info) {
   const mode = {network:'Network Volume',global:'Global Volume',ephemeral:'ดิสก์ชั่วคราวใน Pod'}[info.mode];
   const labels = {setup:'เตรียมระบบและทดสอบบริการ',download:'ดาวน์โหลด',verify:'ตรวจ SHA-256',restore:'นำไฟล์เดิมกลับมาใช้',publish:'เขียนลง '+(mode || 'Volume'),ready:'API พร้อมเมื่อจบการติดตั้ง',failed:'ติดตั้งไม่ผ่าน',unverified:'ยังไม่ยืนยันการประมวลผล'};
   const names = {duo:'มะลิ + พู่กัน',image:'พู่กัน · Qwen Rapid v23',wan:'Video AI · Wan 2.2',hyperswap:'พู่กัน · HyperSwap 1a',
-    sulphur:'Video AI · Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
+    'movie-image':'ทิวา · ภาพยนตร์','movie-video':'เวหา · วิดีโอ',sulphur:'Video AI · Sulphur 2',qwen4:'มะลิ · Qwen4 Prompt + LoRA + Vision',moderation:'OpenNSFW',
     'qwen25-coder-14b':'Qwen2.5 Coder 14B','qwen3-coder-30b':'Qwen3 Coder 30B','qwen3-coder-next-80b':'Qwen3-Coder-Next 80B Q3_K_M','qwen3-coder-next-80b-ud-q3km':'Qwen3-Coder-Next 80B UD-Q3_K_M'};
   const gb = value => (value / 1e9).toFixed(2) + ' GB';
   const line = (tag, text) => { const node=document.createElement(tag); node.textContent=text; target.append(node); };

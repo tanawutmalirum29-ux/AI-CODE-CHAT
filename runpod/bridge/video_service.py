@@ -26,6 +26,7 @@ from paint_policy import can_preload
 from imaging import load_upload
 from settings import Settings
 from video_models import VideoModelSpec
+from movie_workflows import WEHA, LOW, video_graph
 from workflows import build_wan_video_workflow, build_sulphur_video_workflow, SULPHUR_ID, SULPHUR_LORA
 
 log = logging.getLogger("bridge.video")
@@ -197,6 +198,14 @@ class VideoService:
                     ("LTXVAudioVAELoader", "ckpt_name", model.vae),
                     ("LoraLoaderModelOnly", "lora_name", SULPHUR_LORA),
                 )
+            elif model.id == WEHA:
+                graph = video_graph(model, prompt="test", negative="", seed=0, seconds=1,
+                                    width=640, height=640, image_name="test.png")
+                required_nodes = tuple(dict.fromkeys(n["class_type"] for n in graph.values()))
+                checks = (("UNETLoader", "unet_name", model.diffusion_model),
+                          ("UNETLoader", "unet_name", LOW),
+                          ("CLIPLoader", "clip_name", model.text_encoder),
+                          ("VAELoader", "vae_name", model.vae))
             elif model.id == "wan-2.2-ti2v-5b":
                 required_nodes = ("UNETLoader", "CLIPLoader", "VAELoader", "ModelSamplingSD3",
                                   "CLIPTextEncode", "Wan22ImageToVideoLatent", "KSampler",
@@ -300,6 +309,8 @@ class VideoService:
         # The native Wan workflow expects dimensions divisible by 16.
         alignment = 32 if model.id == SULPHUR_ID else 16
         width, height = (width // alignment) * alignment, (height // alignment) * alignment
+        if model.id == WEHA and not reference:
+            raise BridgeError(422, "missing_image", "เวหาต้องใช้ภาพเริ่มต้น")
         if reference is not None and len(reference) > MAX_VIDEO_REFERENCE_BYTES:
             raise BridgeError(413, "file_too_large", "ภาพอ้างอิงใหญ่เกิน 12 MB")
 
@@ -480,7 +491,7 @@ class VideoService:
                 buf = io.BytesIO()
                 image.save(buf, format="PNG")
                 image_name = await self.comfy.upload_image(f"bridge_video_{slot}.png", buf.getvalue())
-            builder = build_sulphur_video_workflow if model.id == SULPHUR_ID else build_wan_video_workflow
+            builder = {SULPHUR_ID: build_sulphur_video_workflow, WEHA: video_graph}.get(model.id, build_wan_video_workflow)
             workflow = builder(model, prompt=prompt, negative=negative, seed=seed,
                                                seconds=seconds, width=width, height=height, image_name=image_name,
                                                filename_prefix=f"bridge/video_{job_id}")

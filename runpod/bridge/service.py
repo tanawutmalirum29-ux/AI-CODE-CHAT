@@ -15,6 +15,7 @@ from comfy_client import ComfyClient
 from errors import BridgeError
 from imaging import auto_size, composite_inpaint, load_upload, parse_size, prepare_init_image, prepare_mask
 from models_config import ModelSpec
+from movie_workflows import TIWA, EDIT, image_schemas
 from params import SEED_MAX, ImageRequest
 from paint_policy import (PAINTER, add_residency_nodes, batch_allowed, pair_decode,
                           plan_paint, record_result)
@@ -60,15 +61,20 @@ class ImageService:
         return spec
 
     async def list_models(self) -> list[dict]:
-        names = set(await self.comfy.checkpoints())
+        if not self.models:
+            return []
+        names = set(await self.comfy.checkpoints()) if any(m.id not in (TIWA, EDIT) for m in self.models.values()) else set()
         result = []
         for model in self.models.values():
-            if not (model.enabled and model.supported and model.checkpoint in names):
+            if not (model.enabled and model.supported and (model.id in (TIWA, EDIT) or model.checkpoint in names)):
                 continue
             if model.family == "qwen":
                 # A checkpoint listing alone cannot establish that both workflows work.
                 try:
-                    await self._check_qwen_nodes(model)
+                    if model.id in (TIWA, EDIT):
+                        await image_schemas(self.comfy, model)
+                    else:
+                        await self._check_qwen_nodes(model)
                 except BridgeError as exc:
                     log.warning("Qwen unavailable (%s)", exc.code)
                     continue
@@ -179,7 +185,12 @@ class ImageService:
         spec = self._resolve(req.model)
         init_png = mask_png = None
         img = mask_img = None
-        if len(req.images) > 1:
+        if spec.id in (TIWA, EDIT):
+            if req.mask or (spec.id == EDIT) != bool(req.images) or len(req.images) > 3:
+                raise BridgeError(422, "unsupported_input_count", "ทิวาใช้ข้อความ ทิวา Edit รับภาพ 1–3 ภาพ ไม่มี mask")
+            for data in req.images[1:]:
+                load_upload(data, self.s, "image")
+        elif len(req.images) > 1:
             # This is the final ComfyUI API. A single LoadImage workflow cannot
             # process a second reference. Never report success with a partial input.
             raise BridgeError(422, "unsupported_input_count", "ComfyUI workflow นี้ใช้ภาพเดียว ได้รับหลายไฟล์และไม่ได้เริ่มงาน")
@@ -287,11 +298,13 @@ class ImageService:
             self._quarantined.discard(slot)
 
     async def _workflow_schemas(self, spec, req):
-        names = await self.comfy.checkpoints()
-        if spec.checkpoint not in names:
+        movie = spec.id in (TIWA, EDIT)
+        if not movie and spec.checkpoint not in await self.comfy.checkpoints():
             raise BridgeError(503, "model_unavailable", "ไม่พบไฟล์ checkpoint ของโมเดลนี้บน ComfyUI (ตรวจ config/models.json และโฟลเดอร์ checkpoints)")
         node_schemas = None
-        if spec.family == "qwen":
+        if movie:
+            node_schemas = await image_schemas(self.comfy, spec)
+        elif spec.family == "qwen":
             try:
                 node_schemas = await self.comfy.qwen_workflow_schemas()
             except BridgeError as exc:
@@ -460,6 +473,17 @@ class ImageService:
             if context:
                 context.metric(cold_start=None if recovering else cold, cache_state="unknown_after_restart" if recovering else ("cold" if cold is True else "warm" if cold is False else "unknown"))
             image_name = mask_name = None
+            extra_names = []
+            if spec.id == EDIT:
+                # Preserve the native aspect of each reference, independently
+                # of the output canvas. The Qwen node scales the visual inputs.
+                init_png = prepare_init_image(img, img.size)
+                for index, data in enumerate(req.images[1:], 2):
+                    name = f"bridge_ref_{slot}_{index}.png"
+                    if not recovering:
+                        ref = load_upload(data, self.s, "image")
+                        name = await self.comfy.upload_image(name, prepare_init_image(ref, ref.size))
+                    extra_names.append(name)
             if init_png and not recovering:
                 image_name = await self.comfy.upload_image(f"bridge_init_{slot}.png", init_png)
             elif init_png:
@@ -487,7 +511,7 @@ class ImageService:
                         seed=(seed0 + i) % (SEED_MAX + 1), steps=req.steps or spec.steps,
                         cfg=req.cfg_scale or spec.cfg_scale, size=size, strength=req.strength,
                         image_name=image_name, mask_name=mask_name, node_schemas=node_schemas,
-                        focus=req.mali_mode == "inpaint",
+                        focus=req.mali_mode == "inpaint", extra_names=extra_names,
                         **({"memory_options": {"vae_tiling": True, "tile_size": 512}} if req.allow_vae_tiling else {}))
                     group = 1
                     if paint_nodes:

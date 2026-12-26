@@ -5,6 +5,8 @@ export const runpodProfiles = new Map([
   ['coder14', ['AI Coder · Qwen2.5 Coder 14B', 'code']],
   ['coder30', ['AI Coder · Qwen3 Coder 30B', 'code']],
   ['coder48', ['AI Coder · Qwen3-Coder-Next 80B · 48 GB', 'code']],
+  ['movie-image', ['Movie · ทิวา / ทิวา Edit · 48 GB', 'image']],
+  ['movie-video', ['Movie · เวหา · 48 GB', 'video']],
   ['image', ['พู่กัน · Qwen Rapid v23', 'image']],
   ['hyperswap', ['พู่กัน · HyperSwap 1a', 'swap']],
   ['video', ['Video AI · Wan 2.2 + พู่กัน', 'video', 'image']],
@@ -12,6 +14,9 @@ export const runpodProfiles = new Map([
 ]);
 // Keep the upstream model ID in request payloads and saved selections.
 export function modelLabel(id) {
+  if (id === 'qwen-image-2512') return 'ทิวา · Qwen Image 2512';
+  if (id === 'qwen-image-edit-2511') return 'ทิวา Edit · Qwen Image Edit 2511';
+  if (id === 'wan-2.2-i2v-a14b') return 'เวหา · Wan 2.2 I2V A14B';
   if (id === 'wan-2.2-ti2v-5b') return 'Video AI · Wan 2.2';
   if (id === 'sulphur-2-ltx-2.3') return 'Video AI · Sulphur 2';
   if (id === 'qwen3-coder-next-80b') return runpodProfiles.get('coder48')[0];

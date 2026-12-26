@@ -176,7 +176,7 @@ function prepare(g,j,provider) {
   const context=[...continuity(g,plan),
     ...refs.slice(1).map(r=>g.plans.find(p=>p.id===r.id)?.prompt)].filter(Boolean);
   j.prompt=[plan.prompt,...context].join('\n');
-  j.refs=refs.slice(0,1);
+  j.refs=refs.slice(0,provider.model==='qwen-image-edit-2511'?3:1);
   j.shots=shots.map(s=>s.id);
   j.model=provider.model;
   j.signature=signature(g,j.asset);
@@ -190,7 +190,7 @@ function prepare(g,j,provider) {
 }
 const allowed=(g,j)=>!g.paused && g.permissions[j.kind] && (g.mode==='auto'||(g.mode==='review'&&j.approved));
 const machineOf=p=>digest(new URL(p.base).origin);
-export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
+export function gameQueue({store,providerFor,namespace,fetchImpl=fetch,reviewOutputs=false,versionMetadata}) {
   async function probe(login,selection) {
     return localClient(await providerFor(login,selection),fetchImpl).probe();
   }
@@ -204,7 +204,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
     const firstByKind=ready.filter((j,i)=>ready.findIndex(x=>x.kind===j.kind)===i);
     const next=active(game) || firstByKind.sort((a,b)=>(a.lastAttempt||0)-(b.lastAttempt||0))[0];
     if (!next) return;
-    const selection=game.models[next.kind];
+    const selection=game.models[next.plan.modelRole||next.kind];
     let provider,client;
     try {
       provider=await providerFor(l,selection);
@@ -268,7 +268,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
     };
     async function authorize() {
       const g=await read(), j=active(g);
-      const liveProvider=await providerFor(l,g.models[j.kind]);
+      const liveProvider=await providerFor(l,g.models[j.plan.modelRole||j.kind]);
       const latest=await read();
       if (latest.lease?.token!==token || !allowed(latest,active(latest)) || active(latest).cancel ||
           digest(liveProvider.base)!==j.endpoint || liveProvider.key!==provider.key)
@@ -293,7 +293,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
           if (job.kind==='image' && job.params.size && job.params.size!==metadata.width+'x'+metadata.height)
             throw Error('ขนาดภาพไม่ตรงแผน ต้องการ '+job.params.size+' ได้ '+metadata.width+'x'+metadata.height);
         } catch(e) { throw Object.assign(e,{code:'GAME_INVALID_MEDIA'}); }
-        result={...metadata,hash:await store.saveBytes(l,p,outputs[0])};
+        result={...metadata,...versionMetadata?.(job.plan,job.refs[0]),hash:await store.saveBytes(l,p,outputs[0])};
       }
     } catch(e) {
       if (e.code!=='BRIDGE_JOB_PENDING') reason=redactSensitiveText(client.scrub(e.message)).slice(0,420);
@@ -312,7 +312,7 @@ export function gameQueue({store,providerFor,namespace,fetchImpl=fetch}) {
         return;
       }
       if (result) {
-        const approve=!j.cancel && allowed(g,j) && !g.assets[j.asset]?.locked && signature(g,j.asset)===j.signature;
+        const approve=!reviewOutputs && !j.cancel && allowed(g,j) && !g.assets[j.asset]?.locked && signature(g,j.asset)===j.signature;
         j.version=bindVersion(g,j.plan,result,approve,j.id);
         if (result.playback==='pending') {
           j.autoAfterDecode=approve;j.reason='รอเบราว์เซอร์ตรวจเฟรมวิดีโอ';outcome='Review';
